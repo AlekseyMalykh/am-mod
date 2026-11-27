@@ -30,6 +30,7 @@ struct mixer_view_state {
     const struct mixer_project*project;
     const struct mixer_meter_snapshot*meter;
     unsigned pending;
+    unsigned source_page; /* stage-1 trial: 1 Synth, 2 Rear L/Stereo, 3 Rear R */
     unsigned route_tab,route_focus;
     unsigned sound,fx_catalog,parameter_page,pickup,pad_lock;
     unsigned catalog_filter; /* Add Effect category: 0 = All */

@@ -1,6 +1,9 @@
 extern const char *input_fx_status(void) __attribute__((weak));
 #include "mixer_view.h"
 #include "rear_audio.h"
+#ifdef MPC_MULTI_INPUT_STAGE1
+#include "source_channel.h"
+#endif
 extern unsigned rear_setting(unsigned,unsigned) __attribute__((weak));
 extern int rear_native_source(void) __attribute__((weak));
 extern int rear_native_threshold(float *db) __attribute__((weak));
@@ -1489,9 +1492,41 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
         int fw=(int)(synth_frac(s,id)*(float)(w-16));if(fw>0&&id>=0)rect(p,x+8,236,fw,2,AMBER);
     }
 }
+#ifdef MPC_MULTI_INPUT_STAGE1
+static void source_channel_view(const struct mixer_view_state*s,const struct resample_painter*p){
+    unsigned mode=rear_setting?rear_setting(0,REAR_MODE):REAR_STEREO;
+    unsigned id=source_channel_page(s->source_page,mode!=REAR_STEREO&&mode!=REAR_MIX);
+    const char*name=id==SOURCE_SYNTH?"Synth":id==SOURCE_REAR_STEREO?"Rear Stereo":id==SOURCE_REAR_L?"Rear L":"Rear R";
+    unsigned monitor=source_channel_get(id,SOURCE_MONITOR),mute=source_channel_get(id,SOURCE_MUTE);
+    float level=((float)source_channel_get(id,SOURCE_LEVEL)-600.f)/10.f;
+    int pan=(int)source_channel_get(id,SOURCE_PAN)-100;char value[40];
+    rect(p,0,0,320,240,BLACK);
+    const char*tab[3]={"Back",id==SOURCE_SYNTH?"Instrument":id==SOURCE_REAR_STEREO?"Split":"Stereo",monitor?"Monitor On":"Monitor Off"};
+    for(unsigned i=0;i<3;++i)text(p,tab[i],(int)i*106,3,106,24,13,i==2&&monitor?AMBER:WHITE,1);
+    rect(p,0,31,320,1,LINE);text(p,name,12,41,220,26,21,WHITE,0);
+    text(p,id>=SOURCE_REAR_L?"MONO":"STEREO",239,46,69,17,11,GREY,1);
+    float peak[2];source_channel_peaks(id,peak);
+    int available=id==SOURCE_SYNTH||(rear_native_source&&rear_native_source()==1);
+    for(unsigned c=0;c<2;++c){int y=86+(int)c*30;float db=peak[c]>0?20.f*log10f(peak[c]):-60.f;
+        int width=available?(int)lroundf(fmaxf(0,fminf(1,(db+60)/60))*232):0;
+        text(p,c?"R":"L",12,y,17,15,12,GREY,0);rect(p,35,y+2,232,12,DARK);
+        rect(p,35,y+2,width,12,db>=0?SEND:AMBER);
+        if(available)snprintf(value,sizeof value,"%.0f",db);else snprintf(value,sizeof value,"--");text(p,value,273,y,34,16,11,WHITE,1);
+    }
+    text(p,"-60",35,143,30,12,10,GREY,0);text(p,"-24",163,143,30,12,10,GREY,0);text(p,"0 dBFS",230,143,72,12,10,GREY,1);
+    text(p,mute?"Muted":!monitor?"Monitor off":!available?"Select Rear in Input settings":"Output: Master",12,168,296,20,13,mute?SEND:GREY,0);
+    if(s->message&&*s->message)text(p,s->message,12,187,296,15,10,AMBER,0);
+    snprintf(value,sizeof value,"%+.1f dB",level);knob_cell(p,0,"Level",value,0,0);
+    if(!pan)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%d",pan<0?'L':'R',pan<0?-pan:pan);
+    knob_cell(p,1,id>=SOURCE_REAR_L?"Pan":"Balance",value,0,0);knob_cell(p,2,"Monitor",monitor?"On":"Off",0,0);
+}
+#endif
 void mixer_view_paint(const struct mixer_view_state*s,const struct resample_painter*p)
 {
     if(!s||!s->project||!p||!p->rect||!p->text||s->primary>=8||s->bank>=8||s->page>MIXER_INSPECT)return;
+#ifdef MPC_MULTI_INPUT_STAGE1
+    if(s->source_page){source_channel_view(s,p);return;}
+#endif
     if(s->synth_page){mixer_view_synth(s,p);return;}
     if(s->master==2&&s->page==MIXER_KNOB_FX&&s->input_tuner){mixer_view_tuner(p);return;}
     if(s->page==MIXER_KNOB_FX&&s->fx_delete){

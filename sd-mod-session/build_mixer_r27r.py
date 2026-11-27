@@ -33,6 +33,8 @@ mixer = ['src/mixer_model.c', 'src/mixer_meters.c', 'src/fx_chain.c', 'src/fx_ow
          'src/midi_event.c', 'src/midi_context.c', 'src/midi_native.c', 'src/sample_live_tuner.cc','src/internal_storage.c']
 sources = list(dict.fromkeys(sources + mixer + ['src/piano_roll.c','src/midi_route.c','src/midi_voice.c','src/midi_wire.c','src/midi_file.c','src/midi_file_native.c','src/program_pgm.c','src/program_import.cc','src/program_manifest.cc']))
 pgm_probe = os.environ.get('AM_MOD_PGM_NATIVE_PROBE') == '1'
+multi_input_trial = os.environ.get('AM_MOD_MULTI_INPUT_STAGE1') == '1'
+if multi_input_trial:sources += ['src/source_channel.c']
 pad_midi_trial = os.environ.get('AM_MOD_PAD_MIDI_RECORDING_TRIAL') == '1'
 pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
@@ -64,6 +66,9 @@ common = ['-O2', '-g', '-fPIC', '-Wall', '-Wextra', '-Werror', '-Ibuild',
           '-DMPC_SAMPLE_LIVE_TUNER=1', '-DMPC_MIDI_TOOLS=1', '-DMPC_USB_AUDIO=1', '-DMPC_MIXER_ARCHIVE=1', '-DMPC_MIXER_LIVE=1', '-DMPC_MIXER_AUTOBIND=1', '-DMPC_SONG_UI=1',
           '-mbranch-protection=standard']
 if os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0':common.append('-DMPC_MIDI_EVENTS=1')
+if multi_input_trial:
+    common.append('-DMPC_MULTI_INPUT_STAGE1=1')
+    hashes['src/source_channel.h']=sha((R/'src/source_channel.h').read_bytes())
 version_override=os.environ.get('AM_MOD_VERSION_OVERRIDE','')
 if version_override:
     assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,39}',version_override),'Invalid test version'

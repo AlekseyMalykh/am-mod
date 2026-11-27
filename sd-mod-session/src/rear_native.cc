@@ -1,4 +1,8 @@
 #include "rear_native.h"
+#ifdef MPC_MULTI_INPUT_STAGE1
+#include "source_channel.h"
+extern "C" unsigned music_fx_mode_active(void);
+#endif
 #ifdef MPC_MIXER_LIVE
 #include "input_fx.h"
 #endif
@@ -324,6 +328,63 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
 #endif
     int channels = FIELD(buffer,0,int), frames = FIELD(buffer,4,int);
     auto **pcm = FIELD(buffer,0x10,float **);
+#ifdef MPC_MULTI_INPUT_STAGE1
+    if(music_fx_mode_active()&&channels>=2&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&pcm[1]){
+        if(!source_monitor_begin((unsigned)frames))return original(thread,position,buffer);
+        struct MonitorScope {~MonitorScope(){(void)source_monitor_end();}} scoped_monitor;
+        /* Keep each physical source apart from Synth and from native recording.
+         * The native monitor is suppressed by tick(); only the live Mixer master
+         * consumes this scoped bus. Native recorder still receives one selected input. */
+        static float synth[2][8192],physical[2][8192];
+        const bool rear=input_active.load(std::memory_order_acquire)!=0;
+        const bool silent=(FIELD(buffer,0x128,unsigned char)&1)!=0;
+        for(unsigned ch=0;ch<2;++ch){
+            if(silent)std::memset(physical[ch],0,(size_t)frames*sizeof(float));
+            else std::memcpy(physical[ch],pcm[ch],(size_t)frames*sizeof(float));
+            std::memset(synth[ch],0,(size_t)frames*sizeof(float));
+        }
+        if(am_synth_render_add)am_synth_render_add(synth[0],synth[1],(unsigned)frames);
+        source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
+        if(rear){
+            unsigned mode=rear_setting(0,REAR_MODE);
+            if(mode==REAR_STEREO||mode==REAR_MIX)
+                source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
+            else{
+                if(mode!=REAR_RIGHT)source_monitor_accumulate(SOURCE_REAR_L,physical[0],nullptr,(unsigned)frames,44100);
+                if(mode!=REAR_LEFT)source_monitor_accumulate(SOURCE_REAR_R,physical[1],nullptr,(unsigned)frames,44100);
+            }
+            /* Existing Split recorder keeps L/R separate. A Synth note never
+             * overwrites these physical samples or changes the selected ADC. */
+            rear_audio_process_prepared(physical[0],physical[1],nullptr,nullptr,(unsigned)frames,44100,0,0);
+        }
+        if(input_fx_mode&&input_fx_mode()==2){
+            std::memcpy(pcm[0],synth[0],(size_t)frames*sizeof(float));
+            std::memcpy(pcm[1],synth[1],(size_t)frames*sizeof(float));
+            FIELD(buffer,0x128,unsigned char)=0;
+        }
+#ifdef MPC_MIXER_LIVE
+        input_fx_audio(buffer,44100); /* legacy selected-input capture only */
+#endif
+        /* To Seq's legacy take-start observer remains active for one input. */
+        bool seq=rear_ui_to_seq&&rear_ui_to_seq();
+        unsigned armed=mic_state_now.load(std::memory_order_acquire);
+        if(seq&&!(step_native_transport_playing&&step_native_transport_playing())&&
+           (armed==1||(mic_screen_visible.load(std::memory_order_acquire)&&armed==0))){
+            for(int ch=0;ch<channels;++ch)if(pcm[ch])std::memset(pcm[ch],0,(size_t)frames*sizeof(float));
+            FIELD(buffer,0x128,unsigned char)=1;
+        }
+        if(armed!=1)hit_native_done=false;
+        else if(seq&&!hit_native_done&&step_native_transport_playing&&step_native_transport_playing()){
+            float threshold=hit_threshold.load(std::memory_order_relaxed);
+            if(threshold<=0){hit_native_done=true;note_hit();}
+            else if(!(FIELD(buffer,0x128,unsigned char)&1))for(int n=0;n<frames&&!hit_native_done;++n)
+                if(std::fabs(pcm[0][n])>=threshold||std::fabs(pcm[1][n])>=threshold){hit_native_done=true;note_hit();}
+        }
+        unsigned rs=rear_record_state();if(seq&&rs==REAR_RECORDING&&hit_last_rear_state!=REAR_RECORDING)note_hit();hit_last_rear_state=rs;
+        void*result=original(thread,position,buffer);
+        return result;
+    }
+#endif
     /* To Seq: the native Mic recorder is armed but the sequence is not playing yet. Keep the
      * recorder's threshold closed (silence in) until Play starts, then the take begins on signal. */
     if ((mic_state_now.load(std::memory_order_acquire) == 1 || (mic_screen_visible.load(std::memory_order_acquire) && mic_state_now.load(std::memory_order_acquire) == 0)) && rear_ui_to_seq && rear_ui_to_seq()
@@ -512,11 +573,21 @@ extern "C" void rear_native_dead(void *copy) {
     rear_record_cancel(); input_active.store(0); monitor_active.store(0);
 }
 extern "C" void rear_native_project_changed() {
+#ifdef MPC_MULTI_INPUT_STAGE1
+    source_channel_reset();
+#endif
     auto *s = session.load(); if (s) s->epoch.fetch_add(1);
     rear_record_cancel();
 }
 extern "C" int rear_mic_screen_visible(void) { return mic_screen_visible.load(std::memory_order_acquire); }
 extern "C" void rear_native_tick(int visible) {
+#ifdef MPC_MULTI_INPUT_STAGE1
+    {static unsigned last_missed,success_logged,lines;unsigned diag[3];source_monitor_diagnostics(diag);
+     if(lines<20&&((diag[1]&&!success_logged)||diag[2]!=last_missed)){
+        std::fprintf(stderr,"SOURCE_MONITOR blocks=%u consumed=%u missed=%u\n",diag[0],diag[1],diag[2]);
+        last_missed=diag[2];success_logged=diag[1]!=0;++lines;
+     }}
+#endif
     mic_screen_visible.store(visible?1:0,std::memory_order_release);
     if (!visible) mic_state_now.store(0,std::memory_order_release); /* never keep the input gated off the record screen */
     auto *s = session.load(); if (!s || !s->live.load()) return;
@@ -552,6 +623,9 @@ extern "C" void rear_native_tick(int visible) {
         /* The native monitor is no longer replaced for Rear; this only restores it once
          * after an older session state had suppressed it. */
         bool suppress = false;
+#ifdef MPC_MULTI_INPUT_STAGE1
+        suppress=music_fx_mode_active()&&(rear||(input_fx_mode&&input_fx_mode()==2));
+#endif
         if (suppress || s->monitor_suppressed) {
             void *previous = monitor_feedback_blocked;
             monitor_feedback_blocked = properties;

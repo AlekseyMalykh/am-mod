@@ -1,4 +1,7 @@
 #include "mixer_live.h"
+#ifdef MPC_MULTI_INPUT_STAGE1
+#include "source_channel.h"
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,6 +197,9 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     void*out=s->ops.final_output(engine);int success=0;
     if(out&&integer(out,0)==2&&integer(out,4)>=frames){float**pcm=pointer(out,16);unsigned clear=*((unsigned char*)out+0x128);
         if(pcm&&pcm[0]&&pcm[1]&&clear<=1&&mixer_buses_begin(s->master,frames)==MIXER_BUS_OK){
+#ifdef MPC_MULTI_INPUT_STAGE1
+            if(!offline_kit_vptr&&source_monitor_mix(pcm[0],pcm[1],frames,(int)clear))clear=0;
+#endif
             mixer_buses_key_source(s->master,s->block_result==MIXER_ROUTE_APPLIED?mixer_route_buses(s->track):NULL);
             mixer_buses_accumulate(s->master,0,pcm[0],pcm[1],2,clear);
             if(mixer_buses_finish(s->master,NULL,0)==MIXER_BUS_OK){

@@ -2,6 +2,12 @@
 #include <stdint.h>
 #include <time.h>
 #include "synth.h"
+#ifdef MPC_MULTI_INPUT_STAGE1
+extern unsigned music_fx_mode_active(void);
+static int source_autoselect(void){return !music_fx_mode_active();}
+#else
+static int source_autoselect(void){return 1;}
+#endif
 #include "music_settings.h"
 extern unsigned input_fx_mode(void) __attribute__((weak));
 extern void input_fx_set_mode(unsigned) __attribute__((weak));
@@ -90,7 +96,7 @@ int am_synth_owned_on(unsigned note,unsigned velocity,struct am_synth_handle*out
  struct synth_command command={1u<<16|velocity<<8|note,atomic_load_explicit(&owned_epoch,memory_order_acquire),serial+1};
  if(!try_push_command(command,16))return 0;
  struct am_synth_handle handle={command.owner,command.epoch};*out=handle;
- if(input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);
+ if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);
  atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());return 1;
 }
 int am_synth_owned_off(struct am_synth_handle handle){
@@ -113,10 +119,10 @@ int am_synth_try_note(unsigned note,unsigned velocity,int on){
  if(note>127||velocity>127)return 0;
  unsigned down=on&&velocity;
  if(!try_push((down?1u:0u)<<16|(velocity&127)<<8|note,down?16u:0u))return 0;
- if(down){if(input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
+ if(down){if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
  return 1;
 }
-void am_synth_note(unsigned note,unsigned velocity,int on){if(note>127)return;if(on&&velocity){if(input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2); /* playing the synth selects it as the Input track input */atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
+void am_synth_note(unsigned note,unsigned velocity,int on){if(note>127)return;if(on&&velocity){if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2); /* legacy autoselect outside the independent-source trial */atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  if(!try_push((on&&velocity?1u:0u)<<16|(velocity&127)<<8|note,0)&&!(on&&velocity))am_synth_force_note_off(note);
 #else
@@ -357,7 +363,7 @@ void am_synth_pad(unsigned pad,int down){
 }
 void am_synth_keys_set(int on){
  atomic_store(&keys_on,on?1:0);
- if(on&&input_fx_mode&&input_fx_mode()!=2){ /* pad keyboard = play the synth through the Input track */
+ if(on&&source_autoselect()&&input_fx_mode&&input_fx_mode()!=2){ /* legacy selected-input keyboard */
   if(rear_native_use_synth)rear_native_use_synth();else if(input_fx_set_mode)input_fx_set_mode(2);}
  if(!on){
   for(unsigned i=0;i<16;++i){if(atomic_load(&pad_mask)&(1u<<i))am_synth_pad(i,0);}
