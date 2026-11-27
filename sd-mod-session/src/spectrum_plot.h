@@ -24,4 +24,11 @@ static inline float spectrum_column(const float*re,const float*im,unsigned n,dou
     }
     return peak>0?10.f*log10f(peak)-60.f+20.f*log10f(4096.f/n):-96.f;
 }
+/* Combine channel power, never waveform downmix: anti-phase L/R must not
+ * erase an electrical input from the analyser. mono=(L+R)/2 is the trace. */
+static inline void spectrum_stereo_power(const float*mono,const float*right,unsigned n,float*re,float*im,float*rr,float*ri){
+    for(unsigned i=0;i<n;++i){float w=.5f-.5f*cosf(6.283185307179586f*i/(n-1));re[i]=(2*mono[i]-right[i])*w;im[i]=0;rr[i]=right[i]*w;ri[i]=0;}
+    spectrum_fft(re,im,n);spectrum_fft(rr,ri,n);
+    for(unsigned i=0;i<n;++i){re[i]=sqrtf(.5f*(re[i]*re[i]+im[i]*im[i]+rr[i]*rr[i]+ri[i]*ri[i]));im[i]=0;}
+}
 #endif

@@ -4,7 +4,9 @@
 #include "rear_audio.h"
 #ifdef MPC_MULTI_INPUT_STAGE1
 #include "source_channel.h"
+#ifndef MPC_MULTI_INPUT_STAGE2
 static unsigned source_id(unsigned page){return source_channel_page(page,rear_setting(0,REAR_MODE)!=REAR_STEREO&&rear_setting(0,REAR_MODE)!=REAR_MIX);}
+#endif
 #endif
 extern unsigned am_synth_param_get(unsigned) __attribute__((weak));
 extern void music_global_sync(int) __attribute__((weak));
@@ -81,7 +83,15 @@ static uint64_t name_time(void)
     return (uint64_t)now.tv_sec*1000+(unsigned long)now.tv_nsec/1000000;
 }
 static unsigned count(unsigned mask){unsigned n=0;while(mask){n+=mask&1;mask>>=1;}return n;}
-static struct mixer_channel*selected(struct mixer_control*c){return c->view.master==2?&c->desired.input:c->view.master?&c->desired.master:c->desired.track+c->view.primary;}
+#ifdef MPC_MULTI_INPUT_STAGE2
+static unsigned source_index(const struct mixer_control*c){return source_channel_page(c->view.source_page,c->desired.source_split!=0);}
+#endif
+static struct mixer_channel*selected(struct mixer_control*c){
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(c->view.source_page)return c->desired.source+source_index(c);
+#endif
+ return c->view.master==2?&c->desired.input:c->view.master?&c->desired.master:c->desired.track+c->view.primary;
+}
 extern unsigned music_rec_get(unsigned field) __attribute__((weak));
 extern int music_rec_set(unsigned field,unsigned value) __attribute__((weak));
 extern int rear_native_monitor_set(unsigned value) __attribute__((weak));
@@ -96,7 +106,7 @@ extern void phone_native_open_midi_in(void) __attribute__((weak));
 #define INPUT_PAGE(c) ((c)->view.master==2&&(c)->view.page==MIXER_KNOB_FX&&!(c)->catalog&&!(c)->view.fx_parameters&&!(c)->view.fx_delete)
 static void pickup(struct mixer_control*c){c->pickup=0;c->last_fader_valid=0;}
 static void changed(struct mixer_control*c){c->dirty=1;c->message="";}
-static int one(const struct mixer_control*c){return c->view.master||count(c->view.selected)==1;}
+static int one(const struct mixer_control*c){return c->view.source_page||c->view.master||count(c->view.selected)==1;}
 static const struct mixer_comp_ops*comp_ops;
 void mixer_control_set_comp_ops(const struct mixer_comp_ops*ops){comp_ops=ops;}
 static unsigned name_pads_default;
@@ -134,6 +144,9 @@ int mixer_control_confirm(struct mixer_control*c,const struct mixer_project*p,ui
     }else if(memcmp(&c->model,p,sizeof(*p)))history_record(c,p);
     c->model=*p;c->revision=revision;c->submitted=0;
     if(!own_ack||!c->dirty)c->desired=*p;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(rear_set_setting)rear_set_setting(0,REAR_MODE,p->source_split?REAR_DUAL:REAR_STEREO);
+#endif
     if(!own_ack){c->dirty=0;c->view.colour_edit=0;pickup(c);if(c->view.page==MIXER_KNOB_FX)open_fx(c);}
     return 1;
 }
@@ -286,6 +299,9 @@ static void browse_track(struct mixer_control*c,int previous)
 void mixer_control_set_fx_editing(struct mixer_control*c,int on){if(c)c->fx_editing=on!=0;}
 static int put_fx(struct mixer_control*c,const struct fx_stage*stage)
 {
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.source_page&&stage->kind==FX_STAGE_SIDECHAIN){c->message="Source FX has no Track sidechain";return 0;}
+#endif
     if(c->view.master==2&&stage->kind==FX_STAGE_SIDECHAIN){c->message="Input FX has no Track sidechain";return 0;}
     struct fx_chain_config*chain=&selected(c)->fx;
     unsigned slot=c->view.fx_slot;
@@ -297,6 +313,9 @@ static int put_fx(struct mixer_control*c,const struct fx_stage*stage)
 }
 static void each(struct mixer_control*c,void(*apply)(struct mixer_mix*,float),float value)
 {
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.source_page){apply(&selected(c)->mix,value);changed(c);return;}
+#endif
     if(c->view.master==2)return;
     if(c->view.master){apply(&c->desired.master.mix,value);changed(c);return;}
     for(unsigned i=0;i<8;++i)if(c->view.selected&(1u<<i))apply(&c->desired.track[i].mix,value);
@@ -431,6 +450,56 @@ int mixer_control_focus_sound_fx(struct mixer_control*c,unsigned sound)
     if(!c->fx_editing)c->message="Track FX: coming later";
     return 1;
 }
+#ifdef MPC_MULTI_INPUT_STAGE2
+static void source_instrument(struct mixer_control*c,int keys){
+    c->view.source_page=0;c->view.synth_page=1;c->view.synth_cursor=0;c->view.master=2;
+    c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;
+    if(am_synth_keys_get_cfg){unsigned l,r,sc,o,t;am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);c->view.synth_layout=l%4;c->view.synth_root=r;c->view.synth_scale=sc;c->view.synth_octave=o;c->view.synth_transpose=t;}
+    if(keys){c->view.synth_keys^=1;if(am_synth_keys_set)am_synth_keys_set(c->view.synth_keys);}
+}
+static void source_mode(struct mixer_control*c,unsigned split){
+    if(rear_native_busy&&rear_native_busy()){c->message="Stop Rear recording to change mode";return;}
+    if(c->desired.source_split!=split){c->desired.source_split=split;changed(c);pickup(c);}
+}
+static int source_button(struct mixer_control*c,enum mixer_action action){
+    unsigned id=source_index(c),tab=c->view.source_tab;
+    if(action==MIXER_PAD_FX||action==MIXER_KNOB)return 1; /* B1 leaves a source; never reinterpret it as Pad assignment */
+    if(c->view.source_page==1&&(action==MIXER_LEVELS||(c->shift&&action==MIXER_B2&&tab!=1))){source_instrument(c,action==MIXER_LEVELS);return 1;}
+    if(action==MIXER_MUTE){selected(c)->mix.mute^=1;changed(c);return 1;}
+    if(tab==1){
+        if(action==MIXER_B1&&!c->catalog&&!c->view.fx_parameters&&!c->view.fx_delete){clear_fx_page(c);c->view.source_tab=0;c->view.page=MIXER_OVERVIEW;c->view.cursor=0;return 1;}
+        if(action==MIXER_B3&&!c->shift&&!c->catalog&&!c->view.fx_parameters&&!c->view.fx_delete){
+            if(c->view.fx_slot<selected(c)->fx.count)c->view.fx_parameters=1;
+            else{c->catalog=1;c->view.cursor=0;fx_mixer_search_set("");c->view.catalog_filter=0;}return 1;
+        }
+        return 0;
+    }
+    if(action==MIXER_B1){if(tab==2){c->view.source_tab=0;c->view.cursor=0;c->view.input_edit=0;}else{c->view.source_page=0;c->view.master=1;}pickup(c);}
+    else if(action==MIXER_B2){c->view.source_tab=1;c->view.page=MIXER_KNOB_FX;c->fx_editing=1;c->view.fx_slot=0;open_fx(c);}
+    else if(action==MIXER_B3){if(tab==2){c->desired.source_monitor[id]^=1;changed(c);}else{c->view.source_tab=2;c->view.cursor=0;c->view.input_edit=0;}}
+    else if(action==MIXER_SELECT&&tab==2){
+        if(c->view.cursor==0)c->view.input_edit^=1;
+        else if(c->view.source_page!=1&&c->view.cursor==1)source_mode(c,!c->desired.source_split);
+        else{c->desired.source_monitor[id]^=1;changed(c);}
+    }
+    return 1;
+}
+static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset){
+    if(!c->view.source_page||c->view.source_tab==1)return 0;
+    unsigned id=source_index(c);struct mixer_mix*m=&selected(c)->mix;
+    if(cc==0x10||cc==0x14){m->level_db=reset?0:mixer_fader_db(value);c->view.cursor=c->view.source_tab==2?c->view.cursor:PARAM_LEVEL;changed(c);}
+    else if(cc==0x11){m->pan=reset||value==64?0:((float)value-64)/(value<64?64:63);if(c->view.source_tab!=2)c->view.cursor=PARAM_PAN;changed(c);}
+    else if(cc==0x12){
+        if(c->view.source_tab==2){if(c->shift&&c->view.source_page!=1)source_mode(c,reset?0:value>=64);else{c->desired.source_output[id]=(unsigned char)(reset?0:value*9/128);changed(c);}}
+        else{c->desired.source_monitor[id]=(unsigned char)(reset?1:value>=64);changed(c);}
+    }else if(cc==0x64&&!reset){int delta=value>64?(int)value-128:value==64?0:(int)value;
+        if(c->view.source_tab==2){if(c->view.input_edit){int next=(int)c->desired.source_output[id]+delta;c->desired.source_output[id]=(unsigned char)(next<0?0:next>8?8:next);changed(c);}else{int row=(int)c->view.cursor+(delta>0?1:delta<0?-1:0),last=c->view.source_page==1?1:2;c->view.cursor=(unsigned)(row<0?0:row>last?last:row);}}
+        else if(c->view.cursor==PARAM_PAN){m->pan=fmaxf(-1,fminf(1,m->pan+delta*.02f));changed(c);}
+        else {m->level_db=step_level(m->level_db,delta);changed(c);}
+    }
+    return 1;
+}
+#endif
 int mixer_control_button(struct mixer_control*c,enum mixer_action action,int down,uint64_t ticket)
 {
     if(!c||(unsigned)action>MIXER_RECORD)return 0;
@@ -446,7 +515,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
 #endif
         return 0;
     }
-    if((action==MIXER_LEVELS||action==MIXER_LOOP)&&!(c->active&&(c->view.synth_page||c->view.source_page==1)&&!c->naming)){if(action==MIXER_LOOP)c->view.synth_pick=0;return 0;} /* stock 16 Levels / Loop elsewhere */
+    if((action==MIXER_LEVELS||action==MIXER_LOOP)&&!(c->active&&(c->view.synth_page||(action==MIXER_LEVELS&&c->view.source_page==1))&&!c->naming)){if(action==MIXER_LOOP)c->view.synth_pick=0;return 0;} /* stock Loop outside the synth instrument editor */
     if(action==MIXER_LOOP){c->view.synth_pick=down!=0;return 1;}
     if(action==MIXER_SHIFT){
         if(c->shift!=(down!=0))pickup(c);
@@ -470,7 +539,9 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(ticket!=c->ticket)return 1;
     if(!down)return 1;
     c->owned_buttons|=bit;c->message="";
-#ifdef MPC_MULTI_INPUT_STAGE1
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.source_page&&!c->naming&&source_button(c,action))return 1;
+#elif defined(MPC_MULTI_INPUT_STAGE1)
     if(c->view.source_page&&!c->naming){
         unsigned page=c->view.source_page,id=source_id(page);
         if(action==MIXER_B1){c->view.source_page=0;c->view.master=1;pickup(c);}
@@ -491,7 +562,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(!c->naming&&c->view.synth_page){
         if(action==MIXER_B1){synth_release_all(c);c->view.synth_page=0;
 #ifdef MPC_MULTI_INPUT_STAGE1
-            c->view.source_page=1;
+            c->view.source_page=1;c->view.source_tab=0;c->view.page=MIXER_OVERVIEW;c->view.master=0;
 #endif
             if(music_global_sync)music_global_sync(1);}
         else if(action==MIXER_B3&&am_synth_note){
@@ -766,9 +837,14 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
             if(!rear_native_source_set(1)){c->message="Rear source unavailable; stop recording";return 1;}
             if(input_fx_set_mode)input_fx_set_mode(1);
         }
-        clear_fx_page(c);c->view.source_page=pad==12?1:pad==13?3:2;c->view.selected=0;c->held_tracks=0;c->view.master=0;c->view.page=MIXER_OVERVIEW;pickup(c);return 1;
+        clear_fx_page(c);c->view.source_page=pad==12?1:pad==13?3:2;c->view.source_tab=0;c->view.selected=0;c->held_tracks=0;c->view.master=0;c->view.page=MIXER_OVERVIEW;pickup(c);return 1;
     }
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.source_page&&pad>=8&&pad<12){c->view.source_tab=1;c->view.page=MIXER_KNOB_FX;c->fx_editing=1;}
+    if(c->view.source_page&&(pad<8||pad==15))c->view.source_page=0;
+#else
     if(c->view.source_page)c->view.source_page=0;
+#endif
 #endif
     if(c->view.synth_page&&!c->naming&&c->view.synth_pick){int pg=mixer_view_synth_pad_page(pad);if(pg>=0)synth_goto_module(c,(unsigned)pg);return 1;}
     if(c->view.synth_page&&!c->naming&&pad==13&&!c->view.synth_keys){c->owned_pads&=~bit;return 1;} /* unused pad: stay in the synth */
@@ -1031,7 +1107,9 @@ int mixer_control_reset(struct mixer_control*c,unsigned cc,int shift,uint64_t ti
     /* Pad Bank held + control: default value for the whole selection. */
     if(!c||!c->active)return 0;
     if(ticket!=c->ticket||c->naming||c->view.fx_delete)return 1;
-#ifdef MPC_MULTI_INPUT_STAGE1
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(source_cc(c,cc,0,1))return 1;
+#elif defined(MPC_MULTI_INPUT_STAGE1)
     if(c->view.source_page){unsigned id=source_id(c->view.source_page);if(cc==0x10||cc==0x14)source_channel_set(id,SOURCE_LEVEL,600);else if(cc==0x11)source_channel_set(id,SOURCE_PAN,100);return 1;}
 #endif
     if(INPUT_PAGE(c)&&c->view.input_tuner)return 1;
@@ -1172,7 +1250,9 @@ static int raw_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t tic
     if(!c||!c->active)return 0;
     if(cc!=0x10&&cc!=0x11&&cc!=0x12&&cc!=0x14&&cc!=0x64)return 0;
     if(ticket!=c->ticket||value>127)return 1;
-#ifdef MPC_MULTI_INPUT_STAGE1
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(source_cc(c,cc,value,0))return 1;
+#elif defined(MPC_MULTI_INPUT_STAGE1)
     if(c->view.source_page){unsigned id=source_id(c->view.source_page);
         if(cc==0x10||cc==0x14)source_channel_set(id,SOURCE_LEVEL,(value*720+63)/127);
         else if(cc==0x11)source_channel_set(id,SOURCE_PAN,(value*200+63)/127);
@@ -1250,7 +1330,14 @@ void mixer_control_takeover(struct mixer_control*c,unsigned parameter,unsigned f
  c->takeover_mode[0]=parameter<=2?parameter:2;c->takeover_mode[1]=fx<=2?fx:2;c->takeover_mode[2]=fader<=2?fader:2;
 }
 static float takeover_target(struct mixer_control*c,unsigned cc){
-#ifdef MPC_MULTI_INPUT_STAGE1
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(c->view.source_page&&c->view.source_tab!=1){unsigned id=source_index(c);const struct mixer_mix*m=&c->desired.source[id].mix;
+  if(cc==0x10||cc==0x14)return !isfinite(m->level_db)?0:m->level_db<=0?1+(m->level_db+60)*102/60:103+m->level_db*4;
+  if(cc==0x11)return 64+m->pan*(m->pan<0?64:63);
+  if(cc==0x12)return c->view.source_tab==2?(c->desired.source_output[id]+.5f)*128/9:c->desired.source_monitor[id]*127.f;
+  return -1.f;
+ }
+#elif defined(MPC_MULTI_INPUT_STAGE1)
  if(c->view.source_page){unsigned id=source_id(c->view.source_page);return cc==0x10||cc==0x14?source_channel_get(id,SOURCE_LEVEL)*127.f/720.f:cc==0x11?source_channel_get(id,SOURCE_PAN)*127.f/200.f:cc==0x12?source_channel_get(id,SOURCE_MONITOR)*127.f:-1.f;}
 #endif
  if(c->view.synth_page){int id=cc>=0x10&&cc<=0x12?mixer_view_synth_slot(c->view.synth_cursor,cc-0x10,c->shift?1:0):-1;return id<0||!mixer_view_synth_frac?-1.f:mixer_view_synth_frac(&c->view,id)*127.f;} /* synth K knobs follow the MIDI config takeover too */
@@ -1297,7 +1384,9 @@ int mixer_control_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t 
  target=fmaxf(0,fminf(127,target));
  uint64_t key=c->ticket;
  unsigned source_context=c->view.source_page;
-#ifdef MPC_MULTI_INPUT_STAGE1
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(source_context)source_context=1+source_index(c)+8*c->view.source_tab;
+#elif defined(MPC_MULTI_INPUT_STAGE1)
  if(source_context)source_context=1+source_id(source_context);
 #endif
  const unsigned context[]={c->view.master,c->view.primary,c->view.selected,c->view.page,c->shift,c->view.fx_slot,c->parameter_page,c->catalog,c->view.fx_parameters,c->view.catalog_filter,c->view.synth_page?c->view.synth_cursor+1:0,source_context};
@@ -1404,6 +1493,9 @@ void mixer_control_view(struct mixer_control*c,uint64_t now,struct mixer_view_st
         out->fx_signal=c->fx_signal_ms&&now>=c->fx_signal_ms&&now-c->fx_signal_ms<=250?&c->fx_signal:NULL;out->project=c->view.page==MIXER_KNOB_FX||(c->view.page==MIXER_INSPECT&&c->view.route_tab)||c->view.cursor==PARAM_SEND?&c->desired:&c->model;out->meter=&c->meter;out->epoch=c->epoch;out->now_ms=now;
         out->revision=c->revision;out->pending=c->submitted||c->dirty;out->fx_catalog=c->catalog;out->parameter_page=c->parameter_page;
         out->message=c->message;out->pickup=!c->pickup;out->present[0]=c->present[0];out->present[1]=c->present[1];}
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c&&out&&c->view.source_page){out->project=&c->desired;if(out->fx_signal&&(out->fx_signal->channel!=10+source_index(c)||out->fx_signal->slot!=c->view.fx_slot))out->fx_signal=NULL;}
+#endif
     if(c&&out){
         unsigned target=(unsigned)c->view.page*9+(c->view.master?8:c->view.primary);
         if(now&&(!c->name_since||target!=c->name_target||now<c->name_since)){

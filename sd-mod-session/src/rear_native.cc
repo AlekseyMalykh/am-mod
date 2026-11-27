@@ -346,6 +346,9 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
         if(am_synth_render_add)am_synth_render_add(synth[0],synth[1],(unsigned)frames);
         source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
         if(rear){
+#ifdef MPC_MULTI_INPUT_STAGE2
+            source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
+#else
             unsigned mode=rear_setting(0,REAR_MODE);
             if(mode==REAR_STEREO||mode==REAR_MIX)
                 source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
@@ -353,6 +356,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
                 if(mode!=REAR_RIGHT)source_monitor_accumulate(SOURCE_REAR_L,physical[0],nullptr,(unsigned)frames,44100);
                 if(mode!=REAR_LEFT)source_monitor_accumulate(SOURCE_REAR_R,physical[1],nullptr,(unsigned)frames,44100);
             }
+#endif
             /* Existing Split recorder keeps L/R separate. A Synth note never
              * overwrites these physical samples or changes the selected ADC. */
             rear_audio_process_prepared(physical[0],physical[1],nullptr,nullptr,(unsigned)frames,44100,0,0);

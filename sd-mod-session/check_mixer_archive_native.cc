@@ -76,9 +76,12 @@ extern "C" int mixer_archive_native_probe(uintptr_t base)
     std::string old=save();assert(old.find("amMixerV1")==std::string::npos&&old.find("stockSentinel")!=std::string::npos);
     mixer_project project{};uint64_t revision;unsigned mode;assert(mixer_archive_snapshot(&project,&revision,&mode));
     project.output[127]=8;project.track[3].mix.level_db=-9;project.input.fx.count=1;project.input.fx.stage[0].kind=FX_STAGE_NATIVE;project.input.fx.stage[0].native_id=0x61465444;project.input.fx_bypass=1;assert(mixer_archive_replace(&project,revision)==MIXER_EDIT_OK);
-    std::string payload=payload_of_model(),known=save();assert(known.find(payload)!=std::string::npos);
+    assert(mixer_archive_snapshot(&project,&revision,&mode));project.source_split=1;project.source_output[0]=8;project.source_output[1]=2;project.source_output[2]=1;project.source_output[3]=7;project.source_monitor[0]=0;project.source[3].mix.level_db=-6;project.source[3].mix.pan=.3f;
+    project.source[3].fx.count=1;project.source[3].fx.stage[0].kind=FX_STAGE_EQ;project.source[3].fx.stage[0].eq.output_db=3;assert(mixer_archive_replace(&project,revision)==MIXER_EDIT_OK);
+    std::string payload=payload_of_model(),known=save();assert(known.find(payload)!=std::string::npos&&payload.substr(5,4)=="0500");
     mixer_archive_reset();music_reset();Input loaded(payload,music_payload);read(loaded);
     assert(mixer_archive_snapshot(&project,&revision,&mode)&&mode==MIXER_ARCHIVE_KNOWN&&project.output[127]==8&&project.track[3].mix.level_db==-9&&project.input.fx.count==1&&project.input.fx_bypass);
+    assert(project.source_split&&project.source_output[0]==8&&project.source_output[1]==2&&project.source_output[2]==1&&project.source_output[3]==7&&!project.source_monitor[0]&&project.source[3].mix.level_db==-6&&project.source[3].mix.pan==.3f&&project.source[3].fx.count==1&&project.source[3].fx.stage[0].eq.output_db==3);
     music_snapshot(&musical);assert(musical.tonic==9&&musical.scale==1&&musical.pad_colours[127]==12);
     assert(payload_of_model()==payload);
     succeed=0;Input discarded("future",music_payload);read(discarded);succeed=1;
@@ -94,5 +97,6 @@ extern "C" int mixer_archive_native_probe(uintptr_t base)
     reinterpret_cast<void(*)(void*,void*)>(image+0x1457dd0)(loaded.archive,&native_read);assert(native_read==payload);
     std::puts("PASS native JSON named-string writer/escaping and reader length ABI with real music_archive/model bridge; object framing/services fixtures");
     std::puts("PASS Mixer and existing music metadata coexist, failed native read preserves both owners, opaque embedded-NUL bytes survive native serialization");
+    std::puts("PASS source FX/level/pan/monitor/routes/Stereo-Split survive native named-string Save/Load version5 without changing existing project/music fields");
     return 0;
 }

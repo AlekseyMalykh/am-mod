@@ -183,6 +183,14 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
 }
 void mixer_buses_key_source(struct mixer_buses*b,const struct mixer_buses*source)
 {b->key_source=source;}
+enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*b,unsigned destination,const float*left,const float*right){
+    if(!b||b->state!=1)return MIXER_BUS_STATE;
+    if(b->fault!=MIXER_BUS_OK)return b->fault;
+    if(destination>MIXER_TRACKS||!left||!right)return b->fault=MIXER_BUS_INVALID;
+    unsigned bus=destination?destination-1:MIXER_METER_DIRECT;float*l=channel(b,bus,0),*r=channel(b,bus,1);
+    for(unsigned n=0;n<b->frames;++n){if(!isfinite(left[n])||!isfinite(right[n])||!isfinite(l[n]+left[n])||!isfinite(r[n]+right[n]))return b->fault=MIXER_BUS_AUDIO_ERROR;l[n]+=left[n];r[n]+=right[n];}
+    return MIXER_BUS_OK;
+}
 void mixer_buses_monitor(struct mixer_buses*b,unsigned channel,unsigned slot)
 {
     unsigned key=channel<9&&slot<FX_CHAIN_MAX?1+channel*FX_CHAIN_MAX+slot:0;
@@ -206,6 +214,8 @@ static void monitor_stage(void*user,const float*pcm,size_t frames,int after,floa
         peak=fmaxf(peak,fmaxf(fabsf(l),fabsf(r)));
         float *wave=after?b->collecting.pcm:b->collecting.input_pcm;
         wave[b->monitor_frames+i]=.5f*l+.5f*r;
+        float *right=after?b->collecting.output_right:b->collecting.input_right;
+        right[b->monitor_frames+i]=r;b->collecting.stereo=1;
         if(!after&&b->monitor_detector)
             b->collecting.key_peak=fmaxf(b->collecting.key_peak,b->monitor_detector[b->monitor_offset+i]);
     }
@@ -253,7 +263,11 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
                     if(detector)b->monitor_detector=keys[detector-1];
                 }
             }
-            fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,slot,monitor_stage,b,keys);
+            if(slot>=b->config[fx].count){
+                monitor_stage(b,b->scratch,b->frames,0,1);
+                fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,0,NULL,NULL,keys);
+                monitor_stage(b,b->scratch,b->frames,1,1);
+            }else fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,slot,monitor_stage,b,keys);
         }else{
             if(!key)b->monitor_key=0;
             fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,0,NULL,NULL,keys);

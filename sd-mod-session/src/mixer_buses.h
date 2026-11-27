@@ -12,9 +12,11 @@ struct mixer_bus_update;
 #define MIXER_FX_MONITOR_FRAMES 4096u
 struct mixer_fx_monitor {
     unsigned channel,slot;
+    unsigned stereo; /* mono trace retained; left = 2*mono-right for spectrum */
     float input_peak,output_peak,key_peak,gain_reduction_db;
     float input_pcm[MIXER_FX_MONITOR_FRAMES];
     float pcm[MIXER_FX_MONITOR_FRAMES];
+    float input_right[MIXER_FX_MONITOR_FRAMES],output_right[MIXER_FX_MONITOR_FRAMES];
 };
 /* Audio owner only. The final Master graph may borrow the Track graph's
  * pre-FX detector levels for this block. */
@@ -38,6 +40,9 @@ enum mixer_bus_result mixer_buses_begin(struct mixer_buses*,unsigned frames);
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*,unsigned pad,
     const float *left,const float *right,unsigned channels,unsigned clear);
 enum mixer_bus_result mixer_buses_finish(struct mixer_buses*,struct mixer_meters*,uint64_t epoch);
+/* Audio owner: add an already routed source before destination Track FX.
+ * destination 0=Master Direct, 1..8=A..H; source owns route crossfading. */
+enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*,unsigned destination,const float*left,const float*right);
 /* Read on the same owner before next begin/destroy. Index 0..7 Track,
  * 8 Master Direct (post Solo), 9 final Master. No unfinished/error output. */
 int mixer_buses_view(const struct mixer_buses*,unsigned bus,struct mixer_pcm_view*);

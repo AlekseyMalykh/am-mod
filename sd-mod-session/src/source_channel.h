@@ -21,6 +21,9 @@ void source_monitor_accumulate(unsigned channel,const float*l,const float*r,unsi
 int source_monitor_mix(float*l,float*r,unsigned frames,int silent);
 int source_monitor_end(void);
 void source_monitor_diagnostics(unsigned out[3]); /* submitted, consumed, missed */
+/* Stage 2: immutable raw source views for the current input/engine scope. */
+int source_monitor_input(unsigned channel,unsigned frames,const float**left,const float**right);
+int source_monitor_complete(unsigned frames);
 #ifdef __cplusplus
 }
 #endif

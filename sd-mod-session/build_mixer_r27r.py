@@ -34,7 +34,10 @@ mixer = ['src/mixer_model.c', 'src/mixer_meters.c', 'src/fx_chain.c', 'src/fx_ow
 sources = list(dict.fromkeys(sources + mixer + ['src/piano_roll.c','src/midi_route.c','src/midi_voice.c','src/midi_wire.c','src/midi_file.c','src/midi_file_native.c','src/program_pgm.c','src/program_import.cc','src/program_manifest.cc']))
 pgm_probe = os.environ.get('AM_MOD_PGM_NATIVE_PROBE') == '1'
 multi_input_trial = os.environ.get('AM_MOD_MULTI_INPUT_STAGE1') == '1'
+multi_input_stage2 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE2') == '1'
+assert not multi_input_stage2 or multi_input_trial,'Stage 2 requires the independent input hook'
 if multi_input_trial:sources += ['src/source_channel.c']
+if multi_input_stage2:sources += ['src/source_mixer.c']
 pad_midi_trial = os.environ.get('AM_MOD_PAD_MIDI_RECORDING_TRIAL') == '1'
 pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
@@ -69,6 +72,10 @@ if os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0':common.append('-DMPC_MID
 if multi_input_trial:
     common.append('-DMPC_MULTI_INPUT_STAGE1=1')
     hashes['src/source_channel.h']=sha((R/'src/source_channel.h').read_bytes())
+if multi_input_stage2:
+    common.append('-DMPC_MULTI_INPUT_STAGE2=1')
+    for name in ('src/source_mixer.h','src/mixer_model.h','src/mixer_buses.h','src/mixer_route_native.h'):
+        hashes[name]=sha((R/name).read_bytes())
 version_override=os.environ.get('AM_MOD_VERSION_OVERRIDE','')
 if version_override:
     assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,39}',version_override),'Invalid test version'

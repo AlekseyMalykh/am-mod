@@ -24,6 +24,8 @@ struct mixer_route_native {
     struct route_source source[MIXER_PADS];
     void(*before_block)(void*);
     void*before_user;
+    int(*sources)(void*,struct mixer_buses*,unsigned);
+    void*source_user;
 };
 static _Thread_local struct mixer_route_native *scope;
 /* memcpy avoids aliasing/alignment assumptions on the reverse-engineered ABI. */
@@ -257,6 +259,7 @@ void mixer_route_stage(const struct mixer_route_ops*ops,void*processor,void*buff
     struct mixer_route_native*a=scope;
     if(a&&processor==(char*)a->program+0x78&&!a->flushed){
         if(!a->forwarding&&(buffer!=a->main||frames!=a->frames||stage!=1||a->captured!=a->count))recover(a);
+        if(!a->forwarding&&a->sources&&!a->sources(a->source_user,a->buses,frames))recover(a);
         enum mixer_bus_result error=mixer_buses_finish(a->buses,NULL,0);
         if(!a->forwarding){
             struct mixer_pcm_view view;
@@ -310,3 +313,4 @@ void mixer_route_before_block(struct mixer_route_native*a,void(*fn)(void*),void*
     if(a){a->before_block=fn;a->before_user=user;}
 }
 struct mixer_buses*mixer_route_buses(struct mixer_route_native*a){return a?a->buses:NULL;}
+void mixer_route_sources(struct mixer_route_native*a,int(*fn)(void*,struct mixer_buses*,unsigned),void*user){if(a){a->sources=fn;a->source_user=user;}}

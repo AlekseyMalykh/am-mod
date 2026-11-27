@@ -76,12 +76,27 @@ float pcm[8192*2],original[8192*2];
 thread_local uint64_t input_block;
 std::atomic<unsigned> monitor_slot{~0u},monitor_write{0},monitor_read{0};
 mixer_fx_monitor monitor_work{},monitor_slots[2]{};
+float monitor_pre[2][8192];
+unsigned monitor_frames=0,monitor_audio_slot=~0u,monitor_audio_mode=~0u,monitor_audio_rate=0,monitor_taps=0;
+int monitor_audio_source=-99;
+uint64_t monitor_audio_flush=0;
+void monitor_restart(unsigned slot){monitor_frames=0;monitor_audio_slot=slot;monitor_work.channel=9;monitor_work.slot=slot;monitor_work.stereo=1;monitor_work.input_peak=monitor_work.output_peak=monitor_work.key_peak=monitor_work.gain_reduction_db=0;}
 void tap(void*,const float*data,size_t frames,int after,float gain){
-    float peak=0;float*out=after?monitor_work.pcm:monitor_work.input_pcm;
-    size_t count=std::min<size_t>(frames,MIXER_FX_MONITOR_FRAMES);
-    for(size_t n=0;n<count;++n){float l=data[n*2],r=data[n*2+1];if(!std::isfinite(l))l=0;if(!std::isfinite(r))r=0;out[n]=(l+r)*.5f;peak=std::max(peak,std::max(std::fabs(l),std::fabs(r)));}
-    if(after){monitor_work.output_peak=peak;monitor_work.gain_reduction_db=gain>0?-20.f*std::log10(gain):120.f;}
-    else monitor_work.input_peak=peak;
+    if(frames>8192)return;
+    if(!after){for(size_t n=0;n<frames;++n)for(unsigned ch=0;ch<2;++ch){float v=data[n*2+ch];monitor_pre[ch][n]=std::isfinite(v)?v:0;}return;}
+    ++monitor_taps;
+    for(size_t n=0;n<frames;++n){float l=data[n*2],r=data[n*2+1];if(!std::isfinite(l))l=0;if(!std::isfinite(r))r=0;
+        float a=monitor_pre[0][n],b=monitor_pre[1][n];unsigned index=monitor_frames++;
+        monitor_work.input_pcm[index]=(a+b)*.5f;monitor_work.input_right[index]=b;
+        monitor_work.pcm[index]=(l+r)*.5f;monitor_work.output_right[index]=r;
+        monitor_work.input_peak=std::max(monitor_work.input_peak,std::max(std::fabs(a),std::fabs(b)));
+        monitor_work.output_peak=std::max(monitor_work.output_peak,std::max(std::fabs(l),std::fabs(r)));
+        monitor_work.gain_reduction_db=std::max(monitor_work.gain_reduction_db,gain>0?-20.f*std::log10(gain):120.f);
+        if(monitor_frames==MIXER_FX_MONITOR_FRAMES){unsigned write=monitor_write.load(std::memory_order_relaxed),read=monitor_read.load(std::memory_order_acquire);
+            if(write-read<2){monitor_slots[write%2]=monitor_work;monitor_write.store(write+1,std::memory_order_release);}
+            monitor_restart(monitor_audio_slot);
+        }
+    }
 }
 int clock(void*,void*out,uint64_t*block){*block=input_block;return mixer_live_native_input_position(out);}
 /* Fader/Pan of a Mixer channel, the same law as the playback buses. */
@@ -269,11 +284,12 @@ extern "C" int input_fx_audio(void*buffer,unsigned rate){
  unsigned point=route_point.load(std::memory_order_acquire);
  ++input_block;
  unsigned slot=monitor_slot.load(std::memory_order_acquire);
- if(slot<4){std::memset(&monitor_work,0,sizeof monitor_work);monitor_work.channel=9;monitor_work.slot=slot;
+ if(slot<4){unsigned mode=in_mode.load(std::memory_order_acquire);int source=rear_native_source?rear_native_source():-1;uint64_t serial=flush.load(std::memory_order_acquire);
+  if(slot!=monitor_audio_slot||mode!=monitor_audio_mode||source!=monitor_audio_source||rate!=monitor_audio_rate||serial!=monitor_audio_flush){monitor_restart(slot);monitor_audio_mode=mode;monitor_audio_source=source;monitor_audio_rate=rate;monitor_audio_flush=serial;}
+  unsigned before=monitor_taps;
   fx_exchange_process_tapped(x,pcm,(unsigned)frames,slot,tap,nullptr);
-  unsigned write=monitor_write.load(std::memory_order_relaxed),read=monitor_read.load(std::memory_order_acquire);
-  if(write-read<2){monitor_slots[write%2]=monitor_work;monitor_write.store(write+1,std::memory_order_release);}
- }else fx_exchange_process(x,pcm,(unsigned)frames);
+  if(before==monitor_taps){tap(nullptr,original,(unsigned)frames,0,1);tap(nullptr,pcm,(unsigned)frames,1,1);} /* bypassed/empty chain still has an input spectrum */
+ }else {monitor_restart(~0u);fx_exchange_process(x,pcm,(unsigned)frames);}
  {   /* Input channel fader/pan/mute (Mixer > Input > MIX), after the Input FX chain. */
   float gl=gain_input[0].load(),gr=gain_input[1].load();
   if(gl!=1.f||gr!=1.f)for(int n=0;n<frames;++n){pcm[n*2]*=gl;pcm[n*2+1]*=gr;}

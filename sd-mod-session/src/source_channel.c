@@ -14,6 +14,10 @@ static struct {float pcm[2][8192];unsigned frames,active,consumed;} monitor;
 static atomic_flag monitor_busy=ATOMIC_FLAG_INIT;
 static _Thread_local unsigned monitor_owner;
 static _Atomic unsigned submitted,consumed,missed;
+#ifdef MPC_MULTI_INPUT_STAGE2
+static float inputs[2][2][8192];
+static unsigned input_mask;
+#endif
 unsigned source_channel_get(unsigned channel,unsigned field){
  if(channel>=SOURCE_CHANNELS||field>SOURCE_MONITOR)return 0;
  unsigned value=atomic_load_explicit(&settings[channel],memory_order_relaxed);
@@ -58,12 +62,33 @@ void source_channel_process(unsigned channel,const float*l,const float*r,float*o
 int source_monitor_begin(unsigned frames){
  if(monitor_owner||!frames||frames>8192||atomic_flag_test_and_set_explicit(&monitor_busy,memory_order_acquire))return 0;
  monitor_owner=1;
+#ifdef MPC_MULTI_INPUT_STAGE2
+ input_mask=0;
+#endif
  atomic_fetch_add_explicit(&submitted,1,memory_order_relaxed);
  monitor.frames=frames;monitor.active=1;monitor.consumed=0;memset(monitor.pcm,0,sizeof monitor.pcm);return 1;
 }
 void source_monitor_accumulate(unsigned channel,const float*l,const float*r,unsigned frames,unsigned rate){
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(!monitor_owner||!monitor.active||monitor.consumed||frames!=monitor.frames||channel>1||rate<8000||rate>192000)return;
+ float peak[2]={0};for(unsigned n=0;n<frames;++n){inputs[channel][0][n]=l?sample(l[n]):0;inputs[channel][1][n]=r?sample(r[n]):0;for(unsigned side=0;side<2;++side)peak[side]=fmaxf(peak[side],fabsf(inputs[channel][side][n]));}
+ input_mask|=1u<<channel;
+ for(unsigned side=0;side<2;++side){float previous[2];source_channel_peaks(channel,previous);publish_peak(channel,side,fmaxf(peak[side],previous[side]*expf(-(float)frames/(rate*.25f))));}
+ if(channel==SOURCE_REAR_STEREO)for(unsigned side=0;side<2;++side){unsigned mono=side?SOURCE_REAR_R:SOURCE_REAR_L;float previous[2];source_channel_peaks(mono,previous);float value=fmaxf(peak[side],previous[0]*expf(-(float)frames/(rate*.25f)));publish_peak(mono,0,value);publish_peak(mono,1,value);}
+#else
  if(monitor_owner&&monitor.active&&!monitor.consumed&&frames==monitor.frames)source_channel_process(channel,l,r,monitor.pcm[0],monitor.pcm[1],frames,rate);
+#endif
 }
+int source_monitor_input(unsigned channel,unsigned frames,const float**l,const float**r){
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(!l||!r||!monitor_owner||!monitor.active||monitor.consumed||frames!=monitor.frames||channel>=SOURCE_CHANNELS)return 0;
+ unsigned slot=channel==SOURCE_SYNTH?0:1;if(!(input_mask&(1u<<slot)))return 0;
+ *l=inputs[slot][channel==SOURCE_REAR_R?1:0];*r=channel>=SOURCE_REAR_L?*l:inputs[slot][1];return 1;
+#else
+ (void)channel;(void)frames;(void)l;(void)r;return 0;
+#endif
+}
+int source_monitor_complete(unsigned frames){if(!monitor_owner||!monitor.active||monitor.consumed||frames!=monitor.frames)return 0;monitor.consumed=1;return 1;}
 int source_monitor_mix(float*l,float*r,unsigned frames,int silent){
  if(!monitor_owner||!monitor.active||monitor.consumed||!l||!r||frames!=monitor.frames)return 0;
  for(unsigned i=0;i<frames;++i){l[i]=(silent?0:sample(l[i]))+monitor.pcm[0][i];r[i]=(silent?0:sample(r[i]))+monitor.pcm[1][i];}

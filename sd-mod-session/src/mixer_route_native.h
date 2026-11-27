@@ -60,6 +60,8 @@ void mixer_route_before_block(struct mixer_route_native*,void(*)(void*),void*);
 /* Borrowed graph handle only for control publish/collect/revision or audio
  * readiness; lifetime is the adapter's, never destroy it separately. */
 struct mixer_buses *mixer_route_buses(struct mixer_route_native*);
+/* Called after Pad accumulation and before Track FX; same audio owner. */
+void mixer_route_sources(struct mixer_route_native*,int(*)(void*,struct mixer_buses*,unsigned),void*);
 #ifdef __cplusplus
 }
 #endif
