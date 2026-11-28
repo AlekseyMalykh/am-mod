@@ -21,6 +21,8 @@ int main(){
  arrange_audio_window windows[8];uint64_t stamp=0;int n=pt_arr_audio_windows(3360,4320,windows,8,&stamp);assert(n==3&&stamp==pt_serial());
  assert(windows[0].first==22050&&windows[0].end==33075&&windows[0].start==0&&windows[0].length==480);for(int i=0;i<n;++i)windows[i].pad=110+i;
  assert(am_arrange_render_window("program",map,3360,4320,windows,n,stamp,events,8,&count,&length)&&count==3&&length==960);for(unsigned i=0;i<count;++i)assert(events[i].time==0&&events[i].data[32]==17-i);
+ uint64_t reserved[2];assert(pt_arr_audio_reserved(reserved)&&reserved[1]&(UINT64_C(1)<<(100-64)));
+ unsigned saved_pad=windows[0].pad;windows[0].pad=128;int original_map=map[windows[0].source];map[windows[0].source]=-1;assert(am_arrange_render_window("program",map,3360,4320,windows,n,stamp,events,8,&count,&length)&&count==2&&length==960);map[windows[0].source]=original_map;windows[0].pad=129;assert(!am_arrange_render_window("program",map,3360,4320,windows,n,stamp,events,8,&count,&length));windows[0].pad=saved_pad;
  auto good=windows[0];windows[0].first++;assert(!am_arrange_render_window("program",map,3360,4320,windows,n,stamp,events,8,&count,&length));windows[0]=good;
  assert(!am_arrange_render_window("program",map,3360,4320,windows,n,stamp-1,events,8,&count,&length));
  assert(pt_arr_info(&a));

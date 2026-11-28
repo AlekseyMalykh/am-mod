@@ -29,6 +29,8 @@ static _Atomic unsigned arrange_mode,arrange_minimized;
 static struct sample_record_config arrange_capture;
 static unsigned arrange_tracks[3],arrange_track_count,arrange_group_tracks[3];
 extern void sample_record_arrange_close(void) __attribute__((weak));
+extern int pt_arr_audio_reserved(uint64_t[2]) __attribute__((weak));
+extern unsigned arrange_audio_cache_missing(void) __attribute__((weak));
 extern int sample_record_arrange_begin(void) __attribute__((weak));
 extern int sample_record_arrange_complete(const struct sample_record_take_info*,const unsigned*) __attribute__((weak));
 extern int sample_record_native_take_info(struct sample_record_take_info*) __attribute__((weak));
@@ -100,7 +102,8 @@ static void start(unsigned overwrite){
  suggestions_needed=1;suggest_targets();struct sample_record_config checked=plan();for(unsigned i=0;i<3;++i)if(!sample_record_ui_arranging()&&checked.row[i].enabled&&!(valid_targets&(1u<<i))){hint("No free pads; choose a target manually");return;}
  struct sample_record_config take=plan();
  if(sample_record_ui_arranging()){
-  unsigned used[8];for(unsigned b=0;b<8;++b)used[b]=rear_native_bank_occupied(b);unsigned n=0;
+  uint64_t reserved[2]={0};if(pt_arr_audio_reserved&&!pt_arr_audio_reserved(reserved)){hint("Audio destinations unavailable");return;}
+  unsigned used[8];for(unsigned b=0;b<8;++b)used[b]=rear_native_bank_occupied(b)|(unsigned)((reserved[b/4]>>((b%4)*16))&65535);unsigned n=0;
   for(unsigned i=0;i<3;++i)if(take.row[i].enabled){unsigned g=0;while(g<n&&arrange_group_tracks[g]!=arrange_tracks[i])++g;
    if(g==n){unsigned pad=0;while(pad<128&&(used[pad/16]&(1u<<(pad%16))))++pad;if(pad==128){hint("Arrange needs free sample pads");return;}arrange_group_tracks[n++]=arrange_tracks[i];take.row[i].pad=pad;used[pad/16]|=1u<<(pad%16);}
    else{for(unsigned j=0;j<i;++j)if(take.row[j].enabled&&arrange_tracks[j]==arrange_tracks[i]){take.row[i].pad=take.row[j].pad;break;}}
@@ -108,7 +111,7 @@ static void start(unsigned overwrite){
  }
  unsigned pads[3];unsigned count=sample_record_groups(&take,pads);if(!count){hint(take.to_seq&&!take.sequence?"Choose a sequence for To Seq":"Enable at least one input");return;}
  if(!overwrite){unsigned used=0;for(unsigned g=0;g<count;++g)if(rear_native_bank_occupied(pads[g]/16)&(1u<<(pads[g]%16)))used|=1u<<g;if(used){replace_mask=used;confirm=1;return;}}
- confirm=0;if(sample_record_native_start(&take,overwrite)){notice[0]=0;last_busy=1;arrange_capture=take;if(sample_record_ui_arranging()&&(!sample_record_arrange_begin||!sample_record_arrange_begin())){sample_record_native_cancel();hint("Arrange playback could not start");}}else hint("Recorder unavailable; stop other recording");
+ confirm=0;if(sample_record_native_start(&take,overwrite)){notice[0]=0;last_busy=1;arrange_capture=take;if(sample_record_ui_arranging()&&(!sample_record_arrange_begin||!sample_record_arrange_begin())){sample_record_native_cancel();hint("Arrange playback could not start");}else if(sample_record_ui_arranging()&&arrange_audio_cache_missing&&arrange_audio_cache_missing())hint("Missing audio skipped; recording armed");}else hint("Recorder unavailable; stop other recording");
 }
 void sample_record_ui_tick(int visible){
  unsigned previous=atomic_exchange(&active,visible!=0);

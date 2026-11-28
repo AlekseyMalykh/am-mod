@@ -12,7 +12,7 @@ import subprocess
 R = Path(__file__).resolve().parent
 O = R / 'build/power-button'
 O.mkdir(exist_ok=True)
-sources = ['src/power_control.cc', 'src/power_control.h', 'check_power_button.cc',
+sources = ['src/phone_native.c', 'src/power_control.cc', 'src/power_control.h', 'check_power_button.cc',
            'check_power_button.S', 'verify_power_button.py', 'verify_power_host.py',
            'src/autorun.template.sh']
 digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()

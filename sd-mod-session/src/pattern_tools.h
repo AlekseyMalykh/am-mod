@@ -30,6 +30,7 @@ struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,re
 struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;};
 struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;};
 struct pt_arr_audio_take {unsigned track,pad,sources,tap,rate;uint64_t frames;int64_t start,length;char asset[128];};
+int pt_arr_audio_reserved(uint64_t mask[2]);
 int pt_arr_add_audio(const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first_clip,unsigned resolved_tracks[3]);
 int pt_arr_info(struct pt_arrangement*);
 int pt_arr_track_at(unsigned,struct pt_arr_track*);

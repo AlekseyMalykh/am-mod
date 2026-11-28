@@ -22,7 +22,7 @@ int main(){
  assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1);finish();assert(arrange_audio_cache_prepare(w,3,stamp)==1&&calls==1&&releases==1&&routes==2);
  assert(arrange_audio_cache_prepare(w,3,stamp)==1&&calls==1);route_ready=false;assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1);route_ready=true;
  auto malformed=w[0];w[0].source=128;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);w[0]=malformed;w[0].length=0;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);w[0]=malformed;assert(arrange_audio_cache_prepare(nullptr,1,stamp)==-1);
- auto good=w[0];w[0].frames++;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);w[0]=good;assert(arrange_audio_cache_prepare(w,1,stamp-1)==-1);
+ auto good=w[0];w[0].frames++;assert(arrange_audio_cache_prepare(w,1,stamp)==1&&w[0].pad==128&&arrange_audio_cache_missing()==1);w[0]=good;assert(arrange_audio_cache_prepare(w,1,stamp-1)==-1);
  unsigned before_calls=calls,before_releases=releases;reserved[0]|=2;assert(arrange_audio_cache_prepare(w,1,stamp)==0&&queued[0].target==2);finish();assert(arrange_audio_cache_prepare(w,1,stamp)==1);reserved[0]=1;samples[2]=0;frames[2]=0;assert(calls==before_calls+1&&releases==before_releases+1);
  samples[1]=999;assert(arrange_audio_cache_prepare(w,1,stamp)==0&&calls==before_calls+2&&queued[0].target==2);phase=BATCH_JOB_FAILED;assert(arrange_audio_cache_prepare(w,1,stamp)==-1&&releases==before_releases+2);
  accept=false;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);accept=true;
@@ -35,5 +35,6 @@ int main(){
  for(unsigned i=0;i<20;++i)many[i]={i+1,44100,100+i*100,180+i*100,(int64_t)i*100,100,5,5};
  assert(arrange_audio_cache_prepare(many,16,stamp)==0);finish();assert(arrange_audio_cache_prepare(many,16,stamp)==1);assert(arrange_audio_cache_prepare(many+16,4,stamp)==0);finish();assert(arrange_audio_cache_prepare(many+16,4,stamp)==1);
  unsigned before_refresh=refresh_calls;extracts=calls;arrange_audio_cache_consumed();assert(arrange_audio_cache_prepare(many,20,stamp)==0&&total==16);finish();assert(arrange_audio_cache_prepare(many,20,stamp)==0&&total==4);finish();assert(arrange_audio_cache_prepare(many,20,stamp)==1&&refresh_calls==before_refresh+2&&calls==extracts);
+ uintptr_t present=samples[5];samples[5]=0;extracts=calls;assert(arrange_audio_cache_prepare(many,20,stamp)==1&&arrange_audio_cache_missing()==20&&calls==extracts);for(unsigned i=0;i<20;++i)assert(many[i].pad==128);samples[5]=present;
  std::puts("PASS Arrange audio cache: reserved/occupied pads, range deduplication, async completion/failure, reuse, changed target, source length, stale receipt, FX refresh without new PCM in batches of 16, routing wait, cancelled-job drain, project change and no-free-pad refusal; native services are fixtures.");
 }

@@ -11,7 +11,8 @@ unsigned step_native_transport_playing(void){return tr==3;}
 int64_t step_native_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
 void step_native_set_render_from(int64_t from){(void)from;}
 void step_native_set_render_range(int64_t from,int64_t to){assert(from>=0&&to==0);}
-static unsigned play_injections,render_calls,prepare_pending;
+static unsigned play_injections,render_calls,prepare_pending,missing_record_audio;
+unsigned arrange_audio_cache_missing(void){return missing_record_audio;}
 void phone_native_inject_button(unsigned code,unsigned down){if(down&&code==0x52){++play_injections;tr=3;}if(down&&code==0x51)tr=2;}
 extern int am_arrange_render(const char*,const int*,int,struct step_event*,unsigned,unsigned*,int64_t*);
 int step_native_render_arrangement_slot(void*q,int slot,int confirm,char*msg,unsigned size){assert(q==sequencer_obj&&slot==127&&confirm);if(prepare_pending){snprintf(msg,size,"Preparing fixture ranges");return -3;}int map[128];for(int i=0;i<128;++i)map[i]=i;struct step_event out[32];unsigned count;int64_t length;assert(am_arrange_render("program",map,0,out,32,&count,&length)==1);++render_calls;snprintf(msg,size,"fixture native write");return (int)count;}
@@ -56,5 +57,6 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  prepare_pending=1;arrange_play_start(0);assert(arrange_play_state==4&&atomic_load(&arrange_audio_preparing));press_record(0x51,0);assert(!arrange_play_state&&!atomic_load(&arrange_audio_preparing));
  arrange_play_start(0);assert(arrange_play_state==4);prepare_pending=0;arrange_play_tick();assert(arrange_play_state==1&&atomic_load(&arrange_audio_preparing));press_record(0x51,0);assert(!arrange_play_state&&!atomic_load(&arrange_audio_preparing));
  prepare_pending=1;assert(!arrange_export_begin()&&arrange_play_state==4&&arrange_prepare_export);unsigned before_export=render_calls;prepare_pending=0;arrange_play_tick();assert(arrange_export_pending&&!arrange_play_state&&render_calls==before_export+1);arrange_song_restore();arrange_export_pending=0;
+ atomic_store(&export_menu_active,0);arrange_open();missing_record_audio=1;assert(!arrange_export_begin()&&!arrange_export_pending&&!arrange_play_state&&arrange_saved_count==-1);unsigned old_pad=finished.pads[0];occupied&=~(1u<<old_pad);arrange_cursor=5760;arrange_row=1;press_record(0x50,0);press_record(B3,0);assert(busy_record);for(unsigned i=0;i<3;++i)if(captured.row[i].enabled)assert(captured.row[i].pad!=old_pad);sample_record_native_cancel();for(unsigned i=0;i<2000&&sample_record_state()!=SAMPLE_RECORD_ERROR;++i)usleep(1000);sample_record_release(0);arrange_play_stop(0);arrange_record_take=0;
  assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, B3 prepares Seq128 before Play, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, stop/result adds clip and restores native Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

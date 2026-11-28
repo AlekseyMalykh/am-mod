@@ -2250,6 +2250,9 @@ static void editor_delete(void *p)
 
 static void controller_ui(void *event,uint64_t route)
 {
+#ifdef MPC_POWER_BUTTON
+    if(power_control_question_active())return;
+#endif
     unsigned cc = FIELD(event,8,unsigned char), value = FIELD(event,9,unsigned char);
 #ifdef MPC_PROJECT_RECOVERY
     if(on_ui()&&cc==0x12&&project_recovery_save_k3_external(base,screen)){
@@ -2307,6 +2310,9 @@ static void controller_ui(void *event,uint64_t route)
 
 static void buttons_ui(void *event,uint64_t route)
 {
+#ifdef MPC_POWER_BUTTON
+    if(power_control_question_active()&&FIELD(event,9,unsigned char))return;
+#endif
 #ifdef MPC_SONG_UI
     if(on_ui())song_name_bind();
 #endif
@@ -2471,6 +2477,9 @@ static void close_background_knob_fx(void *event,unsigned owned){
 static unsigned char controller_template[16];static _Atomic int controller_template_ready;
 static void controller(void *event)
 {
+#ifdef MPC_POWER_BUTTON
+    if(power_control_question_active()){forward_controller(event);return;}
+#endif
     {unsigned cc0=FIELD(event,8,unsigned char);
      if(!atomic_load(&controller_template_ready)&&(cc0==0x10||cc0==0x11||cc0==0x12||cc0==0x14||cc0==0x64)){memcpy(controller_template,event,16);atomic_store(&controller_template_ready,1);}}
 #ifdef MPC_CHORDS
@@ -2764,6 +2773,15 @@ static void buttons(void *event)
 {
     unsigned native_code=FIELD(event,8,unsigned char),native_down=FIELD(event,9,unsigned char)!=0;
     if(!atomic_load(&button_template_ready)&&native_code<112){memcpy(button_template,event,16);atomic_store(&button_template_ready,1);}
+#ifdef MPC_POWER_BUTTON
+    pthread_mutex_lock(&gesture_mutex);memcpy(power_stop_template,event,16);power_stop_ready=1;pthread_mutex_unlock(&gesture_mutex);
+    if(power_control_question_button(native_code,(int)native_down)){forward_buttons(event);return;}
+    if(power_control_button(native_code,(int)native_down)){
+        if(!native_down&&native_code<112&&atomic_load(&native_buttons_down[native_code]))forward_buttons(event);
+        return;
+    }
+#endif
+
     /* r27q-fix6 diagnostic: physical button codes (Sample/Seq/... are not
      * mapped in the repo yet), with the 16 Levels/Chop state, 300 presses. */
     {static unsigned logged;if(native_down&&logged<300){++logged;unsigned on=0,mode=0,origin=0;music_lighting_levels_state(&on,&mode,&origin);
@@ -2830,11 +2848,7 @@ static void buttons(void *event)
     }
 #endif
 #ifdef MPC_POWER_BUTTON
-    pthread_mutex_lock(&gesture_mutex);memcpy(power_stop_template,event,16);power_stop_ready=1;pthread_mutex_unlock(&gesture_mutex);
-    if(power_control_button(native_code,(int)native_down)){
-        if(!native_down&&native_code<112&&atomic_load(&native_buttons_down[native_code]))forward_buttons(event);
-        return;
-    }
+
 #endif
     if(native_code==0x31){
         atomic_store(&native_shift_requested,native_down);

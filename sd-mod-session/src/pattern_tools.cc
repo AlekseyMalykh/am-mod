@@ -411,6 +411,7 @@ extern "C" int am_arrange_render(const char*program_key,const int pad_to_note[12
     catch(...){set_error("Arrange render failed");return 0;}
 }
 
+extern "C" int pt_arr_audio_reserved(uint64_t mask[2]){if(!mask)return 0;mask[0]=mask[1]=0;try{auto s=snapshot();for(const auto&c:s->song.clips)if(!c.audio_asset.empty())mask[c.audio_pad/64]|=UINT64_C(1)<<(c.audio_pad%64);return 1;}catch(...){return 0;}}
 extern "C" int pt_arr_audio_windows(int64_t from,int64_t to,arrange_audio_window*out,unsigned capacity,uint64_t*receipt){
  if(!out||!receipt||from<0||to<0)return -1;
  try{auto s=snapshot();if(s->mode==2||s->arr_mode==2||s->song.validate(s->library)!=Result::ok)return -1;
@@ -426,13 +427,15 @@ extern "C" int am_arrange_render_window(const char*key,const int map[128],int64_
  if(!key||!map||!out||!count||!length||n>ARRANGE_AUDIO_WINDOWS||(!windows&&n)||!receipt||receipt!=pt_serial())return 0;
  try{
   arrange_audio_window expected[ARRANGE_AUDIO_WINDOWS];uint64_t check=0;int got=pt_arr_audio_windows(from,to,expected,ARRANGE_AUDIO_WINDOWS,&check);if(got<0||(unsigned)got!=n||check!=receipt)return 0;
-  for(unsigned i=0;i<n;++i){const auto&a=expected[i],&b=windows[i];if(a.clip!=b.clip||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length||b.pad>=128||map[b.pad]<0||map[b.pad]>127)return 0;for(unsigned p=0;p<128;++p)if(p!=b.pad&&map[p]==map[b.pad])return 0;}
-  PreparedArrangement prepared;if(!pt_prepare_song(prepared))return 0;NativeDestination d;d.project_epoch=prepared.project_epoch;d.routing_revision=d.destination_revision=1;d.program_key=key;d.sequence_ticks=prepared.length;d.transport_valid=true;d.any_program=true;
-  for(unsigned p=0;p<128;++p)d.pad_to_note[p]=map[p];
+  for(unsigned i=0;i<n;++i){const auto&a=expected[i],&b=windows[i];if(a.clip!=b.clip||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length||b.pad>128||(b.pad<128&&(map[b.pad]<0||map[b.pad]>127)))return 0;for(unsigned p=0;p<128;++p)if(b.pad<128&&p!=b.pad&&map[p]==map[b.pad])return 0;}
+  auto s=snapshot();auto generation=epoch.load();if(expected_epoch&&expected_epoch!=generation)return 0;
+  Arrangement patterns=s->song;patterns.clips.erase(std::remove_if(patterns.clips.begin(),patterns.clips.end(),[](const ArrangementClip&c){return !c.audio_asset.empty();}),patterns.clips.end());
+  PreparedArrangement prepared;if(prepare_arrangement(patterns,s->library,generation,prepared)!=Result::ok)return 0;NativeDestination d;d.project_epoch=prepared.project_epoch;d.routing_revision=d.destination_revision=1;d.program_key=key;d.sequence_ticks=prepared.length;d.transport_valid=true;d.any_program=true;
+  for(unsigned p=0;p<128;++p)d.pad_to_note[p]=map[p]>=0&&map[p]<128?map[p]:-1;
   for(unsigned p=0;p<128;++p)if(map[p]>=0&&map[p]<128)d.note_to_pad[(unsigned)map[p]]=(int)p;
-  NativeArrangementPlan plan;if(!pt_prepare_native_plan(d,plan))return 0;auto s=snapshot();int64_t end=to?to:s->song.length;std::vector<step_event>notes;
+  NativeArrangementPlan plan;if(prepare_native_plan(prepared,d,getter(),plan)!=NativePlanResult::ok)return 0;int64_t end=to?to:s->song.length;std::vector<step_event>notes;
   for(const auto&note:plan.notes){bool audio=false;for(const auto&c:s->song.clips)if(c.id==note.clip){audio=!c.audio_asset.empty();break;}if(!audio&&note.native.time>=from&&note.native.time<end){auto e=note.native;e.time-=from;notes.push_back(e);}}
-  for(unsigned i=0;i<n;++i){step_event e{};e.time=windows[i].start;e.type=3;float velocity=1;std::memcpy(e.data,&velocity,4);std::memcpy(e.data+24,&windows[i].length,8);e.data[32]=(unsigned char)map[windows[i].pad];e.data[34]=100;notes.push_back(e);}
+  for(unsigned i=0;i<n;++i){if(windows[i].pad==128)continue;step_event e{};e.time=windows[i].start;e.type=3;float velocity=1;std::memcpy(e.data,&velocity,4);std::memcpy(e.data+24,&windows[i].length,8);e.data[32]=(unsigned char)map[windows[i].pad];e.data[34]=100;notes.push_back(e);}
   if(notes.size()>capacity||pt_serial()!=receipt)return 0;
   std::stable_sort(notes.begin(),notes.end(),[](const step_event&a,const step_event&b){return a.time<b.time;});std::copy(notes.begin(),notes.end(),out);*count=(unsigned)notes.size();*length=end-from;return 1;
  }catch(...){return 0;}

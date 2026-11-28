@@ -165,6 +165,7 @@ static void arrange_song_restore(void){
     {char m[96];snprintf(m,sizeof m,"ARRANGE_PLAY restored steps=%d row=%d",arrange_saved_count,arrange_saved_row);report(m);}
     arrange_saved_count=-1;arrange_saved_song=arrange_saved_sequencer=NULL;
 }
+extern unsigned arrange_audio_cache_missing(void) __attribute__((weak));
 extern void arrange_audio_cache_abandon(void) __attribute__((weak));
 static void arrange_play_stop(int inject_stop){
     if(arrange_audio_cache_abandon)arrange_audio_cache_abandon();
@@ -180,6 +181,7 @@ static void arrange_play_stop(int inject_stop){
 static int arrange_export_pending;static uint64_t arrange_export_quiet;
 static int arrange_export_active(void){return arrange_export_pending;}
 static int arrange_export_commit(struct song_ref*r,const char*msg){
+    if(arrange_audio_cache_missing&&arrange_audio_cache_missing()){say("Export cancelled: missing audio pads");return 0;}
     arrange_saved_count=r->count;arrange_saved_row=r->row;arrange_saved_song=r->song;arrange_saved_sequencer=r->sequencer;arrange_saved_epoch=pt_epoch();
     for(int i=0;i<r->count;++i)step_at(r,i,&arrange_saved_seq[i],&arrange_saved_rep[i]);
     void *ctx;FN(0x19a0b50,void(*)(void**,void*))(&ctx,r->sequencer);
@@ -825,6 +827,7 @@ static void arrange_paint(void*g){
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(mini)snprintf(status,sizeof status,"%s %.1fs / %u tracks / B3: Recorder",arrange_record_take?"REC":"Armed",(double)preview.frames/44100.,preview.count);
 #endif
+    if(arrange_audio_cache_missing&&arrange_audio_cache_missing())snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_audio_cache_missing());
     if(arrange_play_state==4)snprintf(status,sizeof status,"Preparing audio ranges / Stop cancels");
     if(arrange_editing){char s[24];arrange_bbt(arrange_draft.start,s,sizeof s);if(arrange_draft.audio)snprintf(status,sizeof status,"Audio %s / In %.2fb / Len %.2fb",s,arrange_draft.offset/960.,arrange_draft.length/960.);else snprintf(status,sizeof status,"Preview bar %s / Length %.2f bars",s,arrange_draft.length/3840.);}
     colour(g,0xffaaaaaau);text_at(g,arrange_menu==7?"":arrange_menu?"DATA / Fader: choose":status,6,199,308,15,11,0x21);
