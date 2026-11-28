@@ -1,0 +1,40 @@
+#include "src/sample_record.h"
+#include <cassert>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <thread>
+#include <chrono>
+#include <unistd.h>
+#include <cerrno>
+static thread_local bool realtime=false;
+static std::atomic<bool> fail_write{false};
+extern "C" ssize_t __real_write(int,const void*,size_t);
+extern "C" ssize_t __wrap_write(int fd,const void*p,size_t n){assert(!realtime);if(fail_write.load()){errno=ENOSPC;return -1;}return __real_write(fd,p,n);}
+static void wait_for(unsigned expected){for(unsigned i=0;i<1000;++i){if(sample_record_state()==expected)return;std::this_thread::sleep_for(std::chrono::milliseconds(2));}std::fprintf(stderr,"Expected %u, state %u, error %s\n",expected,sample_record_state(),sample_record_error());assert(false);}
+static std::vector<unsigned char> read(const char*path){FILE*f=std::fopen(path,"rb");assert(f);assert(!std::fseek(f,0,SEEK_END));long n=std::ftell(f);assert(n>=44);std::rewind(f);std::vector<unsigned char>b((size_t)n);assert(std::fread(b.data(),1,b.size(),f)==b.size());assert(!std::fclose(f));return b;}
+static unsigned le(const std::vector<unsigned char>&b,unsigned at,unsigned n){unsigned v=0;for(unsigned i=0;i<n;++i)v|=(unsigned)b[at+i]<<(i*8);return v;}
+static float pcm(const std::vector<unsigned char>&b,unsigned frame,unsigned ch){unsigned bits=le(b,44+(frame*2+ch)*3,3);int value=(bits&0x800000)?(int)bits-0x1000000:(int)bits;return value/8388607.f;}
+static void validate(const std::vector<unsigned char>&b,unsigned frames){assert(b.size()==44+frames*6&&std::memcmp(b.data(),"RIFF",4)==0&&std::memcmp(b.data()+8,"WAVEfmt ",8)==0&&le(b,22,2)==2&&le(b,24,4)==48000&&le(b,34,2)==24&&le(b,40,4)==frames*6);}
+static void audio(unsigned frames,const float*l,const float*r,int playing=1,int64_t tick=123){realtime=true;assert(sample_record_audio_begin(frames,48000));int live,offline;sample_record_audio_bind(&live);assert(sample_record_audio_matches(&live)&&!sample_record_audio_matches(&offline));assert(!sample_record_audio_begin(frames,48000));sample_record_audio_source(0,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);sample_record_audio_source(2,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);sample_record_audio_source(3,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);sample_record_audio_commit(1,playing,tick);realtime=false;}
+int main(int argc,char**argv){
+ assert(argc==2);sample_record_config c{};c.rate=48000;c.tap=SAMPLE_RECORD_SOURCE_FX;c.limit=100;c.row[0]={1,0,1,0};c.row[1]={1,2,2,1};c.row[2]={1,3,3,0};unsigned pads[3];assert(sample_record_groups(&c,pads)==2&&pads[0]==0&&pads[1]==1);
+ auto bad=c;bad.row[2].source=2;assert(!sample_record_groups(&bad,pads));bad=c;bad.row[1].source=1;assert(!sample_record_groups(&bad,pads));bad=c;bad.to_seq=1;assert(!sample_record_groups(&bad,pads));
+ float l[512]{},r[512]{};for(unsigned n=0;n<512;++n){l[n]=.125f;r[n]=-.25f;}
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);audio(128,l,r);wait_for(SAMPLE_RECORD_READY);assert(sample_record_frames()==100&&sample_record_start_tick()==123);
+ auto a=read(sample_record_file(0)),b=read(sample_record_file(1));validate(a,100);validate(b,100);assert(std::fabs(pcm(a,0,0)-.25f)<2e-7f&&std::fabs(pcm(a,99,1)+.5f)<2e-7f&&std::fabs(pcm(b,99,0)-.125f)<2e-7f);std::string removed=sample_record_file(0);sample_record_release(0);assert(access(removed.c_str(),F_OK));
+ puts("PASS synchronized 24-bit stereo WAV groups, three sources -> two pads, shared-pad sum, exact limit, channels and cleanup");
+ c.to_seq=1;c.sequence=0x1234;c.threshold=.1f;c.limit=50;c.row[2].enabled=0;assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);audio(128,l,r,0);assert(sample_record_frames()==0&&sample_record_state()==SAMPLE_RECORD_WAITING);audio(128,l,r,1,-1);assert(sample_record_frames()==0);for(unsigned n=0;n<40;++n)l[n]=r[n]=0;audio(128,l,r,1,456);wait_for(SAMPLE_RECORD_READY);assert(sample_record_frames()==50&&sample_record_start_tick()==456);a=read(sample_record_file(0));b=read(sample_record_file(1));validate(a,50);validate(b,50);assert(std::fabs(pcm(a,0,0)-.125f)<2e-7f&&std::fabs(pcm(b,0,0)-.125f)<2e-7f);sample_record_release(0);
+ puts("PASS To Seq waits for playback, one threshold start shared by all files, silence trimmed identically, saved start tick");
+ c.to_seq=0;c.threshold=0;c.limit=64;c.tap=SAMPLE_RECORD_TRACK_FX;c.row[0]={1,0,1,0};c.row[1]={1,2,1,0};c.row[2]={1,3,1,1};assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_track(1,l,r);sample_record_audio_track(1,l,r);sample_record_audio_source(0,SAMPLE_RECORD_SOURCE_FX,l,r,10,10);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_READY);a=read(sample_record_file(0));b=read(sample_record_file(1));assert(a==b&&std::fabs(pcm(a,63,0)-.125f)<2e-7f);sample_record_release(0);
+ puts("PASS Track FX shared-track deduplication per pad, same track to multiple pads, source taps excluded");
+ c.tap=SAMPLE_RECORD_DRY;c.row[1].enabled=c.row[2].enabled=0;assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_SOURCE_FX,l,r,10,10);sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,.5f,.25f);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_READY);a=read(sample_record_file(0));assert(std::fabs(pcm(a,63,0)-.0625f)<2e-7f);sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);sample_record_stop();wait_for(SAMPLE_RECORD_ERROR);assert(std::strstr(sample_record_error(),"No audio"));sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(!sample_record_audio_begin(128,44100));wait_for(SAMPLE_RECORD_ERROR);assert(std::strstr(sample_record_error(),"rate"));sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);fail_write.store(true);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_ERROR);fail_write.store(false);assert(std::strstr(sample_record_error(),"file"));sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);removed=sample_record_file(0);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);assert(access(removed.c_str(),F_OK));
+ puts("PASS Dry/Source FX/Track FX selection, empty Stop without audio callback, rate change and disk-full errors, cancellation and owned-file cleanup");return 0;
+}

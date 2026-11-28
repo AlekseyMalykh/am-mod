@@ -41,6 +41,10 @@ int main(void){
  s.synth_page=1;s.source_page=0;s.master=2;s.input_tab=2;s.page=MIXER_KNOB_FX;assert(!mixer_surface_stock_pads(&s)&&mixer_surface_fx_channel(&s)==&s.project->source[0]);
  s.synth_keys=1;for(unsigned i=0;i<16;++i)assert(mixer_surface_light_pad(&s,i)==i);s.synth_keys=0;s.synth_pick=1;for(unsigned i=0;i<16;++i)assert(mixer_surface_light_pad(&s,i)==i);
  button(c,MIXER_B3);ack(c);assert(accepted.source[0].mix.solo);ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);ack(c);assert(!accepted.source[0].mix.solo);
- assert(mixer_control_show_input(c,2)&&!view(c).source_page);mixer_control_destroy(c);
+ assert(mixer_control_show_input(c,2)&&!view(c).source_page);mixer_control_close(c);
+ struct mixer_project snapshot;int pending;assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&!pending);
+ assert(mixer_control_source_set(c,2,0,-12));assert(mixer_control_source_set(c,2,1,.5f));assert(mixer_control_source_set(c,2,2,8));
+ assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&pending&&snapshot.source[2].mix.level_db==-12);ack(c);assert(accepted.source[2].mix.level_db==-12&&accepted.source[2].mix.pan==.5f&&accepted.source_output[2]==8);
+ assert(!mixer_control_source_set(c,4,0,0)&&!mixer_control_source_set(c,2,0,-61)&&!mixer_control_source_set(c,2,2,8.5f));mixer_control_destroy(c);
  puts("PASS source MIX/FX/Route UI, separate FX ownership, output and monitor, stored Stereo/Split, busy guard, FX pads and stale/wrong-source spectrum rejection");return 0;
 }

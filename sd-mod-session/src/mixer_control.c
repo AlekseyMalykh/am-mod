@@ -1513,6 +1513,24 @@ void mixer_control_fx_monitor(struct mixer_control*c,const struct mixer_fx_monit
 {
     c->fx_signal=*signal;c->fx_signal_ms=now;
 }
+int mixer_control_source_snapshot(const struct mixer_control*c,struct mixer_project*p,int*pending){
+    if(!c||!p||!pending)return 0;
+    *p=c->desired;*pending=c->dirty||c->submitted;return 1;
+}
+int mixer_control_source_set(struct mixer_control*c,unsigned source,unsigned field,float value){
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(!c||source>=MIXER_SOURCES||!isfinite(value))return 0;
+    struct mixer_mix*m=&c->desired.source[source].mix;
+    if(field==0){if(value<MIXER_LEVEL_MIN_DB||value>MIXER_LEVEL_MAX_DB)return 0;m->level_db=value;}
+    else if(field==1){if(value<-1||value>1)return 0;m->pan=value;}
+    else if(field==2){if(value<0||value>8||value!=floorf(value))return 0;c->desired.source_output[source]=(unsigned char)value;}
+    else if(field==3){if(value!=0&&value!=1)return 0;source_mode(c,(unsigned)value);return 1;}
+    else return 0;
+    changed(c);return 1;
+#else
+    (void)c;(void)source;(void)field;(void)value;return 0;
+#endif
+}
 void mixer_control_meter(struct mixer_control*c,const struct mixer_meter_snapshot*m,uint64_t now)
 {
     if(c&&m&&m->epoch==c->epoch){c->meter=*m;c->view.meter_ms=now;}

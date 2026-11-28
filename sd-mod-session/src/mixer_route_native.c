@@ -1,4 +1,8 @@
 #include "mixer_route_native.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record.h"
+extern int64_t step_native_clock_ticks(uint64_t*,unsigned*) __attribute__((weak));
+#endif
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -261,6 +265,13 @@ void mixer_route_stage(const struct mixer_route_ops*ops,void*processor,void*buff
         if(!a->forwarding&&(buffer!=a->main||frames!=a->frames||stage!=1||a->captured!=a->count))recover(a);
         if(!a->forwarding&&a->sources&&!a->sources(a->source_user,a->buses,frames))recover(a);
         enum mixer_bus_result error=mixer_buses_finish(a->buses,NULL,0);
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(sample_record_audio_matches(a->buses)){
+        if(!a->forwarding&&error==MIXER_BUS_OK){for(unsigned output=0;output<=8;++output){struct mixer_pcm_view tap;if(mixer_buses_view(a->buses,output?output-1:8,&tap))sample_record_audio_track(output,tap.channel[0],tap.channel[1]);}}
+        {unsigned playing=0;uint64_t serial=0;int64_t tick=step_native_clock_ticks?step_native_clock_ticks(&serial,&playing):-1;
+        sample_record_audio_commit(!a->forwarding&&error==MIXER_BUS_OK,playing!=0,tick);}
+        }
+#endif
         if(!a->forwarding){
             struct mixer_pcm_view view;
             if(error!=MIXER_BUS_OK||!mixer_buses_view(a->buses,MIXER_METER_MASTER,&view))recover(a);

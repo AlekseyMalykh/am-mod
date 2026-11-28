@@ -1,6 +1,9 @@
 #define _GNU_SOURCE
 #include "phone_input.h"
 #include "phone_events.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record_ui.h"
+#endif
 #include "mixer_surface.h"
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "pattern_tools.h"
@@ -67,6 +70,9 @@ static _Atomic unsigned consumed_rear;
 static void synth_keys_button_refresh(void);
 extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
 static int sample_synth_input(void){
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(sample_record_ui_active())return 1;
+#endif
 #ifdef MPC_MIXER_LIVE
     return mixer_control_synth_input();
 #else
@@ -443,6 +449,12 @@ static int on_ui(void) { return ui_known && pthread_equal(ui_thread, pthread_sel
  * producer carries a binding number and retains ownership until release. */
 enum { MIXER_READY = 1, MIXER_OPEN = 2 };
 static struct mixer_session *mixer_ui_session;
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record_native.h"
+int sample_record_mix_snapshot(struct mixer_project*p,int*pending){return mixer_ui_session&&mixer_session_status(mixer_ui_session)==1&&mixer_control_source_snapshot(mixer_session_control(mixer_ui_session),p,pending);}
+int sample_record_mix_set(unsigned source,unsigned field,float value){return mixer_ui_session&&mixer_session_status(mixer_ui_session)>=0&&mixer_control_source_set(mixer_session_control(mixer_ui_session),source,field,value);}
+uint64_t sample_record_mix_generation(void){return mixer_archive_generation();}
+#endif
 /* Set by the button hook on a double Stop; the UI owner forwards it to the session. */
 static _Atomic unsigned mixer_flush_request;
 static struct mixer_entry mixer_entry;

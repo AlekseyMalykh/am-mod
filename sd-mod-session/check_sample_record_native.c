@@ -1,0 +1,24 @@
+#define MIXER_LIVE_PROOF_MAIN previous_source_native_main
+#include "check_mixer_live_native.c"
+#include "src/source_channel.h"
+#include "src/sample_record.h"
+static void wait_record(unsigned state){for(unsigned i=0;i<2000;++i){if(sample_record_state()==state)return;usleep(1000);}fprintf(stderr,"record state=%u expected=%u error=%s\n",sample_record_state(),state,sample_record_error());assert(0);}
+static float wav_sample(const char*path,unsigned frame,unsigned channel){FILE*f=fopen(path,"rb");assert(f);assert(!fseek(f,44+(long)(frame*2+channel)*3,SEEK_SET));unsigned char b[3];assert(fread(b,1,3,f)==3);fclose(f);unsigned bits=b[0]|(unsigned)b[1]<<8|(unsigned)b[2]<<16;int value=bits&0x800000?(int)bits-0x1000000:(int)bits;return value/8388607.f;}
+int main(int argc,char**argv){
+ assert(argc==3);setbuf(stdout,NULL);struct sigaction sa={.sa_sigaction=fault,.sa_flags=SA_SIGINFO};sigaction(SIGSEGV,&sa,NULL);sigaction(SIGILL,&sa,NULL);sigaction(SIGABRT,&sa,NULL);
+ load(argv[1]);phase="record through native live engine";assert(mixer_live_native_install(base));ops=mixer_live_native_ops()->route;collection_checks();
+ service(0x220a4a0,reset_engine);service(0x2226d10,events);service(0x18c6990,render_list);service(0x221ee10,voice_chunk);service(0x2760ae0,native_source);assert(pad_eq_native_install(base));use_voice_pcm=1;live_fixture();pad_eq_native_program(program);
+ struct mixer_project p;mixer_defaults(&p);p.source_split=1;p.output[0]=1;p.output[1]=2;p.source_output[0]=p.source_output[2]=1;p.source_output[3]=2;p.source[2].mix.pan=-1;p.source[3].mix.pan=1;
+ p.source[0].mix.level_db=-6.0206f;p.source[0].mix.mute=1;p.source_monitor[0]=0;p.source[0].fx.count=1;p.source[0].fx.stage[0].kind=FX_STAGE_EQ;p.source[0].fx.stage[0].eq.output_db=6.0206;p.track[0].mix.level_db=-6.0206f;
+ enum mixer_bus_result error;struct mixer_live*s=mixer_live_prepare(&p,0,48000,N,11,engine_owner,program,mixer_live_native_ops(),NULL,&error);assert(s&&mixer_live_native_attach(s));live_fixture();run_live();
+ float synth[2][N],rear[2][N];for(unsigned n=0;n<N;++n){synth[0][n]=.04f;synth[1][n]=.08f;rear[0][n]=.12f;rear[1][n]=-.1f;}
+ struct sample_record_config cfg={.row={{1,0,1,0},{1,2,1,0},{1,3,2,1}},.rate=48000,.limit=64};
+ for(unsigned tap=0;tap<=2;++tap){cfg.tap=tap;assert(sample_record_begin(argv[2],&cfg));wait_record(SAMPLE_RECORD_WAITING);
+  assert(source_monitor_begin(N));source_monitor_accumulate(0,synth[0],synth[1],N,48000);source_monitor_accumulate(1,rear[0],rear[1],N,48000);live_fixture();run_live();assert(source_monitor_end());wait_record(SAMPLE_RECORD_READY);
+  assert(sample_record_frames()==64);if(tap!=SAMPLE_RECORD_TRACK_FX){float expected=tap==SAMPLE_RECORD_DRY?.14f:.16f;assert(fabsf(wav_sample(sample_record_file(0),63,0)-expected)<2e-6f);assert(fabsf(wav_sample(sample_record_file(0),63,1)-(tap==SAMPLE_RECORD_DRY?.04f:.08f))<2e-6f);assert(fabsf(wav_sample(sample_record_file(1),63,1)+.1f)<2e-6f);}
+  else{for(unsigned g=0;g<2;++g){struct mixer_pcm_view v;assert(mixer_live_bus_view(s,g,&v));for(unsigned ch=0;ch<2;++ch)assert(fabsf(wav_sample(sample_record_file(g),63,ch)-v.channel[ch][63])<2e-6f);}}
+  sample_record_release(0);
+ }
+ assert(mixer_live_native_attach(NULL));assert(mixer_live_native_take_retired()==s);mixer_live_destroy(s);release_collections();
+ puts("PASS installed native live engine -> synchronized WAV: Dry vs Source EQ/fader independent of Monitor/Mute, split pan, shared-pad mix, complete Track FX tap deduplicated per pad, no render allocation");return 0;
+}
