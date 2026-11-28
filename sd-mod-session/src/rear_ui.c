@@ -403,7 +403,7 @@ int rear_ui_owns(unsigned kind,unsigned code){
 int rear_ui_button(void *event){
     unsigned code=FIELD(event,8,unsigned char),down=FIELD(event,9,unsigned char)!=0;
 #ifdef MPC_MULTI_INPUT_STAGE3
-    if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_button(code,(int)down)){repaint();return 1;}
+    if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_button_at(code,(int)down,music_ui_shift_active())){repaint();return 1;}
 #endif
     if(code>=112||!rear_ui_owns(2,code))return 0;
     if(code==0x51){

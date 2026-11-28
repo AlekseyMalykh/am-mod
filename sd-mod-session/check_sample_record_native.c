@@ -19,6 +19,17 @@ int main(int argc,char**argv){
   else{for(unsigned g=0;g<2;++g){struct mixer_pcm_view v;assert(mixer_live_bus_view(s,g,&v));for(unsigned ch=0;ch<2;++ch)assert(fabsf(wav_sample(sample_record_file(g),63,ch)-v.channel[ch][63])<2e-6f);}}
   sample_record_release(0);
  }
+ /* Three independently armed rows, three distinct files. Mic Off gates only
+  * the live external monitor; the selected record sources remain intact. */
+ live_fixture();run_live();float track_baseline[2][2];for(unsigned g=0;g<2;++g){struct mixer_pcm_view v;assert(mixer_live_bus_view(s,g,&v));for(unsigned ch=0;ch<2;++ch)track_baseline[g][ch]=v.channel[ch][N-1];}
+ cfg.tap=SAMPLE_RECORD_SOURCE_FX;cfg.row[0].pad=10;cfg.row[1].pad=11;cfg.row[2].pad=12;
+ assert(sample_record_begin(argv[2],&cfg));wait_record(SAMPLE_RECORD_WAITING);assert(source_monitor_begin(N));source_monitor_external_monitor(0);source_monitor_accumulate(0,synth[0],synth[1],N,48000);source_monitor_accumulate(1,rear[0],rear[1],N,48000);live_fixture();run_live();assert(source_monitor_end());wait_record(SAMPLE_RECORD_READY);
+ assert(strcmp(sample_record_file(0),sample_record_file(1))&&strcmp(sample_record_file(1),sample_record_file(2)));
+ assert(fabsf(wav_sample(sample_record_file(0),63,0)-.04f)<2e-6f&&fabsf(wav_sample(sample_record_file(0),63,1)-.08f)<2e-6f);
+ assert(fabsf(wav_sample(sample_record_file(1),63,0)-.12f)<2e-6f&&fabsf(wav_sample(sample_record_file(1),63,1))<2e-6f);
+ assert(fabsf(wav_sample(sample_record_file(2),63,0))<2e-6f&&fabsf(wav_sample(sample_record_file(2),63,1)+.1f)<2e-6f);
+ for(unsigned g=0;g<2;++g){struct mixer_pcm_view v;assert(mixer_live_bus_view(s,g,&v));for(unsigned ch=0;ch<2;++ch)assert(fabsf(v.channel[ch][N-1]-track_baseline[g][ch])<2e-6f);}
+ sample_record_release(0);
  assert(mixer_live_native_attach(NULL));assert(mixer_live_native_take_retired()==s);mixer_live_destroy(s);release_collections();
  puts("PASS installed native live engine -> synchronized WAV: Dry vs Source EQ/fader independent of Monitor/Mute, split pan, shared-pad mix, complete Track FX tap deduplicated per pad, no render allocation");return 0;
 }

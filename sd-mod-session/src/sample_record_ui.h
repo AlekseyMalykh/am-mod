@@ -12,6 +12,7 @@ unsigned sample_record_ui_to_seq(void);
 void sample_record_ui_paint(const struct resample_painter*);
 int sample_record_ui_owns(unsigned kind,unsigned code);
 int sample_record_ui_button(unsigned code,int down);
+int sample_record_ui_button_at(unsigned code,int down,unsigned shift);
 int sample_record_ui_control(unsigned cc,unsigned value,unsigned shift);
 int sample_record_ui_reset(unsigned column,unsigned shift);
 void sample_record_ui_pad(unsigned pad,int down);

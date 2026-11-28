@@ -10,7 +10,7 @@ static _Atomic unsigned settings[SOURCE_CHANNELS]={DEFAULT_SETTINGS,DEFAULT_SETT
 static _Atomic unsigned peaks[SOURCE_CHANNELS][2];
 static float gains[SOURCE_CHANNELS][2];
 static unsigned rates[SOURCE_CHANNELS];
-static struct {float pcm[2][8192];unsigned frames,active,consumed;} monitor;
+static struct {float pcm[2][8192];unsigned frames,active,consumed,external_audible;} monitor;
 static atomic_flag monitor_busy=ATOMIC_FLAG_INIT;
 static _Thread_local unsigned monitor_owner;
 static _Atomic unsigned submitted,consumed,missed;
@@ -66,8 +66,10 @@ int source_monitor_begin(unsigned frames){
  input_mask=0;
 #endif
  atomic_fetch_add_explicit(&submitted,1,memory_order_relaxed);
- monitor.frames=frames;monitor.active=1;monitor.consumed=0;memset(monitor.pcm,0,sizeof monitor.pcm);return 1;
+ monitor.frames=frames;monitor.active=1;monitor.consumed=0;monitor.external_audible=1;memset(monitor.pcm,0,sizeof monitor.pcm);return 1;
 }
+void source_monitor_external_monitor(int audible){if(monitor_owner&&monitor.active&&!monitor.consumed)monitor.external_audible=audible!=0;}
+int source_monitor_external_audible(void){return !monitor_owner||!monitor.active?1:(int)monitor.external_audible;}
 void source_monitor_accumulate(unsigned channel,const float*l,const float*r,unsigned frames,unsigned rate){
 #ifdef MPC_MULTI_INPUT_STAGE2
  if(!monitor_owner||!monitor.active||monitor.consumed||frames!=monitor.frames||channel>1||rate<8000||rate>192000)return;

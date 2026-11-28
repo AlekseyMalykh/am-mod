@@ -385,6 +385,10 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
             std::memset(synth[ch],0,(size_t)frames*sizeof(float));
         }
         if(am_synth_render_add)am_synth_render_add(synth[0],synth[1],(unsigned)frames);
+        /* Mic Off in the instrument mutes only the microphone's live monitor
+         * while Synth is active. Raw input remains available to an armed take;
+         * Rear and USB are never muted by this synth preference. */
+        source_monitor_external_monitor(source_input_monitor_allowed(selected_source,am_synth_mic_muted?am_synth_mic_muted():0));
         source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
 #ifdef MPC_MULTI_INPUT_STAGE2
         if(source_input_external(selected_source)){
@@ -811,7 +815,9 @@ extern "C" void rear_native_stop() {
 }
 #ifdef MPC_MULTI_INPUT_STAGE3
 extern "C" int sample_record_native_start(const sample_record_config*config,unsigned overwrite){
-    unsigned pads[3];if(!sample_record_groups(config,pads))return 0;
+    unsigned pads[3];unsigned count=sample_record_groups(config,pads);if(!count)return 0;
+    std::fprintf(stderr,"MULTI_RECORD_PLAN tap=%u inputs=%u%u%u files=%u to_seq=%u\n",config->tap,config->row[0].enabled,config->row[1].enabled,config->row[2].enabled,count,config->to_seq);
+    for(unsigned i=0;i<3;++i)std::fprintf(stderr,"MULTI_RECORD_ROW row=%u on=%u source=%u output=%u pad=%u\n",i,config->row[i].enabled,config->row[i].source,config->row[i].output,config->row[i].pad);
     auto*s=session.load();if(!s||!s->live.load()||!s->loader||!s->properties_input||!s->queue||s->busy.exchange(true))return 0;
     if(rear_record_state()!=REAR_IDLE||sample_record_state()!=SAMPLE_RECORD_IDLE){s->busy.store(false);return 0;}
     sample_record_release(0);s->record_config=*config;s->requested_epoch=s->epoch.load();s->multirecord=true;s->record_complete.store(0);s->cancel_requested.store(0);s->overwrite=overwrite;s->stop_requested.store(0);s->phase.store(1);s->command.store(1);

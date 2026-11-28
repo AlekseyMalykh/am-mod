@@ -24,6 +24,8 @@ void source_monitor_diagnostics(unsigned out[3]); /* submitted, consumed, missed
 /* Stage 2: immutable raw source views for the current input/engine scope. */
 int source_monitor_input(unsigned channel,unsigned frames,const float**left,const float**right);
 int source_monitor_complete(unsigned frames);
+void source_monitor_external_monitor(int audible);
+int source_monitor_external_audible(void);
 #ifdef __cplusplus
 }
 #endif

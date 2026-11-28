@@ -14,6 +14,8 @@ extern unsigned am_synth_param_get(unsigned) __attribute__((weak));
 extern void music_global_sync(int) __attribute__((weak));
 extern void am_synth_param_set(unsigned,unsigned) __attribute__((weak));
 extern void am_synth_note(unsigned,unsigned,int) __attribute__((weak));
+extern void am_synth_hold_set(int) __attribute__((weak));
+extern int am_synth_hold_get(void) __attribute__((weak));
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 extern int workflow_synth_record_toggle(void);
 extern int workflow_synth_pad(unsigned,unsigned,unsigned,int);
@@ -176,9 +178,10 @@ static void synth_release_all(struct mixer_control*c){
     workflow_synth_record_stop();
     c->synth_trial_notes=0;
 #endif
-    if(am_synth_note){for(unsigned i=0;i<16;++i)if(c->synth_notes&(1u<<i))am_synth_note(c->synth_pad_note[i],0,0);if(c->synth_hold)am_synth_note(c->synth_hold_note,0,0);}
+    if(am_synth_note){for(unsigned i=0;i<16;++i)if(c->synth_notes&(1u<<i))am_synth_note(c->synth_pad_note[i],0,0);if(c->synth_hold){if(am_synth_hold_set)am_synth_hold_set(-1);else am_synth_note(c->synth_hold_note,0,0);}}
     c->synth_notes=c->synth_hold=0;
 }
+static int synth_pitch_down(const struct mixer_control*c,unsigned note){for(unsigned i=0;i<16;++i)if((c->synth_notes&(1u<<i))&&c->synth_pad_note[i]==note)return 1;return 0;}
 static void synth_set_slot(struct mixer_control*c,int id,unsigned value){
     if(id<0)return;
     if(id<10){
@@ -587,9 +590,14 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         else if(action==MIXER_B3&&am_synth_note){
             /* Hold the last 16 Levels note played (C4 if none yet); with Hold on, B3 moves it to a newer note, otherwise releases. */
             unsigned want=c->synth_last?c->synth_last:60u;
-            if(c->synth_hold&&want!=c->synth_hold_note&&c->view.synth_keys){am_synth_note(c->synth_hold_note,0,0);c->synth_hold_note=(uint8_t)want;am_synth_note(want,100,1);}
-            else if(c->synth_hold){am_synth_note(c->synth_hold_note,0,0);c->synth_hold=0;}
-            else{c->synth_hold_note=(uint8_t)want;c->synth_hold=1;am_synth_note(want,100,1);}
+            if(am_synth_hold_set){
+                if(c->synth_hold&&want==c->synth_hold_note){am_synth_hold_set(-1);c->synth_hold=0;if(synth_pitch_down(c,want))am_synth_note(want,100,1);}
+                else{c->synth_hold_note=(uint8_t)want;c->synth_hold=1;am_synth_hold_set((int)want);}
+                return 1;
+            }
+            if(c->synth_hold&&want!=c->synth_hold_note&&c->view.synth_keys){if(!synth_pitch_down(c,c->synth_hold_note))am_synth_note(c->synth_hold_note,0,0);c->synth_hold_note=(uint8_t)want;if(!synth_pitch_down(c,want))am_synth_note(want,100,1);}
+            else if(c->synth_hold){if(!synth_pitch_down(c,c->synth_hold_note))am_synth_note(c->synth_hold_note,0,0);c->synth_hold=0;}
+            else{c->synth_hold_note=(uint8_t)want;c->synth_hold=1;if(!synth_pitch_down(c,want))am_synth_note(want,100,1);}
         }
         else if(action==MIXER_B2){if(c->view.synth_cursor==MIXER_SYNTH_KEYS_PAGE)c->view.synth_cursor=c->view.synth_prev!=MIXER_SYNTH_KEYS_PAGE&&c->view.synth_prev<MIXER_SYNTH_PAGES?c->view.synth_prev:0;else{c->view.synth_prev=c->view.synth_cursor;c->view.synth_cursor=MIXER_SYNTH_KEYS_PAGE;}}
         else if(action==MIXER_BANK_NEXT||action==MIXER_BANK_PREVIOUS){
@@ -840,7 +848,7 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
     if(!down&&(c->synth_trial_notes&bit)){workflow_synth_pad(pad,0,0,0);c->synth_trial_notes&=~bit;c->owned_pads&=~bit;return 1;}
 #endif
-    if(!down&&(c->synth_notes&bit)){if(am_synth_note)am_synth_note(c->synth_pad_note[pad],0,0);c->synth_notes&=~bit;c->owned_pads&=~bit;return 1;}
+    if(!down&&(c->synth_notes&bit)){unsigned note=c->synth_pad_note[pad];c->synth_notes&=~bit;if(am_synth_note&&!(c->synth_hold&&c->synth_hold_note==note&&!am_synth_hold_set)&&!synth_pitch_down(c,note))am_synth_note(note,0,0);c->owned_pads&=~bit;return 1;}
     if(!down&&(c->owned_pads&bit)){if(c->naming)phone_pad(&c->name,pad+1,0,name_time());c->owned_pads&=~bit;if(pad<8)c->held_tracks&=~bit;return 1;}
     if(down&&(c->owned_pads&bit))return 1;
     if(!c->active)return 0;
@@ -878,6 +886,7 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
     if(c->view.synth_page&&!c->naming&&pad==13&&!c->view.synth_keys){c->owned_pads&=~bit;return 1;} /* unused pad: stay in the synth */
     if(c->view.synth_page&&!c->naming&&pad!=12&&!c->view.synth_keys){synth_release_all(c);c->view.synth_page=0;} /* pads navigate to other entities */
     if(c->view.synth_page&&!c->naming){if(c->view.synth_keys&&am_synth_note){unsigned n=synth_key_note(c,pad);c->synth_pad_note[pad]=(uint8_t)n;c->synth_last=(uint8_t)n;
+        if(c->synth_hold&&c->synth_hold_note==n){c->synth_notes|=bit;return 1;}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
         if(workflow_synth_pad(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)){c->synth_trial_notes|=bit;return 1;}
 #endif
@@ -1454,6 +1463,7 @@ int mixer_control_exit_requested(struct mixer_control*c)
 void mixer_control_tick(struct mixer_control*c)
 {
     if(!c||c->submitted)return;
+    if(c->synth_hold&&am_synth_hold_get&&am_synth_hold_get()<0)c->synth_hold=0;
     if(!c->dirty&&c->history_request){
         int next=(int)c->history_pos+c->history_request;
         if(next<0||next>=(int)c->history_count)c->message=c->history_request<0?"Nothing to undo":"Nothing to redo";

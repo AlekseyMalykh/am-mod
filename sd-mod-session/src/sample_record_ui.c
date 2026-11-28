@@ -47,10 +47,11 @@ void sample_record_ui_tick(int visible){
  }
  if(!visible)return;
  uint64_t generation=sample_record_mix_generation();if(generation!=project_generation){project_generation=generation;confirm=0;notice[0]=0;}
- if(!initialized){memset(&config,0,sizeof config);config.rate=44100;config.tap=SAMPLE_RECORD_SOURCE_FX;for(unsigned i=0;i<3;++i){config.row[i].enabled=1;config.row[i].pad=i;}initialized=1;}
- ready=sample_record_mix_snapshot(&mix,&pending);if(!ready)mixer_defaults(&mix);if(row>=rows())row=rows()-1;
+ if(!initialized){mixer_defaults(&mix);memset(&config,0,sizeof config);config.rate=44100;config.tap=SAMPLE_RECORD_SOURCE_FX;for(unsigned i=0;i<3;++i){config.row[i].enabled=1;config.row[i].pad=i;}initialized=1;}
+ struct mixer_project snapshot;int wait=0;ready=sample_record_mix_snapshot(&snapshot,&wait);if(ready){mix=snapshot;pending=wait;}if(row>=rows())row=rows()-1;
  int bank=step_native_browser_bank(-1);if(bank<0||bank>7)bank=0;unsigned occupied=rear_native_bank_occupied((unsigned)bank);
  for(unsigned i=0;i<16;++i){unsigned target=(unsigned)bank*16+i;uint64_t colour=pad_target_colour(target,(occupied&(1u<<i))!=0,0,0,0);
+  for(unsigned source_row=0;source_row<rows();++source_row)if(config.row[source_row].enabled&&config.row[source_row].pad==target)colour=pad_light(0x1fd8a0,.60f);
   if(config.row[row].pad==target)colour=pad_light(0x00c8ff,1.f);
   atomic_store(&lights[i],colour);
  }
@@ -65,7 +66,8 @@ int sample_record_ui_owns(unsigned kind,unsigned code){
  if(kind!=2)return 0;
  return (code>=0x0c&&code<=0x0e)||(code>=0x6b&&code<=0x6d)||code==0x6f||code==0x50||(code==0x51&&busy());
 }
-int sample_record_ui_button(unsigned code,int down){
+int sample_record_ui_button(unsigned code,int down){return sample_record_ui_button_at(code,down,0);}
+int sample_record_ui_button_at(unsigned code,int down,unsigned shift){
  if(!sample_record_ui_owns(2,code))return 0;
  if(!down){atomic_store(&held[code],0);return 1;}
  if(atomic_exchange(&held[code],1))return 1;
@@ -75,7 +77,7 @@ int sample_record_ui_button(unsigned code,int down){
  if(button==0){settings^=1;return 1;}
  if(button==1){if(!busy())config.to_seq^=1;return 1;}
  if(code==0x6f&&!busy()){
-  if(!settings)config.row[row].enabled^=1;
+  if(!settings){if(shift){config.row[row].enabled^=1;notice[0]=0;}}
   else if(setting_row==0){unsigned choice=(source_input_choice(rear_native_source())+1)%3;if(!rear_native_source_set(source_input_id(choice)))hint("Stop recording to change input");}
   else if(setting_row==1)sample_record_mix_set(0,3,(float)!mix.source_split);
   else if(setting_row==2)config.tap=(config.tap+1)%3;
@@ -93,11 +95,11 @@ int sample_record_ui_control(unsigned cc,unsigned value,unsigned shift){
  }else if(cc==0x10||cc==0x14){if(shift){if(!busy())sample_record_mix_set(source(row),2,(float)(value*9/128));}
   else{float db=value<=103?-60.f+value*60.f/103.f:(value-103)*.25f;sample_record_mix_set(source(row),0,db);}}
  else if(cc==0x11)sample_record_mix_set(source(row),1,value==64?0:((float)value-64)/(value<64?64:63));
- else if(cc==0x12&&!busy())config.row[row].pad=value;
+ else if(cc==0x12&&!busy()){config.row[row].pad=value;notice[0]=0;}
  return 1;
 }
 int sample_record_ui_reset(unsigned column,unsigned shift){if(!sample_record_ui_active()||column>2)return 0;if(!settings){if(column==0&&(!shift||!busy()))sample_record_mix_set(source(row),shift?2:0,0);else if(column==1)sample_record_mix_set(source(row),1,0);}return 1;}
-void sample_record_ui_pad(unsigned pad,int down){if(!down||pad>=16||!sample_record_ui_pad_owns()||busy()||confirm)return;int bank=step_native_browser_bank(-1);if(bank>=0&&bank<8)config.row[row].pad=(unsigned)bank*16+pad;}
+void sample_record_ui_pad(unsigned pad,int down){if(!down||pad>=16||!sample_record_ui_pad_owns()||busy()||confirm)return;int bank=step_native_browser_bank(-1);if(bank>=0&&bank<8){config.row[row].pad=(unsigned)bank*16+pad;notice[0]=0;}}
 int sample_record_ui_light(unsigned pad,uint64_t*out){if(pad>=16||!out||!sample_record_ui_pad_owns())return 0;*out=atomic_load(&lights[pad]);return 1;}
 #define WHITE 0xffffffffu
 #define GREY 0xff9ba5b0u
@@ -128,6 +130,8 @@ void sample_record_ui_paint(const struct resample_painter*p){
   }
   unsigned id=source(row);float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f dB",db);else snprintf(value,sizeof value,"Off");knob(p,0,"Level / Out",value);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);knob(p,1,"Pan / Balance",value);pad_name(value,config.row[row].pad);knob(p,2,"Pad",value);
  }
- const char*status=notice;if(!*status)status=!ready?"Mixer input is not ready":pending?"Applying mixer settings":state==SAMPLE_RECORD_WAITING?(config.to_seq&&!(step_native_transport_playing())?"Waiting for Play":"Waiting for signal"):state==SAMPLE_RECORD_FINISHING?"Saving WAV files":busy()?"":config.tap==SAMPLE_RECORD_TRACK_FX?"Track FX records the whole track":"DATA: row   Press: arm   Pads: target";
+ char summary[96];struct sample_record_config take=plan();take.to_seq=0;unsigned pads[3],groups=sample_record_groups(&take,pads),inputs=0;for(unsigned i=0;i<rows();++i)inputs+=take.row[i].enabled!=0;
+ snprintf(summary,sizeof summary,"%u inputs > %u pads  Shift+DATA: On/Off",inputs,groups);
+ const char*status=notice;if(!*status)status=!ready?"Mixer input is not ready":pending?"Applying mixer settings":state==SAMPLE_RECORD_WAITING?(config.to_seq&&!(step_native_transport_playing())?"Waiting for Play":"Waiting for signal"):state==SAMPLE_RECORD_FINISHING?"Saving WAV files":summary;
  text(p,status,10,174,300,19,11,GREY,0);
 }
