@@ -356,6 +356,14 @@ extern "C" int rear_native_take_hit(int64_t *tick) {
     seen = n; if (tick) *tick = hit_tick.load(std::memory_order_relaxed);
     return 1;
 }
+#ifdef MPC_MULTI_INPUT_STAGE3
+static void clear_native_input(void*buffer){
+    int channels=FIELD(buffer,0,int),frames=FIELD(buffer,4,int);auto**pcm=FIELD(buffer,0x10,float**);
+    if(channels<1||channels>8||frames<1||frames>8192||!pcm)return;
+    for(int ch=0;ch<channels;++ch)if(pcm[ch])std::memset(pcm[ch],0,(size_t)frames*sizeof(float));
+    FIELD(buffer,0x128,unsigned char)|=1;
+}
+#endif
 extern "C" void *rear_native_process(void *thread, void *position, void *buffer,rear_render_fn original) {
 #ifdef MPC_RECORD_CHAIN_BYPASS
     return original(thread,position,buffer);
@@ -364,7 +372,12 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
     auto **pcm = FIELD(buffer,0x10,float **);
 #ifdef MPC_MULTI_INPUT_STAGE1
     if(music_fx_mode_active()&&channels>=1&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&(channels==1||pcm[1])){
-        if(!source_monitor_begin((unsigned)frames))return original(thread,position,buffer);
+        if(!source_monitor_begin((unsigned)frames)){
+#ifdef MPC_MULTI_INPUT_STAGE3
+            clear_native_input(buffer);
+#endif
+            return original(thread,position,buffer);
+        }
         struct MonitorScope {~MonitorScope(){(void)source_monitor_end();}} scoped_monitor;
         /* Keep each physical source apart from Synth and from native recording.
          * The native monitor is suppressed by tick(); only the live Mixer master
@@ -433,6 +446,13 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
                 if(std::fabs(pcm[0][n])>=threshold||std::fabs(pcm[1][n])>=threshold){hit_native_done=true;note_hit();}
         }
         unsigned rs=rear_record_state();if(seq&&rs==REAR_RECORDING&&hit_last_rear_state!=REAR_RECORDING)note_hit();hit_last_rear_state=rs;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        /* Stage 3 records from retained source/track taps. Do not let the
+         * stock monitor see another copy of the ADC (including unused pairs).
+         * Native rendering still runs and writes its own output here. This
+         * isolation does not depend on the asynchronous monitor property. */
+        clear_native_input(buffer);
+#endif
         void*result=original(thread,position,buffer);
         return result;
     }
@@ -703,8 +723,8 @@ extern "C" void rear_native_tick(int visible) {
     bool custom_monitor = false; /* Rear monitoring is native now (see rear_native_process) */
     {float gm = workflow_main_output_gain(); synth_main_gain.store(gm < 0.f ? 1.f : gm, std::memory_order_relaxed);}
     monitor_active.store(custom_monitor,std::memory_order_release);
-    {static int last_log=-1;int key=(source&7)|((monitor&3)<<3)|(enabled?32:0)|(custom_monitor?64:0)|(have_monitor?128:0)|(visible?256:0);
-     if(key!=last_log){last_log=key;std::fprintf(stderr,"REAR_MONITOR source=%d monitor=%d enabled=%d have_native_monitor=%d visible=%d custom=%d suppress_native=%d\n",source,monitor,enabled?1:0,have_monitor?1:0,visible?1:0,custom_monitor?1:0,0);}}
+    {static int last_log=-1;int key=(source&7)|((monitor&3)<<3)|(enabled?32:0)|(custom_monitor?64:0)|(have_monitor?128:0)|(visible?256:0)|(s->monitor_suppressed?512:0);
+     if(key!=last_log){last_log=key;std::fprintf(stderr,"REAR_MONITOR source=%d monitor=%d enabled=%d have_native_monitor=%d visible=%d custom=%d suppress_native=%d\n",source,monitor,enabled?1:0,have_monitor?1:0,visible?1:0,custom_monitor?1:0,s->monitor_suppressed?1:0);}}
     unsigned state = rear_record_state();
 #ifdef MPC_MULTI_INPUT_STAGE3
     if(s->multirecord&&s->phase.load(std::memory_order_acquire)==2){

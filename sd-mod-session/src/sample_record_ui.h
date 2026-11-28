@@ -9,6 +9,7 @@ void sample_record_ui_tick(int visible);
 int sample_record_ui_active(void);
 int sample_record_ui_pad_owns(void);
 unsigned sample_record_ui_to_seq(void);
+unsigned sample_record_ui_synth_enabled(void);
 void sample_record_ui_paint(const struct resample_painter*);
 int sample_record_ui_owns(unsigned kind,unsigned code);
 int sample_record_ui_button(unsigned code,int down);

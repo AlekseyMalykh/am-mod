@@ -71,7 +71,7 @@ static void synth_keys_button_refresh(void);
 extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    if(sample_record_ui_active())return 1;
+    if(sample_record_ui_active())return (int)sample_record_ui_synth_enabled();
 #endif
 #ifdef MPC_MIXER_LIVE
     return mixer_control_synth_input();
