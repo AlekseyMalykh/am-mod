@@ -7,6 +7,7 @@ static unsigned char event_node[0x80];
 int pt_arr_audio_windows(int64_t from,int64_t to,struct arrange_audio_window*out,unsigned cap,uint64_t*receipt){assert(!from&&!to&&cap>=1);if(!window_ok)return -1;*out=(struct arrange_audio_window){1,1000,100,500,0,400,5,5};*receipt=1;return 1;}
 int am_arrange_render_window(const char*key,const int map[128],int64_t from,int64_t to,const struct arrange_audio_window*w,unsigned n,uint64_t receipt,struct step_event*out,unsigned cap,unsigned*count,int64_t*ticks){assert(!strcmp(key,"program")&&map[5]==5&&!from&&!to&&w&&n==1&&receipt==1&&cap==8192);if(!plan_ok)return 0;memset(out,0,sizeof *out);out->type=3;*count=1;*ticks=plan_ticks;return 1;}
 int arrange_audio_cache_prepare(struct arrange_audio_window*w,unsigned n,uint64_t receipt){assert(w&&n==1&&receipt==1);++cache_calls;return 0;}
+void arrange_audio_cache_consumed(void){}
 const char*arrange_audio_cache_error(void){return "fixture error";}
 const char*pt_error(void){return "";}
 static int native_map(void*p,int pad){assert(p==control);return pad;}

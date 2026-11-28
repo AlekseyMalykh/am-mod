@@ -1407,6 +1407,7 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     int prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);
     if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_cache_error():"Preparing audio ranges...");return prepared<0?-1:-3;}
     r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
+    arrange_audio_cache_consumed();
     if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused after preparation");return -1;}
 #endif
     void *old_c=controller,*old_s=sequence,*old_e=event_list;int64_t old_l=length;

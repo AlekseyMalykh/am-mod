@@ -179,6 +179,17 @@ static void arrange_play_stop(int inject_stop){
  * The user's Song comes back once the export flow is idle again. */
 static int arrange_export_pending;static uint64_t arrange_export_quiet;
 static int arrange_export_active(void){return arrange_export_pending;}
+static int arrange_export_commit(struct song_ref*r,const char*msg){
+    arrange_saved_count=r->count;arrange_saved_row=r->row;arrange_saved_song=r->song;arrange_saved_sequencer=r->sequencer;arrange_saved_epoch=pt_epoch();
+    for(int i=0;i<r->count;++i)step_at(r,i,&arrange_saved_seq[i],&arrange_saved_rep[i]);
+    void *ctx;FN(0x19a0b50,void(*)(void**,void*))(&ctx,r->sequencer);
+    FN(0x19a3a40,void(*)(void**,void*))(&ctx,r->song);
+    FN(0x19a0b50,void(*)(void**,void*))(&ctx,r->sequencer);
+    FN(0x19a2d20,void(*)(void**,void*,long,int,int))(&ctx,r->song,0L,ARRANGE_SLOT,1);
+    arrange_export_pending=1;arrange_export_quiet=0;
+    {char m[128];snprintf(m,sizeof m,"ARRANGE_EXPORT prepared saved=%d %s",arrange_saved_count,msg);report(m);}
+    return 1;
+}
 static int arrange_export_begin(void){
     if(arrange_play_state){say("Stop playback before Export");return 0;}
     struct song_ref r;if(!song_ref_any(&r)){say("Song unavailable");return 0;}
@@ -189,15 +200,7 @@ static int arrange_export_begin(void){
     char msg[96];int rr=step_native_render_arrangement_slot(r.sequencer,ARRANGE_SLOT,1,msg,sizeof msg);
     if(rr==-3){arrange_play_state=4;arrange_prepare_export=1;arrange_prepare_serial=pt_serial();arrange_play_deadline=now_ms()+60000;atomic_store(&arrange_audio_preparing,1);say(msg);return 0;}
     if(rr<0){say(msg);return 0;}
-    arrange_saved_count=r.count;arrange_saved_row=r.row;arrange_saved_song=r.song;arrange_saved_sequencer=r.sequencer;arrange_saved_epoch=pt_epoch();
-    for(int i=0;i<r.count;++i)step_at(&r,i,&arrange_saved_seq[i],&arrange_saved_rep[i]);
-    void *ctx;FN(0x19a0b50,void(*)(void**,void*))(&ctx,r.sequencer);
-    FN(0x19a3a40,void(*)(void**,void*))(&ctx,r.song);
-    FN(0x19a0b50,void(*)(void**,void*))(&ctx,r.sequencer);
-    FN(0x19a2d20,void(*)(void**,void*,long,int,int))(&ctx,r.song,0L,ARRANGE_SLOT,1);
-    arrange_export_pending=1;arrange_export_quiet=0;
-    {char m[128];snprintf(m,sizeof m,"ARRANGE_EXPORT prepared saved=%d %s",arrange_saved_count,msg);report(m);}
-    return 1;
+    return arrange_export_commit(&r,msg);
 }
 static void arrange_play_commit(struct song_ref*r,const char*msg){
     uint64_t now=now_ms();atomic_store(&arrange_audio_preparing,1);
@@ -293,7 +296,7 @@ static void arrange_play_tick(void){
     if(arrange_play_state==4){
         struct song_ref r;char msg[128];if(pt_serial()!=arrange_prepare_serial||!song_ref_any(&r)||now_ms()>arrange_play_deadline){say("Audio preparation cancelled or timed out");arrange_play_stop(0);return;}
         int result=step_native_render_arrangement_slot(r.sequencer,ARRANGE_SLOT,1,msg,sizeof msg);if(result==-3)return;if(result<0){arrange_play_stop(0);say(msg);return;}
-        if(arrange_prepare_export){arrange_play_state=0;arrange_prepare_export=0;atomic_store(&arrange_audio_preparing,0);if(arrange_export_begin()){arrange_close();atomic_store(&export_choice,0);atomic_store(&export_menu_active,1);say("Export the arrangement: choose");}}
+        if(arrange_prepare_export){arrange_play_state=0;arrange_prepare_export=0;atomic_store(&arrange_audio_preparing,0);if(arrange_export_commit(&r,msg)){arrange_close();atomic_store(&export_choice,0);atomic_store(&export_menu_active,1);say("Export the arrangement: choose");}}
         else arrange_play_commit(&r,msg);
     }else if(arrange_play_state==1){
         struct song_ref r;int seq=-1,rep=0;

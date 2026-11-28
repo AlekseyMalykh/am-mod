@@ -31,5 +31,14 @@ int main(int argc,char**argv){assert(!base_batch_main(argc,argv));phase="Mono co
   assert(!((int(*)(void*))FIELD((void*)FIELD(c,0,uintptr_t),0x48,uintptr_t))(c));
  }
  for(unsigned failure=0;failure<2;++failure){fail_mono=!failure;fail_assignment=failure;assert(!batch_mono_submit(base,context,mono_services,0,21,0));assert(!member&&FIELD(pads[21],0x200,void*)==mono_input&&FIELD(pads[0],0x200,void*)==mono_input);}
+ fail_mono=fail_assignment=0;member=1;FIELD(pads[0],0x100,int)=777;FIELD(pads[21],0x100,int)=888;FIELD(pads[21],0x200,uintptr_t)=(uintptr_t)mono_output;
+ struct batch_audio_refresh refresh={0,21,(uintptr_t)mono_input,(uintptr_t)mono_output};
+ assert(batch_audio_refresh_submit(base,context,&refresh,1)&&member&&FIELD(pads[21],0x100,int)==777&&FIELD(pads[21],0x200,void*)==mono_output&&FIELD(pads[0],0x200,void*)==mono_input);
+ void*refresh_command=(void*)kept[0];assert(!((int(*)(void*))FIELD((void*)FIELD(refresh_command,0,uintptr_t),0x48,uintptr_t))(refresh_command));assert(member&&FIELD(pads[21],0x100,int)==888&&FIELD(pads[21],0x200,void*)==mono_output);
+ assert(!((int(*)(void*))FIELD((void*)FIELD(refresh_command,0,uintptr_t),0x40,uintptr_t))(refresh_command));assert(member&&FIELD(pads[21],0x100,int)==777&&FIELD(pads[21],0x200,void*)==mono_output);
+ assert(!((int(*)(void*))FIELD((void*)FIELD(refresh_command,0,uintptr_t),0x48,uintptr_t))(refresh_command));
+ refresh.expected_target++;assert(!batch_audio_refresh_submit(base,context,&refresh,1)&&member);refresh.expected_target--;refresh.expected_source++;assert(!batch_audio_refresh_submit(base,context,&refresh,1)&&member);refresh.expected_source--;
+ fail_assignment=1;assert(!batch_audio_refresh_submit(base,context,&refresh,1)&&member&&FIELD(pads[21],0x100,int)==888&&FIELD(pads[21],0x200,void*)==mono_output);fail_assignment=0;
+ puts("PASS Arrange audio FX refresh with native Copy: updated settings, extracted Sample identity and source preserved, no SamplePool removal, grouped Undo/Redo, changed source/target refusal and assignment failure rollback; Assign and Pool receivers remain fixtures");
  puts("PASS Mono command with actual native CopyPad Undo/Redo: Left/Right requests, source unchanged, same-pad replacement, one command, conversion and assignment failure rollback; conversion/Assign/Pool are explicit receivers");return 0;
 }

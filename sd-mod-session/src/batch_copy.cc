@@ -26,7 +26,7 @@ static thread_local int snapshot_source=-1;
 extern "C" void *batch_copy_source(void*p,int source){if(snapshot&&p==snapshot_program&&source==snapshot_source)return snapshot;return FN(0x286bbe0,void*(*)(void*,int))(p,source);}
 struct Pair{uintptr_t a,b;};
 struct Row{void*command=nullptr;void*source=nullptr;void*extract=nullptr;void*slice=nullptr;unsigned from=0,to=0,command_from=0;int map=0;bool extraction_started=false;
- uintptr_t expected_sample=0;bool require_empty=false;
+ uintptr_t expected_sample=0,expected_target=0;bool require_empty=false,sample_refresh=false;
  int mono=-1;void*functions=nullptr,*project=nullptr,*service=nullptr,*pool=nullptr,*assignment=nullptr;
  uintptr_t converted[2]{};uint64_t mono_name=0;bool assignment_started=false,copy_started=false;
 #ifdef MPC_PAD_EQ
@@ -50,7 +50,7 @@ static int undo_extract(void*p){
 static int undo_row(Row&r)noexcept{
  int result=0;
  try{if(r.assignment_started){if(((int(*)(void*))F(r.assignment,0,uintptr_t*)[9])(r.assignment))result=1;else r.assignment_started=false;}}catch(...){result=1;}
- try{if(r.converted[0]&&!r.assignment_started)FN(0x2930010,void(*)(void*,const uintptr_t*))(r.pool,r.converted);}catch(...){result=1;}
+ try{if(r.converted[0]&&!r.sample_refresh&&!r.assignment_started)FN(0x2930010,void(*)(void*,const uintptr_t*))(r.pool,r.converted);}catch(...){result=1;}
  try{if(r.extraction_started){result=undo_extract(r.extract);r.extraction_started=false;}}catch(...){result=1;}
  try{if(r.copy_started){if(FN(0x1987890,int(*)(void*))(r.command))result=1;else r.copy_started=false;}}catch(...){result=1;}
 #ifdef MPC_PAD_EQ
@@ -97,6 +97,18 @@ static void mono_perform(Row&r,void*program){
  if(!ok)throw std::runtime_error("Mono sample was not assigned");
  std::fprintf(stderr,"MONO APPLIED source=%u target=%u channel=%d frames=%d\n",r.from,r.to,r.mono,FN(0x2941f80,int(*)(void*))((void*)r.converted[0]));
 }
+static void refresh_perform(Row&r,void*program){
+ if(!r.assignment){
+  void*memory=FN(0xb51418,void*(*)(size_t))(0x108);
+  try{FN(0x1995f90,void(*)(void*,void*,void*,const uintptr_t*,int,int,void*))(memory,r.project,program,r.converted,(int)r.to,0,r.service);}catch(...){FN(0xb51408,void(*)(void*,size_t))(memory,0x108);throw;}
+  r.assignment=memory;
+ }
+ r.assignment_started=true;
+ if(((int(*)(void*))F(r.assignment,0,uintptr_t*)[8])(r.assignment))throw std::runtime_error("Audio FX sample reassignment failed");
+ uintptr_t assigned[2]{};void*target=FN(0x286bbe0,void*(*)(void*,int))(program,(int)r.to);step_layer_sample(target,0,assigned,base+0x2803b90);
+ bool same=assigned[0]==r.expected_target;if(assigned[1])FN(0x123bca0,void(*)(void*))((void*)assigned[1]);
+ if(!same)throw std::runtime_error("Audio FX refresh changed extracted sample");
+}
 struct Batch{
  alignas(8) unsigned char header[0x50];
  std::vector<Row> rows;
@@ -138,6 +150,7 @@ struct Batch{
     r.source=((void*(*)(void*,int,const Pair*))v[14])(s,0,&info);if(!r.source)return 1;
     if(r.require_empty){void*target=FN(0x286bbe0,void*(*)(void*,int))(p,(int)r.to);if(!target||FN(0x2804760,int(*)(void*))(target))return 1;}
     if(r.expected_sample){uintptr_t sample[2]={};step_layer_sample(s,0,sample,base+0x2803b90);bool same=sample[0]==r.expected_sample;if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);if(!same)return 1;}
+    if(r.expected_target){uintptr_t sample[2]={};void*target=FN(0x286bbe0,void*(*)(void*,int))(p,(int)r.to);if(!target)return 1;step_layer_sample(target,0,sample,base+0x2803b90);bool same=sample[0]==r.expected_target;if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);if(!same)return 1;}
     /* Imported PGM MIDI mapping is a separate opt-in Router operation.
      * Preserve the destination's existing native pad note here. */
     r.map=F(p,0x16a8+((import_program?r.to:r.from)+0x84)*4,int);
@@ -168,6 +181,7 @@ struct Batch{
 #endif
     ++done;
     if(r.mono>=0)mono_perform(r,p);
+    if(r.sample_refresh)refresh_perform(r,p);
     if(r.extract){
      r.extraction_started=true;
      std::fprintf(stderr,"CHOP EXTRACT_BEGIN row=%zu source=%u target=%u start=%lld end=%lld\n",done,r.from,r.to,
@@ -591,6 +605,20 @@ extern "C" int batch_chop_begin(uintptr_t b,void*context,void*services,unsigned 
  base=b;
  try{return enqueue_operation(context,prepare_chops(context,services,source,slices,dst,count),count);}catch(...){return 0;}
 }
+static std::shared_ptr<Batch> prepare_audio_refresh(void*context,const batch_audio_refresh*requests,unsigned count){
+ if(!context||!requests||!count||count>BATCH_MAX_ITEMS)return {};
+ unsigned src[BATCH_MAX_ITEMS],dst[BATCH_MAX_ITEMS];for(unsigned i=0;i<count;++i){src[i]=requests[i].source;dst[i]=requests[i].target;if(!requests[i].expected_source||!requests[i].expected_target)return {};}
+ auto batch=prepare(context,src,dst,count);if(!batch)return {};
+ void*program=batch->program(),*project=F(context,0xc8,void*),*service=F(context,0x48,void*);if(!program||!project||!service)return {};
+ for(unsigned i=0;i<count;++i){auto&r=batch->rows[i];const auto&q=requests[i];r.sample_refresh=true;r.expected_sample=q.expected_source;r.expected_target=q.expected_target;r.project=project;r.service=service;
+  void*source=FN(0x286bbe0,void*(*)(void*,int))(program,(int)q.source),*target=FN(0x286bbe0,void*(*)(void*,int))(program,(int)q.target);if(!source||!target)return {};
+  uintptr_t original[2]{};step_layer_sample(source,0,original,base+0x2803b90);bool same=original[0]==q.expected_source;if(original[1])FN(0x123bca0,void(*)(void*))((void*)original[1]);if(!same)return {};
+  step_layer_sample(target,0,r.converted,base+0x2803b90);if(r.converted[0]!=q.expected_target||!r.converted[1])return {};
+ }
+ return batch;
+}
+extern "C" int batch_audio_refresh_begin(uintptr_t b,void*context,const batch_audio_refresh*requests,unsigned count){base=b;try{return enqueue_operation(context,prepare_audio_refresh(context,requests,count),count);}catch(...){return 0;}}
+extern "C" int batch_audio_refresh_submit(uintptr_t b,void*context,const batch_audio_refresh*requests,unsigned count){base=b;try{auto batch=prepare_audio_refresh(context,requests,count);return dispatch(context,batch);}catch(...){return 0;}}
 static std::shared_ptr<Batch> prepare_mono(void*context,void*services,unsigned source,unsigned target,unsigned channel){
  if(!context||!services||source>=128||target>=128||channel>1)return {};
  auto command=prepare(context,&source,&target,1,false,false,true);if(!command)return {};
