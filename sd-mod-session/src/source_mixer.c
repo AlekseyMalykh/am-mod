@@ -27,9 +27,10 @@ static void rack_project(const struct mixer_project*p,struct mixer_project*out){
 void source_mixer_configs(const struct mixer_project*p,struct fx_chain_config out[9]){memset(out,0,9*sizeof(*out));for(unsigned i=0;i<MIXER_SOURCES;++i)if(!p->source[i].fx_bypass)out[i]=p->source[i].fx;}
 static void configuration(const struct mixer_project*p,struct source_mixer_update*u){
  u->split=p->source_split;memcpy(u->output,p->source_output,sizeof u->output);
+ int solo=0;for(unsigned i=0;i<MIXER_SOURCES;++i)if((i==SOURCE_SYNTH||(p->source_split?i>=SOURCE_REAR_L:i==SOURCE_REAR_STEREO))&&p->source[i].mix.solo)solo=1;
  for(unsigned i=0;i<MIXER_SOURCES;++i){const struct mixer_mix*m=&p->source[i].mix;
   int active=i==SOURCE_SYNTH||(p->source_split?i>=SOURCE_REAR_L:i==SOURCE_REAR_STEREO);
-  float level=active&&p->source_monitor[i]&&!m->mute&&isfinite(m->level_db)?powf(10.f,m->level_db/20.f):0;
+  float level=active&&p->source_monitor[i]&&(!m->mute||m->solo)&&(!solo||m->solo)&&isfinite(m->level_db)?powf(10.f,m->level_db/20.f):0;
   if(i>=SOURCE_REAR_L){u->gain[i][0]=level*cosf((m->pan+1)*.7853981633974483f);u->gain[i][1]=level*sinf((m->pan+1)*.7853981633974483f);}
   else {u->gain[i][0]=level*(m->pan>0?1-m->pan:1);u->gain[i][1]=level*(m->pan<0?1+m->pan:1);}
  }

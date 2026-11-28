@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "phone_input.h"
 #include "phone_events.h"
+#include "mixer_surface.h"
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "pattern_tools.h"
 #endif
@@ -612,7 +613,7 @@ static void mixer_publish_route(void)
     atomic_store(&mixer_route, state ? (mixer_binding << 2) | state : 0);
     struct mixer_view_state view = {0};
     mixer_control_view(control,now_ms(),&view);
-    atomic_store(&mixer_stock_pads,(state&MIXER_OPEN)&&view.master==2&&view.page==MIXER_KNOB_FX&&view.input_tab==2);
+    atomic_store(&mixer_stock_pads,(state&MIXER_OPEN)&&mixer_surface_stock_pads(&view));
     int tracks=(state&MIXER_OPEN)&&!atomic_load(&mixer_stock_pads)&&!mixer_view_sound_pads(&view)
         ? ((view.master||view.synth_page)?0:(int)(view.selected&0xffu)) : -1;
     mixer_bank_lights_tracks(tracks);
@@ -647,18 +648,25 @@ static void mixer_publish_route(void)
          * native fallbacks) underneath; mixer_light shows this cursor first. */
     }
     else if ((state & MIXER_OPEN) && view.project && !mixer_view_sound_pads(&view)) {
-        for (unsigned i=0;i<16;++i) {
+        for (unsigned physical=0;physical<16;++physical) {
+            unsigned i=physical;
+#ifdef MPC_MULTI_INPUT_STAGE2
+            i=mixer_surface_light_pad(&view,physical);
+#endif
             uint64_t light = 0;
 #ifdef MPC_MULTI_INPUT_STAGE1
             if(i>=12&&i<=14&&!view.synth_page){
-                unsigned page=i==12?1:i==13?3:2;
-                uint32_t colour=i==12?synth_palette[0]:view.project->input.colour&0xffffffu;
-                atomic_store(&mixer_select_lights[i],pad_light(colour,view.source_page==page?.90f:.25f));continue;
+                unsigned page=i==12?1:i==13?2:3;
+                unsigned id=page==1?0:view.project->source_split?(page==2?2:3):1;
+                const struct mixer_channel*source=&view.project->source[id];
+                uint32_t colour=i==12?synth_palette[0]:source->colour&0xffffffu;
+                uint32_t status=source->mix.solo?MIXER_SOLO_RGB:source->mix.mute?MIXER_MUTE_RGB:0;
+                atomic_store(&mixer_select_lights[physical],pad_light(status&&view.now_ms%1000<500?status:colour,view.source_page==page?.90f:.25f));continue;
             }
 #endif
-            if (view.synth_page && view.synth_pick) { atomic_store(&mixer_select_lights[i], mixer_view_synth_pad_page(i)>=0 ? pad_light(synth_palette[0], (int)mixer_view_synth_module(view.synth_cursor)==mixer_view_synth_pad_page(i) ? .95f : .35f) : (uint64_t)0); continue; } /* Loop: page pads */
+            if (view.synth_page && view.synth_pick) { atomic_store(&mixer_select_lights[physical], mixer_view_synth_pad_page(i)>=0 ? pad_light(synth_palette[0], (int)mixer_view_synth_module(view.synth_cursor)==mixer_view_synth_pad_page(i) ? .95f : .35f) : (uint64_t)0); continue; } /* Loop: page pads */
             if (view.synth_page && view.synth_keys) {
-                atomic_store(&mixer_select_lights[i], am_synth_pad_info?am_synth_pad_info((unsigned)i,0):(uint64_t)0); continue;
+                atomic_store(&mixer_select_lights[physical], am_synth_pad_info?am_synth_pad_info((unsigned)i,0):(uint64_t)0); continue;
             } /* keyboard lights follow the 16 Levels layout and colour roles */
             if (i < 8) {
                 int on = !view.master && (view.selected & (1u<<i));
@@ -667,10 +675,7 @@ static void mixer_publish_route(void)
                 light=pad_light(status&&view.now_ms%1000<500?status:track->colour,
                                 status||on?1.f:.22f);
             } else if(i<8+MIXER_FX_SLOTS) {
-                const struct mixer_channel *track=NULL;
-                if(view.master==2)track=&view.project->input;
-                else if(view.master)track=&view.project->master;
-                else if(view.selected&&!(view.selected&(view.selected-1)))track=view.project->track+view.primary;
+                const struct mixer_channel *track=mixer_surface_fx_channel(&view);
                 unsigned slot=i-8;
                 if(track&&slot<track->fx.count){
                     uint32_t hue=mixer_fx_slot_rgb(slot);
@@ -682,7 +687,7 @@ static void mixer_publish_route(void)
             } else if (i == 12) light = pad_light(synth_palette[0], view.synth_page ? .90f : .40f); /* Synth */
             else if (i == 14) light = pad_light(view.project->input.colour & 0xffffffu, view.master==2 ? .90f : .22f);
             else if (i == 15) light = pad_light(view.project->master.colour & 0xffffffu, view.master==1 ? .90f : .22f);
-            atomic_store(&mixer_select_lights[i], light);
+            atomic_store(&mixer_select_lights[physical], light);
         }
         atomic_store(&mixer_select_enabled, 1);
     } else atomic_store(&mixer_select_enabled, 0);

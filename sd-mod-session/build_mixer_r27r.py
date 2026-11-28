@@ -52,6 +52,7 @@ if pattern_tools_trial:sources += ['src/pattern_model.cc','src/pattern_library.c
 if pgm_probe:sources += ['src/program_native_probe.cc']
 sha = lambda b: hashlib.sha256(b).hexdigest()
 hashes = {s: sha((R / s).read_bytes()) for s in sources + ['build_mixer_r27r.py', 'build/phone_hooks.h', 'src/shift_badge.h', 'src/mod_build.h', 'src/spectrum_plot.h', 'src/screen_mirror_frame.h', 'src/usb_audio.h', 'src/fx_layout.inc', 'src/fx_visual.inc', 'src/fx_catalog.h', 'src/fx_amp_models.inc', 'src/piano_roll.h', 'src/piano_input.inc', 'src/poly_record.h', 'src/batch_copy.h', 'src/piano_roll_native.inc', 'src/midi_event.h', 'src/midi_context.h', 'src/midi_native.h', 'src/sample_live_tuner.h']}
+hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.h')})
 for name in ('src/midi_file.h','src/midi_file_native.h','src/piano_roll_midi.inc'):hashes[name]=sha((R/name).read_bytes())
 hashes['src/usb_drive_lights.h']=sha((R/'src/usb_drive_lights.h').read_bytes())
 hashes['src/internal_storage.h']=sha((R/'src/internal_storage.h').read_bytes())

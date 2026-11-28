@@ -1,6 +1,7 @@
 #include "rear_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE1
 #include "source_channel.h"
+#include "source_input.h"
 extern "C" unsigned music_fx_mode_active(void);
 #endif
 #ifdef MPC_MIXER_LIVE
@@ -329,26 +330,36 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
     int channels = FIELD(buffer,0,int), frames = FIELD(buffer,4,int);
     auto **pcm = FIELD(buffer,0x10,float **);
 #ifdef MPC_MULTI_INPUT_STAGE1
-    if(music_fx_mode_active()&&channels>=2&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&pcm[1]){
+    if(music_fx_mode_active()&&channels>=1&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&(channels==1||pcm[1])){
         if(!source_monitor_begin((unsigned)frames))return original(thread,position,buffer);
         struct MonitorScope {~MonitorScope(){(void)source_monitor_end();}} scoped_monitor;
         /* Keep each physical source apart from Synth and from native recording.
          * The native monitor is suppressed by tick(); only the live Mixer master
          * consumes this scoped bus. Native recorder still receives one selected input. */
         static float synth[2][8192],physical[2][8192];
+        const int selected_source=rear_native_source();
         const bool rear=input_active.load(std::memory_order_acquire)!=0;
+        const float*pair[2]={nullptr,nullptr};
+#ifdef MPC_MULTI_INPUT_STAGE2
+        source_input_pair(selected_source,pcm,(unsigned)channels,&pair[0],&pair[1]);
+#else
+        (void)selected_source;pair[0]=pcm[0];pair[1]=channels>1?pcm[1]:nullptr;
+#endif
         const bool silent=(FIELD(buffer,0x128,unsigned char)&1)!=0;
         for(unsigned ch=0;ch<2;++ch){
-            if(silent)std::memset(physical[ch],0,(size_t)frames*sizeof(float));
-            else std::memcpy(physical[ch],pcm[ch],(size_t)frames*sizeof(float));
+            if(silent||!pair[ch])std::memset(physical[ch],0,(size_t)frames*sizeof(float));
+            else std::memcpy(physical[ch],pair[ch],(size_t)frames*sizeof(float));
             std::memset(synth[ch],0,(size_t)frames*sizeof(float));
         }
         if(am_synth_render_add)am_synth_render_add(synth[0],synth[1],(unsigned)frames);
         source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
-        if(rear){
 #ifdef MPC_MULTI_INPUT_STAGE2
+        if(source_input_external(selected_source)){
             source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
+        }
+        if(rear){
 #else
+        if(rear){
             unsigned mode=rear_setting(0,REAR_MODE);
             if(mode==REAR_STEREO||mode==REAR_MIX)
                 source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
@@ -363,7 +374,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
         }
         if(input_fx_mode&&input_fx_mode()==2){
             std::memcpy(pcm[0],synth[0],(size_t)frames*sizeof(float));
-            std::memcpy(pcm[1],synth[1],(size_t)frames*sizeof(float));
+            if(channels>1)std::memcpy(pcm[1],synth[1],(size_t)frames*sizeof(float));
             FIELD(buffer,0x128,unsigned char)=0;
         }
 #ifdef MPC_MIXER_LIVE
@@ -628,7 +639,13 @@ extern "C" void rear_native_tick(int visible) {
          * after an older session state had suppressed it. */
         bool suppress = false;
 #ifdef MPC_MULTI_INPUT_STAGE1
-        suppress=music_fx_mode_active()&&(rear||(input_fx_mode&&input_fx_mode()==2));
+        suppress=music_fx_mode_active()&&(
+#ifdef MPC_MULTI_INPUT_STAGE2
+            source_input_external(source)||
+#else
+            rear||
+#endif
+            (input_fx_mode&&input_fx_mode()==2));
 #endif
         if (suppress || s->monitor_suppressed) {
             void *previous = monitor_feedback_blocked;

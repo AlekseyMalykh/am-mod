@@ -1,7 +1,7 @@
 """Package stage 2 over pinned r31a; no card writes or publication."""
 from pathlib import Path,PurePosixPath
 import argparse,hashlib,json,subprocess,sys,tempfile,zipfile
-R=Path(__file__).resolve().parent;B=R/'build/multi-input-r2';VERSION='r31a-input2'
+R=Path(__file__).resolve().parent;B=R/'build/multi-input-r2b';VERSION='r31a-input2b'
 sha=lambda data:hashlib.sha256(data).hexdigest()
 
 def write_zip(path,files):
@@ -36,12 +36,12 @@ def main():
  entry=files['autorun/autorun.sh'];old=sha(original['autorun/mod-launcher.sh']).encode();assert entry.count(old)==1
  entry=entry.replace(old,sha(launcher).encode());assert entry.count(b'ENTRY_BEGIN revision=r31a')==1
  files['autorun/autorun.sh']=entry.replace(b'ENTRY_BEGIN revision=r31a',('ENTRY_BEGIN revision='+VERSION).encode())
- manifest=json.loads(files['autorun/autorun.json']);manifest['value0']['scripts'][0]['message']='Am MOD '+VERSION+' - Input Test 2'
+ manifest=json.loads(files['autorun/autorun.json']);manifest['value0']['scripts'][0]['message']='Am MOD '+VERSION+' - Input Test 2b'
  files['autorun/autorun.json']=(json.dumps(manifest,indent=2)+'\n').encode()
  files['autorun/autorun.check']=sha(files['autorun/autorun.json']+files['autorun/autorun.sh']+AUTORUN_CHECK_SALT).encode()
- files['autorun/sampleboot.txt']=b'Am MOD Input Test 2\n'
+ files['autorun/sampleboot.txt']=b'Am MOD Input Test 2b\n'
  readme=(R/'MULTI_INPUT_STAGE2_RU.md').read_bytes();files['README.ru.md']=readme
- files['README.md']=b'# Am MOD r31a-input2 - Input Test 2\n\nExperimental source FX, Master/A-H outputs and project persistence, stage 2 of 5. Pad 13 Synth, 14 Rear R, 15 Rear L; MIX / FX / Route. Includes the Input FX EQ spectrum fix. Multitrack recording and Arrange audio remain unimplemented. Not hardware verified. See README.ru.md.\n'
+ files['README.md']=b'# Am MOD r31a-input2b - Input Test 2b\n\nExperimental source FX, Master/A-H outputs and project persistence, stage 2 of 5. Pads 9-12 Synth / selected input L / selected input R / Master; pads 13-16 FX. Knob FX opens chains, B2 routes, B3 Solo. Mic / Rear / USB feed selected input channels. Includes the Input FX EQ spectrum fix. Multitrack recording and Arrange audio remain unimplemented. Not hardware verified. See README.ru.md.\n'
  files['docs/MULTI_INPUT_PLAN.ru.md']=(R.parent/'docs/MULTI_INPUT_PLAN.ru.md').read_bytes()
  for name in ('autorun.sh','mod-launcher.sh'):subprocess.run(['sh','-n','/dev/stdin'],input=files['autorun/'+name],check=True)
  source_prefix='SOURCE/'+VERSION+'/'
@@ -61,10 +61,10 @@ def main():
  pkg=Package.from_file(normal);assert pkg.revision==VERSION
  # A second, isolated module for an already installed SampleBoot. Its archive
  # does not contain the bootloader's root files or the stable AM-Mod module.
- prefix='autorun/mods/AM-Mod-Input-Test2/'
+ prefix='autorun/mods/AM-Mod-Input-Test2b/'
  isolated={prefix+name[8:]:data for name,data in files.items() if name.startswith('autorun/')}
  isolated.update({name:data for name,data in files.items() if not name.startswith('autorun/')})
- isolated['INSTALL-Input-Test2.txt']=('SampleBoot: unpack into the card root. A separate '+prefix+' module appears; select Am MOD Input Test 2. Do not use the normal installer for this nested package. Existing bootloader and stable AM-Mod files are preserved.\n').encode()
+ isolated['INSTALL-Input-Test2b.txt']=('SampleBoot: unpack into the card root. A separate '+prefix+' module appears; select Am MOD Input Test 2b. Do not use the normal installer for this nested package. Existing bootloader and stable AM-Mod files are preserved.\n').encode()
  nested=a.output/('am-mod-'+VERSION+'-sampleboot.zip');write_zip(nested,isolated)
  with tempfile.TemporaryDirectory(prefix='input-coexist-',dir=B) as tmp:
   root=Path(tmp);sentinels={'autorun/autorun.sh':b'bootloader root','autorun/mods/AM-Mod/autorun.sh':b'stable module'}

@@ -12,7 +12,7 @@ struct mixer_bus_update {
     unsigned flush; /* rebuild every FX program in place (double Stop), same revision */
     double rate;
     unsigned char output[MIXER_PADS];
-    unsigned solo;
+    unsigned solo,pad_mask;
     float gain[9][2],output_gate[MIXER_TRACKS];
     unsigned char send_to[MIXER_TRACKS];
     unsigned order[MIXER_TRACKS];
@@ -22,7 +22,7 @@ struct mixer_bus_update {
 };
 
 struct mixer_buses {
-    unsigned max_frames,frames,state,solo;
+    unsigned max_frames,frames,state,solo,pad_mask,previous_pad_mask;
     enum mixer_bus_result fault;
     unsigned char output[MIXER_PADS];
     float gain[9][2],output_gate[MIXER_TRACKS];
@@ -56,6 +56,16 @@ static void gains(float out[2],const struct mixer_mix*mix,int audible)
     float gain=audible&&isfinite(mix->level_db)?powf(10.f,mix->level_db/20.f):0;
     out[0]=gain*(mix->pan>0?1-mix->pan:1);out[1]=gain*(mix->pan<0?1+mix->pan:1);
 }
+static unsigned source_solo_destinations(const struct mixer_project*p){
+    unsigned mask=0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    for(unsigned i=0;i<MIXER_SOURCES;++i)if((i==0||(p->source_split?i>=2:i==1))&&p->source[i].mix.solo)
+        mask|=1u<<(p->source_output[i]?p->source_output[i]-1:8);
+#else
+    (void)p;
+#endif
+    return mask;
+}
 struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t part_id,double rate,unsigned max_frames,
     const struct fx_backend*backend,enum mixer_bus_result*error)
 {
@@ -82,11 +92,14 @@ struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t par
     mixer_send_order(b->send_to,b->order);
     for(unsigned i=0;i<MIXER_TRACKS;++i)b->send[i]=mix[i].send;
     for(unsigned i=0;i<MIXER_TRACKS;++i)if(mix[i].solo)b->solo=1;
+    unsigned source_solo=source_solo_destinations(p);
+    b->pad_mask=source_solo?0:0x1ff;
+    if(source_solo){for(unsigned i=0;i<8;++i)if(mix[i].solo)b->pad_mask|=1u<<i;b->solo=!(source_solo&(1u<<8));}
     for(unsigned i=0;i<=MIXER_TRACKS;++i){
         const struct mixer_channel*c=i<MIXER_TRACKS?p->track+i:&p->master;
         const struct mixer_mix*m=i<MIXER_TRACKS?mix+i:&p->master.mix;
         gains(b->gain[i],m,i==MIXER_TRACKS||!m->mute||m->solo); /* Solo overrides Mute */
-        if(i<MIXER_TRACKS)b->output_gate[i]=!b->solo||m->solo;
+        if(i<MIXER_TRACKS)b->output_gate[i]=source_solo?m->solo||(source_solo&(1u<<i)):!b->solo||m->solo;
         b->fx[i]=fx_exchange_create();if(!b->fx[i]){mixer_buses_destroy(b);result(error,MIXER_BUS_RESOURCE);return NULL;}
         if(!c->fx_bypass&&c->fx.count){
             b->config[i]=c->fx;
@@ -136,6 +149,7 @@ static void accept_update(struct mixer_buses*b)
         memcpy(b->previous_output_gate,b->output_gate,sizeof(b->output_gate));
         memcpy(b->output_gate,u->output_gate,sizeof(b->output_gate));
         b->previous_solo=b->solo;b->solo=u->solo;if(!u->flush)b->target_revision=u->revision;
+        b->previous_pad_mask=b->pad_mask;b->pad_mask=u->pad_mask;
         b->ramp_position=0;b->ramp_total=(unsigned)(b->rate*.005);if(!b->ramp_total)b->ramp_total=1;
         b->transition=1;
         for(unsigned i=0;i<9;++i)if((u->flush&&u->fx[i])||!same_fx(b->config+i,u->config+i)){
@@ -172,7 +186,9 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
     float*l=channel(b,bus,0),*r=channel(b,bus,1),*old_l=channel(b,old,0),*old_r=channel(b,old,1);
     if(channels==1)right=left;
     for(unsigned i=0;i<b->frames;++i){
-        float a=left[i],c=right[i];
+        float gate=(b->pad_mask&(1u<<bus))?1:0;
+        if(b->transition){float before=(b->previous_pad_mask&(1u<<old))?1:0;gate=before+blend(b,i)*(gate-before);}
+        float a=left[i]*gate,c=right[i]*gate;
         float wet=old==bus?1:blend(b,i),dry=1-wet;
         if(!isfinite(a)||!isfinite(c)||!isfinite(l[i]+a*wet)||!isfinite(r[i]+c*wet)||
            !isfinite(old_l[i]+a*dry)||!isfinite(old_r[i]+c*dry))return b->fault=MIXER_BUS_AUDIO_ERROR;
@@ -391,12 +407,15 @@ struct mixer_bus_update*mixer_buses_update_prepare_delta(const struct mixer_proj
     mixer_send_order(u->send_to,u->order);
     for(unsigned i=0;i<MIXER_TRACKS;++i)u->send[i]=mix[i].send;
     for(unsigned i=0;i<8;++i)if(mix[i].solo)u->solo=1;
+    unsigned source_solo=source_solo_destinations(p);
+    u->pad_mask=source_solo?0:0x1ff;
+    if(source_solo){for(unsigned i=0;i<8;++i)if(mix[i].solo)u->pad_mask|=1u<<i;u->solo=!(source_solo&(1u<<8));}
     for(unsigned i=0;i<9;++i){const struct mixer_channel*c=i<8?p->track+i:&p->master;
         const struct mixer_mix*m=i<8?mix+i:&p->master.mix;
         if(i==8&&m->send){result(error,MIXER_BUS_UNSUPPORTED);goto fail;}
         if(!fx_chain_valid(&c->fx,rate))goto fail;
         gains(u->gain[i],m,i==MIXER_TRACKS||!m->mute||m->solo);
-        if(i<MIXER_TRACKS)u->output_gate[i]=!u->solo||m->solo;
+        if(i<MIXER_TRACKS)u->output_gate[i]=source_solo?m->solo||(source_solo&(1u<<i)):!u->solo||m->solo;
         if(!c->fx_bypass)u->config[i]=c->fx;
         if(!previous||!same_fx(previous+i,u->config+i)){
             u->fx[i]=fx_program_prepare_delta(u->config+i,rate,backend,previous?previous+i:NULL);

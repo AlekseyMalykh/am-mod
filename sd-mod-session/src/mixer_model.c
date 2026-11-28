@@ -116,7 +116,7 @@ int mixer_project_valid(const struct mixer_project*p)
     if(p->input.mix.send||p->input.mix.solo)return 0;
     if(p->source_split>1)return 0;
     for(unsigned i=0;i<MIXER_SOURCES;++i){const struct mixer_channel*c=p->source+i;
-        if(!name_valid(c->name)||c->colour>0xffffff||!mix_valid(&c->mix)||c->mix.send||c->mix.solo||c->fx_bypass>1||!fx_chain_valid(&c->fx,192000)||p->source_output[i]>MIXER_TRACKS||p->source_monitor[i]>1)return 0;
+        if(!name_valid(c->name)||c->colour>0xffffff||!mix_valid(&c->mix)||c->mix.send||c->fx_bypass>1||!fx_chain_valid(&c->fx,192000)||p->source_output[i]>MIXER_TRACKS||p->source_monitor[i]>1)return 0;
         for(unsigned j=0;j<c->fx.count;++j)if(c->fx.stage[j].kind==FX_STAGE_SIDECHAIN)return 0;
     }
     for(unsigned i=0;i<p->input.fx.count;++i)if(p->input.fx.stage[i].kind==FX_STAGE_SIDECHAIN)return 0;
@@ -237,7 +237,7 @@ enum mixer_result mixer_encode(const struct mixer_project*p,char*out,size_t capa
     if(p->input.fx.count||p->input.fx_bypass||p->input.mix.level_db!=0||p->input.mix.pan!=0||p->input.mix.mute)version=4;
     if(p->source_split)version=5;
     for(unsigned i=0;i<MIXER_SOURCES;++i){const struct mixer_channel*c=p->source+i;
-        if(c->fx.count||c->fx_bypass||c->mix.level_db!=0||c->mix.pan!=0||c->mix.mute||p->source_output[i]||!p->source_monitor[i]||strcmp(c->name,source_names[i])||c->colour!=source_colour(i))version=5;
+        if(c->fx.count||c->fx_bypass||c->mix.level_db!=0||c->mix.pan!=0||c->mix.mute||c->mix.solo||p->source_output[i]||!p->source_monitor[i]||strcmp(c->name,source_names[i])||c->colour!=source_colour(i))version=5;
     }
     struct writer count={0};emit_project(&count,p,version);
     size_t n=5+2*(8+count.count+4);
