@@ -6,6 +6,10 @@
 extern "C" {
 #endif
 void sample_record_ui_tick(int visible);
+void sample_record_ui_arrange(int enabled,unsigned first_track,unsigned track_count);
+int sample_record_ui_arranging(void);
+void sample_record_ui_arrange_track_count(unsigned);
+void sample_record_ui_arrange_committed(const unsigned tracks[3],unsigned count);
 int sample_record_ui_active(void);
 int sample_record_ui_pad_owns(void);
 unsigned sample_record_ui_to_seq(void);

@@ -1,0 +1,19 @@
+from pathlib import Path
+import os,subprocess,hashlib,json
+R=Path(__file__).resolve().parent;O=R/'build/arrange-record-ui';O.mkdir(parents=True,exist_ok=True)
+stock=Path(os.environ['MPC_STOCK_APP']);assert hashlib.sha256(stock.read_bytes()).hexdigest()=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
+core=['src/pattern_tools.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
+core+=['src/arrangement_native_material.cc']
+core+=['src/sample_record_ui.c','src/sample_record.cc','src/mixer_model.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c','check_arrange_record_ui.c','check_arrange_record_colours.c']
+tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/arrangement.h','src/pattern_tools.h','src/sample_record.h','src/sample_record_ui.h','src/sample_record_native.h','check_song_ui.c','check_fx_native.c',Path(__file__).name]
+before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
+for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
+ objects=[]
+ for source in core:
+  cpp=source.endswith('.cc');obj=O/(mode+'-'+Path(source).name+'.o');objects.append(str(obj))
+  subprocess.run(['aarch64-linux-gnu-g++' if cpp else 'aarch64-linux-gnu-gcc','-std=c++17' if cpp else '-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Ibuild',*flags,'-c',source,'-o',str(obj)],cwd=R,check=True)
+ target=O/mode;subprocess.run(['aarch64-linux-gnu-g++',*flags,*objects,'-pthread','-ldl','-lm','-o',str(target)],cwd=R,check=True)
+ directory=O/(mode+'-takes');directory.mkdir(exist_ok=True)
+ p=subprocess.run(['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808',str(target),str(stock),str(directory)],cwd=R,text=True,capture_output=True,timeout=60);(O/(mode+'.log')).write_text(p.stdout+p.stderr);print(p.stdout+p.stderr,flush=True);p.check_returncode();checks.append(mode)
+assert before=={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
+(O/'verification.json').write_text(json.dumps(dict(passed=True,checks=checks,sources_sha256=before,hardware_tested=False,real_wav_io=True),indent=2)+'\n')

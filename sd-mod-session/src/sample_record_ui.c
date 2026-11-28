@@ -25,6 +25,21 @@ static int ready,pending;
 static char notice[96];
 static unsigned synth_enabled,initial_mode_done,valid_targets,manual_targets,suggestions_needed=1;
 static int suggestion_bank=-1;
+static _Atomic unsigned arrange_mode;
+static unsigned arrange_tracks[3],arrange_track_count,arrange_group_tracks[3];
+extern void sample_record_arrange_close(void) __attribute__((weak));
+extern int sample_record_arrange_begin(void) __attribute__((weak));
+extern int sample_record_arrange_complete(const struct sample_record_take_info*,const unsigned*) __attribute__((weak));
+extern int sample_record_native_take_info(struct sample_record_take_info*) __attribute__((weak));
+void sample_record_ui_arrange(int enabled,unsigned first,unsigned count){
+ if(enabled){arrange_track_count=count<32?count:32;for(unsigned i=0;i<3;++i)arrange_tracks[i]=count+(i&& !synth_enabled?i-1:i)<32?count+(i&& !synth_enabled?i-1:i):31;if(first<count)arrange_tracks[1]=first;setting_edit=0;settings=0;}
+ atomic_store(&arrange_mode,enabled!=0);
+}
+void sample_record_ui_arrange_committed(const unsigned tracks[3],unsigned count){for(unsigned i=0;i<3;++i)for(unsigned g=0;g<count&&g<3;++g)if(arrange_tracks[i]==arrange_group_tracks[g]){arrange_tracks[i]=tracks[g];break;}}
+void sample_record_ui_arrange_track_count(unsigned count){arrange_track_count=count<32?count:32;}
+int sample_record_ui_arranging(void){return atomic_load(&arrange_mode)!=0;}
+static void track_name(char*s,size_t size,unsigned track){if(track<arrange_track_count)snprintf(s,size,"T%02u",track+1);else snprintf(s,size,"New%u",track-arrange_track_count+1);}
+
 static unsigned slot(unsigned i){return i+(synth_enabled?0:1);}
 static unsigned rows(void){return (mix.source_split?2:1)+synth_enabled;}
 static unsigned slot_source(unsigned i){return i==0?0:i==1?(mix.source_split?2:1):3;}
@@ -33,7 +48,7 @@ static int busy(void){return rear_native_busy();}
 static void pad_name(char*s,unsigned pad){snprintf(s,8,"%c%02u",'A'+pad/16,pad%16+1);}
 static const char*tap_name(unsigned tap){static const char*names[]={"Dry","Source FX","Track FX"};return names[tap<3?tap:1];}
 static void hint(const char*s){snprintf(notice,sizeof notice,"%s",s);}
-static struct sample_record_config plan(void){struct sample_record_config result=config;result.sequence=rear_native_current_sequence();for(unsigned i=0;i<3;++i){result.row[i].source=slot_source(i);result.row[i].output=mix.source_output[slot_source(i)];}if(!synth_enabled)result.row[0].enabled=0;if(!mix.source_split)result.row[2].enabled=0;return result;}
+static struct sample_record_config plan(void){struct sample_record_config result=config;result.sequence=rear_native_current_sequence();if(sample_record_ui_arranging()){result.to_seq=1;result.to_arrange=1;}for(unsigned i=0;i<3;++i){result.row[i].source=slot_source(i);result.row[i].output=mix.source_output[slot_source(i)];}if(!synth_enabled)result.row[0].enabled=0;if(!mix.source_split)result.row[2].enabled=0;return result;}
 static void suggest_targets(void){
  if(!ready||pending||busy()||!suggestions_needed)return;
  int bank=step_native_browser_bank(-1);if(bank<0||bank>7)bank=0;unsigned used[8],reserved[8]={0};for(unsigned b=0;b<8;++b)used[b]=rear_native_bank_occupied(b);
@@ -47,7 +62,7 @@ static void suggest_targets(void){
  suggestions_needed=0;if(missing)hint("No free pads; choose a target manually");
 }
 static void set_target(unsigned pad){unsigned i=slot(row);config.row[i].pad=pad;valid_targets|=1u<<i;manual_targets|=1u<<i;suggestions_needed=1;notice[0]=0;}
-static void toggle_synth(void){synth_enabled^=1;if(synth_enabled)config.row[0].enabled=1;else if(am_synth_keys_set)am_synth_keys_set(0);if(row>=rows())row=rows()-1;suggestions_needed=1;notice[0]=0;}
+static void toggle_synth(void){synth_enabled^=1;if(synth_enabled){config.row[0].enabled=1;if(sample_record_ui_arranging()&&(arrange_tracks[0]==arrange_tracks[1]||(mix.source_split&&arrange_tracks[0]==arrange_tracks[2]))){for(unsigned t=arrange_track_count;t<32;++t)if(t!=arrange_tracks[1]&&(!mix.source_split||t!=arrange_tracks[2])){arrange_tracks[0]=t;break;}}}else if(am_synth_keys_set)am_synth_keys_set(0);if(row>=rows())row=rows()-1;suggestions_needed=1;notice[0]=0;}
 static unsigned setting_current(void){
  if(setting_row==0)return source_input_choice(rear_native_source());
  if(setting_row==1)return mix.source_split!=0;
@@ -67,10 +82,18 @@ static void setting_save(void){
 static void start(unsigned overwrite){
  if(setting_edit){hint("Press DATA to save settings first");return;}
  if(!ready){hint("Mixer input is not ready");return;}if(pending){hint("Wait for mixer settings");return;}
- suggestions_needed=1;suggest_targets();struct sample_record_config checked=plan();for(unsigned i=0;i<3;++i)if(checked.row[i].enabled&&!(valid_targets&(1u<<i))){hint("No free pads; choose a target manually");return;}
- struct sample_record_config take=plan();unsigned pads[3];unsigned count=sample_record_groups(&take,pads);if(!count){hint(take.to_seq&&!take.sequence?"Choose a sequence for To Seq":"Enable at least one input");return;}
+ suggestions_needed=1;suggest_targets();struct sample_record_config checked=plan();for(unsigned i=0;i<3;++i)if(!sample_record_ui_arranging()&&checked.row[i].enabled&&!(valid_targets&(1u<<i))){hint("No free pads; choose a target manually");return;}
+ struct sample_record_config take=plan();
+ if(sample_record_ui_arranging()){
+  unsigned used[8];for(unsigned b=0;b<8;++b)used[b]=rear_native_bank_occupied(b);unsigned n=0;
+  for(unsigned i=0;i<3;++i)if(take.row[i].enabled){unsigned g=0;while(g<n&&arrange_group_tracks[g]!=arrange_tracks[i])++g;
+   if(g==n){unsigned pad=0;while(pad<128&&(used[pad/16]&(1u<<(pad%16))))++pad;if(pad==128){hint("Arrange needs free sample pads");return;}arrange_group_tracks[n++]=arrange_tracks[i];take.row[i].pad=pad;used[pad/16]|=1u<<(pad%16);}
+   else{for(unsigned j=0;j<i;++j)if(take.row[j].enabled&&arrange_tracks[j]==arrange_tracks[i]){take.row[i].pad=take.row[j].pad;break;}}
+  }
+ }
+ unsigned pads[3];unsigned count=sample_record_groups(&take,pads);if(!count){hint(take.to_seq&&!take.sequence?"Choose a sequence for To Seq":"Enable at least one input");return;}
  if(!overwrite){unsigned used=0;for(unsigned g=0;g<count;++g)if(rear_native_bank_occupied(pads[g]/16)&(1u<<(pads[g]%16)))used|=1u<<g;if(used){replace_mask=used;confirm=1;return;}}
- confirm=0;if(sample_record_native_start(&take,overwrite)){notice[0]=0;last_busy=1;}else hint("Recorder unavailable; stop other recording");
+ confirm=0;if(sample_record_native_start(&take,overwrite)){notice[0]=0;last_busy=1;if(sample_record_ui_arranging()&&(!sample_record_arrange_begin||!sample_record_arrange_begin())){sample_record_native_cancel();hint("Arrange playback could not start");}}else hint("Recorder unavailable; stop other recording");
 }
 void sample_record_ui_tick(int visible){
  unsigned previous=atomic_exchange(&active,visible!=0);
@@ -81,7 +104,9 @@ void sample_record_ui_tick(int visible){
  if(sample_record_native_result(pads,&count,&tick,&sequence,&to_seq)){
   for(unsigned i=0;i<3;++i)for(unsigned p=0;p<count;++p)if(config.row[i].pad==pads[p]){valid_targets&=~(1u<<i);manual_targets&=~(1u<<i);}
   suggestions_needed=1;
-  if(to_seq){unsigned failed=0;if(sequence!=rear_native_current_sequence()||tick<0)failed=count;else for(unsigned g=0;g<count;++g)if(step_native_insert_pad_note_at(pads[g],tick,sequence)<=0)++failed;
+  if(sample_record_ui_arranging()){
+   struct sample_record_take_info info;if(sample_record_native_take_info&&sample_record_native_take_info(&info)&&sample_record_arrange_complete&&sample_record_arrange_complete(&info,arrange_group_tracks))hint("Audio clips saved; save project");else hint("Pads saved; audio clips not added");
+  }else if(to_seq){unsigned failed=0;if(sequence!=rear_native_current_sequence()||tick<0)failed=count;else for(unsigned g=0;g<count;++g)if(step_native_insert_pad_note_at(pads[g],tick,sequence)<=0)++failed;
    if(failed)hint("Pads saved; To Seq could not add all notes");else hint("Pads saved + added to sequence");
   }else hint("Recorded pads saved");
  }
@@ -118,8 +143,9 @@ int sample_record_ui_button_at(unsigned code,int down,unsigned shift){
  unsigned button=code>=0x6b&&code<=0x6d?code-0x6b:code>=0x0c&&code<=0x0e?code-0x0c:3;
  if(confirm){if(button==0)confirm=0;else if(button==2)start(replace_mask);return 1;}
  if(code==0x51||code==0x50||button==2){if(busy())rear_native_stop();else if(code!=0x51)start(0);return 1;}
+ if(button==0&&shift&&sample_record_ui_arranging()){if(busy())hint("Stop and wait for saving first");else if(sample_record_arrange_close)sample_record_arrange_close();return 1;}
  if(button==0){setting_edit=0;notice[0]=0;settings^=1;return 1;}
- if(button==1){if(!busy())config.to_seq^=1;return 1;}
+ if(button==1){if(!busy()&&!sample_record_ui_arranging())config.to_seq^=1;return 1;}
  if(code==0x6f&&!busy()){
   if(!settings){if(shift){config.row[slot(row)].enabled^=1;notice[0]=0;suggestions_needed=1;}}
   else if(setting_edit)setting_save();
@@ -141,12 +167,12 @@ int sample_record_ui_control(unsigned cc,unsigned value,unsigned shift){
  }else if(cc==0x10||cc==0x14){if(shift){if(!busy())sample_record_mix_set(source(row),2,(float)(value*9/128));}
   else{float db=value<=103?-60.f+value*60.f/103.f:(value-103)*.25f;sample_record_mix_set(source(row),0,db);}}
  else if(cc==0x11)sample_record_mix_set(source(row),1,value==64?0:((float)value-64)/(value<64?64:63));
- else if(cc==0x12&&!busy())set_target(value);
+ else if(cc==0x12&&!busy()){if(sample_record_ui_arranging())arrange_tracks[slot(row)]=value*(arrange_track_count+3<32?arrange_track_count+3:32)/128;else set_target(value);}
  return 1;
 }
 int sample_record_ui_reset(unsigned column,unsigned shift){if(!sample_record_ui_active()||column>2)return 0;if(!settings){if(column==0&&(!shift||!busy()))sample_record_mix_set(source(row),shift?2:0,0);else if(column==1)sample_record_mix_set(source(row),1,0);}return 1;}
-void sample_record_ui_pad(unsigned pad,int down){if(!down||pad>=16||!sample_record_ui_pad_owns()||busy()||confirm)return;int bank=step_native_browser_bank(-1);if(bank>=0&&bank<8)set_target((unsigned)bank*16+pad);}
-int sample_record_ui_light(unsigned pad,uint64_t*out){if(pad>=16||!out||!sample_record_ui_pad_owns())return 0;*out=atomic_load(&lights[pad]);return 1;}
+void sample_record_ui_pad(unsigned pad,int down){if(!down||pad>=16||!sample_record_ui_pad_owns()||busy()||confirm||sample_record_ui_arranging())return;int bank=step_native_browser_bank(-1);if(bank>=0&&bank<8)set_target((unsigned)bank*16+pad);}
+int sample_record_ui_light(unsigned pad,uint64_t*out){if(pad>=16||!out||!sample_record_ui_pad_owns()||sample_record_ui_arranging())return 0;*out=atomic_load(&lights[pad]);return 1;}
 #define WHITE 0xffffffffu
 #define GREY 0xff9ba5b0u
 #define AMBER 0xffffc247u
@@ -161,8 +187,8 @@ void sample_record_ui_paint(const struct resample_painter*p){
   struct sample_record_config take=plan();unsigned pads[3],count=sample_record_groups(&take,pads);char names[48]="";for(unsigned g=0;g<count;++g)if(replace_mask&(1u<<g)){char name[8];pad_name(name,pads[g]);if(*names)strcat(names,"  ");strcat(names,name);}text(p,names,18,109,284,26,17,AMBER,1);text(p,"All files start and stop together",18,144,284,20,11,GREY,1);return;
  }
  unsigned state=sample_record_state();char value[64];
- text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,"To Seq",106,3,106,25,14,config.to_seq?AMBER:GREY,1);text(p,busy()?"Stop":"Start",212,3,108,25,14,busy()?RED:WHITE,1);rect(p,0,31,320,1,0xff36424du);
- text(p,"Sample Record",10,35,177,22,17,WHITE,0);snprintf(value,sizeof value,"%s %.1fs",state==SAMPLE_RECORD_RUNNING?"REC":"",(double)sample_record_frames()/44100);text(p,value,190,35,120,22,13,state==SAMPLE_RECORD_RUNNING?RED:GREY,1);
+ text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,sample_record_ui_arranging()?"To Arrange":"To Seq",106,3,106,25,14,sample_record_ui_arranging()||config.to_seq?AMBER:GREY,1);text(p,busy()?"Stop":"Start",212,3,108,25,14,busy()?RED:WHITE,1);rect(p,0,31,320,1,0xff36424du);
+ text(p,sample_record_ui_arranging()?"Arrange Record":"Sample Record",10,35,177,22,17,WHITE,0);snprintf(value,sizeof value,"%s %.1fs",state==SAMPLE_RECORD_RUNNING?"REC":"",(double)sample_record_frames()/44100);text(p,value,190,35,120,22,13,state==SAMPLE_RECORD_RUNNING?RED:GREY,1);
  if(settings){const char*labels[]={"Input (L+R)","Input mode","Record Synth","Record tap","Threshold"};for(unsigned i=0;i<5;++i){int y=59+(int)i*22;rect(p,8,y,304,21,i==setting_row?0xff283440u:0xff141b21u);text(p,labels[i],15,y,140,20,13,WHITE,0);
    if(setting_edit&&i==setting_row){if(i==0)snprintf(value,sizeof value,"%s",source_input_name(source_input_id(setting_value)));else if(i==1)snprintf(value,sizeof value,setting_value?"L+R Split":"Stereo");else if(i==2)snprintf(value,sizeof value,setting_value?"On":"Off");else if(i==3)snprintf(value,sizeof value,"%s",tap_name(setting_value));else if(setting_value)snprintf(value,sizeof value,"%d dB",(int)setting_value-61);else snprintf(value,sizeof value,"Off");}
    else if(i==0)snprintf(value,sizeof value,"%s",source_input_name(rear_native_source()));else if(i==1)snprintf(value,sizeof value,mix.source_split?"L+R Split":"Stereo");else if(i==2)snprintf(value,sizeof value,synth_enabled?"On":"Off");else if(i==3)snprintf(value,sizeof value,"%s",tap_name(config.tap));else if(config.threshold>0)snprintf(value,sizeof value,"%.0f dB",20*log10f(config.threshold));else snprintf(value,sizeof value,"Off");
@@ -172,14 +198,15 @@ void sample_record_ui_paint(const struct resample_painter*p){
  }else{
   for(unsigned i=0;i<rows();++i){unsigned id=source(i),target_slot=slot(i);int y=61+(int)i*36;rect(p,8,y,304,33,i==row?0xff283440u:0xff141b21u);
    rect(p,13,y+5,6,6,config.row[target_slot].enabled?0xff1fd8a0u:0xff555555u);if(!target_slot)snprintf(value,sizeof value,"Synth");else snprintf(value,sizeof value,"%s %s",source_input_name(rear_native_source()),mix.source_split?(target_slot==1?"L":"R"):"ST");text(p,value,23,y+1,79,18,12,WHITE,0);
-   unsigned output=mix.source_output[id];if(output)snprintf(value,sizeof value,"%c",'A'+output-1);else snprintf(value,sizeof value,"M");text(p,value,102,y+1,21,18,12,AMBER,1);text(p,">",124,y+1,12,18,12,GREY,1);if(valid_targets&(1u<<target_slot))pad_name(value,config.row[target_slot].pad);else snprintf(value,sizeof value,"---");text(p,value,138,y+1,45,18,12,WHITE,1);
+   unsigned output=mix.source_output[id];if(output)snprintf(value,sizeof value,"%c",'A'+output-1);else snprintf(value,sizeof value,"M");text(p,value,102,y+1,21,18,12,AMBER,1);text(p,">",124,y+1,12,18,12,GREY,1);if(sample_record_ui_arranging())track_name(value,sizeof value,arrange_tracks[target_slot]);else if(valid_targets&(1u<<target_slot))pad_name(value,config.row[target_slot].pad);else snprintf(value,sizeof value,"---");text(p,value,138,y+1,45,18,12,WHITE,1);
    float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f",db);else snprintf(value,sizeof value,"Off");text(p,value,187,y+1,64,18,12,WHITE,1);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"C");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);text(p,value,254,y+1,48,18,12,GREY,1);
    float peaks[2];source_channel_peaks(id,peaks);for(unsigned ch=0;ch<2;++ch){float dbfs=peaks[ch]>0?20*log10f(peaks[ch]):-60;int width=(int)lroundf(fmaxf(0,fminf(1,(dbfs+60)/60))*286);rect(p,14,y+22+(int)ch*4,286,3,0xff343434u);rect(p,14,y+22+(int)ch*4,width,3,dbfs>=0?RED:0xff1fd8a0u);}
   }
-  unsigned id=source(row);float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f dB",db);else snprintf(value,sizeof value,"Off");knob(p,0,"Level / Out",value);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);knob(p,1,id>=2?"Pan":"Balance",value);if(valid_targets&(1u<<slot(row)))pad_name(value,config.row[slot(row)].pad);else snprintf(value,sizeof value,"---");knob(p,2,"Pad",value);
+  unsigned id=source(row);float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f dB",db);else snprintf(value,sizeof value,"Off");knob(p,0,"Level / Out",value);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);knob(p,1,id>=2?"Pan":"Balance",value);if(sample_record_ui_arranging())track_name(value,sizeof value,arrange_tracks[slot(row)]);else if(valid_targets&(1u<<slot(row)))pad_name(value,config.row[slot(row)].pad);else snprintf(value,sizeof value,"---");knob(p,2,sample_record_ui_arranging()?"Track":"Pad",value);
  }
  char summary[96];struct sample_record_config take=plan();take.to_seq=0;unsigned pads[3],groups=sample_record_groups(&take,pads),inputs=0;for(unsigned i=0;i<3;++i)inputs+=take.row[i].enabled!=0;
- snprintf(summary,sizeof summary,"%u inputs > %u pads  Shift+DATA: On/Off",inputs,groups);
+ if(sample_record_ui_arranging()){groups=0;unsigned destinations[3];for(unsigned i=0;i<3;++i)if(take.row[i].enabled){unsigned g=0;while(g<groups&&destinations[g]!=arrange_tracks[i])++g;if(g==groups)destinations[groups++]=arrange_tracks[i];}snprintf(summary,sizeof summary,"%u inputs > %u tracks  Shift+B1: Back",inputs,groups);}
+ else snprintf(summary,sizeof summary,"%u inputs > %u pads  Shift+DATA: On/Off",inputs,groups);
  const char*status=notice;if(!*status&&settings)status=setting_edit?"Turn DATA to edit; press to save":"DATA: select; press to edit";if(!*status)status=!ready?"Mixer input is not ready":pending?"Applying mixer settings":state==SAMPLE_RECORD_WAITING?(config.to_seq&&!(step_native_transport_playing())?"Waiting for Play":"Waiting for signal"):state==SAMPLE_RECORD_FINISHING?"Saving WAV files":summary;
  text(p,status,10,174,300,19,11,GREY,0);
 }

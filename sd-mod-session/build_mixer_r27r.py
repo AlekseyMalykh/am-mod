@@ -36,6 +36,7 @@ pgm_probe = os.environ.get('AM_MOD_PGM_NATIVE_PROBE') == '1'
 multi_input_trial = os.environ.get('AM_MOD_MULTI_INPUT_STAGE1') == '1'
 multi_input_stage2 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE2') == '1'
 multi_input_stage3 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE3') == '1'
+multi_input_stage4 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE4') == '1'
 assert not multi_input_stage3 or multi_input_stage2,'Stage 3 requires source FX/routing'
 assert not multi_input_stage2 or multi_input_trial,'Stage 2 requires the independent input hook'
 if multi_input_trial:sources += ['src/source_channel.c']
@@ -80,6 +81,9 @@ if multi_input_stage2:
     common.append('-DMPC_MULTI_INPUT_STAGE2=1')
 if multi_input_stage3:
     common.append('-DMPC_MULTI_INPUT_STAGE3=1')
+if multi_input_stage4:
+    assert multi_input_stage3 and pattern_tools_trial
+    common.append('-DMPC_MULTI_INPUT_STAGE4=1')
     for name in ('src/source_mixer.h','src/mixer_model.h','src/mixer_buses.h','src/mixer_route_native.h'):
         hashes[name]=sha((R/name).read_bytes())
 version_override=os.environ.get('AM_MOD_VERSION_OVERRIDE','')

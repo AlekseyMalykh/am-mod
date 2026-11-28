@@ -324,7 +324,7 @@ int rear_ui_tick(void){
     if(!(visible_mask&2))atomic_store(&tuner_open,0);
     rear_native_tick((visible_mask&2)!=0);
 #ifdef MPC_MULTI_INPUT_STAGE3
-    sample_record_ui_tick((visible_mask&2)&&music_fx_mode_active()==1);
+    sample_record_ui_tick(sample_record_ui_arranging()||((visible_mask&2)&&music_fx_mode_active()==1));
     if(sample_record_ui_active())atomic_store(&to_seq,0); /* the grouped recorder owns its own To Seq transaction */
 #endif
     {static int shown;uint64_t until=atomic_load(&play_notice_until);int active=until&&now_ms_ui()<until;if(shown&&!active)repaint();shown=active;}

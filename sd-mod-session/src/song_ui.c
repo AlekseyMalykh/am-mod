@@ -1,5 +1,10 @@
 #define _GNU_SOURCE
 #include "song_ui.h"
+#ifdef MPC_MULTI_INPUT_STAGE4
+#include "sample_record_ui.h"
+#include "sample_record_native.h"
+#include "rear_native.h"
+#endif
 #ifdef MPC_POWER_BUTTON
 #include "power_control.h"
 #endif
@@ -292,7 +297,11 @@ static int arrange_loop_lit(void);
 int song_ui_button_light(unsigned code,unsigned*value){
     if(code!=0x4a||!value||!atomic_load(&shown)||!atomic_load(&arrangement_active))return 0;
     *value=arrange_loop_lit()?2u:0u;return 1;}
-int song_ui_arrange_lane(void){return atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor);}
+int song_ui_arrange_lane(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ if(sample_record_ui_arranging())return 0;
+#endif
+ return atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor);}
 static void arrange_pad(unsigned pad,int shifted);
 void song_ui_pattern_pad(unsigned pad,int shifted,uint64_t value){
     if(value!=song_ui_ticket()||!atomic_load(&shown)||!atomic_load(&arrangement_active))return;
@@ -573,6 +582,9 @@ int song_ui_button(void *e,int shift)
     if(!down){ atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
         if(arrange_forwarded_release(code))return 0; /* press went to the stock transport */
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(sample_record_ui_arranging()&&sample_record_ui_button_at(code,0,(unsigned)shift))return 1;
+#endif
         if(atomic_load(&arrangement_editor)&&step_pattern_button&&code!=0x52&&code!=0x51)step_pattern_button(code,0,shift);
         else if(atomic_load(&arrangement_active))arrange_release(code);
 #endif

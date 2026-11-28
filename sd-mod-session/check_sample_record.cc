@@ -36,5 +36,9 @@ int main(int argc,char**argv){
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(!sample_record_audio_begin(128,44100));wait_for(SAMPLE_RECORD_ERROR);assert(std::strstr(sample_record_error(),"rate"));sample_record_release(0);
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);fail_write.store(true);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_ERROR);fail_write.store(false);assert(std::strstr(sample_record_error(),"file"));sample_record_release(0);
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);removed=sample_record_file(0);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);assert(access(removed.c_str(),F_OK));
+ c.to_arrange=1;c.to_seq=1;c.sequence=0;c.limit=128;c.threshold=0;c.tap=SAMPLE_RECORD_DRY;
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_timing(120,3);sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_READY);assert(sample_record_start_tick()==2880&&sample_record_end_tick()==2885);sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_ERROR);sample_record_release(0);
+ puts("PASS Arrange timing uses audio playhead PPQ/BPM and frame duration, no selected-sequence dependency; missing audio clock rejected");
  puts("PASS Dry/Source FX/Track FX selection, empty Stop without audio callback, rate change and disk-full errors, cancellation and owned-file cleanup");return 0;
 }

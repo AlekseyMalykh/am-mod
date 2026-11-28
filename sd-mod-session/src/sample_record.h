@@ -14,6 +14,7 @@ struct sample_record_config {
  float threshold;
  uint64_t limit;
  uintptr_t sequence;
+ unsigned to_arrange;
 };
 /* Pure grouping: one stereo file per unique pad. Duplicate source rows are
  * invalid; shared destinations are valid. Inactive Stereo/Split siblings
@@ -28,6 +29,7 @@ void sample_record_cancel(void);
 unsigned sample_record_state(void);
 uint64_t sample_record_frames(void);
 int64_t sample_record_start_tick(void);
+int64_t sample_record_end_tick(void);
 const char*sample_record_error(void);
 const char*sample_record_file(unsigned);
 void sample_record_release(int keep);
@@ -40,6 +42,7 @@ void sample_record_audio_bind(const void*destination);
 int sample_record_audio_matches(const void*destination);
 void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gain_l,float gain_r);
 void sample_record_audio_track(unsigned output,const float*l,const float*r);
+void sample_record_audio_timing(double bpm,double ppq);
 void sample_record_audio_commit(int good,int playing,int64_t tick);
 #ifdef __cplusplus
 }

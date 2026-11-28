@@ -58,6 +58,11 @@ static int arrange_was_running,arrange_play_retries,arrange_ss_held,arrange_deta
 /* Note Repeat held = move: one block through the Edit preview, several blocks by (dt, drow) on release. */
 static int arrange_nr_edit,arrange_nr_multi,arrange_nr_drow,arrange_nr_top;static int64_t arrange_nr_dt,arrange_nr_first;
 static int64_t arrange_play_from,arrange_play_to;
+#ifdef MPC_MULTI_INPUT_STAGE4
+static unsigned arrange_record_take;
+static uint64_t arrange_record_epoch,arrange_record_revision;
+static int64_t arrange_record_from;
+#endif
 static uint64_t arrange_play_ready_at; /* the audio thread picks up the rewritten Seq 128 a little later */
 static int arrange_loop,arrange_roll_loop,arrange_play_looping; /* lane / block editor; independent */
 static uint64_t arrange_editor_clip;
@@ -159,6 +164,9 @@ static void arrange_song_restore(void){
     arrange_saved_count=-1;arrange_saved_song=arrange_saved_sequencer=NULL;
 }
 static void arrange_play_stop(int inject_stop){
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(arrange_record_take&&sample_record_state()==SAMPLE_RECORD_RUNNING)sample_record_stop();
+#endif
     if(inject_stop&&(arrange_play_state==2||arrange_play_state==3)&&phone_native_inject_button){phone_native_inject_button(0x51,1);phone_native_inject_button(0x51,0);}
     arrange_play_state=0;arrange_was_running=0;arrange_play_from=arrange_play_to=0;arrange_play_looping=0;if(step_native_set_render_from)step_native_set_render_from(0);
     arrange_song_restore();
@@ -225,19 +233,59 @@ static void arrange_play_start(int64_t from){
     {char m[128];snprintf(m,sizeof m,"ARRANGE_PLAY swap saved=%d row=%d %s",arrange_saved_count,arrange_saved_row,msg);report(m);}
     say("Arrange: preparing playback");
 }
+#ifdef MPC_MULTI_INPUT_STAGE4
+void sample_record_arrange_close(void){
+ if(rear_native_busy())return;
+ if(arrange_play_state)arrange_play_stop(1);
+ arrange_record_take=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);repaint(screen);
+}
+int sample_record_arrange_begin(void){
+ if(!sample_record_ui_arranging()||arrange_epoch!=pt_epoch()||arrange_play_state)return 0;
+ struct pt_arrangement a;if(!pt_arr_info(&a)||a.read_only||arrange_cursor>=a.length)return 0;
+ arrange_record_take=1;int saved_loop=arrange_loop;arrange_loop=0;arrange_play_start(arrange_cursor);arrange_loop=saved_loop;
+ if(arrange_play_state!=1){arrange_record_take=0;return 0;}
+ if(!pt_arr_info(&a))return 0;
+ arrange_record_epoch=pt_epoch();arrange_record_revision=a.revision;arrange_record_from=arrange_play_from;return 1;
+}
+int sample_record_arrange_complete(const struct sample_record_take_info*info,const unsigned*tracks){
+ if(!info||!tracks||!arrange_record_take)return 0;
+ arrange_record_take=0;if(arrange_play_state)arrange_play_stop(1);
+ if(pt_epoch()!=arrange_record_epoch||!info->count||info->count>3||info->start<0||info->end<=info->start)return 0;
+ struct pt_arr_audio_take takes[3]={0};
+ for(unsigned i=0;i<info->count;++i){takes[i].track=tracks[i];takes[i].pad=info->pads[i];takes[i].sources=info->sources[i];takes[i].tap=info->tap;takes[i].rate=info->rate;takes[i].frames=info->frames;takes[i].start=arrange_record_from+info->start;takes[i].length=info->end-info->start;snprintf(takes[i].asset,sizeof takes[i].asset,"%s",info->assets[i]);}
+ pt_expect_epoch(arrange_record_epoch);uint64_t first=0;unsigned resolved[3];int ok=pt_arr_add_audio(takes,info->count,arrange_record_epoch,arrange_record_revision,&first,resolved);
+ if(ok){struct pt_arrangement a;sample_record_ui_arrange_committed(resolved,info->count);arrange_selected=first;arrange_cursor=takes[0].start+takes[0].length;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);say("Audio clips added; save project");}else{say(pt_error()[0]?pt_error():"Audio clips not added; WAV pads retained");report("ARRANGE_AUDIO commit refused; native pads and WAV files retained");}
+ repaint(screen);return ok;
+}
+static void arrange_record_open(void){
+ struct pt_arrangement a;if(arrange_menu||arrange_editing||arrange_play_state||!pt_arr_info(&a)||a.read_only||arrange_cursor>=a.length){say("Stop transport; choose a position before song end");return;}
+ if(rear_native_busy()){say("Finish other recording first");return;}
+ unsigned first=(unsigned)arrange_row;struct pt_arr_track track;if(pt_arr_track_at(first,&track)){for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.track==track.id&&c.start<=arrange_cursor&&c.start+c.length>arrange_cursor){first=a.tracks;break;}}}
+ sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);say("Arrange Record: Shift+B1 returns");repaint(screen);
+}
+static void arrange_record_rect(void*u,int x,int y,int w,int h,uint32_t ink){colour(u,ink);rect(u,x,y,w,h);}
+static void arrange_record_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t ink,int centre){colour(u,ink);text_at(u,s,x,y,w,h,(float)size,centre?0x24:0x21);}
+#endif
 /* Called every UI tick while Arrange is open. */
 static void arrange_play_tick(void){
     unsigned transport=step_native_transport_state?step_native_transport_state():0;
     int running=(transport&3u)==3u;
     if(arrange_play_state==1){
         struct song_ref r;int seq=-1,rep=0;
-        int ready=now_ms()>=arrange_play_ready_at&&song_ref_any(&r)&&r.count==1&&step_at(&r,0,&seq,&rep)&&seq==ARRANGE_SLOT;
+        int ready=now_ms()>=arrange_play_ready_at&&
+#ifdef MPC_MULTI_INPUT_STAGE4
+            (!arrange_record_take||sample_record_state()==SAMPLE_RECORD_WAITING)&&
+#endif
+            song_ref_any(&r)&&r.count==1&&step_at(&r,0,&seq,&rep)&&seq==ARRANGE_SLOT;
         if(ready){
             FN(0x14e19c0,void(*)(void*,int))((char*)r.controller+0x168,0);
             arrange_play_forward_until=now_ms()+400;phone_native_inject_button(0x52,1);phone_native_inject_button(0x52,0);
             arrange_play_state=2;arrange_was_running=0;arrange_play_deadline=now_ms()+3000;
             arrange_play_retries=2;arrange_play_retry_at=now_ms()+600;arrange_play_last_tick=-1;
             {struct pt_arrangement a;arrange_play_end=0;if(pt_arr_info(&a))for(unsigned j=0;j<a.clips;++j){struct pt_arr_clip c;if(pt_arr_clip_at(j,&c)&&!c.muted&&c.start+c.length>arrange_play_end)arrange_play_end=c.start+c.length;}}
+#ifdef MPC_MULTI_INPUT_STAGE4
+            if(arrange_record_take){struct pt_arrangement a;if(pt_arr_info(&a))arrange_play_end=a.length;}
+#endif
             arrange_live_serial=pt_serial();report("ARRANGE_PLAY started");say("Arrange playing (Stop to return)");
         }else if(now_ms()>arrange_play_deadline){report("ARRANGE_PLAY swap timeout");say("Playback failed: song not ready");arrange_play_stop(0);}
     }else if(arrange_play_state==2){
@@ -265,6 +313,9 @@ static void arrange_play_tick(void){
 }
 static int arrange_clamp(int x,int lo,int hi){return x<lo?lo:x>hi?hi:x;}
 static void arrange_close(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging()){sample_record_native_cancel();sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);arrange_record_take=0;}
+#endif
     if(arrange_play_state)arrange_play_stop(1);
     if(atomic_exchange(&arrangement_editor,0)&&step_pattern_close)step_pattern_close();
     if(atomic_exchange(&arrangement_active,0))atomic_fetch_add(&input_epoch,1);
@@ -294,6 +345,13 @@ static int arrange_target(struct pt_arr_clip*out){
     return 0;
 }
 static void arrange_tick(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging()){
+        sample_record_ui_tick(1);repaint(screen);
+        if(arrange_record_take&&!arrange_play_state&&rear_native_busy()&&sample_record_state()<=SAMPLE_RECORD_WAITING)sample_record_native_cancel();
+        if(arrange_record_take&&!rear_native_busy()){arrange_record_take=0;if(arrange_play_state)arrange_play_stop(1);}
+    }
+#endif
     if(arrange_play_state)arrange_play_tick();
     if(arrange_menu==7&&phone_tick(&arrange_name,now_ms()))repaint(screen);
     if(arrange_resync_at&&now_ms()>=arrange_resync_at){struct song_ref r;arrange_resync_at=0;if(song_ref_any(&r))arrange_sync_links(r.sequencer);repaint(screen);}
@@ -448,6 +506,9 @@ static void arrange_execute(void){
 static int arrange_button(unsigned code,int shifted){
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
     pt_expect_epoch(arrange_epoch);
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging()&&code!=0x52){if(sample_record_ui_button_at(code,1,(unsigned)shifted)){repaint(screen);return 1;}if(code!=0x51)return 1;}
+#endif
     int in_editor=atomic_load(&arrangement_editor);
     /* Injected Shift -/+ for a Seq block: the native Undo/Redo owns that edit. */
     if((code==MINUS||code==PLUS)&&now_ms()<arrange_undo_forward_until){arrange_forwarded|=code==MINUS?4u:8u;arrange_resync_at=now_ms()+250;return 0;}
@@ -479,7 +540,13 @@ static int arrange_button(unsigned code,int shifted){
         if(arrange_play_state)say("Arrange is playing");else arrange_play_start(shifted?arrange_cursor:0);repaint(screen);return 1;}
     if(code==0x51&&arrange_play_state==1){arrange_play_stop(0);say("Arrange playback cancelled");repaint(screen);return 1;}
     if(code==0x51&&arrange_play_state==2){arrange_play_state=3;arrange_play_deadline=now_ms()+2000;arrange_forwarded|=2u;return 0;} /* stock Stop, restore when stopped */
-    if(code==0x50){say("Arrange record not connected yet");return 1;}
+    if(code==0x50){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        arrange_record_open();
+#else
+        say("Arrange record not connected yet");
+#endif
+        return 1;}
     if((code==PLUS||code==MINUS)&&shifted){arrange_editing=0;arrange_result(pt_history(code==MINUS?-1:1));return 1;}
     if(code==B1){if(arrange_editing){arrange_editing=0;arrange_row=arrange_edit_row;arrange_cursor=arrange_edit_cursor;arrange_left=arrange_edit_left;say("Block edit cancelled");}else if(arrange_menu)arrange_menu=0;else if(arrange_selected||arrange_range||arrange_multi_count){arrange_selected=0;arrange_range=0;arrange_multi_count=0;}else{arrange_close();say("Sequential Song");}arrange_data_held=0;repaint(screen);return 1;}
     if(arrange_editing){if(code==B3){int ok=pt_arr_edit_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_edit_revision);if(ok){arrange_editing=0;arrange_new_length=arrange_draft.length;}arrange_result(ok);}return 1;}
@@ -532,6 +599,9 @@ static int arrange_button(unsigned code,int shifted){
 }
 static int arrange_control(unsigned cc,unsigned value,int shifted){
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging()){sample_record_ui_control(cc,value,(unsigned)shifted);repaint(screen);return 1;}
+#endif
     struct pt_arrangement a;if(!pt_arr_info(&a))return 1;
     if(atomic_load(&arrangement_editor)){step_pattern_control(cc,value,shifted);arrange_tick();return 1;}
     int delta=value>64?(int)value-128:value==64?0:(int)value;
@@ -588,6 +658,9 @@ static void arrange_grid_lines(void*g,int y,int h){
 }
 static void arrange_paint(void*g){
     arrange_tick();if(!atomic_load(&arrangement_active))return;
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging()){const struct resample_painter painter={g,arrange_record_rect,arrange_record_text};sample_record_ui_paint(&painter);return;}
+#endif
     if(atomic_load(&arrangement_editor)&&step_pattern_paint(g,atomic_load(&export_shift)))return;
     struct pt_arrangement a;if(!pt_arr_info(&a))return;
     colour(g,0xff000000u);rect(g,0,0,320,240);
@@ -631,13 +704,13 @@ static void arrange_paint(void*g){
                 if(arrange_nr_multi&&arrange_is_multi(c.id)){struct pt_arr_track nt;int ti=arrange_track_index(c.track)+arrange_nr_drow;c.start+=arrange_nr_dt;if(ti>=0&&pt_arr_track_at((unsigned)ti,&nt))c.track=nt.id;} /* preview of the Note Repeat move */
                 if(c.track!=t.id||c.start>=arrange_left+arrange_span||c.start+c.length<=arrange_left)continue;
                 int x=c.start<arrange_left?72:arrange_x(c.start),end=c.start+c.length>arrange_left+arrange_span?312:arrange_x(c.start+c.length);if(end<=x)end=x+1;
-                uint32_t rgb=c.muted||t.muted?0x555555u:arrange_block_rgb(c.pattern);
+                uint32_t rgb=c.muted||t.muted?0x555555u:c.audio?0x1fd8a0u:arrange_block_rgb(c.pattern);
                 uint32_t fill=((rgb>>16&255)/5)<<16|((rgb>>8&255)/5)<<8|(rgb&255)/5;
                 int sel=c.id==arrange_selected||arrange_is_multi(c.id),bh=h-5,w=end-x;
                 colour(g,0xff000000u|fill);rect(g,x,y+2,w,bh);
                 colour(g,sel?0xffffc247u:0xff000000u|rgb);int line=sel?2:1;
                 rect(g,x,y+2,w,line);rect(g,x,y+2+bh-line,w,line);if(c.start>=arrange_left)rect(g,x,y+2,line,bh);if(c.start+c.length<=arrange_left+arrange_span)rect(g,end-line,y+2,line,bh);
-                struct pt_entry e;int p=pt_pattern_index(c.pattern);if(w>24&&p>=0&&pt_info((unsigned)p,&e)){colour(g,0xffffffffu);text(g,e.name,x+2,y+3,w-4,bh-2,11);}
+                struct pt_entry e;int p=pt_pattern_index(c.pattern);if(c.audio&&w>24){colour(g,0xffffffffu);text(g,"Audio",x+2,y+3,w-4,bh-2,11);}if(w>24&&p>=0&&pt_info((unsigned)p,&e)){colour(g,0xffffffffu);text(g,e.name,x+2,y+3,w-4,bh-2,11);}
             }
         }
         if(arrange_range){int r0=arrange_anchor_row<arrange_row?arrange_anchor_row:arrange_row,r1=arrange_anchor_row<arrange_row?arrange_row:arrange_anchor_row;

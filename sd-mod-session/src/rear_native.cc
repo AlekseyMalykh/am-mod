@@ -1,6 +1,9 @@
 #include "rear_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
 #include "sample_record_native.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record_ui.h"
+#endif
 #endif
 #ifdef MPC_MULTI_INPUT_STAGE1
 #include "source_channel.h"
@@ -108,6 +111,7 @@ struct Session {
     unsigned destinations=0;
     int start_source=-1;
     sample_record_config record_config{};
+    sample_record_take_info take_info{};
     int64_t result_tick=-1;
     std::atomic<unsigned> record_complete{0};
     std::atomic<unsigned> cancel_requested{0};
@@ -285,7 +289,7 @@ int owner_tick(void *p) {
 #ifdef MPC_MULTI_INPUT_STAGE3
         if(s->multirecord){
             if(!properties||s->record_config.rate!=44100)throw "Input recorder is not ready";
-            if(s->record_config.to_seq&&FIELD(things,0x1c8,uintptr_t)!=s->record_config.sequence)throw "Sequence changed before recording";
+            if(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(things,0x1c8,uintptr_t)!=s->record_config.sequence)throw "Sequence changed before recording";
             for(const auto&row:s->record_config.row)if(row.enabled&&row.source!=0&&!source_input_external(s->start_source))throw "Choose Mic, Rear or USB";
             if(!sample_record_begin("/data/TempProjects/Temp-Project_[ProjectData]",&s->record_config))throw "Cannot create recording files";
             message(s,1,"Waiting for input");s->phase.store(2,std::memory_order_release);if(s->cancel_requested.load())sample_record_cancel();else if(s->stop_requested.load())sample_record_stop();return 0;
@@ -307,7 +311,11 @@ int owner_tick(void *p) {
         try { applied = assign(s); } catch (...) {}
 #ifdef MPC_MULTI_INPUT_STAGE3
         if(s->multirecord){
-            if(applied){s->result_tick=sample_record_start_tick();s->record_complete.store(1,std::memory_order_release);message(s,2,"Recorded pads saved");}
+            if(applied){
+                auto&info=s->take_info;info={};info.count=s->destinations;info.frames=sample_record_frames();info.rate=s->record_config.rate;info.tap=s->record_config.tap;info.start=sample_record_start_tick();info.end=sample_record_end_tick();
+                for(unsigned g=0;g<info.count;++g){info.pads[g]=s->targets[g];for(const auto&r:s->record_config.row)if(r.enabled&&r.pad==info.pads[g])info.sources[g]|=1u<<r.source;
+                    const char*path=sample_record_file(g);const char*asset=std::strstr(path,"RecordInputs-");std::snprintf(info.assets[g],sizeof info.assets[g],"%s",asset?asset:path);}
+                s->result_tick=sample_record_start_tick();s->record_complete.store(1,std::memory_order_release);message(s,2,"Recorded pads saved");}
             else{for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));message(s,3,"Cannot assign pads; WAV files retained");}
             sample_record_release(1);
         }else
@@ -657,7 +665,11 @@ extern "C" void rear_native_project_changed() {
     sample_record_cancel();
 #endif
 }
-extern "C" int rear_mic_screen_visible(void) { return mic_screen_visible.load(std::memory_order_acquire); }
+extern "C" int rear_mic_screen_visible(void) { return mic_screen_visible.load(std::memory_order_acquire)
+#ifdef MPC_MULTI_INPUT_STAGE3
+    ||sample_record_ui_arranging()
+#endif
+    ; }
 extern "C" void rear_native_tick(int visible) {
 #ifdef MPC_MULTI_INPUT_STAGE1
     {static unsigned last_missed,success_logged,lines;unsigned diag[3];source_monitor_diagnostics(diag);
@@ -729,7 +741,7 @@ extern "C" void rear_native_tick(int visible) {
 #ifdef MPC_MULTI_INPUT_STAGE3
     if(s->multirecord&&s->phase.load(std::memory_order_acquire)==2){
         unsigned multi_state=sample_record_state();
-        if(source!=s->start_source||!model(s)||s->cancel_requested.load()||(s->record_config.to_seq&&FIELD(FIELD(s->copy,0x78,void*),0x1c8,uintptr_t)!=s->record_config.sequence)){
+        if(source!=s->start_source||!model(s)||s->cancel_requested.load()||(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(FIELD(s->copy,0x78,void*),0x1c8,uintptr_t)!=s->record_config.sequence)){
             sample_record_cancel();
             if(multi_state==SAMPLE_RECORD_READY||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_IDLE){sample_record_release(0);message(s,3,"Recording cancelled: input/project changed");s->phase.store(0);s->busy.store(false);}
         }
@@ -847,8 +859,9 @@ extern "C" int sample_record_native_start(const sample_record_config*config,unsi
 extern "C" int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uintptr_t*sequence,unsigned*to_seq){
     auto*s=session.load();if(!s||!s->record_complete.exchange(0,std::memory_order_acq_rel))return 0;
     if(!model(s))return 0;
-    *count=s->destinations;std::memcpy(pads,s->targets,sizeof s->targets);*tick=s->result_tick;*sequence=s->record_config.sequence;*to_seq=s->record_config.to_seq;return 1;
+    *count=s->destinations;std::memcpy(pads,s->targets,sizeof s->targets);*tick=s->result_tick;*sequence=s->record_config.sequence;*to_seq=s->record_config.to_arrange?0:s->record_config.to_seq;return 1;
 }
+extern "C" int sample_record_native_take_info(sample_record_take_info*out){auto*s=session.load();if(!out||!s||!model(s)||!s->take_info.count)return 0;*out=s->take_info;return 1;}
 extern "C" void sample_record_native_cancel(){auto*s=session.load();if(s&&s->multirecord){s->cancel_requested.store(1);s->stop_requested.store(1);}sample_record_cancel();}
 #endif
 extern "C" unsigned rear_native_occupied() { auto *s = session.load(); return s ? s->occupied.load() : 0; }
