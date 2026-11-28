@@ -632,6 +632,18 @@ extern "C" int rear_native_mic_event(unsigned *pad) {
     seen = n; if (pad) *pad = mic_pad.load();
     return 1;
 }
+extern "C" int rear_native_arrange_context(uintptr_t*base,void**context,void**services,uintptr_t*program,uint64_t*epoch,uint64_t reserved[2]){
+ auto*s=session.load();if(!s||!s->live.load()||!base||!context||!services||!program||!epoch||!reserved)return 0;void*things=FIELD(s->copy,0x78,void*);void*p=things?FIELD(things,0xb8,void*):nullptr;if(!p)return 0;
+ *base=image;*context=s->copy;*services=s->services;*program=(uintptr_t)p;*epoch=s->epoch.load();reserved[0]=reserved[1]=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+ if(s->busy.load()&&s->multirecord)for(const auto&r:s->record_config.row)if(r.enabled&&r.pad<128)reserved[r.pad/64]|=UINT64_C(1)<<(r.pad%64);
+#endif
+ return 1;
+}
+extern "C" uintptr_t rear_native_arrange_sample(unsigned pad,uint64_t*frames){
+ auto*s=session.load();if(!s||!s->live.load()||pad>=128||!frames)return 0;void*things=FIELD(s->copy,0x78,void*);void*p=things?FIELD(things,0xb8,void*):nullptr;if(!p)return 0;void*instrument=native<void*(*)(void*,int)>(0x286bbe0)(p,(int)pad);if(!instrument)return 0;uintptr_t sample[2]{};pad_source_layer_sample(instrument,0,sample,image+0x2803b90);uintptr_t result=0;
+ if(sample[0]&&FIELD((void*)sample[0],0x130,void*)&&native<int(*)(void*)>(0x2941f90)((void*)sample[0])==44100&&native<int(*)(void*)>(0x2941f70)((void*)sample[0])==2){int n=native<int(*)(void*)>(0x2941f80)((void*)sample[0]);if(n>0){*frames=(uint64_t)n;result=sample[0];}}pad_assignment_release(image,sample);return result;
+}
 extern "C" int rear_native_install(uintptr_t base) {
     image = base;
     auto *instruction = reinterpret_cast<uint32_t *>(base+0x14e9cfc);

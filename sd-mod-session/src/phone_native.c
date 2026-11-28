@@ -454,6 +454,11 @@ static struct mixer_session *mixer_ui_session;
 int sample_record_mix_snapshot(struct mixer_project*p,int*pending){return mixer_ui_session&&mixer_session_status(mixer_ui_session)==1&&mixer_control_source_snapshot(mixer_session_control(mixer_ui_session),p,pending);}
 int sample_record_mix_set(unsigned source,unsigned field,float value){return mixer_ui_session&&mixer_session_status(mixer_ui_session)>=0&&mixer_control_source_set(mixer_session_control(mixer_ui_session),source,field,value);}
 uint64_t sample_record_mix_generation(void){return mixer_archive_generation();}
+#ifdef MPC_MULTI_INPUT_STAGE5
+#include "arrange_audio_cache.h"
+int arrange_audio_route_copy(unsigned source,unsigned target){struct mixer_control*c=mixer_ui_session?mixer_session_control(mixer_ui_session):NULL;if(!c)return 0;int output=mixer_control_output(c,source);return output>=0&&(mixer_control_output(c,target)==output||mixer_control_set_output(c,target,(unsigned)output));}
+int arrange_audio_routes_ready(void){struct mixer_project p;int pending=0;return sample_record_mix_snapshot(&p,&pending)&&!pending;}
+#endif
 #endif
 /* Set by the button hook on a double Stop; the UI owner forwards it to the session. */
 static _Atomic unsigned mixer_flush_request;
@@ -1482,6 +1487,9 @@ static void tick(void *unused)
     int compressor_running=compressor_ui_tick();
 #endif
 #ifdef MPC_SONG_UI
+#ifdef MPC_MULTI_INPUT_STAGE5
+    arrange_audio_cache_tick();
+#endif
     song_ui_tick();
     song_name_bind();
 #endif

@@ -39,7 +39,7 @@ Result Arrangement::validate(const Library&library)const{
            ||c.start<0||c.length<=0||c.start>length||c.length>length-c.start)return Result::invalid;
         if(!c.audio_asset.empty()){
             if(c.pattern||c.audio_asset.size()>127||c.audio_asset.find('\0')!=std::string::npos||c.audio_asset.find("..")!=std::string::npos||c.audio_asset[0]=='/'||c.audio_asset.find('\\')!=std::string::npos
-               ||!c.audio_frames||c.audio_frames>(UINT32_MAX-36)/6||c.audio_rate!=44100||c.audio_pad>=128||!c.audio_sources||c.audio_sources>15||c.audio_tap>2||c.offset)return Result::invalid;
+               ||!c.audio_frames||c.audio_frames>(UINT32_MAX-36)/6||c.audio_rate!=44100||c.audio_pad>=128||!c.audio_sources||c.audio_sources>15||c.audio_tap>2||c.audio_ticks<=0||c.offset<0||c.offset>=c.audio_ticks||c.length>c.audio_ticks-c.offset)return Result::invalid;
         }else{const auto*p=pattern(library,c.pattern);if(!p)return Result::stale;
             if(p->length()<=0||c.offset<0||c.offset>=p->length())return Result::invalid;}
 
@@ -65,8 +65,8 @@ Result Arrangement::copy_clip(Id source,Id track,std::int64_t start,const Librar
     return result;
 }
 Result Arrangement::move_clip(Id id,Id track,std::int64_t start,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;c->track=track;c->start=start;return Result::ok;});}
-Result Arrangement::resize_clip(Id id,std::int64_t length,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;if(!c->audio_asset.empty()&&c->length!=length)return Result::unsupported;c->length=length;return Result::ok;});}
-Result Arrangement::edit_clip(Id id,Id track,std::int64_t start,std::int64_t length,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;if(!c->audio_asset.empty()&&c->length!=length)return Result::unsupported;c->track=track;c->start=start;c->length=length;return Result::ok;});}
+Result Arrangement::resize_clip(Id id,std::int64_t length,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;if(!c->audio_asset.empty()&&(length<=0||length>c->audio_ticks-c->offset))return Result::invalid;c->length=length;return Result::ok;});}
+Result Arrangement::edit_clip(Id id,Id track,std::int64_t start,std::int64_t length,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;if(!c->audio_asset.empty()&&(length<=0||length>c->audio_ticks-c->offset))return Result::invalid;c->track=track;c->start=start;c->length=length;return Result::ok;});}
 Result Arrangement::rebind_clip(Id id,Id pattern,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;c->pattern=pattern;return Result::ok;});}
 Result Arrangement::erase_clip(Id id,const Library&library){return change(*this,library,[&](Arrangement&s){auto it=std::find_if(s.clips.begin(),s.clips.end(),[&](const ArrangementClip&c){return c.id==id;});if(it==s.clips.end())return Result::invalid;s.clips.erase(it);return Result::ok;});}
 Result Arrangement::erase_track(Id id,const Library&library){return change(*this,library,[&](Arrangement&s){
@@ -74,18 +74,21 @@ Result Arrangement::erase_track(Id id,const Library&library){return change(*this
     s.tracks.erase(it);s.clips.erase(std::remove_if(s.clips.begin(),s.clips.end(),[&](const ArrangementClip&c){return c.track==id;}),s.clips.end());return Result::ok;});}
 Result Arrangement::cut_clip(Id id,std::int64_t cursor,const Library&library,Id&out){
     Id created=0;auto result=change(*this,library,[&](Arrangement&s){
-        auto*c=clip(s,id);if(!c)return Result::invalid;if(!c->audio_asset.empty())return Result::unsupported;
+        auto*c=clip(s,id);if(!c)return Result::invalid;
         if(cursor<=c->start||cursor>=c->start+c->length)return Result::invalid;
-        auto*p=pattern(library,c->pattern);if(!p)return Result::stale;
+        auto*p=c->audio_asset.empty()?pattern(library,c->pattern):nullptr;if(c->audio_asset.empty()&&!p)return Result::stale;
         if(s.clips.size()>=arrangement_clip_limit||!next_id(s,created))return Result::limit;
-        auto right=*c;auto delta=cursor-c->start;right.id=created;right.start=cursor;right.length-=delta;right.offset=phase(c->offset,delta,p->length());c->length=delta;s.clips.push_back(right);return Result::ok;
+        auto right=*c;auto delta=cursor-c->start;right.id=created;right.start=cursor;right.length-=delta;right.offset=p?phase(c->offset,delta,p->length()):c->offset+delta;c->length=delta;s.clips.push_back(right);return Result::ok;
     });if(result==Result::ok)out=created;return result;
 }
 Result Arrangement::join_clips(Id first,Id second,const Library&library){return change(*this,library,[&](Arrangement&s){
     if(first==second)return Result::invalid;
     auto*a=clip(s,first),*b=clip(s,second);if(!a||!b)return Result::invalid;
     if(a->start>b->start)std::swap(a,b);
-    if(!a->audio_asset.empty()||!b->audio_asset.empty())return Result::unsupported;
+    if(!a->audio_asset.empty()||!b->audio_asset.empty()){
+        if(a->audio_asset.empty()||a->audio_asset!=b->audio_asset||a->audio_pad!=b->audio_pad||a->audio_frames!=b->audio_frames||a->audio_ticks!=b->audio_ticks||a->audio_rate!=b->audio_rate||a->audio_sources!=b->audio_sources||a->audio_tap!=b->audio_tap||a->track!=b->track||a->muted!=b->muted||a->start+a->length!=b->start||a->offset+a->length!=b->offset)return Result::invalid;
+        Id remove=b->id;a->length+=b->length;s.clips.erase(std::find_if(s.clips.begin(),s.clips.end(),[&](const ArrangementClip&c){return c.id==remove;}));return Result::ok;
+    }
     const auto*p=pattern(library,a->pattern);if(!p)return Result::stale;
     if(a->track!=b->track||a->pattern!=b->pattern||a->muted!=b->muted||a->start+a->length!=b->start||phase(a->offset,a->length,p->length())!=b->offset)return Result::invalid;
     Id remove=b->id;a->length+=b->length;s.clips.erase(std::find_if(s.clips.begin(),s.clips.end(),[&](const ArrangementClip&c){return c.id==remove;}));return Result::ok;

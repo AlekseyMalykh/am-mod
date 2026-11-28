@@ -1367,6 +1367,10 @@ void step_native_set_render_from(int64_t from){step_native_set_render_range(from
 /* Use the destination Sequence's own signature map, not the Step UI's current
  * sequence or a 4/4 constant. A 30720-tick Arrange needs 11 bars in 6/8. */
 #include "arrangement_timing.h"
+#ifdef MPC_MULTI_INPUT_STAGE5
+#include "arrange_audio_cache.h"
+static struct arrange_audio_window render_audio[ARRANGE_AUDIO_WINDOWS];
+#endif
 /* Shared writer: whole arrangement into (seq,list). seq_index is for messages only. */
 static int render_into(void *c,void *things,void *seq,void *list,int confirm,char*msg,unsigned msg_size)
 {
@@ -1376,10 +1380,18 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     if(!key||!key[0]||strnlen(key,128)>=128){snprintf(msg,msg_size,"Program identity unavailable");return -1;}
     int map[128];for(unsigned pad=0;pad<128;++pad)map[pad]=FN(0x157f800,int(*)(void*,int))(c,(int)pad);
     unsigned added=0;int64_t song=0;
+#ifdef MPC_MULTI_INPUT_STAGE5
+    uint64_t receipt=0;int audio_count=pt_arr_audio_windows(render_from,render_to,render_audio,ARRANGE_AUDIO_WINDOWS,&receipt);if(audio_count<0){snprintf(msg,msg_size,"Invalid audio clip window");return -1;}
+    int prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_cache_error():"Preparing audio ranges...");return prepared<0?-1:-3;}
+    int r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
+#else
     int r=am_arrange_render(key,map,0,render_added,8192,&added,&song);
+#endif
     if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused");return -1;}
+#ifndef MPC_MULTI_INPUT_STAGE5
     if(render_from>0||render_to>0){unsigned k=0;for(unsigned i=0;i<added;++i)if(render_added[i].time>=render_from&&(!render_to||render_added[i].time<render_to)){struct step_event e=render_added[i];e.time-=render_from;render_added[k++]=e;}
         added=k;song=render_to?render_to-render_from:song-render_from;if(song<=0){snprintf(msg,msg_size,"Nothing after the cursor");return -1;}}
+#endif
     int bars=arrangement_native_required_bars(base,seq,song);
     if(bars<1||bars>128){snprintf(msg,msg_size,"Destination length unavailable or over 128 bars");return -1;}
     unsigned removed=0;

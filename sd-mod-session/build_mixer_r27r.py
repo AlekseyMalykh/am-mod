@@ -37,11 +37,13 @@ multi_input_trial = os.environ.get('AM_MOD_MULTI_INPUT_STAGE1') == '1'
 multi_input_stage2 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE2') == '1'
 multi_input_stage3 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE3') == '1'
 multi_input_stage4 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE4') == '1'
+multi_input_stage5 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE5') == '1'
 assert not multi_input_stage3 or multi_input_stage2,'Stage 3 requires source FX/routing'
 assert not multi_input_stage2 or multi_input_trial,'Stage 2 requires the independent input hook'
 if multi_input_trial:sources += ['src/source_channel.c']
 if multi_input_stage2:sources += ['src/source_mixer.c']
 if multi_input_stage3:sources += ['src/sample_record.cc','src/sample_record_ui.c']
+if multi_input_stage5:sources += ['src/arrange_audio_cache.cc']
 pad_midi_trial = os.environ.get('AM_MOD_PAD_MIDI_RECORDING_TRIAL') == '1'
 pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
@@ -86,6 +88,9 @@ if multi_input_stage4:
     common.append('-DMPC_MULTI_INPUT_STAGE4=1')
     for name in ('src/source_mixer.h','src/mixer_model.h','src/mixer_buses.h','src/mixer_route_native.h'):
         hashes[name]=sha((R/name).read_bytes())
+if multi_input_stage5:
+    assert multi_input_stage4
+    common.append('-DMPC_MULTI_INPUT_STAGE5=1')
 version_override=os.environ.get('AM_MOD_VERSION_OVERRIDE','')
 if version_override:
     assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,39}',version_override),'Invalid test version'

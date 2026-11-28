@@ -55,6 +55,10 @@ int batch_chop_begin(uintptr_t base,void *context,void *services,unsigned source
                      const unsigned *slices,const unsigned *destinations,unsigned count);
 int batch_chop_submit(uintptr_t base,void *context,void *services,unsigned source,
                       const unsigned *slices,const unsigned *destinations,unsigned count);
+struct batch_audio_range {unsigned source,target;uint64_t first,end;uintptr_t expected_sample;};
+/* Control owner, transport stopped. Independent native Extract results from
+ * immutable frame ranges. Source markers never change; empty targets only. */
+int batch_range_begin(uintptr_t,void*context,void*services,const struct batch_audio_range*,unsigned count);
 /* One independent native mono Sample, channel0 Left/1 Right. Same-pad
  * replacement is supported; Copy/Assign/conversion form one Undo command. */
 int batch_mono_begin(uintptr_t base,void *context,void *services,unsigned source,unsigned target,unsigned channel);

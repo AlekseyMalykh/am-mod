@@ -14,6 +14,7 @@ struct ArrangementClip {
      * asset is a stable take identity, not an absolute SD mount path. */
     std::string audio_asset;
     std::uint64_t audio_frames=0;
+    std::int64_t audio_ticks=0;
     unsigned audio_rate=0,audio_pad=0,audio_sources=0,audio_tap=0;
 };
 struct Arrangement {

@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 int rear_native_install(uintptr_t base);
+int rear_native_arrange_context(uintptr_t*base,void**context,void**services,uintptr_t*program,uint64_t*epoch,uint64_t reserved[2]);
+uintptr_t rear_native_arrange_sample(unsigned pad,uint64_t*frames);
 typedef void *(*rear_render_fn)(void *,void *,void *);
 void *rear_native_process(void *thread,void *position,void *buffer,rear_render_fn original);
 void rear_native_bind(void *copy_context, void *services);

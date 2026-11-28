@@ -26,6 +26,7 @@ static thread_local int snapshot_source=-1;
 extern "C" void *batch_copy_source(void*p,int source){if(snapshot&&p==snapshot_program&&source==snapshot_source)return snapshot;return FN(0x286bbe0,void*(*)(void*,int))(p,source);}
 struct Pair{uintptr_t a,b;};
 struct Row{void*command=nullptr;void*source=nullptr;void*extract=nullptr;void*slice=nullptr;unsigned from=0,to=0,command_from=0;int map=0;bool extraction_started=false;
+ uintptr_t expected_sample=0;bool require_empty=false;
  int mono=-1;void*functions=nullptr,*project=nullptr,*service=nullptr,*pool=nullptr,*assignment=nullptr;
  uintptr_t converted[2]{};uint64_t mono_name=0;bool assignment_started=false,copy_started=false;
 #ifdef MPC_PAD_EQ
@@ -135,6 +136,8 @@ struct Batch{
     void*s=FN(0x286bbe0,void*(*)(void*,int))(import_program?import_program:p,r.from);if(!s)return 1;
     auto v=F(s,0,uintptr_t*);Pair info=((Pair(*)(void*,int))v[7])(s,0);
     r.source=((void*(*)(void*,int,const Pair*))v[14])(s,0,&info);if(!r.source)return 1;
+    if(r.require_empty){void*target=FN(0x286bbe0,void*(*)(void*,int))(p,(int)r.to);if(!target||FN(0x2804760,int(*)(void*))(target))return 1;}
+    if(r.expected_sample){uintptr_t sample[2]={};step_layer_sample(s,0,sample,base+0x2803b90);bool same=sample[0]==r.expected_sample;if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);if(!same)return 1;}
     /* Imported PGM MIDI mapping is a separate opt-in Router operation.
      * Preserve the destination's existing native pad note here. */
     r.map=F(p,0x16a8+((import_program?r.to:r.from)+0x84)*4,int);
@@ -558,6 +561,28 @@ static std::shared_ptr<Batch> prepare_chops(void*context,void*services,unsigned 
   return batch;
  }catch(const std::exception&e){std::fprintf(stderr,"CHOP PREPARE_FAILED reason=%s\n",e.what());if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);return {};}
  catch(...){std::fprintf(stderr,"CHOP PREPARE_FAILED unknown_exception\n");if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);return {};}
+}
+extern "C" int batch_range_begin(uintptr_t b,void*context,void*services,const batch_audio_range*ranges,unsigned count){
+ base=b;if(!context||!services||!ranges||!count||count>BATCH_MAX_ITEMS)return 0;
+ try{
+  unsigned src[BATCH_MAX_ITEMS],dst[BATCH_MAX_ITEMS];for(unsigned i=0;i<count;++i){src[i]=ranges[i].source;dst[i]=ranges[i].target;if(src[i]>=128||dst[i]>=128||src[i]==dst[i]||!ranges[i].expected_sample)return 0;}
+  auto batch=prepare(context,src,dst,count,true);if(!batch)return 0;
+  void*things=F(context,0x78,void*),*program=things?F(things,0xb8,void*):nullptr,*project=F(context,0xc8,void*),*pool=project?F(project,0x1278,void*):nullptr;
+  void*functions=lookup(services,base+0x6e09000);if(!program||!pool||!functions||!F(context,0x70,void*)||!F(context,0x48,void*))return 0;
+  uint64_t total=0;
+  for(unsigned i=0;i<count;++i){const auto&request=ranges[i];auto&r=batch->rows[i];r.expected_sample=request.expected_sample;r.require_empty=true;
+   void*instrument=FN(0x286bbe0,void*(*)(void*,int))(program,(int)src[i]);uintptr_t sample[2]={};step_layer_sample(instrument,0,sample,base+0x2803b90);
+   bool same=sample[0]==request.expected_sample;int frames=same?FN(0x2941f80,int(*)(void*))((void*)sample[0]):0;if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);
+   if(!same||frames<=0||request.first>=request.end||request.end>(uint64_t)frames||FN(0x2804760,int(*)(void*))(FN(0x286bbe0,void*(*)(void*,int))(program,(int)dst[i])))return 0;
+   total+=request.end-request.first;if(total>8388608)return 0;
+   r.slice=FN(0xb51418,void*(*)(size_t))(0x368);try{FN(0x2949dd0,void(*)(void*,int64_t,int64_t,int64_t,int,int64_t))(r.slice,(int64_t)request.first,(int64_t)request.first,(int64_t)request.end,0,0);}catch(...){FN(0xb51408,void(*)(void*,size_t))(r.slice,0x368);r.slice=nullptr;throw;}
+   if(F(r.slice,0x78,int64_t)!=(int64_t)request.first||F(r.slice,0xd0,int64_t)!=(int64_t)request.end)return 0;
+   char title[64];std::snprintf(title,sizeof title,"Arrange-%c%02u-%llu",'A'+src[i]/16,src[i]%16+1,(unsigned long long)request.first);uint64_t candidate=0,name=0;uintptr_t none[2]={};
+   FN(0xf535c0,void(*)(uint64_t*,const char*))(&candidate,title);batch_name_result(pool,&candidate,none,&name,base+0x292f0e0);FN(0xf0a290,void(*)(uint64_t*))(&candidate);
+   void*memory=FN(0xb51418,void*(*)(size_t))(0xb0);try{FN(0x143ed40,void(*)(void*,const uint64_t*,int,void*,void*,void*,void*,void*,void*))(memory,&name,(int)dst[i],r.slice,instrument,project,functions,F(context,0x70,void*),F(context,0x48,void*));}catch(...){FN(0xb51408,void(*)(void*,size_t))(memory,0xb0);FN(0xf0a290,void(*)(uint64_t*))(&name);throw;}r.extract=memory;FN(0xf0a290,void(*)(uint64_t*))(&name);
+  }
+  return enqueue_operation(context,batch,count);
+ }catch(...){return 0;}
 }
 extern "C" int batch_chop_submit(uintptr_t b,void*context,void*services,unsigned source,const unsigned*slices,const unsigned*dst,unsigned count){
  base=b;auto command=prepare_chops(context,services,source,slices,dst,count);return dispatch(context,command);

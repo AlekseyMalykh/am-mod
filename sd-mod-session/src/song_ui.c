@@ -35,6 +35,7 @@ extern int internal_storage_enabled(void) __attribute__((weak));
 extern unsigned step_native_transport_state(void) __attribute__((weak));
 static _Atomic unsigned arrangement_active;
 static _Atomic unsigned arrangement_editor;
+static _Atomic unsigned arrange_audio_preparing;
 static _Atomic unsigned arrange_naming; /* Arrange rename: pads type letters */
 static void arrange_open(void),arrange_close(void),arrange_paint(void*),arrange_tick(void);
 static int arrange_button(unsigned,int),arrange_control(unsigned,unsigned,int),arrange_forwarded_release(unsigned);
@@ -339,7 +340,7 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)){
 #ifdef MPC_MULTI_INPUT_STAGE4
-        if(code==0x51){if(!sample_record_ui_arranging())return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif
         if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;

@@ -20,6 +20,8 @@ void fail_sample_creation(void*functions,const uintptr_t*sample,const uintptr_t*
  out[0]=out[1]=0;++native_create_requests;
 }
 extern void check_empty_audio_source(void),check_fail_sample_creation(void);
+static int range_busy_target=-1;
+static int range_occupied(void*p){return p==pads[0]||(range_busy_target>=0&&p==pads[range_busy_target]);}
 static unsigned exported,exported_at[128],fail_extract_at,extract_attempts,partial_failure,partial_undone;
 static unsigned bad_assignment_at;
 static unsigned char export_inner[128][0xc8],export_samples[128][0x200],export_data[128][0x20],export_layers[128][0x600];
@@ -127,6 +129,17 @@ extract_worker=1;((void(*)(void*))FIELD(extract_action,0,uintptr_t))(extract_act
 batch_copy_poll(&status);assert(status.phase==BATCH_JOB_DONE&&status.done==2&&exported==2&&!FIELD(context,0x50,unsigned));
 assert(batch_copy_release());cmd=(void*)kept[0];assert(((int(*)(void*))FIELD((void*)FIELD(cmd,0,uintptr_t),0x48,uintptr_t))(cmd)==0&&!exported);
 puts("PASS async Chop job: no extraction before worker, sequential two native Copy-plus-extract rows, progress, context lifetime, duplicate start blocked, Done acknowledgement and one Undo; queue and PCM remain fixtures");
+/* Arrange arbitrary immutable ranges use the same native command queue. */
+extract_queued=0;extract_attempts=0;stub(0x2804760,range_occupied);__builtin___clear_cache((char*)base,(char*)(base+0x7500000));
+struct batch_audio_range ranges[2]={{0,4,120,420,(uintptr_t)sample_native},{0,5,800,1200,(uintptr_t)sample_native}};
+assert(batch_range_begin(base,context,service_locator,ranges,2));batch_copy_poll(&status);assert(status.phase==BATCH_JOB_PREPARE&&extract_attempts==0);
+extract_worker=1;((void(*)(void*))FIELD(extract_action,0,uintptr_t))(extract_action+16);extract_worker=0;batch_copy_poll(&status);assert(status.phase==BATCH_JOB_DONE&&exported==2&&exported_at[4]==120&&exported_at[5]==800);assert(batch_copy_release());
+assert(FIELD(slice_a,0x78,int64_t)==100&&FIELD(slice_a,0xd0,int64_t)==500&&FIELD(slice_b,0x78,int64_t)==700&&FIELD(slice_b,0xd0,int64_t)==1000);
+cmd=(void*)kept[0];assert(((int(*)(void*))FIELD((void*)FIELD(cmd,0,uintptr_t),0x48,uintptr_t))(cmd)==0&&!exported);extract_queued=0;
+ranges[0].expected_sample++;assert(!batch_range_begin(base,context,service_locator,ranges,2));ranges[0].expected_sample--;ranges[1].end=1601;assert(!batch_range_begin(base,context,service_locator,ranges,2));ranges[1].end=1200;
+range_busy_target=4;assert(!batch_range_begin(base,context,service_locator,ranges,2));range_busy_target=-1;
+assert(batch_range_begin(base,context,service_locator,ranges,2));range_busy_target=5;unsigned attempted=extract_attempts;extract_worker=1;((void(*)(void*))FIELD(extract_action,0,uintptr_t))(extract_action+16);extract_worker=0;batch_copy_poll(&status);assert(status.phase==BATCH_JOB_FAILED&&extract_attempts==attempted&&!exported);assert(batch_copy_release());range_busy_target=-1;extract_queued=0;
+puts("PASS Arrange arbitrary native ranges: async Copy+Extract, immutable source markers, group Undo, wrong source/frames/occupied target rejection and all-target worker preflight before first mutation; PCM adapter checked separately");
 /* Execute the actual ExtractSliceCommand and SampleEditFunctions pipeline
  * up to native Sample creation, instead of replacing the entire perform.
  * Mode1 deliberately uses the source generator directly (no crop wrapper).
