@@ -188,6 +188,9 @@ static void repaint(void *p)
 { if (p) FN(0x1149880,void(*)(void*,uint64_t,uint64_t))(p,0,FIELD(p,0x28,uint64_t)); }
 static unsigned button_bit(unsigned code)
 {
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(code==0x51)return 65536u;
+#endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(code==0x4b)return 32u;
     if(code==0x52)return 64u;
@@ -290,7 +293,11 @@ int song_ui_pads_active(void){
 }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 /* Arrange owns the pads: in the block editor they play/choose rows, on the lane they choose a sequence. */
-int song_ui_pattern_pads(void){return atomic_load(&shown)&&atomic_load(&arrangement_active)&&(atomic_load(&arrangement_editor)||atomic_load(&arrange_naming));}
+int song_ui_pattern_pads(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ if(atomic_load(&shown)&&sample_record_ui_arranging()&&sample_record_ui_minimized())return 1;
+#endif
+ return atomic_load(&shown)&&atomic_load(&arrangement_active)&&(atomic_load(&arrangement_editor)||atomic_load(&arrange_naming));}
 /* Arrange lane: the pad still selects the sequence natively; Arrange also asks to add it. */
 /* Loop LED while Arrange is on screen: lane and block editor have separate loops. */
 static int arrange_loop_lit(void);
@@ -305,6 +312,9 @@ int song_ui_arrange_lane(void){
 static void arrange_pad(unsigned pad,int shifted);
 void song_ui_pattern_pad(unsigned pad,int shifted,uint64_t value){
     if(value!=song_ui_ticket()||!atomic_load(&shown)||!atomic_load(&arrangement_active))return;
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging()&&sample_record_ui_minimized())return;
+#endif
     if(atomic_load(&arrangement_editor)){if(step_pattern_pad)step_pattern_pad(pad,shifted);}
     else arrange_pad(pad,shifted);
 }
@@ -328,6 +338,9 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if(!down) return (atomic_load(&owned_buttons)&bit)!=0;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(code==0x51){if(!sample_record_ui_arranging())return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
+#endif
         if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;
     }

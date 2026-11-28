@@ -30,6 +30,7 @@ unsigned sample_record_state(void);
 uint64_t sample_record_frames(void);
 int64_t sample_record_start_tick(void);
 int64_t sample_record_end_tick(void);
+void sample_record_peaks(unsigned group,float peaks[2]);
 const char*sample_record_error(void);
 const char*sample_record_file(unsigned);
 void sample_record_release(int keep);

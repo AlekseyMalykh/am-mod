@@ -22,6 +22,7 @@ struct Recorder {
  std::atomic<unsigned> state{SAMPLE_RECORD_IDLE},stop{0},cancel{0},failure{0},users{0};
  std::atomic<uint64_t> written{0},read{0},frames{0};
  std::atomic<int64_t> tick{-1},end_tick{-1};
+ std::atomic<uint32_t> peaks[3][2]{};
  double musical_duration=0;
  std::thread worker;
  ~Recorder(){cancel.store(1);if(worker.joinable())worker.join();std::free(ring);}
@@ -71,6 +72,7 @@ extern "C" int sample_record_begin(const char*directory,const sample_record_conf
  unsigned pads[3]{};unsigned count=sample_record_groups(c,pads);if(!count)return 0;
  auto*ring=static_cast<float*>(std::calloc((size_t)ring_size*6,sizeof(float)));if(!ring)return 0;
  rec.config=*c;rec.config.limit=c->limit?std::min<uint64_t>(c->limit,(UINT32_MAX-36)/6):(UINT32_MAX-36)/6;
+ for(auto&group:rec.peaks)for(auto&peak:group)peak.store(0,std::memory_order_relaxed);
  rec.count=count;std::memcpy(rec.pads,pads,sizeof pads);rec.ring=ring;
  /* Touch capture pages on the preparation owner before arming. */
  for(size_t i=0;i<(size_t)ring_size*6;i+=1024)static_cast<volatile float*>(ring)[i]=0;
@@ -87,6 +89,7 @@ extern "C" unsigned sample_record_state(){return rec.state.load(std::memory_orde
 extern "C" uint64_t sample_record_frames(){return rec.frames.load(std::memory_order_acquire);}
 extern "C" int64_t sample_record_start_tick(){return rec.tick.load(std::memory_order_acquire);}
 extern "C" int64_t sample_record_end_tick(){return rec.end_tick.load(std::memory_order_acquire);}
+extern "C" void sample_record_peaks(unsigned group,float out[2]){if(!out)return;for(unsigned ch=0;ch<2;++ch){uint32_t bits=group<3?rec.peaks[group][ch].load(std::memory_order_relaxed):0;std::memcpy(out+ch,&bits,4);}}
 extern "C" const char*sample_record_error(){static const char*errors[]={"","Recording file error","Recording buffer overflow","Input sample rate changed","No audio recorded","Mixer audio block failed"};unsigned e=rec.failure.load();return e<6?errors[e]:"Recording failed";}
 extern "C" const char*sample_record_file(unsigned group){return group<rec.count?rec.paths[group]:"";}
 extern "C" void sample_record_release(int keep){
@@ -115,6 +118,7 @@ extern "C" void sample_record_audio_track(unsigned output,const float*l,const fl
 extern "C" void sample_record_audio_timing(double bpm,double ppq){if(block_frames&&std::isfinite(bpm)&&bpm>=20&&bpm<=999&&std::isfinite(ppq)&&ppq>=0&&ppq<1e8){block_bpm=bpm;block_ppq=ppq;}}
 extern "C" void sample_record_audio_commit(int good,int playing,int64_t tick){
  if(!block_frames)return;
+ for(unsigned g=0;g<rec.count;++g)for(unsigned ch=0;ch<2;++ch){float peak=0;for(unsigned n=0;n<block_frames;++n)peak=std::max(peak,std::fabs(finite(rec.mix[g][ch][n])));uint32_t bits;std::memcpy(&bits,&peak,4);rec.peaks[g][ch].store(bits,std::memory_order_relaxed);}
  if(rec.config.to_seq&&tick<0)playing=0;
  if(!good||(rec.config.to_arrange&&!block_bpm))rec.failure.store(BLOCK_ERROR);
  bool waiting=rec.state.load()==SAMPLE_RECORD_WAITING;
