@@ -822,6 +822,7 @@ static void arrange_paint(void*g){
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(mini)snprintf(status,sizeof status,"%s %.1fs / %u tracks / B3: Recorder",arrange_record_take?"REC":"Armed",(double)preview.frames/44100.,preview.count);
 #endif
+    if(arrange_play_state==4)snprintf(status,sizeof status,"Preparing audio ranges / Stop cancels");
     if(arrange_editing){char s[24];arrange_bbt(arrange_draft.start,s,sizeof s);if(arrange_draft.audio)snprintf(status,sizeof status,"Audio %s / In %.2fb / Len %.2fb",s,arrange_draft.offset/960.,arrange_draft.length/960.);else snprintf(status,sizeof status,"Preview bar %s / Length %.2f bars",s,arrange_draft.length/3840.);}
     colour(g,0xffaaaaaau);text_at(g,arrange_menu==7?"":arrange_menu?"DATA / Fader: choose":status,6,199,308,15,11,0x21);
     colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_editing&&arrange_draft.audio?"DATA time / K2 In / K3 length":arrange_menu==7?"Rename: Mod text input":arrange_menu?"B1 Back / B3 or click: Choose":"B3 New / Erase del / Shift+Erase copy",6,215,308,19,11,0x21);

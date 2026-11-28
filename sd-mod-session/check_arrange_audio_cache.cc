@@ -20,8 +20,10 @@ int main(){
  assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1&&total==1&&queued[0].target==1&&queued[0].expected_sample==105);assert(w[0].pad==1&&w[1].pad==1&&w[2].pad==6);
  assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1);finish();assert(arrange_audio_cache_prepare(w,3,stamp)==1&&calls==1&&releases==1&&routes==2);
  assert(arrange_audio_cache_prepare(w,3,stamp)==1&&calls==1);route_ready=false;assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1);route_ready=true;
+ auto malformed=w[0];w[0].source=128;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);w[0]=malformed;w[0].length=0;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);w[0]=malformed;assert(arrange_audio_cache_prepare(nullptr,1,stamp)==-1);
  auto good=w[0];w[0].frames++;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);w[0]=good;assert(arrange_audio_cache_prepare(w,1,stamp-1)==-1);
- samples[1]=999;assert(arrange_audio_cache_prepare(w,1,stamp)==0&&calls==2&&queued[0].target==2);phase=BATCH_JOB_FAILED;assert(arrange_audio_cache_prepare(w,1,stamp)==-1&&releases==2);
+ unsigned before_calls=calls,before_releases=releases;reserved[0]|=2;assert(arrange_audio_cache_prepare(w,1,stamp)==0&&queued[0].target==2);finish();assert(arrange_audio_cache_prepare(w,1,stamp)==1);reserved[0]=1;samples[2]=0;frames[2]=0;assert(calls==before_calls+1&&releases==before_releases+1);
+ samples[1]=999;assert(arrange_audio_cache_prepare(w,1,stamp)==0&&calls==before_calls+2&&queued[0].target==2);phase=BATCH_JOB_FAILED;assert(arrange_audio_cache_prepare(w,1,stamp)==-1&&releases==before_releases+2);
  accept=false;assert(arrange_audio_cache_prepare(w,1,stamp)==-1);accept=true;
  assert(arrange_audio_cache_prepare(w,1,stamp)==0);arrange_audio_cache_abandon();arrange_audio_cache_tick();assert(phase==BATCH_JOB_PREPARE);finish();arrange_audio_cache_tick();assert(phase==BATCH_JOB_IDLE);
  ++epoch;assert(arrange_audio_cache_prepare(w,1,stamp)==0);++epoch;finish();assert(arrange_audio_cache_prepare(w,1,stamp)==-1);

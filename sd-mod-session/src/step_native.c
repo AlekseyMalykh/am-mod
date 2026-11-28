@@ -1382,7 +1382,6 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     unsigned added=0;int64_t song=0;
 #ifdef MPC_MULTI_INPUT_STAGE5
     uint64_t receipt=0;int audio_count=pt_arr_audio_windows(render_from,render_to,render_audio,ARRANGE_AUDIO_WINDOWS,&receipt);if(audio_count<0){snprintf(msg,msg_size,"Invalid audio clip window");return -1;}
-    int prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_cache_error():"Preparing audio ranges...");return prepared<0?-1:-3;}
     int r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
 #else
     int r=am_arrange_render(key,map,0,render_added,8192,&added,&song);
@@ -1402,6 +1401,14 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
      if(node!=end){snprintf(msg,msg_size,"Sequence list unreadable");return -1;}}
     int seq_index=FIELD(seq,0x480,int);
     if(removed&&!confirm){snprintf(msg,msg_size,"Seq %02d has %u notes: press again to replace",seq_index+1,removed);return -2;}
+#ifdef MPC_MULTI_INPUT_STAGE5
+    /* Validate routing, event limits, destination length/list and replacement
+     * confirmation before allocating any Extract samples or playback pads. */
+    int prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);
+    if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_cache_error():"Preparing audio ranges...");return prepared<0?-1:-3;}
+    r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
+    if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused after preparation");return -1;}
+#endif
     void *old_c=controller,*old_s=sequence,*old_e=event_list;int64_t old_l=length;
     controller=c;sequence=seq;event_list=list;
     int ok=1;

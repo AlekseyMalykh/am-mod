@@ -30,6 +30,7 @@ extern "C" int arrange_audio_cache_prepare(arrange_audio_window*windows,unsigned
  if(completion_error){completion_error=false;return -1;}
  if(count>ARRANGE_AUDIO_WINDOWS||(!windows&&count)||!receipt||pt_serial()!=receipt)return fail("Arrangement changed during audio preparation");
  uintptr_t image=0,program=0;void*context=nullptr,*services=nullptr;uint64_t epoch=0,reserved[2]{};
+ for(unsigned i=0;i<count;++i){const auto&w=windows[i];if(w.source>=128||!w.frames||w.first>=w.end||w.end>w.frames||w.start<0||w.length<=0)return fail("Invalid audio range request");}
  if(!count&&!active)return 1;
  if(!rear_native_arrange_context(&image,&context,&services,&program,&epoch,reserved))return fail("Audio sample services unavailable");
  if(active)return 0;
@@ -38,7 +39,7 @@ extern "C" int arrange_audio_cache_prepare(arrange_audio_window*windows,unsigned
  uint64_t used[2]= {reserved[0],reserved[1]};for(unsigned bank=0;bank<8;++bank)used[bank/4]|=(uint64_t)rear_native_bank_occupied(bank)<<((bank%4)*16);
  for(unsigned i=0;i<count;++i){auto&w=windows[i];uint64_t actual=0;uintptr_t source=rear_native_arrange_sample(w.source,&actual);if(!source||actual!=w.frames||w.first>=w.end||w.end>w.frames)return fail("Audio source pad changed or is missing");
   if(!w.first&&w.end==w.frames){w.pad=w.source;continue;}
-  bool found=false;for(const auto&c:cache)if(c.target_id&&c.source==w.source&&c.source_id==source&&c.first==w.first&&c.end==w.end){uint64_t frames=0;if(rear_native_arrange_sample(c.pad,&frames)==c.target_id&&frames==w.end-w.first){w.pad=c.pad;found=true;break;}}
+  bool found=false;for(const auto&c:cache)if(c.target_id&&c.source==w.source&&c.source_id==source&&c.first==w.first&&c.end==w.end&&!(reserved[c.pad/64]&(UINT64_C(1)<<(c.pad%64)))){uint64_t frames=0;if(rear_native_arrange_sample(c.pad,&frames)==c.target_id&&frames==w.end-w.first){w.pad=c.pad;found=true;break;}}
   if(found)continue;
   for(unsigned j=0;j<missing;++j)if(requests[j].source==w.source&&requests[j].first==w.first&&requests[j].end==w.end){w.pad=requests[j].target;found=true;break;}
   if(found)continue;
