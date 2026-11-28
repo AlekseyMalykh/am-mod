@@ -1,3 +1,5 @@
+#include "native_command_table.h"
+struct RearAssignmentHistoryTag {};
 #include "rear_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
 #include "sample_record_native.h"
@@ -167,7 +169,7 @@ bool same_targets(Session *s) {
 }
 struct Assignment {
     alignas(8) unsigned char header[0x50]{};
-    uintptr_t table[11]{};
+    NativeCommandTable<RearAssignmentHistoryTag> table;
     Session *session;
     void *copy, *properties, *program, *pool;
     uint64_t epoch;
@@ -180,7 +182,7 @@ struct Assignment {
         try { native<void(*)(void *,const uint64_t *,int,int)>(0x19c9850)(this,&title,1,0); }
         catch (...) { native<void(*)(void *)>(0xf0a290)(&title); throw; }
         native<void(*)(void *)>(0xf0a290)(&title);
-        std::memcpy(table,reinterpret_cast<void *>(image+0x6e439a0),sizeof(table));
+        table.init(image);
     }
     ~Assignment() {
         for (unsigned n = 0; n < count; ++n) pad_commit_destroy(parts[n]);
@@ -218,7 +220,7 @@ bool assign(Session *s) {
     command->table[1] = reinterpret_cast<uintptr_t>(dispose);
     command->table[8] = reinterpret_cast<uintptr_t>(perform);
     command->table[9] = reinterpret_cast<uintptr_t>(undo);
-    FIELD(command.get(),0,uintptr_t *) = command->table;
+    FIELD(command.get(),0,uintptr_t *) = command->table.data();
     pad_commit_context context{image,s->properties,s->program,FIELD(s->copy,0x70,void *),s->pool,command.get(),valid_assignment,nullptr,nullptr};
     for (unsigned ch = 0; ch < 3; ++ch) {
         if (!selected_target(s,ch)) continue;

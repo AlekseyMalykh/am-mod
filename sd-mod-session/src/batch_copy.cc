@@ -1,3 +1,5 @@
+#include "native_command_table.h"
+struct BatchCopyHistoryTag {};
 /* One native Undo command containing native CopyPadCommands. Only the
  * source getter at19875ac is redirected, and only during our own perform.
  * Snapshot every source first, so overlapping maps cannot copy an earlier
@@ -62,7 +64,7 @@ static void *lookup(void*services,uintptr_t type){
  void*lock=(char*)services+0x38;if(FN(0xb51828,int(*)(void*))(lock))throw std::runtime_error("Service lock failed");
  try{void*entry=FN(0x143ad50,void*(*)(void*,const uintptr_t*))(services,&type);void*p=entry?F(entry,0,void*):nullptr;FN(0xb51808,void(*)(void*))(lock);return p;}catch(...){FN(0xb51808,void(*)(void*))(lock);throw;}
 }
-static uintptr_t vtable[11];
+static NativeCommandTable<BatchCopyHistoryTag> vtable;
 struct NativeSamplePair {uintptr_t words[2]{};~NativeSamplePair(){}};
 static void mono_perform(Row&r,void*program){
  if(!r.converted[0]){
@@ -119,7 +121,7 @@ struct Batch{
  explicit Batch(bool chops,bool mono=false):header{} {
   uint64_t title=0;FN(0xf535c0,void(*)(uint64_t*,const char*))(&title,mono?"Stereo to Mono":chops?"Export Chops":"Copy Pads Batch");
   FN(0x19c9850,void(*)(void*,const uint64_t*,int,int))(this,&title,1,0);
-  FN(0xf0a290,void(*)(uint64_t*))(&title);F(this,0,uintptr_t*)=vtable;
+  FN(0xf0a290,void(*)(uint64_t*))(&title);F(this,0,uintptr_t*)=vtable.data();
  }
  ~Batch(){
   batch_events_free(event_commands);
@@ -222,7 +224,7 @@ static std::shared_ptr<Batch> prepare(void*context,const unsigned*src,const unsi
    if(!t||FN(0x2804760,int(*)(void*))(t))return {};}
  }
  void*registry=F(properties,0x1288,void*);void*manager=F(context,0x68,void*);if(!registry||!manager||F(manager,0,uintptr_t)!=base+0x6d97818)return {};
- if(!vtable[2]){std::memcpy(vtable,(void*)(base+0x6e439a0),sizeof(vtable));vtable[0]=(uintptr_t)destroy;vtable[1]=(uintptr_t)delete_batch;vtable[8]=(uintptr_t)perform_batch;vtable[9]=(uintptr_t)undo_batch;}
+ if(!vtable[2]){vtable.init(base);vtable[0]=(uintptr_t)destroy;vtable[1]=(uintptr_t)delete_batch;vtable[8]=(uintptr_t)perform_batch;vtable[9]=(uintptr_t)undo_batch;}
  auto batch=std::make_shared<Batch>(chops,mono);batch->rows.reserve(count);
  batch->import_program=external;
  batch->copy_events=events;batch->project=properties;batch->things=things;

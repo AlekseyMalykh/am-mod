@@ -160,6 +160,7 @@ int sample_record_ui_button_at(unsigned code,int down,unsigned shift){
  if(code==0x51||code==0x50||button==2){if(busy())rear_native_stop();else if(code!=0x51)start(0);return 1;}
  if(button==0&&shift&&sample_record_ui_arranging()){sample_record_ui_minimize(1);return 1;}
  if(button==0){setting_edit=0;notice[0]=0;settings^=1;return 1;}
+ if(button==1&&sample_record_ui_arranging()){sample_record_ui_minimize(1);return 1;}
  if(button==1){if(!busy()&&!sample_record_ui_arranging())config.to_seq^=1;return 1;}
  if(code==0x6f&&!busy()){
   if(!settings){if(shift){config.row[slot(row)].enabled^=1;notice[0]=0;suggestions_needed=1;}}
@@ -202,7 +203,7 @@ void sample_record_ui_paint(const struct resample_painter*p){
   struct sample_record_config take=plan();unsigned pads[3],count=sample_record_groups(&take,pads);char names[48]="";for(unsigned g=0;g<count;++g)if(replace_mask&(1u<<g)){char name[8];pad_name(name,pads[g]);if(*names)strcat(names,"  ");strcat(names,name);}text(p,names,18,109,284,26,17,AMBER,1);text(p,"All files start and stop together",18,144,284,20,11,GREY,1);return;
  }
  unsigned state=sample_record_state();char value[64];
- text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,sample_record_ui_arranging()?"To Arrange":"To Seq",106,3,106,25,14,sample_record_ui_arranging()||config.to_seq?AMBER:GREY,1);text(p,busy()?"Stop":"Start",212,3,108,25,14,busy()?RED:WHITE,1);rect(p,0,31,320,1,0xff36424du);
+ text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,sample_record_ui_arranging()?"Minimize":"To Seq",106,3,106,25,14,sample_record_ui_arranging()||config.to_seq?AMBER:GREY,1);text(p,busy()?"Stop":"Start",212,3,108,25,14,busy()?RED:WHITE,1);rect(p,0,31,320,1,0xff36424du);
  text(p,sample_record_ui_arranging()?"Arrange Record":"Sample Record",10,35,177,22,17,WHITE,0);snprintf(value,sizeof value,"%s %.1fs",state==SAMPLE_RECORD_RUNNING?"REC":"",(double)sample_record_frames()/44100);text(p,value,190,35,120,22,13,state==SAMPLE_RECORD_RUNNING?RED:GREY,1);
  if(settings){const char*labels[]={"Input (L+R)","Input mode","Record Synth","Record tap","Threshold"};for(unsigned i=0;i<5;++i){int y=59+(int)i*22;rect(p,8,y,304,21,i==setting_row?0xff283440u:0xff141b21u);text(p,labels[i],15,y,140,20,13,WHITE,0);
    if(setting_edit&&i==setting_row){if(i==0)snprintf(value,sizeof value,"%s",source_input_name(source_input_id(setting_value)));else if(i==1)snprintf(value,sizeof value,setting_value?"L+R Split":"Stereo");else if(i==2)snprintf(value,sizeof value,setting_value?"On":"Off");else if(i==3)snprintf(value,sizeof value,"%s",tap_name(setting_value));else if(setting_value)snprintf(value,sizeof value,"%d dB",(int)setting_value-61);else snprintf(value,sizeof value,"Off");}
