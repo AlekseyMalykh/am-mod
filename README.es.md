@@ -1,14 +1,16 @@
-# Am MOD r32
+# Am MOD r32a
 
 **Arrange, mezclador, sintetizador integrado, efectos ilustrados, Piano Roll y herramientas MIDI para Akai MPC Sample.**
 
-[English](README.md) · [Русский](README.ru.md) · **Español** · [Descargar r32](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32)
+[English](README.md) · [Русский](README.ru.md) · **Español** · [Descargar r32a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32a)
 
-> **r32 — Arrange y la grabación en Arrange son funciones beta.** El arreglo se guarda dentro del proyecto, y el firmware original o las versiones anteriores de Am MOD pueden perderlo si vuelven a guardar ese proyecto. Haz antes una copia de tus proyectos y de la tarjeta, y por favor informa de los problemas.
+> **r32a — Arrange y la grabación en Arrange son funciones beta.** El arreglo se guarda dentro del proyecto, y el firmware original o las versiones anteriores de Am MOD pueden perderlo si vuelven a guardar ese proyecto. Haz antes una copia de tus proyectos y de la tarjeta, y por favor informa de los problemas.
 
 Am MOD arranca desde una tarjeta SD con el firmware **1.3.0.12**. La aplicación se ejecuta en RAM; el firmware instalado no se reescribe. Arranca sin la tarjeta del mod para usar el firmware original.
 
 ![Arrange r32: recording into Arrange, waveforms, pattern notes, grouped Actions, Mixer during playback](docs/media/r32/arrange-r32.png)
+
+> **r32a** corrige *Pattern library limit* al añadir secuencias a Arrange en proyectos usados durante mucho tiempo (cada toque de un pad de secuencia ocupaba un hueco nuevo de la biblioteca, aunque luego se borrara el bloque). Instálalo sobre r32.
 
 ## Novedades de r32
 
@@ -25,7 +27,7 @@ Am MOD arranca desde una tarjeta SD con el firmware **1.3.0.12**. La aplicación
 ## Instalar y arrancar
 
 1. Haz copia de tus proyectos, samples y ajustes de la tarjeta.
-2. Descarga `am-mod-r32.zip` y `MPC-Sample-Mod-Installer.exe` de la versión indicada arriba. En macOS/Linux usa el instalador en Python.
+2. Descarga `am-mod-r32a.zip` y `MPC-Sample-Mod-Installer.exe` de la versión indicada arriba. En macOS/Linux usa el instalador en Python.
 3. Conecta la tarjeta con un lector o SD Card Access, elige el ZIP y la tarjeta y pulsa Install. El instalador detecta el tipo de arranque (tarjeta simple, D.S.B, SampleBoot, mpc-boot-thingy); no sustituyas a mano la carpeta raíz `autorun` de un menú de arranque.
 4. Expulsa la unidad con seguridad, sal de SD Card Access y apaga y enciende el MPC. En una tarjeta con menú elige **AM Mod**. La pantalla de arranque y **Project → Mod Settings → About** muestran la versión.
 

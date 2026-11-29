@@ -19,6 +19,7 @@ std::atomic<uint64_t>epoch{1};uintptr_t image;
 std::atomic<uint64_t>serial{1};
 thread_local char error[96];
 thread_local uint64_t expected_epoch;
+void need_room(State&,unsigned);
 void set_error(const char*text){std::snprintf(error,sizeof error,"%s",text);}
 am_midi_choice_get getter(){return reinterpret_cast<am_midi_choice_get>(image+0x27e4230);}
 template<class T>T field(const void*p,std::size_t n){T v;std::memcpy(&v,static_cast<const char*>(p)+n,sizeof v);return v;}
@@ -200,18 +201,22 @@ extern "C" int pt_arr_new_pattern(uint64_t track,uint64_t route_template,int64_t
  Id created=0;
  int ok=edit_state([&](State&s){
   if(start<0||length<=0||start>library_tick_limit||length>library_tick_limit-start)return Result::invalid;
+  need_room(s,1);
   std::vector<Route>routes;routes.reserve(128);
   if(route_template){bool found=false;for(const auto&e:s.library.entries)if(e.pattern.id()==route_template){routes=e.pattern.routes();found=true;break;}if(!found)return Result::stale;}
   else for(unsigned pad=0;pad<128;++pad){Route r;r.program_key=unassigned_program_key;r.pad=pad;r.source_note=pad;routes.push_back(r);}
   auto result=s.library.empty(length,routes,getter());if(result!=Result::ok)return result;
   if(start+length>s.song.length){result=s.song.song_length(start+length,s.library);if(result!=Result::ok)return result;}
-  Id row=track;if(!row){result=s.song.add_track("Track "+std::to_string(s.song.tracks.size()+1),s.library,row);if(result!=Result::ok)return result;}
+  Id row=track;if(!row){if(s.song.tracks.size()>=arrangement_track_limit)throw std::runtime_error("Arrange: 32 rows max");
+   result=s.song.add_track("Track "+std::to_string(s.song.tracks.size()+1),s.library,row);if(result!=Result::ok)return result;}
+  if(s.song.clips.size()>=arrangement_clip_limit)throw std::runtime_error("Arrange: 512 blocks max");
   result=s.song.add_clip(row,s.library.entries.back().pattern.id(),start,length,0,s.library,created);
   if(result==Result::ok)s.arr_mode=1;
   return result;
  });if(ok)*out=created;return ok;
 }
 extern "C" int pt_arr_variation(uint64_t id){return edit_state([&](State&s){
+ need_room(s,1);
  Id source=0;for(const auto&c:s.song.clips)if(c.id==id){source=c.pattern;break;}if(!source)return Result::invalid;
  unsigned index=0;while(index<s.library.entries.size()&&s.library.entries[index].pattern.id()!=source)++index;
  auto result=s.library.variation(index);if(result!=Result::ok)return result;
@@ -293,19 +298,59 @@ bool same_pattern(const Pattern&a,const Pattern&b){
     return true;
 }
 }
+/* r32a: Seq blocks of one sequence share one unmodified library entry, and Seq entries or empty patterns that no
+ * block uses any more are dropped, so tapping sequence pads (and deleting the blocks again) cannot fill the 32-pattern library. */
+namespace {
+bool plain_link(const LibraryEntry&e){if(e.link<0||e.link>=128)return false;for(auto b:e.mask)if(b)return false;
+    char n[24];std::snprintf(n,sizeof n,"Seq %02d",e.link+1);return e.name==n;}
+bool used(const Arrangement&a,Id id){for(const auto&c:a.clips)if(c.audio_asset.empty()&&c.pattern==id)return true;return false;}
+void make_room(State&s,unsigned needed){
+    if(s.library.entries.size()+needed<=library_limit)return;
+    State t=s;bool changed=false;
+    for(std::size_t i=0;i<t.library.entries.size();++i){if(!plain_link(t.library.entries[i]))continue;
+        const Id keep=t.library.entries[i].pattern.id();const int link=t.library.entries[i].link;const auto length=t.library.entries[i].pattern.length();
+        for(std::size_t j=i+1;j<t.library.entries.size();){const auto&b=t.library.entries[j];
+            if(plain_link(b)&&b.link==link&&b.pattern.length()==length){const Id from=b.pattern.id();
+                for(auto&c:t.song.clips)if(c.audio_asset.empty()&&c.pattern==from)c.pattern=keep;
+                t.library.entries.erase(t.library.entries.begin()+j);changed=true;}else ++j;}}
+    for(std::size_t i=0;i<t.library.entries.size();){const auto&e=t.library.entries[i];
+        if((e.link>=0||(e.pattern.events().empty()&&!e.part))&&!used(t.song,e.pattern.id())){ /* unused Seq entry or empty pattern */t.library.entries.erase(t.library.entries.begin()+i);changed=true;}else ++i;}
+    if(!changed||t.library.revision==UINT64_MAX||t.song.revision==UINT64_MAX)return;
+    ++t.library.revision;++t.song.revision;
+    if(t.song.validate(t.library)!=Result::ok)return;
+    s=std::move(t);
+}
+void need_room(State&s,unsigned needed){make_room(s,needed);if(s.library.entries.size()+needed>library_limit)throw std::runtime_error("Pattern library full (32)");}
+}
 extern "C" int pt_link_seq(unsigned index){try{auto s=snapshot();return index<s->library.entries.size()?s->library.entries[index].link:-1;}catch(...){return -1;}}
 extern "C" int pt_arr_add_link(uint64_t track,int64_t start,int seq,const step_event*ev,unsigned n,int64_t length,const char*key,const int pad_note[128],uint64_t*out){
  if(!out||seq<0||seq>=128||start<0)return 0;
  Id created=0;
  int ok=edit_state([&](State&s){
-  if(s.library.entries.size()>=library_limit||s.library.next==UINT64_MAX||s.library.revision==UINT64_MAX)return Result::limit;
-  LibraryEntry entry;entry.link=seq;char name[24];std::snprintf(name,sizeof name,"Seq %02d",seq+1);entry.name=name;
-  auto result=link_pattern(s.library.next,1,entry.mask,ev,n,length,key,pad_note,entry.pattern);if(result!=Result::ok)return result;
-  std::size_t total=entry.pattern.events().size();for(const auto&e:s.library.entries)total+=e.pattern.events().size();if(total>max_events)return Result::limit;
-  Id pattern=s.library.next;s.library.entries.push_back(std::move(entry));++s.library.next;++s.library.revision;
+  Id pattern=0;Result result=Result::ok;
+  for(unsigned pass=0;pass<2&&!pattern;++pass){
+   for(auto&e:s.library.entries){if(!plain_link(e)||e.link!=seq)continue; /* reuse: a Seq block always plays the live sequence */
+    Pattern value;result=link_pattern(e.pattern.id(),e.pattern.revision()+1,e.mask,ev,n,length,key,pad_note,value);if(result!=Result::ok)return result;
+    bool clash=false;for(const auto&c:s.song.clips)if(c.audio_asset.empty()&&c.pattern==e.pattern.id()&&c.offset>=length)clash=true;
+    if(clash)continue;
+    if(!same_pattern(value,e.pattern)){std::size_t total=value.events().size();for(const auto&o:s.library.entries)if(&o!=&e)total+=o.pattern.events().size();
+     if(total>max_events)return Result::limit;
+     e.pattern=std::move(value);++s.library.revision;}
+    pattern=e.pattern.id();break;}
+   if(!pattern&&!pass)make_room(s,1);
+  }
+  if(!pattern){
+   need_room(s,1);if(s.library.next==UINT64_MAX||s.library.revision==UINT64_MAX)return Result::limit;
+   LibraryEntry entry;entry.link=seq;char name[24];std::snprintf(name,sizeof name,"Seq %02d",seq+1);entry.name=name;
+   result=link_pattern(s.library.next,1,entry.mask,ev,n,length,key,pad_note,entry.pattern);if(result!=Result::ok)return result;
+   std::size_t total=entry.pattern.events().size();for(const auto&e:s.library.entries)total+=e.pattern.events().size();if(total>max_events)return Result::limit;
+   pattern=s.library.next;s.library.entries.push_back(std::move(entry));++s.library.next;++s.library.revision;
+  }
   if(length>library_tick_limit-start)return Result::limit;
   if(start+length>s.song.length){result=s.song.song_length(start+length,s.library);if(result!=Result::ok)return result;}
-  Id row=track;if(!row){result=s.song.add_track("Track "+std::to_string(s.song.tracks.size()+1),s.library,row);if(result!=Result::ok)return result;}
+  Id row=track;if(!row){if(s.song.tracks.size()>=arrangement_track_limit)throw std::runtime_error("Arrange: 32 rows max");
+   result=s.song.add_track("Track "+std::to_string(s.song.tracks.size()+1),s.library,row);if(result!=Result::ok)return result;}
+  if(s.song.clips.size()>=arrangement_clip_limit)throw std::runtime_error("Arrange: 512 blocks max");
   result=s.song.add_clip(row,pattern,start,length,0,s.library,created);if(result==Result::ok)s.arr_mode=1;return result;
  });if(ok)*out=created;return ok;
 }
