@@ -11,6 +11,7 @@ extern int rear_native_threshold(float *db) __attribute__((weak));
 extern unsigned input_fx_mode(void) __attribute__((weak));
 #include "fx_catalog.h"
 #include "fx_own.h"
+#include "fx_addon.h"
 #include "compressor.h"
 #include "shift_badge.h"
 #include "spectrum_plot.h"
@@ -323,7 +324,7 @@ static void header(const struct mixer_view_state*s,const struct resample_painter
 #ifdef MPC_MULTI_INPUT_STAGE2
     if(s->source_page)soloed=mixer_view_selected(s)->mix.solo;
 #endif
-    const char*names[3]={sub?"Back":"Sample",s->page==MIXER_OVERVIEW?"Route":"","Solo"};
+    const char*names[3]={sub?"Back":"Exit",s->page==MIXER_OVERVIEW?"Route":"","Solo"};
     int lit[3]={0,0,soloed},off=s->page==MIXER_INSPECT||s->page==MIXER_KNOB_FX;
     if(s->page==MIXER_KNOB_FX&&s->fx_editing){
         names[1]=s->shifted?"Paste":"Bypass";
@@ -766,6 +767,8 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
                 snprintf(value[knob],sizeof(value[knob]),"%+.1f dB",80.f*stage->parameter[0]-40.f);
             else if(fx_catalog_choice_count(e,(unsigned)index))
                 snprintf(value[knob],sizeof(value[knob]),"%s",fx_catalog_choice_name(e,(unsigned)index,fx_catalog_parameter_value(stage,(unsigned)index)));
+            else if(e&&FX_ADDON_ID(e->id)&&fx_addon_value_text&&
+                    fx_addon_value_text(e->id,(unsigned)index,fx_catalog_parameter_value(stage,(unsigned)index),value[knob],sizeof(value[knob])));
             else snprintf(value[knob],sizeof(value[knob]),"%.0f%%",fx_catalog_parameter_value(stage,(unsigned)index)*100.f);
         }
         if(pages>1)snprintf(status,sizeof(status),"%s | DATA: page%s",fx_catalog_page_name(e,s->parameter_page),layer?" | Shift":"");

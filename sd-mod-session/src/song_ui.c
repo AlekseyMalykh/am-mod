@@ -191,6 +191,7 @@ static unsigned button_bit(unsigned code)
 {
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(code==0x51)return 65536u;
+    if(code==0x49)return 131072u; /* Sample Record in Arrange: the Arrange recorder, not the Sample screen */
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(code==0x4b)return 32u;
@@ -302,7 +303,14 @@ int song_ui_pattern_pads(void){
 /* Arrange lane: the pad still selects the sequence natively; Arrange also asks to add it. */
 /* Loop LED while Arrange is on screen: lane and block editor have separate loops. */
 static int arrange_loop_lit(void);
+#ifdef MPC_MULTI_INPUT_STAGE4
+static int arrange_record_lit(void);
+#endif
 int song_ui_button_light(unsigned code,unsigned*value){
+#ifdef MPC_MULTI_INPUT_STAGE4
+    /* Seq Rec LED in Arrange Record: blinks while armed (waiting for Play), lit while a take runs. */
+    if(code==0x50&&value&&atomic_load(&shown)&&atomic_load(&arrangement_active)&&sample_record_ui_arranging()){*value=(unsigned)arrange_record_lit();return 1;}
+#endif
     if(code!=0x4a||!value||!atomic_load(&shown)||!atomic_load(&arrangement_active))return 0;
     *value=arrange_loop_lit()?2u:0u;return 1;}
 int song_ui_arrange_lane(void){
@@ -341,8 +349,9 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)){
 #ifdef MPC_MULTI_INPUT_STAGE4
         if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if(code==0x49){if(atomic_load(&arrangement_editor))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif
-        if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&!atomic_load(&arrangement_editor))return 0;
+        if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&code!=0x2b&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;
     }
     if(bit>=32u)return 0;
@@ -1011,6 +1020,15 @@ void song_ui_tick(void)
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     /* Leaving Song while Arrange plays (Mixer etc.): keep playing and keep Arrange for the return. */
     if(!v){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        /* Device report (5f): Arrange Record left open behind the Mixer (Knob FX) kept B1-B3, DATA,
+         * Seq Rec, K1-K3 and the fader on the next screen, so in Sample they did nothing visible and
+         * B3 could start an unseen take. Leaving Song minimizes it as Shift+B1 does: an armed or
+         * running take goes on, and B3 in Arrange opens the recorder again. */
+        if(sample_record_ui_arranging()&&!sample_record_ui_minimized()){
+            sample_record_ui_minimize(1);report("ARRANGE_RECORD minimized: Song left");
+        }
+#endif
         if(atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)){
             if(!arrange_detached){arrange_detached=1;report("ARRANGE detached: kept for the return to Song");}
             if(arrange_play_state)arrange_play_tick();

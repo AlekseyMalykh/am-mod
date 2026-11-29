@@ -1,5 +1,19 @@
 # Changelog
 
+## r32 — several inputs, recording into Arrange (beta)
+
+New on top of r31a. Details: [release notes](docs/RELEASE_NOTES-r32.md), [Arrange guide](docs/ARRANGE_GUIDE.md).
+
+- **Inputs:** the Synth and the selected Mic / Rear / USB input are independent sources with their own Mixer pages (level, pan or balance, mute, monitor, meters); Rear Stereo or Split; per-source FX chain and output (Master or A–H), several sources per track, saved in the project. 16 Levels on the Synth page opens the synth keyboard.
+- **Sample Record:** several sources in one take, a WAV per pad or one mix; Dry / Source FX / Track FX taps; B2 To Seq; Settings edited with DATA click → turn → click.
+- **Recording into Arrange (beta):** Seq Rec arms (its light blinks), Play / Shift+Play start playback and the take, Stop or Seq Rec end the take while playback goes on, Seq Rec while playing punches in; B1 back to the timeline, B2 settings, B3 minimize (meters on the recorded rows, growing clip). Sample Record opens the recorder unarmed. Takes become audio blocks; a take that would overlap a block goes to a new row; trim, Chop, join and start inside an audio block; missing audio is skipped with a warning.
+- **Arrange:** B2 Follow, B3 Actions, Shift+B1 Export, Shift+B2 Range, Shift+B3 New; Actions grouped into folders (Pattern / Block / Track / Song) that open and close; Mute mutes the selected blocks; pattern blocks show their notes, audio blocks their waveform; a sequence pad adds its block without confirmation; Empty pattern fills the free gap; Play / Shift+Play restart while playing, the second Stop goes to the stock Stop; slim title row with position and BPM; Shift+Erase clears a name, the text keypad follows the letter chosen with DATA.
+- **Mixer during playback:** Knob FX opens the Mixer while Song or Arrange plays; B1 (now *Exit*) returns without stopping. The Add Effect filter is kept between openings.
+- **FX add-ons:** optional effects loaded from `AmMod/Addons/<name>/addon.so` (ABI in `src/am_fx_addon.h`); a built-in effect with the same name as an add-on is hidden; add-ons may receive the shown knob page.
+- **Removed:** the built-in HS Saturator, HS Bass Focus and HS Heat. Projects that use them load; those slots pass audio through.
+- **Fixes:** recording in Arrange could not be stopped and ended the song; Sample Record + Stop left Arrange for Sample; Play / Shift+Play / double Stop during playback; Arrange Record kept buttons behind the Mixer; Add Effect filter reset; duplicate HS Saturator; 16 Levels on the Synth page; Empty pattern refused next to a block; Shift+B3 on the minimized recorder; crash after saving a recording into Arrange (Undo RTTI); Power dialog buttons while a mod window is open; recording after a recorded pad's sound was deleted. End of song stops like the Stop button.
+- Boot screen and About show r32.
+
 ## r31a — Arrange (beta)
 
 New on top of r30d-beta4. Details: [release notes](docs/RELEASE_NOTES-r31a.md), [Arrange guide](docs/ARRANGE_GUIDE.md).

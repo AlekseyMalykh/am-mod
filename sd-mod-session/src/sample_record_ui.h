@@ -9,6 +9,12 @@ void sample_record_ui_tick(int visible);
 void sample_record_ui_arrange(int enabled,unsigned first_track,unsigned track_count);
 int sample_record_ui_arranging(void);
 int sample_record_ui_minimized(void);
+int sample_record_ui_armed(void);
+void sample_record_ui_arm(int);
+int sample_record_ui_exit_requested(void);
+int sample_record_ui_start_take(void);
+const char*sample_record_ui_notice(void);
+void sample_record_ui_arrange_avoid(uint32_t busy,unsigned existing);
 void sample_record_ui_minimize(int);
 /* UI owner: value snapshot; the recorder lifetime continues while minimized. */
 struct sample_record_arrange_preview {unsigned count,state;int64_t start,end;uint64_t frames;struct {unsigned track,sources;float peak[2];}group[3];};

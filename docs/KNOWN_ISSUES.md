@@ -1,6 +1,6 @@
-# Known limitations and status — r31a
+# Known limitations and status — r32
 
-> **r31a:** Arrange (Song → Shift+B1) is a beta feature; see the open items below. The mod journals moved to `Logs/` in the mod folder. Compatibility with D.S.B and SampleBoot was checked on a physical MPC in r30d; other mods and boot menus still need wider testing. Known open items: stock Save overwrite warning for same-named projects; "Original location unknown" after a project was last edited under another mod; Pad Bank knob reset not on every native screen.
+> **r32:** Arrange and recording into Arrange are beta features; see *Open in r32* below. The built-in HS effects were removed. Earlier note — **r31a:** Arrange (Song → Shift+B1) is a beta feature; see the open items below. The mod journals moved to `Logs/` in the mod folder. Compatibility with D.S.B and SampleBoot was checked on a physical MPC in r30d; other mods and boot menus still need wider testing. Known open items: stock Save overwrite warning for same-named projects; "Original location unknown" after a project was last edited under another mod; Pad Bank knob reset not on every native screen.
 
 Updated **17 November 2026**. [Release notes](RELEASE_NOTES-r30b.md) · [USB guide](USB_GUIDE.md) · [Feedback](FEEDBACK.md).
 
@@ -93,7 +93,17 @@ Special thanks to **Leusha** for careful, detailed testing: BUG-01…BUG-07 and 
 ## USB transfer mode is unavailable while the mod runs
 Am MOD runs the application in an isolated copy that has no access to raw storage devices, so the MPC's USB transfer mode does not expose the SD card to a computer. Use a card reader to copy files. To get USB transfer back, power off, remove the `autorun` folder from the SD card and start the MPC again: it boots as stock. Projects and samples are not affected. (Found by a tester; the cause is derived from the code, not yet confirmed on hardware.)
 
-## Open in r31a
+## Open in r32
+
+- **Arrange and recording into Arrange are beta.** Recording ends at the end of the song; no named sections yet; songs longer than 128 bars are not supported yet; a block cannot be opened while the song plays; trimmed or partly played audio blocks are prepared on free pads (`Arrange-…` samples) and are not cleaned up automatically; Seq 128 is Arrange's service slot; stock firmware and older Am MOD versions may drop Arrange data when re-saving a project. [Arrange guide](ARRANGE_GUIDE.md).
+- **HS effects removed.** The built-in HS Saturator, HS Bass Focus and HS Heat are no longer included; their slots in old projects pass the sound through. Optional FX add-ons load from `AmMod/Addons/`.
+- **Pending device check in r32:** the final package, the waveform of real recordings, the pad colours of the text keypad, and the Mixer during playback on hardware.
+
+## Fixed since r31a
+
+- The Mixer now opens while Song or Arrange plays, and recording into the arrangement is available (see the [r32 release notes](RELEASE_NOTES-r32.md)).
+
+## Open in r31a (historical)
 
 - **Arrange is beta.** No Mixer while Song or Arrange plays (Knob FX shows *Stop playback to open the Mixer*); no recording into the arrangement and no named sections yet; very long songs (more than 128 bars) are not supported yet; a block cannot be opened while the song plays; Seq 128 is Arrange's service slot and may stay the current sequence afterwards; stock firmware and older Am MOD versions may drop Arrange data when re-saving a project. [Arrange guide](ARRANGE_GUIDE.md).
 - **Pending device check in r31a:** the final package, the move of the journals to `Logs/` (start scripts changed) and the experimental Synth Keys recording.

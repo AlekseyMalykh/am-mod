@@ -475,6 +475,8 @@ static _Alignas(8) unsigned char mixer_entry_down[40];
 /* Where the Mixer was opened from: 0 Sample, 1 Seq, 2 Song (Arrange). B1 goes back there. */
 static int mixer_origin,mixer_origin_seen;static uint64_t mixer_origin_at;
 static int mixer_song_playing(void);
+static _Atomic uint64_t song_enter_until;
+static _Atomic int song_enter_hooked;
 extern void song_ui_toast(const char*) __attribute__((weak));
 extern int song_ui_name_light(unsigned,uint64_t*) __attribute__((weak));
 /* Last real pad press/release, the template for the injected Shift+Pad 12 (Song). */
@@ -996,7 +998,9 @@ static void mixer_pad_ui(const struct phone_event *e, struct mixer_control *cont
 static int mixer_song_playing(void)
 {
 #ifdef MPC_SONG_UI
-    return song_ui_active() && (step_native_transport_state()&1u);
+    /* 5i lab check: with the gate lifted, B1 from the Mixer called native_show_screen(0x20ac)
+     * but the stock kept Sample on screen while the transport ran, so the gate stays. */
+    return !atomic_load(&song_enter_hooked) && song_ui_active() && (step_native_transport_state()&1u);
 #else
     return 0;
 #endif
@@ -1043,6 +1047,7 @@ static void mixer_button_ui(struct phone_event *e, struct mixer_control *control
     if (mixer_control_exit_requested(control)) {
         /* B1 on the Mixer page: back to where it was opened (Sample, Seq or Song via Shift+Pad 12). */
         _Alignas(8) unsigned char sample[16];memcpy(sample,e->native,16);
+        if (mixer_origin == 2) atomic_store(&song_enter_until, now_ms() + 1500);
         if (mixer_origin == 2 && native_show_screen(0x20ac)) {
             fprintf(stderr,"MIXER_RETURN song (native screen)\n");
         } else if (mixer_origin == 2 && atomic_load(&pad_template_ok)) {
@@ -2106,6 +2111,25 @@ static void name_cursor_paint(void*p,void*g){
     FN(0x10817b0,void(*)(void*,const uint64_t*,int,int,int,int,int,int,float))(g,&str,7,2,w-14,h-4,0x21,1,1.f);
     FN(0x1070d60,void(*)(uint64_t*))(&font);FN(0xf0a290,void(*)(uint64_t*))(&str);
 }
+/* 5i: Mixer from a playing Song/Arrange. The stock SongScreen refuses entry while the
+ * transport runs (its check 1523ec0 reads the sequencer's playing flag and shows "Stop Seq
+ * playback to enter Song Mode"); B1 from the Mixer then stayed on Sample. Its vtable slot is
+ * wrapped: for a short window after the Mixer's own B1 the check passes; every other entry
+ * (the Song button, Shift+Pad 12) keeps the stock refusal. */
+static int song_can_enter(void *self)
+{
+    if(now_ms()<atomic_load(&song_enter_until)){fprintf(stderr,"SONG_ENTER allowed while playing (Mixer return)\n");return 1;}
+    return FN(0x1523ec0,int(*)(void*))(self)&0xff;
+}
+static int install_song_enter(void){
+    uintptr_t*slot=(uintptr_t*)(base+0x6d8d060);
+    if(*slot!=base+0x1523ec0){fprintf(stderr,"SONG_ENTER slot mismatch\n");return 0;}
+    void*page=(void*)((uintptr_t)slot&~(uintptr_t)4095);
+    if(mprotect(page,4096,PROT_READ|PROT_WRITE))return 0;
+    *slot=(uintptr_t)song_can_enter;
+    if(mprotect(page,4096,PROT_READ))_exit(121);
+    atomic_store(&song_enter_hooked,1);return 1;
+}
 static int install_name_cursor(void){
     uintptr_t*slot=(uintptr_t*)(base+0x6e18e20+0xd8);
     if(*slot!=base+0x1134ad0)return 0;
@@ -2738,13 +2762,19 @@ static int mixer_synth_open(unsigned*keys,unsigned*pick){
     struct mixer_control*c=mixer_session_control(mixer_ui_session);
     return c&&mixer_control_synth_state(c,keys,pick);
 }
+static int mixer_synth_source(void){
+    struct mixer_control*c=mixer_session_control(mixer_ui_session);
+    return c&&mixer_control_synth_source(c);
+}
 static int mixer_sample_button(unsigned code,unsigned down){
     /* Loop (Shift: Reverse), Chop (Shift: Note On), 16 Levels. */
     unsigned bit=code==0x4a?1u:code==0x4b?2u:code==0x28?4u:0;
     static _Atomic unsigned swallowed;
     if(!bit)return 0;
     if(!down&&(atomic_fetch_and(&swallowed,~bit)&bit))return 1;
-    if(down&&(atomic_load(&mixer_route)&MIXER_OPEN)&&!atomic_load(&native_buttons_down[code])&&!mixer_synth_open(NULL,NULL)){
+    /* 5i device report: on the Synth source page 16 Levels was swallowed here, so it no longer
+     * opened the synth instrument with its keyboard. */
+    if(down&&(atomic_load(&mixer_route)&MIXER_OPEN)&&!atomic_load(&native_buttons_down[code])&&!mixer_synth_open(NULL,NULL)&&!(code==0x28&&mixer_synth_source())){
         atomic_fetch_or(&swallowed,bit);return 1;
     }
     return 0;
@@ -4255,6 +4285,7 @@ static void load(void)
     if (!sample_playing_install(base)) _exit(121);
 #endif
     if (!install_name_cursor()) _exit(121);
+    install_song_enter(); /* optional: without it the Mixer keeps asking to stop playback */
     if (!project_exit_install(base)) _exit(121);
 #ifdef MPC_EARLY_STARTUP
     if (!startup_project_install(base)) _exit(121);

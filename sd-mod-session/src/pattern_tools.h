@@ -36,6 +36,8 @@ int pt_arr_info(struct pt_arrangement*);
 int pt_arr_track_at(unsigned,struct pt_arr_track*);
 int pt_arr_clip_at(unsigned,struct pt_arr_clip*);
 int pt_arr_clip_by_id(uint64_t,struct pt_arr_clip*);
+int pt_arr_clip_asset(uint64_t,char*,size_t);
+int pt_arr_clips_mute(const uint64_t*ids,unsigned n,int muted);
 int pt_pattern_index(uint64_t);
 int pt_arr_add_track(const char*,uint64_t*);
 int pt_arr_add_clip(uint64_t,unsigned,int64_t,int64_t,uint64_t*);

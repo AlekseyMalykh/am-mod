@@ -825,7 +825,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
                     if(stage.kind==FX_STAGE_EQ)stage.eq.count=1;
                     put_fx(c,&stage);
                 }
-            }else if(c->view.fx_slot==ch->fx.count){c->catalog=1;c->view.cursor=0;fx_mixer_search_set("");c->view.catalog_filter=0;}
+            }else if(c->view.fx_slot==ch->fx.count){c->catalog=1;c->view.cursor=0;fx_mixer_search_set("");if(c->view.catalog_filter>=fx_mixer_category_count())c->view.catalog_filter=0;}
             else if(c->view.fx_parameters){
                 struct fx_stage*stage=ch->fx.stage+c->view.fx_slot;
                 if(c->shift&&stage->kind==FX_STAGE_EQ){
@@ -934,10 +934,13 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
         if(!one(c)){c->message="Select one Track";return 1;}
         unsigned slot=pad-8,used=selected(c)->fx.count;
         if(slot>used){c->message="Select the first free FX slot";return 1;}
+        /* 5i device report: pressing the free slot's pad again (the first pad on an empty chain)
+         * reopened Add Effect and reset the K3 filter. The open list now stays as it is. */
+        if(c->catalog&&c->view.page==MIXER_KNOB_FX&&c->view.fx_slot==slot&&slot==used){c->message="";return 1;}
         c->view.page=MIXER_KNOB_FX;c->temporary=2;c->view.fx_slot=slot;
         open_fx(c);
         if(slot<used)c->view.fx_parameters=1;
-        else{c->catalog=1;c->view.cursor=0;fx_mixer_search_set("");c->view.catalog_filter=0;}
+        else{c->catalog=1;c->view.cursor=0;fx_mixer_search_set("");if(c->view.catalog_filter>=fx_mixer_category_count())c->view.catalog_filter=0;}
         c->message="";
         return 1;
     }
@@ -1575,6 +1578,8 @@ int mixer_control_pad_velocity(struct mixer_control*c,unsigned pad,int down,unsi
  c->synth_input_velocity=velocity>0&&velocity<=127?velocity:100;
  int result=mixer_control_pad(c,pad,down,ticket);c->synth_input_velocity=0;return result;
 }
+/* 1 on the Synth source page (Mixer pad for the Synth input): 16 Levels opens the instrument there. */
+int mixer_control_synth_source(const struct mixer_control*c){return c&&c->active&&!c->view.synth_page&&c->view.source_page==1&&!c->naming;}
 int mixer_control_synth_state(const struct mixer_control*c,unsigned*keys,unsigned*pick)
 {
     if(!c||!c->active||!c->view.synth_page)return 0;

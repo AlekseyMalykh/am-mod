@@ -1,5 +1,6 @@
 #include "fx_catalog.h"
 #include "fx_own.h"
+#include "fx_addon.h"
 #include <math.h>
 #include <string.h>
 /* Defaults/complete labels read from actual 1.3.0.12 AIR/MPC instances.
@@ -44,19 +45,27 @@ static const struct fx_layout*layout_for(const struct fx_catalog_entry*e)
     if(e)for(unsigned i=0;i<sizeof(layouts)/sizeof(layouts[0]);++i)if(layouts[i].id==e->id)return layouts+i;
     return NULL;
 }
+/* Optional add-on effects (fx_addon.c) bring their own knob pages. */
+static int addon_layout(const struct fx_catalog_entry*e,unsigned*pages,const char*const**names,const signed char**cells)
+{return e&&FX_ADDON_ID(e->id)&&fx_addon_layout&&fx_addon_layout(e,pages,names,cells);}
 unsigned fx_catalog_page_count(const struct fx_catalog_entry*e)
 {
+    unsigned pages;if(addon_layout(e,&pages,0,0))return pages;
     const struct fx_layout*l=layout_for(e);
     if(l)return l->slots/6;
     unsigned n=fx_catalog_parameter_count(e);return n?(n+5)/6:1;
 }
 const char*fx_catalog_page_name(const struct fx_catalog_entry*e,unsigned page)
 {
+    unsigned pages;const char*const*names;
+    if(addon_layout(e,&pages,&names,0))return page<pages&&names[page]?names[page]:"Parameters";
     const struct fx_layout*l=layout_for(e);
     return l&&page<l->slots/6?l->page[page]:"Parameters";
 }
 int fx_catalog_parameter_index(const struct fx_catalog_entry*e,unsigned position)
 {
+    unsigned pages;const signed char*cells;
+    if(addon_layout(e,&pages,0,&cells))return position<pages*6?cells[position]:-1;
     const struct fx_layout*l=layout_for(e);
     if(l)return position<l->slots?l->index[position]:-1;
     if(e)for(unsigned i=0;i<e->count;++i)
@@ -127,7 +136,10 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
  {FX_OWN_HS_BASS,"HS Bass Focus","Dynamics",3,{"Crossover","Bass","Mono Bass"},{.5f,.75f,1.f}},
  {FX_OWN_HS_HEAT,"HS Heat","Drive",18,{"Circuit","Drive","Wet","Filter Type","Filter Freq","Resonance","Dirt","EQ Low","EQ High","Env > Freq","Env Attack","Env Release","LFO > Freq","LFO Speed","LFO Wave","Freq Pan","Mix","Volume"},{.1429f,.25f,.8f,0.f,.75f,0.f,0.f,.5039f,.5039f,.502f,.25f,.5f,.502f,.5f,0.f,.5039f,1.f,.6667f}},
 };
-unsigned fx_mixer_catalog_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}
+/* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
+static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}
+static unsigned addon_count(void){return fx_addon_count?fx_addon_count():0u;}
+unsigned fx_mixer_catalog_count(void){return base_mixer_count()+addon_count();}
 static unsigned category_list(const char**out,unsigned max)
 {
     unsigned n=0;
@@ -140,8 +152,26 @@ static unsigned category_list(const char**out,unsigned max)
 }
 /* Author tab: the last filter, "HS" = every Henry Skillz effect (they also stay in their semantic category). */
 static int is_hs(unsigned i){const char*n=fx_mixer_catalog_at(i)->name;return n[0]=='H'&&n[1]=='S'&&n[2]==' ';}
-unsigned fx_mixer_category_count(void){const char*c[16];return 2+category_list(c,15);}
-const char *fx_mixer_category_name(unsigned filter){const char*c[16];unsigned n=category_list(c,15);return filter==0||filter>n+1?"All":filter==n+1?"HS":c[filter-1];}
+/* 5i device report: HS sat at the very end of K3's travel and was hard to reach; it now comes
+ * right after All. */
+static int hidden(unsigned i);
+/* The HS tab is offered only while some HS effect is listed (with the HS add-on installed). */
+static unsigned hs_listed(void){for(unsigned i=0;i<fx_mixer_catalog_count();++i)if(!hidden(i)&&is_hs(i))return 1;return 0;}
+unsigned fx_mixer_category_count(void){const char*c[16];return 1+hs_listed()+category_list(c,15);}
+const char *fx_mixer_category_name(unsigned filter){const char*c[16];unsigned n=category_list(c,15),h=hs_listed();
+    if(filter==0||filter>n+h)return "All";
+    if(h&&filter==1)return "HS";
+    return c[filter-1-h];}
+/* An add-on effect with the same name replaces Am MOD's built-in one in the list (HS Saturator
+ * showed twice). Saved projects with the built-in id still load and play it. */
+static int hidden(unsigned i)
+{
+    if(i<=fx_catalog_count()||i>=base_mixer_count())return 0;
+    if(fx_own_retired(fx_mixer_catalog_at(i)->id))return 1; /* r32: former built-in HS effects, not offered */
+    const char*name=fx_mixer_catalog_at(i)->name;
+    for(unsigned k=base_mixer_count();k<fx_mixer_catalog_count();++k)if(!strcmp(fx_mixer_catalog_at(k)->name,name))return 1;
+    return 0;
+}
 static char search_text[32];
 void fx_mixer_search_set(const char*t){size_t n=0;search_text[0]=0;if(!t)return;while(t[n]&&n<sizeof(search_text)-1){search_text[n]=t[n];++n;}search_text[n]=0;}
 const char*fx_mixer_search_get(void){return search_text;}
@@ -154,6 +184,7 @@ static int ci_find(const char*h,const char*n)
 }
 static int in_filter(unsigned filter,unsigned i)
 {
+    if(hidden(i))return 0;
     if(search_text[0]&&!ci_find(fx_mixer_catalog_at(i)->name,search_text))return 0;
     if(!filter)return 1;
     const char*name=fx_mixer_category_name(filter);
@@ -171,9 +202,16 @@ unsigned fx_mixer_filtered_index(unsigned filter,unsigned position)
     return 0;
 }
 const struct fx_catalog_entry *fx_mixer_catalog_at(unsigned i)
-{return i==fx_catalog_count()?&sidechain:i>fx_catalog_count()&&i<fx_mixer_catalog_count()?own_entries+(i-fx_catalog_count()-1):fx_catalog_at(i);}
+{if(i>=base_mixer_count()&&i<fx_mixer_catalog_count())return fx_addon_entry_at(i-base_mixer_count());
+ return i==fx_catalog_count()?&sidechain:i>fx_catalog_count()&&i<fx_mixer_catalog_count()?own_entries+(i-fx_catalog_count()-1):fx_catalog_at(i);}
 int fx_mixer_catalog_stage(unsigned i,double rate,struct fx_stage*out)
 {
+    if(i>=base_mixer_count()&&i<fx_mixer_catalog_count()){
+        const struct fx_catalog_entry*e=fx_addon_entry_at(i-base_mixer_count());
+        if(!e||!out||rate<8000||rate>192000)return 0;
+        memset(out,0,sizeof(*out));out->kind=FX_STAGE_NATIVE;out->native_id=e->id;
+        memcpy(out->parameter,e->defaults,sizeof(e->defaults));return 1;
+    }
     if(i>fx_catalog_count()&&i<fx_mixer_catalog_count()){
         if(!out||rate<8000||rate>192000)return 0;
         const struct fx_catalog_entry*e=own_entries+(i-fx_catalog_count()-1);
@@ -187,7 +225,7 @@ int fx_mixer_catalog_stage(unsigned i,double rate,struct fx_stage*out)
 }
 unsigned fx_catalog_count(void){return sizeof(entries)/sizeof(entries[0]);}
 const struct fx_catalog_entry*fx_catalog_at(unsigned i){return i<fx_catalog_count()?entries+i:0;}
-const struct fx_catalog_entry*fx_catalog_find(uint32_t id){if(id==FX_SIDECHAIN_ID)return &sidechain;if(fx_own_is(id))return own_entries+(id-FX_OWN_SHIMMER);for(unsigned i=0;i<fx_catalog_count();++i)if(entries[i].id==id)return entries+i;return 0;}
+const struct fx_catalog_entry*fx_catalog_find(uint32_t id){if(id==FX_SIDECHAIN_ID)return &sidechain;if(FX_ADDON_ID(id))return fx_addon_find?fx_addon_find(id):0;if(fx_own_is(id))return own_entries+(id-FX_OWN_SHIMMER);for(unsigned i=0;i<fx_catalog_count();++i)if(entries[i].id==id)return entries+i;return 0;}
 const char*fx_catalog_stage_name(const struct fx_stage*s){const struct fx_catalog_entry*e=s?fx_catalog_find(s->kind==FX_STAGE_EQ?0:s->native_id):0;return e?e->name:"Unknown effect";}
 int fx_catalog_stage(unsigned i,double rate,struct fx_stage*out){const struct fx_catalog_entry*e=fx_catalog_at(i);if(!e||!out||rate<8000||rate>192000)return 0;
  memset(out,0,sizeof(*out));if(!e->id){out->kind=FX_STAGE_EQ;fx_eq_default(&out->eq);for(unsigned b=0;b<out->eq.count;++b)out->eq.band[b].hz=fmin(out->eq.band[b].hz,rate*.45);}
