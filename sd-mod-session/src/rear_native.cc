@@ -1,9 +1,23 @@
+#include "native_command_table.h"
+struct RearAssignmentHistoryTag {};
 #include "rear_native.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record_native.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record_ui.h"
+#endif
+#endif
+#ifdef MPC_MULTI_INPUT_STAGE1
+#include "source_channel.h"
+#include "source_input.h"
+extern "C" unsigned music_fx_mode_active(void);
+#endif
 #ifdef MPC_MIXER_LIVE
 #include "input_fx.h"
 #endif
 #include "resample_queue.h"
 #include "pad_resample_commit.h"
+#include "pad_commit_group.h"
 #include "pad_assignment.h"
 #include "step_native.h"
 extern "C" {
@@ -90,10 +104,21 @@ struct Session {
     std::atomic<int> source{-1}, monitor{0};
     bool monitor_suppressed = false;
     bool looked_up = false;
-    unsigned overwrite = 0, mode = 0, targets[2]{};
+    unsigned overwrite = 0, mode = 0, targets[3]{};
     void *properties = nullptr, *program = nullptr, *pool = nullptr;
     uint64_t start_epoch = 0;
-    uintptr_t before[2][8]{};
+    uintptr_t before[3][8]{};
+#ifdef MPC_MULTI_INPUT_STAGE3
+    bool multirecord=false;
+    unsigned destinations=0;
+    int start_source=-1;
+    sample_record_config record_config{};
+    sample_record_take_info take_info{};
+    int64_t result_tick=-1;
+    std::atomic<unsigned> record_complete{0};
+    std::atomic<unsigned> cancel_requested{0};
+    uint64_t requested_epoch=0;
+#endif
     std::mutex message_mutex;
     char message[128]{};
 };
@@ -108,7 +133,13 @@ bool model(Session *s) {
         FIELD(things,0xb8,void *) == s->program && FIELD(s->properties,0x1278,void *) == s->pool;
 }
 bool selected_channel(unsigned mode, unsigned channel) {
-    return mode == REAR_DUAL || ((mode == REAR_LEFT || mode == REAR_MIX) && !channel) || (mode == REAR_RIGHT && channel);
+    return channel<2&&(mode == REAR_DUAL || ((mode == REAR_LEFT || mode == REAR_MIX) && !channel) || (mode == REAR_RIGHT && channel));
+}
+bool selected_target(Session*s,unsigned target){
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(s->multirecord)return target<s->destinations;
+#endif
+    return selected_channel(s->mode,target);
 }
 void *find_recorder(void *copy) {
     void *registry=FIELD(copy,0x98,void *);
@@ -124,8 +155,8 @@ void *find_recorder(void *copy) {
     return nullptr;
 }
 bool same_targets(Session *s) {
-    for (unsigned ch = 0; ch < 2; ++ch) {
-        if (!selected_channel(s->mode,ch)) continue;
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        if (!selected_target(s,ch)) continue;
         void *instrument = native<void *(*)(void *,int)>(0x286bbe0)(s->program,(int)s->targets[ch]);
         if (!instrument || FIELD(instrument,0x2310,void *) != s->program) return false;
         for (unsigned layer = 0; layer < 8; ++layer) {
@@ -138,20 +169,20 @@ bool same_targets(Session *s) {
 }
 struct Assignment {
     alignas(8) unsigned char header[0x50]{};
-    uintptr_t table[11]{};
+    NativeCommandTable<RearAssignmentHistoryTag> table;
     Session *session;
     void *copy, *properties, *program, *pool;
     uint64_t epoch;
-    pad_resample_commit *parts[2]{};
+    pad_resample_commit *parts[3]{};
     unsigned count = 0;
     bool quarantined = false;
     explicit Assignment(Session *s): session(s),copy(s->copy),properties(s->properties),program(s->program),pool(s->pool),epoch(s->start_epoch) {
         uint64_t title = 0;
-        native<void(*)(void *,const char *)>(0xf535c0)(&title,"Record Rear Inputs");
+        native<void(*)(void *,const char *)>(0xf535c0)(&title,"Record Inputs");
         try { native<void(*)(void *,const uint64_t *,int,int)>(0x19c9850)(this,&title,1,0); }
         catch (...) { native<void(*)(void *)>(0xf0a290)(&title); throw; }
         native<void(*)(void *)>(0xf0a290)(&title);
-        std::memcpy(table,reinterpret_cast<void *>(image+0x6e439a0),sizeof(table));
+        table.init(image);
     }
     ~Assignment() {
         for (unsigned n = 0; n < count; ++n) pad_commit_destroy(parts[n]);
@@ -167,24 +198,10 @@ int valid_assignment(void *p, pad_commit_operation) {
     return things && FIELD(a->copy,0xc8,void *) == a->properties && FIELD(things,0xb8,void *) == a->program && FIELD(a->properties,0x1278,void *) == a->pool;
 }
 int undo(Assignment *a) noexcept {
-    for (unsigned n = a->count; n > 0; --n) {
-        auto *part = a->parts[n-1];
-        if (pad_commit_undo(part)) continue;
-        if (pad_commit_status(part) == PAD_COMMIT_RECOVERY_REQUIRED) a->quarantined = true;
-        for (unsigned restore = n; restore < a->count; ++restore)
-            if (!pad_commit_apply(a->parts[restore])) a->quarantined = true;
-        return 1;
-    }
-    return 0;
+    int recovery=a->quarantined;int result=pad_commit_group_undo(a->parts,a->count,&recovery);a->quarantined=recovery!=0;return result;
 }
 int perform(Assignment *a) noexcept {
-    for (unsigned n = 0; n < a->count; ++n) {
-        if (pad_commit_apply(a->parts[n])) continue;
-        if (pad_commit_status(a->parts[n]) == PAD_COMMIT_RECOVERY_REQUIRED) a->quarantined = true;
-        while (n > 0) if (!pad_commit_undo(a->parts[--n])) a->quarantined = true;
-        return 1;
-    }
-    return 0;
+    int recovery=a->quarantined;int result=pad_commit_group_apply(a->parts,a->count,&recovery);a->quarantined=recovery!=0;return result;
 }
 void dispose(Assignment *a) noexcept {
     if (a->quarantined) {
@@ -203,12 +220,16 @@ bool assign(Session *s) {
     command->table[1] = reinterpret_cast<uintptr_t>(dispose);
     command->table[8] = reinterpret_cast<uintptr_t>(perform);
     command->table[9] = reinterpret_cast<uintptr_t>(undo);
-    FIELD(command.get(),0,uintptr_t *) = command->table;
+    FIELD(command.get(),0,uintptr_t *) = command->table.data();
     pad_commit_context context{image,s->properties,s->program,FIELD(s->copy,0x70,void *),s->pool,command.get(),valid_assignment,nullptr,nullptr};
-    for (unsigned ch = 0; ch < 2; ++ch) {
-        if (!selected_channel(s->mode,ch)) continue;
+    for (unsigned ch = 0; ch < 3; ++ch) {
+        if (!selected_target(s,ch)) continue;
         uint64_t file = 0; uintptr_t sample[2]{};
-        native<void(*)(void *,const char *)>(0xf535c0)(&file,rear_record_file(ch));
+        const char*path=rear_record_file(ch);uint64_t expected_frames=rear_record_frames();int expected_channels=s->mode==REAR_MIX?2:1;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(s->multirecord){path=sample_record_file(ch);expected_frames=sample_record_frames();expected_channels=2;}
+#endif
+        native<void(*)(void *,const char *)>(0xf535c0)(&file,path);
         try { rear_load_sample(s->loader,&file,sample,image+0x1df3db0,44100.f); }
         catch (...) { native<void(*)(void *)>(0xf0a290)(&file); pad_assignment_release(image,sample); std::fprintf(stderr,"REAR_ASSIGN loader threw\n"); return false; }
         native<void(*)(void *)>(0xf0a290)(&file);
@@ -216,12 +237,12 @@ bool assign(Session *s) {
         bool metadata = loaded && FIELD(loaded,0x130,void *);
         int channels = metadata ? native<int(*)(void *)>(0x2941f70)(loaded) : 0;
         int frames = metadata ? native<int(*)(void *)>(0x2941f80)(loaded) : 0;
-        bool correct = channels == (s->mode == REAR_MIX ? 2 : 1) && frames > 0 && (uint64_t)frames == rear_record_frames();
+        bool correct = channels == expected_channels && frames > 0 && (uint64_t)frames == expected_frames;
         auto *part = correct ? pad_commit_prepare(&context,sample,s->targets[ch],(s->overwrite >> ch)&1) : nullptr;
         pad_assignment_release(image,sample);
         if (!part) {
             std::fprintf(stderr,"REAR_ASSIGN rejected channel=%u loaded=%d channels=%d frames=%d expected=%llu\n",
-                         ch,loaded!=nullptr,channels,frames,(unsigned long long)rear_record_frames());
+                         ch,loaded!=nullptr,channels,frames,(unsigned long long)expected_frames);
             return false;
         }
         command->parts[command->count++] = part;
@@ -238,7 +259,10 @@ int owner_tick(void *p) {
     if(command==3){record_probe_snapshot(image,s->copy);return 0;}
 #endif
     if (command == 1) {
-        if(s->stop_requested.load()) { s->busy.store(false); s->phase.store(0); return 0; }
+        if(s->stop_requested.load()) { s->phase.store(0);s->busy.store(false); return 0; }
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(s->multirecord&&s->requested_epoch!=s->epoch.load())throw "Project changed before recording";
+#endif
         s->start_epoch = s->epoch.load();
         void *things = FIELD(s->copy,0x78,void *);
         s->properties = FIELD(s->copy,0xc8,void *);
@@ -246,10 +270,14 @@ int owner_tick(void *p) {
         s->pool = s->properties ? FIELD(s->properties,0x1278,void *) : nullptr;
         s->mode = rear_setting(0,REAR_MODE);
         s->targets[0] = rear_setting(0,REAR_TARGET); s->targets[1] = rear_setting(1,REAR_TARGET);
+        bool legacy=true;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(s->multirecord){legacy=false;s->destinations=sample_record_groups(&s->record_config,s->targets);if(!s->destinations)throw "Choose at least one valid input";s->mode=REAR_DUAL;s->start_source=s->source.load();}
+#endif
         if (!s->program || !s->pool || !model(s) || !s->mode ||
-            (s->mode == REAR_DUAL && s->targets[0] == s->targets[1])) throw "Choose two different destination pads";
-        for (unsigned ch = 0; ch < 2; ++ch) {
-            if (!selected_channel(s->mode,ch)) continue;
+            (legacy && s->mode == REAR_DUAL && s->targets[0] == s->targets[1])) throw "Choose two different destination pads";
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            if (!selected_target(s,ch)) continue;
             void *instrument = native<void *(*)(void *,int)>(0x286bbe0)(s->program,(int)s->targets[ch]);
             if (!instrument || FIELD(instrument,0x2310,void *) != s->program) throw "Target pad not available";
             bool used = false;
@@ -260,6 +288,15 @@ int owner_tick(void *p) {
             if (used && !(s->overwrite & (1u << ch))) throw "Confirm replacement of occupied pads";
         }
         void *properties = s->properties_input;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(s->multirecord){
+            if(!properties||s->record_config.rate!=44100)throw "Input recorder is not ready";
+            if(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(things,0x1c8,uintptr_t)!=s->record_config.sequence)throw "Sequence changed before recording";
+            for(const auto&row:s->record_config.row)if(row.enabled&&row.source!=0&&!source_input_external(s->start_source))throw "Choose Mic, Rear or USB";
+            if(!sample_record_begin("/data/TempProjects/Temp-Project_[ProjectData]",&s->record_config))throw "Cannot create recording files";
+            message(s,1,"Waiting for input");s->phase.store(2,std::memory_order_release);if(s->cancel_requested.load())sample_record_cancel();else if(s->stop_requested.load())sample_record_stop();return 0;
+        }
+#endif
         if (!properties || s->source.load() != 1) throw "Select Rear as input source";
         /* Exact native FREE/SEQ length and threshold must be sampled before
          * arming. SEQ is enabled after transport-bound start is verified. */
@@ -274,10 +311,21 @@ int owner_tick(void *p) {
     } else if (command == 2) {
         bool applied = false;
         try { applied = assign(s); } catch (...) {}
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(s->multirecord){
+            if(applied){
+                auto&info=s->take_info;info={};info.count=s->destinations;info.frames=sample_record_frames();info.rate=s->record_config.rate;info.tap=s->record_config.tap;info.start=sample_record_start_tick();info.end=sample_record_end_tick();
+                for(unsigned g=0;g<info.count;++g){info.pads[g]=s->targets[g];for(const auto&r:s->record_config.row)if(r.enabled&&r.pad==info.pads[g])info.sources[g]|=1u<<r.source;
+                    const char*path=sample_record_file(g);const char*asset=std::strstr(path,"RecordInputs-");std::snprintf(info.assets[g],sizeof info.assets[g],"%s",asset?asset:path);}
+                s->result_tick=sample_record_start_tick();s->record_complete.store(1,std::memory_order_release);message(s,2,"Recorded pads saved");}
+            else{for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));message(s,3,"Cannot assign pads; WAV files retained");}
+            sample_record_release(1);
+        }else
+#endif
         if (applied) { rear_record_release(1); message(s,2,"Recorded inputs assigned"); }
         else { message(s,3,"Cannot assign inputs; recording files retained"); }
-        s->busy.store(false,std::memory_order_release);
         s->phase.store(0);
+        s->busy.store(false,std::memory_order_release);
     }
     return 0;
 }
@@ -286,7 +334,7 @@ int guarded_tick(void *p) {
     try { return owner_tick(p); }
     catch (const char *error) { message(s,3,error); }
     catch (...) { message(s,3,"Rear recording setup failed"); }
-    s->busy.store(false,std::memory_order_release); s->phase.store(0); return 0;
+    s->phase.store(0);s->busy.store(false,std::memory_order_release);return 0;
 }
 }
 extern "C" unsigned rear_ui_to_seq(void) __attribute__((weak));
@@ -318,12 +366,107 @@ extern "C" int rear_native_take_hit(int64_t *tick) {
     seen = n; if (tick) *tick = hit_tick.load(std::memory_order_relaxed);
     return 1;
 }
+#ifdef MPC_MULTI_INPUT_STAGE3
+static void clear_native_input(void*buffer){
+    int channels=FIELD(buffer,0,int),frames=FIELD(buffer,4,int);auto**pcm=FIELD(buffer,0x10,float**);
+    if(channels<1||channels>8||frames<1||frames>8192||!pcm)return;
+    for(int ch=0;ch<channels;++ch)if(pcm[ch])std::memset(pcm[ch],0,(size_t)frames*sizeof(float));
+    FIELD(buffer,0x128,unsigned char)|=1;
+}
+#endif
 extern "C" void *rear_native_process(void *thread, void *position, void *buffer,rear_render_fn original) {
 #ifdef MPC_RECORD_CHAIN_BYPASS
     return original(thread,position,buffer);
 #endif
     int channels = FIELD(buffer,0,int), frames = FIELD(buffer,4,int);
     auto **pcm = FIELD(buffer,0x10,float **);
+#ifdef MPC_MULTI_INPUT_STAGE1
+    if(music_fx_mode_active()&&channels>=1&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&(channels==1||pcm[1])){
+        if(!source_monitor_begin((unsigned)frames)){
+#ifdef MPC_MULTI_INPUT_STAGE3
+            clear_native_input(buffer);
+#endif
+            return original(thread,position,buffer);
+        }
+        struct MonitorScope {~MonitorScope(){(void)source_monitor_end();}} scoped_monitor;
+        /* Keep each physical source apart from Synth and from native recording.
+         * The native monitor is suppressed by tick(); only the live Mixer master
+         * consumes this scoped bus. Native recorder still receives one selected input. */
+        static float synth[2][8192],physical[2][8192];
+        const int selected_source=rear_native_source();
+        const bool rear=input_active.load(std::memory_order_acquire)!=0;
+        const float*pair[2]={nullptr,nullptr};
+#ifdef MPC_MULTI_INPUT_STAGE2
+        source_input_pair(selected_source,pcm,(unsigned)channels,&pair[0],&pair[1]);
+#else
+        (void)selected_source;pair[0]=pcm[0];pair[1]=channels>1?pcm[1]:nullptr;
+#endif
+        const bool silent=(FIELD(buffer,0x128,unsigned char)&1)!=0;
+        for(unsigned ch=0;ch<2;++ch){
+            if(silent||!pair[ch])std::memset(physical[ch],0,(size_t)frames*sizeof(float));
+            else std::memcpy(physical[ch],pair[ch],(size_t)frames*sizeof(float));
+            std::memset(synth[ch],0,(size_t)frames*sizeof(float));
+        }
+        if(am_synth_render_add)am_synth_render_add(synth[0],synth[1],(unsigned)frames);
+        /* Mic Off in the instrument mutes only the microphone's live monitor
+         * while Synth is active. Raw input remains available to an armed take;
+         * Rear and USB are never muted by this synth preference. */
+        source_monitor_external_monitor(source_input_monitor_allowed(selected_source,am_synth_mic_muted?am_synth_mic_muted():0));
+        source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
+#ifdef MPC_MULTI_INPUT_STAGE2
+        if(source_input_external(selected_source)){
+            source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
+        }
+        if(rear){
+#else
+        if(rear){
+            unsigned mode=rear_setting(0,REAR_MODE);
+            if(mode==REAR_STEREO||mode==REAR_MIX)
+                source_monitor_accumulate(SOURCE_REAR_STEREO,physical[0],physical[1],(unsigned)frames,44100);
+            else{
+                if(mode!=REAR_RIGHT)source_monitor_accumulate(SOURCE_REAR_L,physical[0],nullptr,(unsigned)frames,44100);
+                if(mode!=REAR_LEFT)source_monitor_accumulate(SOURCE_REAR_R,physical[1],nullptr,(unsigned)frames,44100);
+            }
+#endif
+            /* Existing Split recorder keeps L/R separate. A Synth note never
+             * overwrites these physical samples or changes the selected ADC. */
+            rear_audio_process_prepared(physical[0],physical[1],nullptr,nullptr,(unsigned)frames,44100,0,0);
+        }
+        if(input_fx_mode&&input_fx_mode()==2){
+            std::memcpy(pcm[0],synth[0],(size_t)frames*sizeof(float));
+            if(channels>1)std::memcpy(pcm[1],synth[1],(size_t)frames*sizeof(float));
+            FIELD(buffer,0x128,unsigned char)=0;
+        }
+#ifdef MPC_MIXER_LIVE
+        input_fx_audio(buffer,44100); /* legacy selected-input capture only */
+#endif
+        /* To Seq's legacy take-start observer remains active for one input. */
+        bool seq=rear_ui_to_seq&&rear_ui_to_seq();
+        unsigned armed=mic_state_now.load(std::memory_order_acquire);
+        if(seq&&!(step_native_transport_playing&&step_native_transport_playing())&&
+           (armed==1||(mic_screen_visible.load(std::memory_order_acquire)&&armed==0))){
+            for(int ch=0;ch<channels;++ch)if(pcm[ch])std::memset(pcm[ch],0,(size_t)frames*sizeof(float));
+            FIELD(buffer,0x128,unsigned char)=1;
+        }
+        if(armed!=1)hit_native_done=false;
+        else if(seq&&!hit_native_done&&step_native_transport_playing&&step_native_transport_playing()){
+            float threshold=hit_threshold.load(std::memory_order_relaxed);
+            if(threshold<=0){hit_native_done=true;note_hit();}
+            else if(!(FIELD(buffer,0x128,unsigned char)&1))for(int n=0;n<frames&&!hit_native_done;++n)
+                if(std::fabs(pcm[0][n])>=threshold||std::fabs(pcm[1][n])>=threshold){hit_native_done=true;note_hit();}
+        }
+        unsigned rs=rear_record_state();if(seq&&rs==REAR_RECORDING&&hit_last_rear_state!=REAR_RECORDING)note_hit();hit_last_rear_state=rs;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        /* Stage 3 records from retained source/track taps. Do not let the
+         * stock monitor see another copy of the ADC (including unused pairs).
+         * Native rendering still runs and writes its own output here. This
+         * isolation does not depend on the asynchronous monitor property. */
+        clear_native_input(buffer);
+#endif
+        void*result=original(thread,position,buffer);
+        return result;
+    }
+#endif
     /* To Seq: the native Mic recorder is armed but the sequence is not playing yet. Keep the
      * recorder's threshold closed (silence in) until Play starts, then the take begins on signal. */
     if ((mic_state_now.load(std::memory_order_acquire) == 1 || (mic_screen_visible.load(std::memory_order_acquire) && mic_state_now.load(std::memory_order_acquire) == 0)) && rear_ui_to_seq && rear_ui_to_seq()
@@ -491,6 +634,18 @@ extern "C" int rear_native_mic_event(unsigned *pad) {
     seen = n; if (pad) *pad = mic_pad.load();
     return 1;
 }
+extern "C" int rear_native_arrange_context(uintptr_t*base,void**context,void**services,uintptr_t*program,uint64_t*epoch,uint64_t reserved[2]){
+ auto*s=session.load();if(!s||!s->live.load()||!base||!context||!services||!program||!epoch||!reserved)return 0;void*things=FIELD(s->copy,0x78,void*);void*p=things?FIELD(things,0xb8,void*):nullptr;if(!p)return 0;
+ *base=image;*context=s->copy;*services=s->services;*program=(uintptr_t)p;*epoch=s->epoch.load();reserved[0]=reserved[1]=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+ if(s->busy.load()&&s->multirecord)for(const auto&r:s->record_config.row)if(r.enabled&&r.pad<128)reserved[r.pad/64]|=UINT64_C(1)<<(r.pad%64);
+#endif
+ return 1;
+}
+extern "C" uintptr_t rear_native_arrange_sample(unsigned pad,uint64_t*frames){
+ auto*s=session.load();if(!s||!s->live.load()||pad>=128||!frames)return 0;void*things=FIELD(s->copy,0x78,void*);void*p=things?FIELD(things,0xb8,void*):nullptr;if(!p)return 0;void*instrument=native<void*(*)(void*,int)>(0x286bbe0)(p,(int)pad);if(!instrument)return 0;uintptr_t sample[2]{};pad_source_layer_sample(instrument,0,sample,image+0x2803b90);uintptr_t result=0;
+ if(sample[0]&&FIELD((void*)sample[0],0x130,void*)&&native<int(*)(void*)>(0x2941f90)((void*)sample[0])==44100&&native<int(*)(void*)>(0x2941f70)((void*)sample[0])==2){int n=native<int(*)(void*)>(0x2941f80)((void*)sample[0]);if(n>0){*frames=(uint64_t)n;result=sample[0];}}pad_assignment_release(image,sample);return result;
+}
 extern "C" int rear_native_install(uintptr_t base) {
     image = base;
     auto *instruction = reinterpret_cast<uint32_t *>(base+0x14e9cfc);
@@ -510,13 +665,33 @@ extern "C" void rear_native_dead(void *copy) {
     auto *s = session.load(); if (!s || s->copy != copy) return;
     s->live.store(false); s->epoch.fetch_add(1); resample_queue_stop(s->queue);
     rear_record_cancel(); input_active.store(0); monitor_active.store(0);
+#ifdef MPC_MULTI_INPUT_STAGE3
+    sample_record_cancel();
+#endif
 }
 extern "C" void rear_native_project_changed() {
+#ifdef MPC_MULTI_INPUT_STAGE1
+    source_channel_reset();
+#endif
     auto *s = session.load(); if (s) s->epoch.fetch_add(1);
     rear_record_cancel();
+#ifdef MPC_MULTI_INPUT_STAGE3
+    sample_record_cancel();
+#endif
 }
-extern "C" int rear_mic_screen_visible(void) { return mic_screen_visible.load(std::memory_order_acquire); }
+extern "C" int rear_mic_screen_visible(void) { return mic_screen_visible.load(std::memory_order_acquire)
+#ifdef MPC_MULTI_INPUT_STAGE3
+    ||sample_record_ui_arranging()
+#endif
+    ; }
 extern "C" void rear_native_tick(int visible) {
+#ifdef MPC_MULTI_INPUT_STAGE1
+    {static unsigned last_missed,success_logged,lines;unsigned diag[3];source_monitor_diagnostics(diag);
+     if(lines<20&&((diag[1]&&!success_logged)||diag[2]!=last_missed)){
+        std::fprintf(stderr,"SOURCE_MONITOR blocks=%u consumed=%u missed=%u\n",diag[0],diag[1],diag[2]);
+        last_missed=diag[2];success_logged=diag[1]!=0;++lines;
+     }}
+#endif
     mic_screen_visible.store(visible?1:0,std::memory_order_release);
     if (!visible) mic_state_now.store(0,std::memory_order_release); /* never keep the input gated off the record screen */
     auto *s = session.load(); if (!s || !s->live.load()) return;
@@ -552,6 +727,15 @@ extern "C" void rear_native_tick(int visible) {
         /* The native monitor is no longer replaced for Rear; this only restores it once
          * after an older session state had suppressed it. */
         bool suppress = false;
+#ifdef MPC_MULTI_INPUT_STAGE1
+        suppress=music_fx_mode_active()&&(
+#ifdef MPC_MULTI_INPUT_STAGE2
+            source_input_external(source)||
+#else
+            rear||
+#endif
+            (input_fx_mode&&input_fx_mode()==2));
+#endif
         if (suppress || s->monitor_suppressed) {
             void *previous = monitor_feedback_blocked;
             monitor_feedback_blocked = properties;
@@ -565,9 +749,21 @@ extern "C" void rear_native_tick(int visible) {
     bool custom_monitor = false; /* Rear monitoring is native now (see rear_native_process) */
     {float gm = workflow_main_output_gain(); synth_main_gain.store(gm < 0.f ? 1.f : gm, std::memory_order_relaxed);}
     monitor_active.store(custom_monitor,std::memory_order_release);
-    {static int last_log=-1;int key=(source&7)|((monitor&3)<<3)|(enabled?32:0)|(custom_monitor?64:0)|(have_monitor?128:0)|(visible?256:0);
-     if(key!=last_log){last_log=key;std::fprintf(stderr,"REAR_MONITOR source=%d monitor=%d enabled=%d have_native_monitor=%d visible=%d custom=%d suppress_native=%d\n",source,monitor,enabled?1:0,have_monitor?1:0,visible?1:0,custom_monitor?1:0,0);}}
+    {static int last_log=-1;int key=(source&7)|((monitor&3)<<3)|(enabled?32:0)|(custom_monitor?64:0)|(have_monitor?128:0)|(visible?256:0)|(s->monitor_suppressed?512:0);
+     if(key!=last_log){last_log=key;std::fprintf(stderr,"REAR_MONITOR source=%d monitor=%d enabled=%d have_native_monitor=%d visible=%d custom=%d suppress_native=%d\n",source,monitor,enabled?1:0,have_monitor?1:0,visible?1:0,custom_monitor?1:0,s->monitor_suppressed?1:0);}}
     unsigned state = rear_record_state();
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(s->multirecord&&s->phase.load(std::memory_order_acquire)==2){
+        unsigned multi_state=sample_record_state();
+        if(source!=s->start_source||!model(s)||s->cancel_requested.load()||(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(FIELD(s->copy,0x78,void*),0x1c8,uintptr_t)!=s->record_config.sequence)){
+            sample_record_cancel();
+            if(multi_state==SAMPLE_RECORD_READY||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_IDLE){sample_record_release(0);message(s,3,"Recording cancelled: input/project changed");s->phase.store(0);s->busy.store(false);}
+        }
+        else if(multi_state==SAMPLE_RECORD_READY){s->phase.store(3);s->command.store(2);if(!resample_queue_wake(s->queue)){s->command.store(0);s->phase.store(2);}}
+        else if(multi_state==SAMPLE_RECORD_ERROR){message(s,3,sample_record_error());for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));sample_record_release(1);s->busy.store(false);s->phase.store(0);}
+        else if(multi_state==SAMPLE_RECORD_IDLE){sample_record_release(0);message(s,3,"Recording cancelled");s->busy.store(false);s->phase.store(0);}
+    }else
+#endif
     if (s->phase.load(std::memory_order_acquire)==2) {
         if ((source != 1 || !model(s)) && state >= REAR_PREPARING && state <= REAR_FINISHING) rear_record_cancel();
         if (state == REAR_READY) {
@@ -588,6 +784,9 @@ extern "C" int rear_native_start(unsigned overwrite) {
     auto *s = session.load();
     if (!s || !s->live.load() || !s->loader || !s->properties_input || !s->queue || s->busy.exchange(true)) return 0;
     if (rear_record_state() != REAR_IDLE) { s->busy.store(false); return 0; }
+#ifdef MPC_MULTI_INPUT_STAGE3
+    s->multirecord=false;
+#endif
     s->overwrite = overwrite; s->stop_requested.store(0);s->phase.store(1);s->command.store(1);
     if (resample_queue_wake(s->queue)) return 1;
     s->command.store(0); s->phase.store(0);s->busy.store(false); return 0;
@@ -655,8 +854,30 @@ extern "C" void rear_native_monitor_on() {
 }
 extern "C" void rear_native_stop() {
     auto *s=session.load();if(s)s->stop_requested.store(1);
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(s&&s->multirecord){sample_record_stop();return;}
+#endif
     rear_record_stop();
 }
+#ifdef MPC_MULTI_INPUT_STAGE3
+extern "C" int sample_record_native_start(const sample_record_config*config,unsigned overwrite){
+    unsigned pads[3];unsigned count=sample_record_groups(config,pads);if(!count)return 0;
+    std::fprintf(stderr,"MULTI_RECORD_PLAN tap=%u inputs=%u%u%u files=%u to_seq=%u\n",config->tap,config->row[0].enabled,config->row[1].enabled,config->row[2].enabled,count,config->to_seq);
+    for(unsigned i=0;i<3;++i)std::fprintf(stderr,"MULTI_RECORD_ROW row=%u on=%u source=%u output=%u pad=%u\n",i,config->row[i].enabled,config->row[i].source,config->row[i].output,config->row[i].pad);
+    auto*s=session.load();if(!s||!s->live.load()||!s->loader||!s->properties_input||!s->queue||s->busy.exchange(true))return 0;
+    if(rear_record_state()!=REAR_IDLE||sample_record_state()!=SAMPLE_RECORD_IDLE){s->busy.store(false);return 0;}
+    sample_record_release(0);s->record_config=*config;s->requested_epoch=s->epoch.load();s->multirecord=true;s->record_complete.store(0);s->cancel_requested.store(0);s->overwrite=overwrite;s->stop_requested.store(0);s->phase.store(1);s->command.store(1);
+    if(resample_queue_wake(s->queue))return 1;
+    s->command.store(0);s->phase.store(0);s->busy.store(false);return 0;
+}
+extern "C" int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uintptr_t*sequence,unsigned*to_seq){
+    auto*s=session.load();if(!s||!s->record_complete.exchange(0,std::memory_order_acq_rel))return 0;
+    if(!model(s))return 0;
+    *count=s->destinations;std::memcpy(pads,s->targets,sizeof s->targets);*tick=s->result_tick;*sequence=s->record_config.sequence;*to_seq=s->record_config.to_arrange?0:s->record_config.to_seq;return 1;
+}
+extern "C" int sample_record_native_take_info(sample_record_take_info*out){auto*s=session.load();if(!out||!s||!model(s)||!s->take_info.count)return 0;*out=s->take_info;return 1;}
+extern "C" void sample_record_native_cancel(){auto*s=session.load();if(s&&s->multirecord){s->cancel_requested.store(1);s->stop_requested.store(1);}sample_record_cancel();}
+#endif
 extern "C" unsigned rear_native_occupied() { auto *s = session.load(); return s ? s->occupied.load() : 0; }
 extern "C" unsigned rear_native_bank_occupied(unsigned bank) {
     auto *s = session.load();

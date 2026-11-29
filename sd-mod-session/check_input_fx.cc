@@ -53,7 +53,7 @@ int main(){
  render();test_model.input.fx.count=1;auto&s=test_model.input.fx.stage[0];s.kind=FX_STAGE_NATIVE;s.native_id=0x12345678;s.parameter[0]=.5f;
  settle();assert(created==1&&clock_calls>0);
  for(unsigned input=0;input<3;++input){source_id=input;test_session.source.store((int)input);input_active.store(input==1);settle();render(input==0?1:2);assert(std::fabs(received[0][511]-.125f)<1e-7f);if(input)assert(std::fabs(received[1][511]+.0625f)<1e-7f);}
- mixer_fx_monitor meter;input_fx_monitor(0,&meter);render();assert(input_fx_monitor(0,&meter)&&meter.channel==9&&meter.input_peak==.25f&&meter.output_peak==.125f);input_fx_monitor(~0u,nullptr);
+ mixer_fx_monitor meter;input_fx_monitor(0,&meter);for(unsigned i=0;i<8;++i)render();assert(input_fx_monitor(0,&meter)&&meter.channel==9&&meter.input_peak==.25f&&meter.output_peak==.125f);input_fx_monitor(~0u,nullptr);
  render(3);assert(other[511]==.75f);
  buffer_setup(3);FIELD(native_buffer,0x128,unsigned char)=1;on_audio=1;assert(input_fx_audio(native_buffer,44100));on_audio=0;assert(other[511]==0&&l[511]==0&&r[511]==0); /* unrelated physical channels are intact */
  test_model.input.fx_bypass=1;settle();assert(std::fabs(received[0][511]-.25f)<1e-7f);
@@ -88,4 +88,5 @@ int main(){
  puts("PASS Rear monitoring: owned Rear reaches the native monitor (Mixer Master) as post-FX Level/Pan/Mon L/R mix before original(), nothing added after; not owned stays native");
  for(auto&lane:lanes){lane.active.store(0);fx_exchange_destroy(lane.x.exchange(nullptr));}assert(created==destroyed);
  puts("PASS independent Input FX at common Mic/USB/Rear callback, mono/stereo/additional pairs, live clock, bypass, Stock bypass and Rear Pan/Level -> FX -> one stereo WAV; main playback never enters recording; no RT allocation/destruction");
+ return 0;
 }

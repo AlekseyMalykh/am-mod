@@ -1,0 +1,50 @@
+#define main legacy_mixer_checks
+#include "check_mixer_control.c"
+#undef main
+#include "src/source_channel.h"
+#include "src/mixer_surface.h"
+#include "src/source_input.h"
+#include "src/rear_audio.h"
+int rear_native_source_set(int value){if(rear_busy)return 0;rear_source=(unsigned)value;return 1;}
+int main(void){
+ mixer_defaults(&accepted);++revision;++epoch;struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
+ assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+ rear_source=5;pad(c,8,1);pad(c,8,0);assert(view(c).source_page==1&&view(c).source_tab==0);
+ assert(!mixer_control_button(c,MIXER_LOOP,1,mixer_control_ticket(c)));assert(!mixer_control_button(c,MIXER_LOOP,0,mixer_control_ticket(c)));
+ cc(c,0x10,86);ack(c);assert(accepted.source[0].mix.level_db<0&&accepted.input.mix.level_db==0&&accepted.track[0].mix.level_db==0);
+ button(c,MIXER_KNOB);assert(view(c).source_tab==1&&view(c).page==MIXER_KNOB_FX);
+ button(c,MIXER_PAD_FX);assert(view(c).source_page==1&&view(c).page==MIXER_KNOB_FX);
+ button(c,MIXER_SELECT);assert(view(c).fx_catalog);button(c,MIXER_SELECT);ack(c);assert(accepted.source[0].fx.count==1&&!accepted.track[0].fx.count&&!accepted.input.fx.count);
+ button(c,MIXER_SELECT);assert(view(c).fx_parameters);
+ struct mixer_fx_monitor packet={.channel=10,.slot=0,.input_peak=.5f};mixer_control_fx_monitor(c,&packet,1000);struct mixer_view_state s;mixer_control_view(c,1001,&s);assert(s.fx_signal);
+ button(c,MIXER_B3);ack(c);assert(accepted.source[0].mix.solo);button(c,MIXER_B3);ack(c);assert(!accepted.source[0].mix.solo);
+ button(c,MIXER_B1);button(c,MIXER_B1);assert(view(c).source_tab==0);button(c,MIXER_B2);assert(view(c).source_tab==2);
+ cc(c,0x12,127);ack(c);assert(accepted.source_output[0]==8);
+ button(c,MIXER_SELECT);cc(c,0x64,127);ack(c);assert(accepted.source_output[0]==7);button(c,MIXER_SELECT);
+ cc(c,0x64,1);button(c,MIXER_SELECT);ack(c);assert(!accepted.source_monitor[0]);button(c,MIXER_MUTE);ack(c);assert(accepted.source[0].mix.mute);
+ pad(c,9,1);pad(c,9,0);assert(view(c).source_page==2&&rear_source==5);button(c,MIXER_B2);cc(c,0x64,1);assert(view(c).cursor==1);
+ rear_busy=1;button(c,MIXER_SELECT);assert(!view(c).project->source_split);rear_busy=0;button(c,MIXER_SELECT);ack(c);assert(accepted.source_split&&rear_values[0][REAR_MODE]==REAR_DUAL);
+ cc(c,0x64,1);cc(c,0x64,1);assert(view(c).cursor==3);button(c,MIXER_SELECT);
+ rear_busy=1;cc(c,0x64,127);assert(rear_source==5);rear_busy=0;cc(c,0x64,127);assert(rear_source==1);cc(c,0x64,127);assert(rear_source==0);button(c,MIXER_SELECT);
+ button(c,MIXER_KNOB);button(c,MIXER_SELECT);button(c,MIXER_SELECT);ack(c);assert(accepted.source[2].fx.count==1);button(c,MIXER_SELECT);
+ mixer_control_fx_monitor(c,&packet,1000);mixer_control_view(c,1001,&s);assert(!s.fx_signal);
+ packet.channel=12;mixer_control_fx_monitor(c,&packet,1000);mixer_control_view(c,1001,&s);assert(s.fx_signal);
+ mixer_control_view(c,1300,&s);assert(!s.fx_signal);
+ pad(c,12,1);pad(c,12,0);assert(view(c).source_page==2&&view(c).source_tab==1);
+ pad(c,10,1);pad(c,10,0);assert(view(c).source_page==3&&view(c).source_tab==1&&rear_source==0);
+ button(c,MIXER_KNOB);cc(c,0x11,127);ack(c);assert(accepted.source[3].mix.pan==1&&accepted.source[2].mix.pan==0);
+ button(c,MIXER_KNOB);pad(c,11,1);pad(c,11,0);assert(!view(c).source_page&&view(c).master==1&&view(c).page==MIXER_KNOB_FX);
+ pad(c,8,1);pad(c,8,0);button(c,MIXER_KNOB);uint64_t ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);assert(view(c).synth_page);button(c,MIXER_B1);assert(view(c).source_page==1&&!view(c).synth_page);
+ s=view(c);assert(mixer_surface_fx_channel(&s)==&s.project->source[0]);
+ for(unsigned i=0;i<8;++i)assert(mixer_surface_light_pad(&s,i)==i);
+ for(unsigned i=0;i<4;++i){assert(mixer_surface_light_pad(&s,8+i)==12+i);assert(mixer_surface_light_pad(&s,12+i)==8+i);}
+ s.synth_page=1;s.source_page=0;s.master=2;s.input_tab=2;s.page=MIXER_KNOB_FX;assert(!mixer_surface_stock_pads(&s)&&mixer_surface_fx_channel(&s)==&s.project->source[0]);
+ s.synth_keys=1;for(unsigned i=0;i<16;++i)assert(mixer_surface_light_pad(&s,i)==i);s.synth_keys=0;s.synth_pick=1;for(unsigned i=0;i<16;++i)assert(mixer_surface_light_pad(&s,i)==i);
+ button(c,MIXER_B3);ack(c);assert(accepted.source[0].mix.solo);ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);ack(c);assert(!accepted.source[0].mix.solo);
+ assert(mixer_control_show_input(c,2)&&!view(c).source_page);mixer_control_close(c);
+ struct mixer_project snapshot;int pending;assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&!pending);
+ assert(mixer_control_source_set(c,2,0,-12));assert(mixer_control_source_set(c,2,1,.5f));assert(mixer_control_source_set(c,2,2,8));
+ assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&pending&&snapshot.source[2].mix.level_db==-12);ack(c);assert(accepted.source[2].mix.level_db==-12&&accepted.source[2].mix.pan==.5f&&accepted.source_output[2]==8);
+ assert(!mixer_control_source_set(c,4,0,0)&&!mixer_control_source_set(c,2,0,-61)&&!mixer_control_source_set(c,2,2,8.5f));mixer_control_destroy(c);
+ puts("PASS source MIX/FX/Route UI, separate FX ownership, output and monitor, stored Stereo/Split, busy guard, FX pads and stale/wrong-source spectrum rejection");return 0;
+}

@@ -35,13 +35,18 @@ extern "C" int power_control_operation_busy(void){return operation_busy;}
 extern "C" int power_control_wake(void){++wakes;return wake_ok;}
 extern "C" void check_power_continuation(void);
 extern "C" int check_power_question(void*environment,uintptr_t page){
-    assert(environment==(void*)0x12345678&&page==base+0x7164000);++calls;return answer==3?fixture_options():answer;
+    assert(environment==(void*)0x12345678&&page==base+0x7164000);++calls;assert(power_control_question_active());
+    assert(power_control_question_button(0x0c,1)&&power_control_question_button(0x0c,0));
+    assert(power_control_question_button(0x0d,1)&&power_control_question_button(0x0d,0));
+    assert(power_control_question_button(0x0e,1));
+    return answer==3?fixture_options():answer;
 }
 extern "C" void *workflow_project_services(void){return (void*)0x34567890;}
 extern "C" int project_exit_start(uintptr_t b,void*s){assert(b==base&&s==(void*)0x34567890);++starts;return start_ok;}
 extern "C" int project_exit_status(void){return save_status;}
 extern "C" const char *project_exit_message(void){return "Save failed fixture";}
 int main(){
+    assert(!power_control_question_active()&&!power_control_question_button(0x0c,1));
     char folder[]="/tmp/mpc-power-button-XXXXXX";assert(mkdtemp(folder));
     std::snprintf(request_path,sizeof(request_path),"%s/request",folder);
     std::snprintf(boot_path,sizeof(boot_path),"%s/boot",folder);
@@ -95,4 +100,6 @@ int main(){
     assert(dialog_calls==3);rmdir(folder);
     puts("PASS native option bridge Cancel/B2 Bootloader/B3 Power off, native string lifetime, separate host requests, failed-save retry retains boot destination");
     puts("PASS relocated native shutdown-question entry/PAC stack, No, Yes, repeated Power, Stop request, pending save, failed save and retry, durable-save-only request0600, symlink refusal; host poweroff not executed");
+    assert(!power_control_question_active());assert(power_control_question_button(0x0e,0));assert(!power_control_question_button(0x0e,0));
+    puts("PASS native power question owns Cancel/Bootloader/Power off before saving, and keeps paired release after modal closes");
 }

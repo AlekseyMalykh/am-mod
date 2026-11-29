@@ -29,6 +29,7 @@ struct mixer_comp_ops {
 void mixer_control_set_comp_ops(const struct mixer_comp_ops*);
 /* Track-name editor opens in Pads (1) or Encoder (0) mode. */
 void mixer_control_set_name_pads_default(unsigned pads);
+int mixer_control_synth_source(const struct mixer_control*);
 int mixer_control_synth_state(const struct mixer_control*,unsigned*keys,unsigned*pick); /* 1 while the Synth page is open */
 struct mixer_control*mixer_control_create(const struct mixer_control_ops*,double rate);
 void mixer_control_destroy(struct mixer_control*);
@@ -72,6 +73,8 @@ int mixer_control_cursor(const struct mixer_control*,unsigned pad);
  * set_output queues a normal confirmed edit (UI owner only, Mixer open or not). */
 int mixer_control_output(const struct mixer_control*,unsigned sound);
 int mixer_control_set_output(struct mixer_control*,unsigned sound,unsigned output);
+int mixer_control_source_snapshot(const struct mixer_control*,struct mixer_project*,int*pending);
+int mixer_control_source_set(struct mixer_control*,unsigned source,unsigned field,float value);
 void mixer_control_fx_monitor(struct mixer_control*,const struct mixer_fx_monitor*,uint64_t now_ms);
 void mixer_control_meter(struct mixer_control*,const struct mixer_meter_snapshot*,uint64_t now_ms);
 void mixer_control_view(struct mixer_control*,uint64_t now_ms,struct mixer_view_state*);

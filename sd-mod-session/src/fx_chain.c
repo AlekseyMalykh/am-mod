@@ -1,5 +1,6 @@
 #include "fx_chain.h"
 #include "fx_own.h"
+#include "fx_addon.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -100,7 +101,8 @@ struct fx_program *fx_program_prepare(const struct fx_chain_config *c,double rat
         if(s->kind==FX_STAGE_EQ){struct fx_eq_config config=s->eq;config.bypass|=s->bypass;
             if(!fx_eq_init(&t->eq,rate,&config))goto fail;}
         else if(s->kind==FX_STAGE_SIDECHAIN)sidechain_init(&t->duck,s->parameter,rate);
-        else if(fx_own_is(s->native_id)){t->own=fx_own_create(s->native_id,rate,s->parameter);if(!t->own)goto fail;}
+        else if(fx_own_is(s->native_id)&&fx_own_retired(s->native_id))t->kind=0; /* r32: removed effect, audio passes through */
+        else if(fx_own_is(s->native_id)||FX_ADDON_ID(s->native_id)){t->own=fx_own_create(s->native_id,rate,s->parameter);if(!t->own)goto fail;}
         else {if(!backend||!backend->create||!backend->destroy||!backend->process)goto fail;
             t->native=backend->create(backend->user,s->native_id,rate,s->parameter);if(!t->native)goto fail;}
     }

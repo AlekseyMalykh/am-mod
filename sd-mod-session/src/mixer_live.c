@@ -1,15 +1,30 @@
 #include "mixer_live.h"
+#ifdef MPC_MULTI_INPUT_STAGE2
+#include "source_mixer.h"
+#endif
+#ifdef MPC_MULTI_INPUT_STAGE1
+#include "source_channel.h"
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #if ATOMIC_POINTER_LOCK_FREE != 2
 #error Live Mixer requires lock-free packet publication
 #endif
-struct live_update {struct mixer_bus_update*track,*master;};
+struct live_update {struct mixer_bus_update*track,*master;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    struct source_mixer_update*source;
+#endif
+};
 struct mixer_live {
     struct mixer_route_native*track;
     struct mixer_buses*master;
     struct mixer_meters*meters;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    struct source_mixer*source;
+    struct fx_chain_config source_fx[9];
+    unsigned source_rendered;
+#endif
     struct mixer_live_ops ops;
     struct fx_backend backend;
     double rate;unsigned capacity;
@@ -49,7 +64,11 @@ static void split(const struct mixer_project*p,struct mixer_project*t,struct mix
 }
 static void destroy_update(struct live_update*u)
 {
-    if(u){mixer_buses_update_destroy(u->track);mixer_buses_update_destroy(u->master);free(u);}
+    if(u){mixer_buses_update_destroy(u->track);mixer_buses_update_destroy(u->master);
+#ifdef MPC_MULTI_INPUT_STAGE2
+        source_mixer_update_destroy(u->source);
+#endif
+        free(u);}
 }
 static void fx_configs(const struct mixer_project*p,struct fx_chain_config out[9])
 {
@@ -60,11 +79,24 @@ static void commit(void*user)
 {
     struct mixer_live*s=user;struct mixer_buses*t=mixer_route_buses(s->track);
     if(atomic_load_explicit(&s->retired,memory_order_acquire)||!mixer_buses_ready_audio(t)||!mixer_buses_ready_audio(s->master))return;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(!source_mixer_ready_audio(s->source))return;
+#endif
     struct live_update*u=atomic_exchange_explicit(&s->pending,NULL,memory_order_acquire);if(!u)return;
     if(mixer_buses_publish(t,u->track)==MIXER_BUS_OK)u->track=NULL;
     if(mixer_buses_publish(s->master,u->master)==MIXER_BUS_OK)u->master=NULL;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(source_mixer_publish(s->source,u->source)==MIXER_BUS_OK)u->source=NULL;
+#endif
     atomic_store_explicit(&s->retired,u,memory_order_release);
 }
+#ifdef MPC_MULTI_INPUT_STAGE2
+static _Thread_local uintptr_t offline_kit_vptr;
+static int render_sources(void*user,struct mixer_buses*destination,unsigned frames){
+    struct mixer_live*s=user;
+    s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);return (int)s->source_rendered;
+}
+#endif
 struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,double rate,unsigned capacity,uint64_t epoch,
     void*engine,void*program,const struct mixer_live_ops*ops,const struct fx_backend*backend,enum mixer_bus_result*error)
 {
@@ -78,6 +110,10 @@ struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,
     if(!s->track)goto fail;
     s->master=mixer_buses_prepare(&m,0,rate,capacity,backend,error);if(!s->master)goto fail;
     s->meters=mixer_meters_create(rate);if(!s->meters){if(error)*error=MIXER_BUS_RESOURCE;goto fail;}
+#ifdef MPC_MULTI_INPUT_STAGE2
+    s->source=source_mixer_prepare(p,rate,capacity,backend,error);if(!s->source)goto fail;
+    source_mixer_configs(p,s->source_fx);mixer_route_sources(s->track,render_sources,s);
+#endif
     fx_configs(&t,s->track_fx);fx_configs(&m,s->master_fx);
     mixer_route_before_block(s->track,commit,s);return s;
 fail:mixer_live_destroy(s);return NULL;
@@ -86,6 +122,9 @@ void mixer_live_destroy(struct mixer_live*s)
 {
     if(!s)return;
     destroy_update(atomic_load(&s->pending));destroy_update(atomic_load(&s->retired));
+#ifdef MPC_MULTI_INPUT_STAGE2
+    source_mixer_destroy(s->source);
+#endif
     mixer_route_destroy(s->track);mixer_buses_destroy(s->master);mixer_meters_destroy(s->meters);free(s);
 }
 enum mixer_bus_result mixer_live_publish(struct mixer_live*s,const struct mixer_project*p,uint64_t part,uint64_t revision)
@@ -96,8 +135,14 @@ enum mixer_bus_result mixer_live_publish(struct mixer_live*s,const struct mixer_
     struct live_update*u=calloc(1,sizeof(*u));if(!u)return MIXER_BUS_RESOURCE;
     u->track=mixer_buses_update_prepare_delta(&t,part,s->rate,revision,&s->backend,s->track_fx,&error);if(!u->track)goto fail;
     u->master=mixer_buses_update_prepare_delta(&m,0,s->rate,revision,&s->backend,s->master_fx,&error);if(!u->master)goto fail;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    u->source=source_mixer_update_prepare(p,s->rate,revision,&s->backend,s->source_fx,&error);if(!u->source)goto fail;
+#endif
     struct live_update*expected=NULL;
     if(atomic_compare_exchange_strong_explicit(&s->pending,&expected,u,memory_order_release,memory_order_relaxed)){
+#ifdef MPC_MULTI_INPUT_STAGE2
+        source_mixer_configs(p,s->source_fx);
+#endif
         fx_configs(&t,s->track_fx);fx_configs(&m,s->master_fx);s->submitted_revision=revision;return MIXER_BUS_OK;
     }
     error=MIXER_BUS_STATE;
@@ -115,6 +160,9 @@ enum mixer_bus_result mixer_live_flush_fx(struct mixer_live*s,const struct mixer
     u->track=mixer_buses_update_prepare_delta(&t,part,s->rate,revision,&s->backend,NULL,&error);if(!u->track)goto fail;
     u->master=mixer_buses_update_prepare_delta(&m,0,s->rate,revision,&s->backend,NULL,&error);if(!u->master)goto fail;
     mixer_buses_update_flush(u->track);mixer_buses_update_flush(u->master);
+#ifdef MPC_MULTI_INPUT_STAGE2
+    u->source=source_mixer_update_prepare(p,s->rate,revision,&s->backend,NULL,&error);if(!u->source)goto fail;source_mixer_update_flush(u->source);
+#endif
     struct live_update*expected=NULL;
     if(atomic_compare_exchange_strong_explicit(&s->pending,&expected,u,memory_order_release,memory_order_relaxed))return MIXER_BUS_OK;
     error=MIXER_BUS_STATE;
@@ -123,18 +171,29 @@ fail:destroy_update(u);return error;
 void mixer_live_collect(struct mixer_live*s)
 {
     if(s){destroy_update(atomic_exchange_explicit(&s->retired,NULL,memory_order_acquire));
+#ifdef MPC_MULTI_INPUT_STAGE2
+        source_mixer_collect(s->source);
+#endif
         mixer_buses_collect(mixer_route_buses(s->track));mixer_buses_collect(s->master);}
 }
 uint64_t mixer_live_applied_revision(const struct mixer_live*s)
 {
     if(!s)return 0;
     uint64_t t=mixer_buses_applied_revision(mixer_route_buses(s->track)),m=mixer_buses_applied_revision(s->master);
-    return t<m?t:m;
+    uint64_t result=t<m?t:m;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    uint64_t source=source_mixer_applied_revision(s->source);if(source<result)result=source;
+#endif
+    return result;
 }
 void mixer_live_rebind(struct mixer_live*s,void*engine,void*program){if(s){s->engine=engine;s->program=program;}}
 int mixer_live_bus_view(const struct mixer_live*s,unsigned bus,struct mixer_pcm_view*out){return s&&mixer_route_view(s->track,bus,out);}
 int mixer_live_fx_monitor(struct mixer_live*s,unsigned channel,unsigned slot,struct mixer_fx_monitor*out)
 {
+#ifdef MPC_MULTI_INPUT_STAGE2
+    struct mixer_fx_monitor source_packet;int got_source=source_mixer_fx_monitor(s->source,channel>=10&&channel<14?channel-10:9,slot,&source_packet);
+    if(channel>=10&&channel<14&&got_source&&source_packet.channel==channel-10&&source_packet.slot==slot){*out=source_packet;out->channel=channel;return 1;}
+#endif
     struct mixer_buses*track=mixer_route_buses(s->track);
     mixer_buses_monitor(track,channel<8?channel:9,slot);
     mixer_buses_monitor(s->master,channel==8?8:9,slot);
@@ -146,7 +205,9 @@ int mixer_live_fx_monitor(struct mixer_live*s,unsigned channel,unsigned slot,str
     return 0;
 }
 int mixer_live_take_meter(struct mixer_live*s,struct mixer_meter_snapshot*out){return s&&mixer_meters_take(s->meters,s->epoch,out);}
+#ifndef MPC_MULTI_INPUT_STAGE2
 static _Thread_local uintptr_t offline_kit_vptr;
+#endif
 void mixer_live_program(const struct mixer_route_ops*ops,void*p,void*clock,unsigned frames)
 {
     struct mixer_live*s=live_scope;
@@ -164,6 +225,9 @@ void mixer_live_program(const struct mixer_route_ops*ops,void*p,void*clock,unsig
     atomic_fetch_add_explicit(&diag_program_matched,1,memory_order_relaxed);
     s->matched_program=1;
     s->block_result=mixer_route_render(s->track,p,clock,frames);
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(!offline_kit_vptr&&s->block_result==MIXER_ROUTE_APPLIED&&s->source_rendered)source_monitor_complete(frames);
+#endif
 }
 static void*pointer(void*p,unsigned offset){void*v;memcpy(&v,(char*)p+offset,sizeof(v));return v;}
 static unsigned integer(void*p,unsigned offset){unsigned v;memcpy(&v,(char*)p+offset,4);return v;}
@@ -177,6 +241,9 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     }
     mixer_live_out_frames=0;
     s->matched_program=0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    s->source_rendered=0;
+#endif
     s->block_result=MIXER_ROUTE_PASSTHROUGH;live_scope=s;
     atomic_fetch_add_explicit(&diag_engine_blocks,1,memory_order_relaxed);
     atomic_fetch_add_explicit(&diag_engine_active,1,memory_order_relaxed);
@@ -194,6 +261,9 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     void*out=s->ops.final_output(engine);int success=0;
     if(out&&integer(out,0)==2&&integer(out,4)>=frames){float**pcm=pointer(out,16);unsigned clear=*((unsigned char*)out+0x128);
         if(pcm&&pcm[0]&&pcm[1]&&clear<=1&&mixer_buses_begin(s->master,frames)==MIXER_BUS_OK){
+#if defined(MPC_MULTI_INPUT_STAGE1) && !defined(MPC_MULTI_INPUT_STAGE2)
+            if(!offline_kit_vptr&&source_monitor_mix(pcm[0],pcm[1],frames,(int)clear))clear=0;
+#endif
             mixer_buses_key_source(s->master,s->block_result==MIXER_ROUTE_APPLIED?mixer_route_buses(s->track):NULL);
             mixer_buses_accumulate(s->master,0,pcm[0],pcm[1],2,clear);
             if(mixer_buses_finish(s->master,NULL,0)==MIXER_BUS_OK){

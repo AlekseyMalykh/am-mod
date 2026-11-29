@@ -30,6 +30,8 @@ struct mixer_view_state {
     const struct mixer_project*project;
     const struct mixer_meter_snapshot*meter;
     unsigned pending;
+    unsigned source_page; /* stage-1 trial: 1 Synth, 2 Rear L/Stereo, 3 Rear R */
+    unsigned source_tab; /* stage 2: 0 MIX, 1 FX, 2 ROUTE */
     unsigned route_tab,route_focus;
     unsigned sound,fx_catalog,parameter_page,pickup,pad_lock;
     unsigned catalog_filter; /* Add Effect category: 0 = All */
@@ -99,7 +101,12 @@ static inline void mixer_view_synth_defaults(struct mixer_view_state*s)
     for(unsigned i=0;i<6;++i)s->synth_cols[i]=d[i];
 }
 static inline const struct mixer_channel*mixer_view_selected(const struct mixer_view_state*s)
-{return s->master==2?&s->project->input:s->master?&s->project->master:s->project->track+s->primary;}
+{
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(s->source_page){unsigned id=s->source_page==1?0:s->project->source_split?(s->source_page==3?3:2):1;return s->project->source+id;}
+#endif
+ return s->master==2?&s->project->input:s->master?&s->project->master:s->project->track+s->primary;
+}
 /* Routing Pads addresses sounds; Sends/Sidechain address Mixer tracks. */
 static inline int mixer_view_sound_pads(const struct mixer_view_state *s)
 {return s->page==MIXER_ASSIGN||(s->page==MIXER_INSPECT&&s->route_tab==MIXER_ROUTE_PADS);}

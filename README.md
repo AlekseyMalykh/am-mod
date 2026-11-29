@@ -1,30 +1,31 @@
-# Am MOD r31a
+# Am MOD r32
 
 **Arrange, a mixer, a built-in synth, illustrated effects, Piano Roll and MIDI tools for Akai MPC Sample.**
 
-**English** · [Русский](README.ru.md) · [Español](README.es.md) · [Download r31a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r31a)
+**English** · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32)
 
-> **r31a — Arrange is a beta feature.** The arrangement is saved inside the project, and stock firmware or older Am MOD versions may drop it when they re-save that project. Back up your projects and card first, and please report problems.
+> **r32 — Arrange and recording into Arrange are beta features.** The arrangement is saved inside the project, and stock firmware or older Am MOD versions may drop it when they re-save that project. Back up your projects and card first, and please report problems.
 
 Am MOD starts from an SD card on firmware **1.3.0.12**. The application runs in RAM; the installed firmware is not flashed. Start without the mod card to use stock firmware.
 
-![Arrange: lanes, block colours, playhead, moving a selection, Actions and renaming](docs/media/r31a/arrange-en.png)
+![Arrange r32: recording into Arrange, waveforms, pattern notes, grouped Actions, Mixer during playback](docs/media/r32/arrange-r32.png)
 
-## What is new in r31a
+## What is new in r32
 
-- **Arrange (beta)** — a song timeline in the Song screen (**Song → Shift+B1**). Free lanes play together; **Seq blocks** follow their stock sequence live, **patterns** are your own variations. Add a sequence by tapping its pad, move a block or a whole multi-row selection with **Note Repeat + DATA / fader**, play from the start or **Shift+Play from the cursor**, **Loop**, and **export the whole arrangement** (mixdown, stems) with Shift+B1. Edits made while it plays are heard at once. [Arrange guide](docs/ARRANGE_GUIDE.md).
-- **Piano Roll inside a block** — song bars, a playhead with **Follow** (Shift+B2), sample names on the rows, **Shift+pads** to select rows, **Shift+Erase** copy / paste between blocks (for example from a sequence into a pattern), Note Repeat move, and in-place editing of Seq blocks with the stock Undo.
-- **Rename** patterns and Arrange tracks with the Mod text input (pads type letters and light up, K1 switches pads / encoder).
-- **Logs in a `Logs/` folder** inside the mod folder, so they no longer mix with the mod files; installer **1.6.0** collects them for bug reports.
-- **Power button:** B1 Cancel, **B2 Bootloader**, B3 Power off (a project copy is saved first). **Rear** L / R get independent monitor, pan and level; fixes for **To Seq**, **Song repeats**, **SD Card Access under SampleBoot**, Sample Swap and Screen Mirror.
-- Carried over: Mixer with 8 tracks, Input and Master, four FX slots each, sidechain and sends; five-module synth; Input ROUTE; Piano Roll, MIDI tools, PGM/XPM import, Sequence Pad Mutes, Sample Swap, Internal/External storage; D.S.B, SampleBoot and mpc-boot-thingy support.
+- **Several inputs at once** — the Synth and the selected Mic / Rear / USB input are independent sources with their own Mixer pages (level, pan, mute, monitor, meters), FX chain and output (Master or A–H). Rear can be one Stereo pair or two mono inputs. **Sample Record** records several sources in one take (a WAV per pad or one mix), Dry, after Source FX or after Track FX.
+- **Record audio into Arrange (beta)** — **Seq Rec** arms, **Play / Shift+Play** start the take, **Stop** or **Seq Rec** end it while the song keeps playing, **Seq Rec** while playing punches in. Takes become audio blocks with a visible **waveform**; trim, Chop and join them. B1 back, B2 settings, B3 minimize.
+- **Mixer while the song plays** — Knob FX opens the Mixer during Song or Arrange playback; **B1 (Exit)** returns without stopping.
+- **Tidier Arrange** — **B2** Follow, **B3** Actions, **Shift+B1** Export, **Shift+B2** Range, **Shift+B3** New; Actions grouped into folders that open and close; **Mute** mutes the selected blocks; pattern blocks show their notes; a sequence pad adds its block at once; Empty pattern fills the free gap; slim title row with position and tempo.
+- **Optional FX add-ons** from `AmMod/Addons/` on the card. **The built-in HS effects are no longer included**; projects that used them still open, those slots pass the sound through.
+- **Fixes:** recording in Arrange that could not be stopped, Sample Record + Stop leaving Arrange, Play / double Stop during playback, buttons stuck behind the Mixer, the Add Effect filter reset, 16 Levels on the Synth page, Empty pattern next to a block, a crash after saving a recording into Arrange. [All changes](docs/RELEASE_NOTES-r32.md).
+- Carried over from r31a: Arrange with Seq blocks and patterns, Piano Roll inside a block, renaming, `Logs/` folder, power-button menu; Mixer with 8 tracks, Input and Master, five-module synth, Input ROUTE, MIDI tools, PGM/XPM import, Sample Swap, D.S.B, SampleBoot and mpc-boot-thingy support.
 
-[Release notes](docs/RELEASE_NOTES-r31a.md) · [Arrange guide](docs/ARRANGE_GUIDE.md) · [Installation](docs/INSTALL.md) · [User guide](docs/USER_GUIDE.md) · [Synth guide](docs/SYNTH_GUIDE.md) · [Boot menus](docs/BOOTLOADERS.md)
+[Release notes](docs/RELEASE_NOTES-r32.md) · [Arrange guide](docs/ARRANGE_GUIDE.md) · [Installation](docs/INSTALL.md) · [User guide](docs/USER_GUIDE.md) · [Synth guide](docs/SYNTH_GUIDE.md) · [Boot menus](docs/BOOTLOADERS.md)
 
 ## Install and start
 
 1. Back up your projects, samples and card settings.
-2. Download `am-mod-r31a.zip` and `MPC-Sample-Mod-Installer.exe` from the release above. On macOS/Linux use the Python installer.
+2. Download `am-mod-r32.zip` and `MPC-Sample-Mod-Installer.exe` from the release above. On macOS/Linux use the Python installer.
 3. Connect the card through a reader or SD Card Access, select the ZIP and the card, then Install. The installer detects the boot layout (plain card, D.S.B, SampleBoot, mpc-boot-thingy); do not replace a boot menu's root `autorun` folder by hand.
 4. Safely eject the drive, leave SD Card Access, and power the MPC off and on. On a boot-menu card choose **AM Mod**. The boot screen and **Project → Mod Settings → About** show the version.
 
@@ -35,12 +36,14 @@ Use exFAT and an ASCII volume label such as `MPC` without spaces. FAT32 remains 
 | Start here | Action |
 |---|---|
 | Song, transport stopped: **Shift+B1** | **Arrange**; B1 back, Shift+B1 export the arrangement |
-| Arrange: tap a sequence pad | Add that sequence at the cursor (B3 confirms) |
+| Arrange: tap a sequence pad | Add that sequence at the cursor at once |
 | Arrange: hold **Note Repeat** + DATA / fader | Move the block or the selection |
-| Arrange: **Shift+B3** | Actions (Add / Block / Track / Song, rename) |
+| Arrange: **B3** / **B2** / **Mute** | Actions (folders Pattern / Block / Track / Song) / Follow / mute the selected blocks |
+| Arrange: **Shift+B2** / **Shift+B3** | Range / New block |
+| Arrange: **Seq Rec**, then **Play** | Record audio into the arrangement; Stop or Seq Rec ends the take, Seq Rec while playing punches in |
 | Arrange: Play / **Shift+Play** / **Loop** | Play from the start / from the cursor / loop |
 | Block Piano Roll: **Shift+pads**, **Shift+Erase** | Select rows / copy and paste |
-| Knob FX | Mixer; pads 1–8 = A–H, 13 = Synth, 15 = Input, 16 = Master (not while Song or Arrange plays) |
+| Knob FX | Mixer; pads 1–8 = A–H, 13 = Synth, 15 = Input, 16 = Master (also while Song or Arrange plays; **B1 Exit** returns) |
 | Mixer pad 13, then Loop + pad / + − / DATA | Synth modules and pages |
 | Shift+Sample (any screen) | Input ROUTE list |
 | Mixer pads 9–12 | Four serial insert slots |
@@ -83,10 +86,10 @@ The mod writes its journals to **`Logs/`** in its own folder: `autorun/Logs/` on
 
 ## Status and plans
 
-Arrange was tested on a physical MPC through its test builds; the final r31a package, the move of the logs to `Logs/` and the experimental Synth Keys recording still need a device check. Automated host/ARM/QEMU checks do not replace testing on a physical MPC.
+r32 was tested in the QEMU MPC Sample lab (ARM, stock 1.3.0.12 application): recording into Arrange, punch-in, the Mixer during playback, the new Arrange buttons, Mute, grouped Actions and the FX add-on loader. The input and recording features were used on a physical MPC in the Input Test builds; **the final r32 package still needs a device check**. Automated host/ARM/QEMU checks do not replace testing on a physical MPC.
 
-Next for Arrange: named song sections, songs longer than 128 bars, recording into the arrangement (MIDI and audio takes), MIDI file import into patterns, and the Mixer during playback. VST hosting is future work. SampQOL, D.S.B and SampleBoot are separate downloads and are not bundled here.
+Next for Arrange: named song sections, songs longer than 128 bars, MIDI recording into patterns, MIDI file import and cleanup of the prepared `Arrange-…` audio pads. SampQOL, D.S.B, SampleBoot and third-party FX add-ons are separate downloads and are not bundled here.
 
 [Known limitations](docs/KNOWN_ISSUES.md) · [Report a bug](docs/FEEDBACK.md) · [Build](docs/BUILD.md) · [Changelog](CHANGELOG.md) · [Licence](LICENSE)
 
-Unofficial project, unaffiliated with Akai/inMusic. Thanks to Leusha, Henry Skillz (D.S.B and the HS effects), the SampleBoot and Virtual MPC Sample authors and the community. Third-party components retain their own licences; see [NOTICE](NOTICE.md).
+Unofficial project, unaffiliated with Akai/inMusic. Thanks to Leusha, Henry Skillz (D.S.B), the SampleBoot and Virtual MPC Sample authors and the community. Third-party components retain their own licences; see [NOTICE](NOTICE.md).

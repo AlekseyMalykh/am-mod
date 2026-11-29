@@ -1,4 +1,9 @@
 #include "mixer_route_native.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record.h"
+extern int mixer_live_native_input_position(void*) __attribute__((weak));
+extern int64_t step_native_clock_ticks(uint64_t*,unsigned*) __attribute__((weak));
+#endif
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +29,8 @@ struct mixer_route_native {
     struct route_source source[MIXER_PADS];
     void(*before_block)(void*);
     void*before_user;
+    int(*sources)(void*,struct mixer_buses*,unsigned);
+    void*source_user;
 };
 static _Thread_local struct mixer_route_native *scope;
 /* memcpy avoids aliasing/alignment assumptions on the reverse-engineered ABI. */
@@ -257,7 +264,16 @@ void mixer_route_stage(const struct mixer_route_ops*ops,void*processor,void*buff
     struct mixer_route_native*a=scope;
     if(a&&processor==(char*)a->program+0x78&&!a->flushed){
         if(!a->forwarding&&(buffer!=a->main||frames!=a->frames||stage!=1||a->captured!=a->count))recover(a);
+        if(!a->forwarding&&a->sources&&!a->sources(a->source_user,a->buses,frames))recover(a);
         enum mixer_bus_result error=mixer_buses_finish(a->buses,NULL,0);
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(sample_record_audio_matches(a->buses)){
+        if(!a->forwarding&&error==MIXER_BUS_OK){for(unsigned output=0;output<=8;++output){struct mixer_pcm_view tap;if(mixer_buses_view(a->buses,output?output-1:8,&tap))sample_record_audio_track(output,tap.channel[0],tap.channel[1]);}}
+        {unsigned playing=0;uint64_t serial=0;int64_t tick=step_native_clock_ticks?step_native_clock_ticks(&serial,&playing):-1;
+        if(mixer_live_native_input_position){_Alignas(8) unsigned char pos[88];if(mixer_live_native_input_position(pos)){double bpm,ppq;memcpy(&bpm,pos,8);memcpy(&ppq,pos+40,8);sample_record_audio_timing(bpm,ppq);}}
+        sample_record_audio_commit(!a->forwarding&&error==MIXER_BUS_OK,playing!=0,tick);}
+        }
+#endif
         if(!a->forwarding){
             struct mixer_pcm_view view;
             if(error!=MIXER_BUS_OK||!mixer_buses_view(a->buses,MIXER_METER_MASTER,&view))recover(a);
@@ -310,3 +326,4 @@ void mixer_route_before_block(struct mixer_route_native*a,void(*fn)(void*),void*
     if(a){a->before_block=fn;a->before_user=user;}
 }
 struct mixer_buses*mixer_route_buses(struct mixer_route_native*a){return a?a->buses:NULL;}
+void mixer_route_sources(struct mixer_route_native*a,int(*fn)(void*,struct mixer_buses*,unsigned),void*user){if(a){a->sources=fn;a->source_user=user;}}

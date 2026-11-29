@@ -1,4 +1,5 @@
 #include "pattern_tools.h"
+#include "arrange_audio_window.h"
 #include "arrangement_native_material.h"
 #include "pattern_library.h"
 #include <atomic>
@@ -59,7 +60,7 @@ std::shared_ptr<State>capture_archive(void*wrapper){
         if(!is_library&&!is_arr)continue;
         if((is_library&&found)||(is_arr&&arr_found))throw std::runtime_error("Duplicate song data");
         auto value=archive_string(reinterpret_cast<void*>(at+24));
-        if(value.size>(is_arr?65536u:8u*1024u*1024u+64u))throw std::runtime_error("Song archive too large");
+        if(value.size>(is_arr?524288u:8u*1024u*1024u+64u))throw std::runtime_error("Song archive too large");
         if(is_library){found=true;library_text.assign(value.data,value.size);}else{arr_found=true;arr_text.assign(value.data,value.size);}
     }
     if(found){Result result=library_decode(library_text,getter(),next->library);
@@ -126,14 +127,39 @@ extern "C" int pt_commit(unsigned index,const pr_plan*plan){if(!plan||plan->remo
 });}
 extern "C" int pt_arr_info(pt_arrangement*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();out->revision=s->song.revision;out->length=s->song.length;out->tracks=s->song.tracks.size();out->clips=s->song.clips.size();out->read_only=s->mode==2||s->arr_mode==2;return 1;}catch(...){return 0;}}
 extern "C" int pt_arr_track_at(unsigned index,pt_arr_track*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.tracks.size())return 0;const auto&t=s->song.tracks[index];out->id=t.id;std::snprintf(out->name,sizeof out->name,"%s",t.name.c_str());out->muted=t.muted;out->solo=t.solo;return 1;}catch(...){return 0;}}
-extern "C" int pt_arr_clip_at(unsigned index,pt_arr_clip*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.clips.size())return 0;const auto&c=s->song.clips[index];out->id=c.id;out->track=c.track;out->pattern=c.pattern;out->start=c.start;out->length=c.length;out->offset=c.offset;out->muted=c.muted;return 1;}catch(...){return 0;}}
-extern "C" int pt_arr_clip_by_id(uint64_t id,pt_arr_clip*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();for(const auto&c:s->song.clips)if(c.id==id){out->id=c.id;out->track=c.track;out->pattern=c.pattern;out->start=c.start;out->length=c.length;out->offset=c.offset;out->muted=c.muted;return 1;}}catch(...){}return 0;}
+extern "C" int pt_arr_clip_at(unsigned index,pt_arr_clip*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.clips.size())return 0;const auto&c=s->song.clips[index];out->id=c.id;out->track=c.track;out->pattern=c.pattern;out->start=c.start;out->length=c.length;out->offset=c.offset;out->muted=c.muted;out->audio=!c.audio_asset.empty();out->audio_ticks=c.audio_ticks;out->audio_frames=c.audio_frames;return 1;}catch(...){return 0;}}
+extern "C" int pt_arr_clips_mute(const uint64_t*ids,unsigned n,int muted){
+ if(!ids||!n||n>arrangement_clip_limit)return 0;
+ return edit_state([&](State&s){for(unsigned i=0;i<n;++i){auto r=s.song.clip_state(ids[i],muted!=0,s.library);if(r!=Result::ok)return r;}return Result::ok;});
+}
+extern "C" int pt_arr_clip_asset(uint64_t id,char*out,size_t size){if(!out||!size)return 0;out[0]=0;try{auto s=snapshot();for(const auto&c:s->song.clips)if(c.id==id){std::snprintf(out,size,"%s",c.audio_asset.c_str());return 1;}}catch(...){}return 0;}
+extern "C" int pt_arr_clip_by_id(uint64_t id,pt_arr_clip*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();for(const auto&c:s->song.clips)if(c.id==id){out->id=c.id;out->track=c.track;out->pattern=c.pattern;out->start=c.start;out->length=c.length;out->offset=c.offset;out->muted=c.muted;out->audio=!c.audio_asset.empty();out->audio_ticks=c.audio_ticks;out->audio_frames=c.audio_frames;return 1;}}catch(...){}return 0;}
 extern "C" int pt_pattern_index(uint64_t id){try{auto s=snapshot();for(unsigned i=0;i<s->library.entries.size();++i)if(s->library.entries[i].pattern.id()==id)return (int)i;}catch(...){}return -1;}
+extern "C" int pt_arr_add_audio(const pt_arr_audio_take*takes,unsigned count,uint64_t generation,uint64_t revision,uint64_t*out,unsigned resolved_tracks[3]){
+ if(!resolved_tracks||!takes||!count||count>3||!out||generation!=pt_epoch())return 0;
+ Id first=0;unsigned resolved[3]{};int ok=edit_state([&](State&s){
+  if(s.song.revision!=revision)return Result::stale;
+  auto original_tracks=s.song.tracks.size();std::array<Id,32>dest{};for(unsigned i=0;i<original_tracks;++i)dest[i]=s.song.tracks[i].id;
+  for(unsigned i=0;i<count;++i){const auto&t=takes[i];if(t.track>=32||t.start<0||t.length<=0||t.length>library_tick_limit-t.start||::strnlen(t.asset,128)>=128||!t.asset[0])return Result::invalid;
+   if(!dest[t.track]){auto r=s.song.add_track("Audio "+std::to_string(s.song.tracks.size()+1),s.library,dest[t.track]);if(r!=Result::ok)return r;}
+   if(t.start+t.length>s.song.length){auto r=s.song.song_length(t.start+t.length,s.library);if(r!=Result::ok)return r;}
+   if(s.song.clips.size()>=arrangement_clip_limit||s.song.next==UINT64_MAX||s.song.revision==UINT64_MAX)return Result::limit;
+   ArrangementClip c;c.id=s.song.next++;c.track=dest[t.track];c.start=t.start;c.length=t.length;c.audio_asset=t.asset;c.audio_frames=t.frames;c.audio_ticks=t.length;c.audio_rate=t.rate;c.audio_pad=t.pad;c.audio_sources=t.sources;c.audio_tap=t.tap;
+   for(unsigned row=0;row<s.song.tracks.size();++row)if(s.song.tracks[row].id==c.track)resolved[i]=row;
+   s.song.clips.push_back(c);++s.song.revision;if(!first)first=c.id;
+  }s.arr_mode=1;return s.song.validate(s.library);
+ });if(ok){*out=first;std::memcpy(resolved_tracks,resolved,count*sizeof(unsigned));}return ok;
+}
 extern "C" int pt_arr_add_track(const char*name,uint64_t*out){if(!name||!out||::strnlen(name,32)>=32)return 0;Id id=0;int ok=arrange([&](Arrangement&a,const Library&l){return a.add_track(name,l,id);});if(ok)*out=id;return ok;}
 extern "C" int pt_arr_add_clip(uint64_t track,unsigned pattern,int64_t start,int64_t length,uint64_t*out){if(!out)return 0;Id id=0;int ok=arrange([&](Arrangement&a,const Library&l){if(pattern>=l.entries.size())return Result::invalid;return a.add_clip(track,l.entries[pattern].pattern.id(),start,length,0,l,id);});if(ok)*out=id;return ok;}
 extern "C" int pt_arr_move(uint64_t id,uint64_t track,int64_t start){return arrange([&](Arrangement&a,const Library&l){return a.move_clip(id,track,start,l);});}
 extern "C" int pt_arr_copy(uint64_t source,uint64_t track,int64_t start,uint64_t*out){if(!out)return 0;Id id=0;int ok=arrange([&](Arrangement&a,const Library&l){return a.copy_clip(source,track,start,l,id);});if(ok)*out=id;return ok;}
-extern "C" int pt_arr_paste(const pt_arr_clip*source,uint64_t track,int64_t start,uint64_t*out){if(!source||!out||source->muted>1)return 0;auto value=*source;Id id=0;int ok=arrange([&](Arrangement&a,const Library&l){auto result=a.add_clip(track,value.pattern,start,value.length,value.offset,l,id);if(result==Result::ok&&value.muted)result=a.clip_state(id,true,l);return result;});if(ok)*out=id;return ok;}
+extern "C" int pt_arr_paste(const pt_arr_clip*source,uint64_t track,int64_t start,uint64_t*out){if(!source||!out||source->muted>1)return 0;auto value=*source;Id id=0;int ok=arrange([&](Arrangement&a,const Library&l){auto result=value.audio?a.copy_clip(value.id,track,start,l,id):a.add_clip(track,value.pattern,start,value.length,value.offset,l,id);if(result==Result::ok&&value.muted)result=a.clip_state(id,true,l);return result;});if(ok)*out=id;return ok;}
+extern "C" int pt_arr_edit_audio_clip(uint64_t id,uint64_t track,int64_t start,int64_t length,int64_t offset,uint64_t revision){return edit_state([&](State&s){
+ if(s.song.revision!=revision)return Result::stale;
+ for(auto&c:s.song.clips)if(c.id==id){if(c.audio_asset.empty()||offset<0||length<=0||offset>=c.audio_ticks||length>c.audio_ticks-offset||s.song.revision==UINT64_MAX)return Result::invalid;c.track=track;c.start=start;c.length=length;c.offset=offset;++s.song.revision;s.arr_mode=1;return s.song.validate(s.library);}
+ return Result::invalid;
+});}
 extern "C" int pt_arr_resize(uint64_t id,int64_t length){return arrange([&](Arrangement&a,const Library&l){return a.resize_clip(id,length,l);});}
 extern "C" int pt_arr_cut(uint64_t id,int64_t cursor,uint64_t*out){if(!out)return 0;Id right=0;int ok=arrange([&](Arrangement&a,const Library&l){return a.cut_clip(id,cursor,l,right);});if(ok)*out=right;return ok;}
 extern "C" int pt_arr_join(uint64_t first,uint64_t second){return arrange([&](Arrangement&a,const Library&l){return a.join_clips(first,second,l);});}
@@ -372,6 +398,7 @@ extern "C" int am_arrange_render(const char*program_key,const int pad_to_note[12
     using namespace am_pattern;
     if(!program_key||!pad_to_note||!out||!count||!length){set_error("Arrange render: invalid call");return 0;}
     try{
+        auto song=snapshot();for(const auto&c:song->song.clips)if(!c.audio_asset.empty()&&(c.offset||c.length!=c.audio_ticks)){set_error("Audio trim requires window rendering");return 0;}
         PreparedArrangement prepared;if(!pt_prepare_song(prepared))return 0;
         NativeDestination d;d.project_epoch=prepared.project_epoch;d.routing_revision=1;d.destination_revision=1;
         d.program_key=program_key;d.sequence_ticks=prepared.length;d.transport_valid=true;d.playing=transport_running!=0;
@@ -387,4 +414,34 @@ extern "C" int am_arrange_render(const char*program_key,const int pad_to_note[12
     }catch(const std::bad_alloc&){set_error("Arrange render: out of memory");return 0;}
     catch(const std::exception&e){set_error(e.what());return 0;}
     catch(...){set_error("Arrange render failed");return 0;}
+}
+
+extern "C" int pt_arr_audio_reserved(uint64_t mask[2]){if(!mask)return 0;mask[0]=mask[1]=0;try{auto s=snapshot();for(const auto&c:s->song.clips)if(!c.audio_asset.empty())mask[c.audio_pad/64]|=UINT64_C(1)<<(c.audio_pad%64);return 1;}catch(...){return 0;}}
+extern "C" int pt_arr_audio_windows(int64_t from,int64_t to,arrange_audio_window*out,unsigned capacity,uint64_t*receipt){
+ if(!out||!receipt||from<0||to<0)return -1;
+ try{auto s=snapshot();if(s->mode==2||s->arr_mode==2||s->song.validate(s->library)!=Result::ok)return -1;
+  int64_t end=to?to:s->song.length;if(end<=from||end>s->song.length)return -1;
+  bool solo=false;for(const auto&t:s->song.tracks)solo|=t.solo;unsigned count=0;
+  for(const auto&c:s->song.clips){if(c.audio_asset.empty()||c.muted||c.start>=end||c.start+c.length<=from)continue;auto track=std::find_if(s->song.tracks.begin(),s->song.tracks.end(),[&](const ArrangementTrack&t){return t.id==c.track;});if(track==s->song.tracks.end()||track->muted||(solo&&!track->solo))continue;
+   if(count>=capacity)return -1;
+   int64_t start=std::max(from,c.start),stop=std::min(end,c.start+c.length);auto&v=out[count++];v={};v.clip=c.id;v.source=v.pad=c.audio_pad;v.frames=c.audio_frames;v.first=(uint64_t)((__int128)(c.offset+start-c.start)*c.audio_frames/c.audio_ticks);v.end=(uint64_t)((__int128)(c.offset+stop-c.start)*c.audio_frames/c.audio_ticks);v.start=start-from;v.length=stop-start;if(v.first>=v.end)return -1;
+  }*receipt=serial.load();return (int)count;
+ }catch(...){return -1;}
+}
+extern "C" int am_arrange_render_window(const char*key,const int map[128],int64_t from,int64_t to,const arrange_audio_window*windows,unsigned n,uint64_t receipt,step_event*out,unsigned capacity,unsigned*count,int64_t*length){
+ if(!key||!map||!out||!count||!length||n>ARRANGE_AUDIO_WINDOWS||(!windows&&n)||!receipt||receipt!=pt_serial())return 0;
+ try{
+  arrange_audio_window expected[ARRANGE_AUDIO_WINDOWS];uint64_t check=0;int got=pt_arr_audio_windows(from,to,expected,ARRANGE_AUDIO_WINDOWS,&check);if(got<0||(unsigned)got!=n||check!=receipt)return 0;
+  for(unsigned i=0;i<n;++i){const auto&a=expected[i],&b=windows[i];if(a.clip!=b.clip||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length||b.pad>128||(b.pad<128&&(map[b.pad]<0||map[b.pad]>127)))return 0;for(unsigned p=0;p<128;++p)if(b.pad<128&&p!=b.pad&&map[p]==map[b.pad])return 0;}
+  auto s=snapshot();auto generation=epoch.load();if(expected_epoch&&expected_epoch!=generation)return 0;
+  Arrangement patterns=s->song;patterns.clips.erase(std::remove_if(patterns.clips.begin(),patterns.clips.end(),[](const ArrangementClip&c){return !c.audio_asset.empty();}),patterns.clips.end());
+  PreparedArrangement prepared;if(prepare_arrangement(patterns,s->library,generation,prepared)!=Result::ok)return 0;NativeDestination d;d.project_epoch=prepared.project_epoch;d.routing_revision=d.destination_revision=1;d.program_key=key;d.sequence_ticks=prepared.length;d.transport_valid=true;d.any_program=true;
+  for(unsigned p=0;p<128;++p)d.pad_to_note[p]=map[p]>=0&&map[p]<128?map[p]:-1;
+  for(unsigned p=0;p<128;++p)if(map[p]>=0&&map[p]<128)d.note_to_pad[(unsigned)map[p]]=(int)p;
+  NativeArrangementPlan plan;if(prepare_native_plan(prepared,d,getter(),plan)!=NativePlanResult::ok)return 0;int64_t end=to?to:s->song.length;std::vector<step_event>notes;
+  for(const auto&note:plan.notes){bool audio=false;for(const auto&c:s->song.clips)if(c.id==note.clip){audio=!c.audio_asset.empty();break;}if(!audio&&note.native.time>=from&&note.native.time<end){auto e=note.native;e.time-=from;notes.push_back(e);}}
+  for(unsigned i=0;i<n;++i){if(windows[i].pad==128)continue;step_event e{};e.time=windows[i].start;e.type=3;float velocity=1;std::memcpy(e.data,&velocity,4);std::memcpy(e.data+24,&windows[i].length,8);e.data[32]=(unsigned char)map[windows[i].pad];e.data[34]=100;notes.push_back(e);}
+  if(notes.size()>capacity||pt_serial()!=receipt)return 0;
+  std::stable_sort(notes.begin(),notes.end(),[](const step_event&a,const step_event&b){return a.time<b.time;});std::copy(notes.begin(),notes.end(),out);*count=(unsigned)notes.size();*length=end-from;return 1;
+ }catch(...){return 0;}
 }

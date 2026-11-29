@@ -124,6 +124,9 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
     mixer_control_view(s->control,0,&view);
     unsigned channel=mixer_control_active(s->control)&&view.page==MIXER_KNOB_FX&&view.fx_parameters?
         (view.master==2?9:view.master?8:view.primary):9;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(mixer_control_active(s->control)&&view.source_page&&view.source_tab==1&&view.fx_parameters){unsigned id=view.source_page==1?0:view.project->source_split?(view.source_page==3?3:2):1;channel=10+id;}
+#endif
     mixer_fx_monitor signal;
     int input_view=view.master==2&&view.page==MIXER_KNOB_FX&&view.fx_parameters;
     int got_input=input_fx_monitor?input_fx_monitor(input_view?view.fx_slot:~0u,&signal):0;

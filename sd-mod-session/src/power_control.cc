@@ -21,7 +21,8 @@ static std::atomic<int> button_action{0};
 enum {POWER_OFF,BOOTLOADER};
 static int destination=POWER_OFF; // UI owner, latched before PENDING publication.
 static bool boot_choice; // Only the synchronous native question invocation.
-static bool question_open;
+static std::atomic<bool> question_open{false};
+static std::atomic<unsigned char> question_pairs[112]{};
 static unsigned char owned_buttons[112]; // Button producer only.
 static char error[160];
 extern "C" int power_control_operation_busy(void);
@@ -53,6 +54,13 @@ static int power_options(void*manager,void*options,QuestionDispatch original){
     *reinterpret_cast<int*>(o+132)=3;*reinterpret_cast<int*>(o+136)=2;
     *reinterpret_cast<int*>(o+96)=3;
     int result=original(manager,options);boot_choice=result==3;return result;
+}
+extern "C" int power_control_question_active(){return question_open.load();}
+extern "C" int power_control_question_button(unsigned code,int down){
+ if(code>=112)return 0;
+ if(!down)return question_pairs[code].exchange(0)!=0;
+ if(!question_open.load())return 0;
+ question_pairs[code].store(1);return 1;
 }
 extern "C" int power_control_busy(void){return state.load()!=IDLE;}
 static int confirm(void *environment){

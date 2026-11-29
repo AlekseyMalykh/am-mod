@@ -52,6 +52,8 @@ static int scene_valid(const struct mixer_scene*s)
     }
     return 1;
 }
+static const char*const source_names[MIXER_SOURCES]={"Synth","Rear Stereo","Rear L","Rear R"};
+static uint32_t source_colour(unsigned source){return source?0x00c8ff:0xbb88ff;}
 void mixer_defaults(struct mixer_project*p)
 {
     if(!p)return;
@@ -60,6 +62,7 @@ void mixer_defaults(struct mixer_project*p)
     for(unsigned i=0;i<MIXER_TRACKS;++i){snprintf(p->track[i].name,MIXER_NAME_BYTES,"Track %c",'A'+i);p->track[i].colour=music_palette_choice_index?mixer_colour_at(music_palette_choice_index(7)):colours[default_colours[i]];}
     memcpy(p->master.name,"Master",7);p->master.colour=0x00c700;
     memcpy(p->input.name,"Input FX",9);p->input.colour=0x00c8ff; /* Master green */
+    for(unsigned i=0;i<MIXER_SOURCES;++i){snprintf(p->source[i].name,MIXER_NAME_BYTES,"%s",source_names[i]);p->source[i].colour=source_colour(i);p->source_monitor[i]=1;}
 }
 int mixer_send_order(const unsigned char destination[MIXER_TRACKS],unsigned order[MIXER_TRACKS])
 {
@@ -111,6 +114,11 @@ int mixer_project_valid(const struct mixer_project*p)
     if(p->master.mix.mute||p->master.mix.solo)return 0;
     /* Input has Level/Pan/Mute (MIX tab), but is never a send or solo destination. */
     if(p->input.mix.send||p->input.mix.solo)return 0;
+    if(p->source_split>1)return 0;
+    for(unsigned i=0;i<MIXER_SOURCES;++i){const struct mixer_channel*c=p->source+i;
+        if(!name_valid(c->name)||c->colour>0xffffff||!mix_valid(&c->mix)||c->mix.send||c->fx_bypass>1||!fx_chain_valid(&c->fx,192000)||p->source_output[i]>MIXER_TRACKS||p->source_monitor[i]>1)return 0;
+        for(unsigned j=0;j<c->fx.count;++j)if(c->fx.stage[j].kind==FX_STAGE_SIDECHAIN)return 0;
+    }
     for(unsigned i=0;i<p->input.fx.count;++i)if(p->input.fx.stage[i].kind==FX_STAGE_SIDECHAIN)return 0;
     unsigned order[MIXER_TRACKS];
     if(!mixer_send_order(p->send_to,order))return 0;
@@ -214,6 +222,7 @@ static void emit_project(struct writer*w,const struct mixer_project*p,unsigned v
     }
     if(version>=2)for(unsigned i=0;i<MIXER_TRACKS;++i)byte(w,p->send_to[i]);
     if(version>=4)emit_channel(w,&p->input);
+    if(version>=5){byte(w,p->source_split);for(unsigned i=0;i<MIXER_SOURCES;++i){emit_channel(w,p->source+i);byte(w,p->source_output[i]);byte(w,p->source_monitor[i]);}}
 }
 enum mixer_result mixer_encode(const struct mixer_project*p,char*out,size_t capacity,size_t*needed)
 {
@@ -226,6 +235,10 @@ enum mixer_result mixer_encode(const struct mixer_project*p,char*out,size_t capa
             if(c->fx.stage[slot].kind==FX_STAGE_SIDECHAIN)version=3;
     }
     if(p->input.fx.count||p->input.fx_bypass||p->input.mix.level_db!=0||p->input.mix.pan!=0||p->input.mix.mute)version=4;
+    if(p->source_split)version=5;
+    for(unsigned i=0;i<MIXER_SOURCES;++i){const struct mixer_channel*c=p->source+i;
+        if(c->fx.count||c->fx_bypass||c->mix.level_db!=0||c->mix.pan!=0||c->mix.mute||c->mix.solo||p->source_output[i]||!p->source_monitor[i]||strcmp(c->name,source_names[i])||c->colour!=source_colour(i))version=5;
+    }
     struct writer count={0};emit_project(&count,p,version);
     size_t n=5+2*(8+count.count+4);
     if(n+1>MIXER_PAYLOAD_BYTES)return MIXER_FULL;
@@ -281,7 +294,7 @@ enum mixer_result mixer_decode(const char*in,size_t size,struct mixer_project*ou
     r.position=0;unsigned version=(unsigned)read_integer(&r,2),flags=(unsigned)read_integer(&r,2);
     size_t bytes=(size_t)read_integer(&r,4);
     if(bytes!=r.count-12)return MIXER_CORRUPT;
-    if(version<MIXER_MODEL_VERSION||version>4||flags)return MIXER_UNSUPPORTED;
+    if(version<MIXER_MODEL_VERSION||version>5||flags)return MIXER_UNSUPPORTED;
     r.count-=4;struct mixer_project pending;mixer_defaults(&pending);
     for(unsigned i=0;i<MIXER_TRACKS;++i)if(!read_channel(&r,pending.track+i,version))return MIXER_CORRUPT;
     if(!read_channel(&r,&pending.master,version))return MIXER_CORRUPT;
@@ -292,6 +305,7 @@ enum mixer_result mixer_decode(const char*in,size_t size,struct mixer_project*ou
     }
     if(version>=2)for(unsigned i=0;i<MIXER_TRACKS;++i)pending.send_to[i]=read_byte(&r);
     if(version>=4&&!read_channel(&r,&pending.input,version))return MIXER_CORRUPT;
+    if(version>=5){pending.source_split=read_byte(&r);for(unsigned i=0;i<MIXER_SOURCES;++i){if(!read_channel(&r,pending.source+i,version))return MIXER_CORRUPT;pending.source_output[i]=read_byte(&r);pending.source_monitor[i]=read_byte(&r);}}
     if(r.failed||r.position!=r.count||!mixer_project_valid(&pending))return MIXER_CORRUPT;
     *out=pending;return MIXER_OK;
 }

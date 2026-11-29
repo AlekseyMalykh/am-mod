@@ -23,7 +23,7 @@ sources = frozen['compile_verification']['linked_sources'] + [
     'src/rear_audio.cc', 'src/rear_native.cc', 'src/rear_ui.c', 'src/rear_abi.S', 'src/record_hook_abi.S',
     'src/pad_resample_commit.cc', 'src/pad_sample_pool.cc', 'src/pad_assignment.cc',
     'src/pad_assignment_abi.S', 'src/pad_source_abi.S', 'src/pad_memory_abi.S', 'src/pad_sample_source.cc']
-mixer = ['src/mixer_model.c', 'src/mixer_meters.c', 'src/fx_chain.c', 'src/fx_own.c', 'src/fx_hs.c', 'src/hs_dsp/hs_heat.c', 'src/hs_dsp/hs_bass_focus.c', 'src/hs_dsp/hs_saturator.c', 'src/compressor_dsp.c', 'src/fx_catalog.c',
+mixer = ['src/mixer_model.c', 'src/mixer_meters.c', 'src/fx_chain.c', 'src/fx_own.c', 'src/fx_addon.c', 'src/compressor_dsp.c', 'src/fx_catalog.c',
          'src/mixer_archive.cc', 'src/mixer_buses.c', 'src/mixer_route_native.c',
          'src/mixer_live.c', 'src/mixer_live_native.c', 'src/mixer_view.c',
          'src/mixer_control.c', 'src/mixer_session.cc', 'src/mixer_input.c',
@@ -33,6 +33,17 @@ mixer = ['src/mixer_model.c', 'src/mixer_meters.c', 'src/fx_chain.c', 'src/fx_ow
          'src/midi_event.c', 'src/midi_context.c', 'src/midi_native.c', 'src/sample_live_tuner.cc','src/internal_storage.c']
 sources = list(dict.fromkeys(sources + mixer + ['src/piano_roll.c','src/midi_route.c','src/midi_voice.c','src/midi_wire.c','src/midi_file.c','src/midi_file_native.c','src/program_pgm.c','src/program_import.cc','src/program_manifest.cc']))
 pgm_probe = os.environ.get('AM_MOD_PGM_NATIVE_PROBE') == '1'
+multi_input_trial = os.environ.get('AM_MOD_MULTI_INPUT_STAGE1') == '1'
+multi_input_stage2 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE2') == '1'
+multi_input_stage3 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE3') == '1'
+multi_input_stage4 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE4') == '1'
+multi_input_stage5 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE5') == '1'
+assert not multi_input_stage3 or multi_input_stage2,'Stage 3 requires source FX/routing'
+assert not multi_input_stage2 or multi_input_trial,'Stage 2 requires the independent input hook'
+if multi_input_trial:sources += ['src/source_channel.c']
+if multi_input_stage2:sources += ['src/source_mixer.c']
+if multi_input_stage3:sources += ['src/sample_record.cc','src/sample_record_ui.c']
+if multi_input_stage5:sources += ['src/arrange_audio_cache.cc']
 pad_midi_trial = os.environ.get('AM_MOD_PAD_MIDI_RECORDING_TRIAL') == '1'
 pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
@@ -47,6 +58,7 @@ if pattern_tools_trial:sources += ['src/pattern_model.cc','src/pattern_library.c
 if pgm_probe:sources += ['src/program_native_probe.cc']
 sha = lambda b: hashlib.sha256(b).hexdigest()
 hashes = {s: sha((R / s).read_bytes()) for s in sources + ['build_mixer_r27r.py', 'build/phone_hooks.h', 'src/shift_badge.h', 'src/mod_build.h', 'src/spectrum_plot.h', 'src/screen_mirror_frame.h', 'src/usb_audio.h', 'src/fx_layout.inc', 'src/fx_visual.inc', 'src/fx_catalog.h', 'src/fx_amp_models.inc', 'src/piano_roll.h', 'src/piano_input.inc', 'src/poly_record.h', 'src/batch_copy.h', 'src/piano_roll_native.inc', 'src/midi_event.h', 'src/midi_context.h', 'src/midi_native.h', 'src/sample_live_tuner.h']}
+hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.h')})
 for name in ('src/midi_file.h','src/midi_file_native.h','src/piano_roll_midi.inc'):hashes[name]=sha((R/name).read_bytes())
 hashes['src/usb_drive_lights.h']=sha((R/'src/usb_drive_lights.h').read_bytes())
 hashes['src/internal_storage.h']=sha((R/'src/internal_storage.h').read_bytes())
@@ -64,6 +76,21 @@ common = ['-O2', '-g', '-fPIC', '-Wall', '-Wextra', '-Werror', '-Ibuild',
           '-DMPC_SAMPLE_LIVE_TUNER=1', '-DMPC_MIDI_TOOLS=1', '-DMPC_USB_AUDIO=1', '-DMPC_MIXER_ARCHIVE=1', '-DMPC_MIXER_LIVE=1', '-DMPC_MIXER_AUTOBIND=1', '-DMPC_SONG_UI=1',
           '-mbranch-protection=standard']
 if os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0':common.append('-DMPC_MIDI_EVENTS=1')
+if multi_input_trial:
+    common.append('-DMPC_MULTI_INPUT_STAGE1=1')
+    hashes['src/source_channel.h']=sha((R/'src/source_channel.h').read_bytes())
+if multi_input_stage2:
+    common.append('-DMPC_MULTI_INPUT_STAGE2=1')
+if multi_input_stage3:
+    common.append('-DMPC_MULTI_INPUT_STAGE3=1')
+if multi_input_stage4:
+    assert multi_input_stage3 and pattern_tools_trial
+    common.append('-DMPC_MULTI_INPUT_STAGE4=1')
+    for name in ('src/source_mixer.h','src/mixer_model.h','src/mixer_buses.h','src/mixer_route_native.h'):
+        hashes[name]=sha((R/name).read_bytes())
+if multi_input_stage5:
+    assert multi_input_stage4
+    common.append('-DMPC_MULTI_INPUT_STAGE5=1')
 version_override=os.environ.get('AM_MOD_VERSION_OVERRIDE','')
 if version_override:
     assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,39}',version_override),'Invalid test version'
@@ -139,7 +166,7 @@ subprocess.run(['aarch64-linux-gnu-gcc', '-std=c11', '-O1', '-g', '-Wall', '-Wex
                 '-mbranch-protection=standard', '-ffunction-sections', '-fdata-sections',
                 '-Wl,--gc-sections', '-Ibuild', 'check_mixer_phone_routes.c', 'src/phone_events.c',
                 'src/mixer_input.c', 'src/mixer_control.c', 'src/phone_input.c', 'src/mixer_model.c', 'src/fx_catalog.c',
-                'src/fx_chain.c', 'src/fx_own.c', 'src/fx_hs.c', 'src/hs_dsp/hs_heat.c', 'src/hs_dsp/hs_bass_focus.c', 'src/hs_dsp/hs_saturator.c', 'src/compressor_dsp.c', 'src/fx_eq.c', 'src/mixer_leds.c', 'src/piano_roll.c', '-lm', '-pthread',
+                'src/fx_chain.c', 'src/fx_own.c', 'src/compressor_dsp.c', 'src/fx_eq.c', 'src/mixer_leds.c', 'src/piano_roll.c', '-lm', '-pthread',
                 '-o', str(route)], cwd=R, check=True)
 routes = subprocess.run(['qemu-aarch64', '-L', sysroot, str(route)], cwd=R,
                         capture_output=True, text=True, timeout=30)

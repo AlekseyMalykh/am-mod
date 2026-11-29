@@ -1,0 +1,21 @@
+#ifndef AM_SAMPLE_RECORD_NATIVE_H
+#define AM_SAMPLE_RECORD_NATIVE_H
+#include "sample_record.h"
+#include "mixer_model.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+int sample_record_native_start(const struct sample_record_config*,unsigned overwrite);
+struct sample_record_take_info {unsigned count,pads[3],sources[3],tap,rate;uint64_t frames;int64_t start,end;char assets[3][128];};
+/* UI owner, immediately after consuming a successful result, before next start. */
+int sample_record_native_take_info(struct sample_record_take_info*);
+void sample_record_native_cancel(void);
+int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uintptr_t*sequence,unsigned*to_seq);
+/* UI owner; use the same confirmed mixer publication/history path as Mixer. */
+int sample_record_mix_snapshot(struct mixer_project*,int*pending);
+uint64_t sample_record_mix_generation(void);
+int sample_record_mix_set(unsigned source,unsigned field,float value); /* 0 Level dB, 1 Pan, 2 Output, 3 Split */
+#ifdef __cplusplus
+}
+#endif
+#endif

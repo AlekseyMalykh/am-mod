@@ -231,4 +231,9 @@ void phone_turn_character(struct phone_input*name,int delta)
     if(position<0)position+=length;
     if(name->cursor==name->length)++name->length;
     name->text[name->cursor]=(unsigned char)alphabet[position];
+    { /* 5i: the pad keypad follows the letter chosen with DATA (caps / digits light up) */
+        unsigned char ch=(unsigned char)alphabet[position];
+        if(ch>='0'&&ch<='9')name->numeric=1;
+        else if((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')){name->numeric=0;name->uppercase=ch<='Z';}
+    }
 }

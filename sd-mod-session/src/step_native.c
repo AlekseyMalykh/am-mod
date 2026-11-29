@@ -1364,6 +1364,13 @@ static struct step_event render_added[8192],render_removed[8192];
 static int64_t render_from,render_to; /* render_to>0: loop window [from,to), Seq 128 is exactly its length */
 void step_native_set_render_range(int64_t from,int64_t to){render_from=from>0?from:0;render_to=to>render_from?to:0;}
 void step_native_set_render_from(int64_t from){step_native_set_render_range(from,0);}
+/* Use the destination Sequence's own signature map, not the Step UI's current
+ * sequence or a 4/4 constant. A 30720-tick Arrange needs 11 bars in 6/8. */
+#include "arrangement_timing.h"
+#ifdef MPC_MULTI_INPUT_STAGE5
+#include "arrange_audio_cache.h"
+static struct arrange_audio_window render_audio[ARRANGE_AUDIO_WINDOWS];
+#endif
 /* Shared writer: whole arrangement into (seq,list). seq_index is for messages only. */
 static int render_into(void *c,void *things,void *seq,void *list,int confirm,char*msg,unsigned msg_size)
 {
@@ -1373,12 +1380,20 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     if(!key||!key[0]||strnlen(key,128)>=128){snprintf(msg,msg_size,"Program identity unavailable");return -1;}
     int map[128];for(unsigned pad=0;pad<128;++pad)map[pad]=FN(0x157f800,int(*)(void*,int))(c,(int)pad);
     unsigned added=0;int64_t song=0;
+#ifdef MPC_MULTI_INPUT_STAGE5
+    uint64_t receipt=0;int audio_count=pt_arr_audio_windows(render_from,render_to,render_audio,ARRANGE_AUDIO_WINDOWS,&receipt);if(audio_count<0){snprintf(msg,msg_size,"Invalid audio clip window");return -1;}
+    for(int i=0;i<audio_count;++i)if(map[render_audio[i].source]<0||map[render_audio[i].source]>127)render_audio[i].pad=128;
+    int r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
+#else
     int r=am_arrange_render(key,map,0,render_added,8192,&added,&song);
+#endif
     if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused");return -1;}
+#ifndef MPC_MULTI_INPUT_STAGE5
     if(render_from>0||render_to>0){unsigned k=0;for(unsigned i=0;i<added;++i)if(render_added[i].time>=render_from&&(!render_to||render_added[i].time<render_to)){struct step_event e=render_added[i];e.time-=render_from;render_added[k++]=e;}
         added=k;song=render_to?render_to-render_from:song-render_from;if(song<=0){snprintf(msg,msg_size,"Nothing after the cursor");return -1;}}
-    int64_t bar=3840;int bars=(int)((song+bar-1)/bar);
-    if(bars<1||bars>128){snprintf(msg,msg_size,"Song is %d bars: max 128",bars);return -1;}
+#endif
+    int bars=arrangement_native_required_bars(base,seq,song);
+    if(bars<1||bars>128){snprintf(msg,msg_size,"Destination length unavailable or over 128 bars");return -1;}
     unsigned removed=0;
     {void *end=(char*)list+0x68,*node=FIELD(list,0x78,void*);unsigned budget=65536;
      while(node&&node!=end&&budget--){const struct step_event*e=(void*)((char*)node+0x20);
@@ -1387,6 +1402,15 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
      if(node!=end){snprintf(msg,msg_size,"Sequence list unreadable");return -1;}}
     int seq_index=FIELD(seq,0x480,int);
     if(removed&&!confirm){snprintf(msg,msg_size,"Seq %02d has %u notes: press again to replace",seq_index+1,removed);return -2;}
+#ifdef MPC_MULTI_INPUT_STAGE5
+    /* Validate routing, event limits, destination length/list and replacement
+     * confirmation before allocating any Extract samples or playback pads. */
+    int prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);
+    if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_cache_error():"Preparing audio ranges...");return prepared<0?-1:-3;}
+    r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
+    arrange_audio_cache_consumed();
+    if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused after preparation");return -1;}
+#endif
     void *old_c=controller,*old_s=sequence,*old_e=event_list;int64_t old_l=length;
     controller=c;sequence=seq;event_list=list;
     int ok=1;

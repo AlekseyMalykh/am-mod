@@ -9,6 +9,10 @@ extern "C" {
  * CC on channel 16: 70 wave (0 sine, 1 saw, 2 square, 3 triangle), 71 cutoff, 72 release,
  * 73 attack, 75 decay, 76 sustain, 7 level. */
 void am_synth_note(unsigned note,unsigned velocity,int on);
+/* One instrument Hold voice, independent of pad/MIDI Note Off at its pitch.
+ * UI publishes desired note 0..127 or -1; the audio owner performs the change. */
+void am_synth_hold_set(int note);
+int am_synth_hold_get(void);
 /* Trial music-owner handoff. Nonzero means accepted by the bounded queue.
  * On reserves 16 command slots for matching releases. Trial builds use a
  * bounded multiple-producer queue; the audio consumer never blocks. */

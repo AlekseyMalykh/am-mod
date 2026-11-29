@@ -126,7 +126,7 @@ static void invalid_payloads(void)
     saved=project;
     for(size_t cut=0;cut<n;++cut){assert(mixer_decode(encoded,cut,&project)!=MIXER_OK);assert(!memcmp(&project,&saved,sizeof(project)));}
     memcpy(damaged,encoded,n+1);damaged[20]='z';assert(mixer_decode(damaged,n,&project)==MIXER_CORRUPT);
-    memcpy(damaged,encoded,n+1);set_byte(damaged,0,5);repair_crc(damaged,n);
+    memcpy(damaged,encoded,n+1);set_byte(damaged,0,6);repair_crc(damaged,n); /* v5 stores independent sources */
     assert(mixer_decode(damaged,n,&project)==MIXER_UNSUPPORTED&&!memcmp(&project,&saved,sizeof(project)));
     memcpy(damaged,encoded,n+1);set_byte(damaged,2,1);repair_crc(damaged,n);
     assert(mixer_decode(damaged,n,&project)==MIXER_UNSUPPORTED);
@@ -152,7 +152,7 @@ static void input_codec(void){
  size_t n;assert(mixer_encode(&project,encoded,sizeof encoded,&n)==MIXER_OK&&payload_byte(encoded,0)==4);
  assert(mixer_decode(encoded,n,&decoded)==MIXER_OK&&decoded.input.fx.count==1&&decoded.input.fx_bypass==1&&decoded.input.fx.stage[0].parameter[0]==.37f);
  assert(!decoded.master.fx.count&&!decoded.track[0].fx.count);
- project.input.mix.level_db=-3;assert(!mixer_project_valid(&project));project.input.mix.level_db=0;
+ project.input.mix.level_db=-3;assert(mixer_project_valid(&project));assert(mixer_encode(&project,encoded,sizeof encoded,&n)==MIXER_OK&&mixer_decode(encoded,n,&decoded)==MIXER_OK&&decoded.input.mix.level_db==-3);project.input.mix.level_db=0;
  project.input.fx.stage[0].kind=FX_STAGE_SIDECHAIN;assert(!mixer_project_valid(&project));
  mixer_defaults(&project);assert(mixer_encode(&project,encoded,sizeof encoded,&n)==MIXER_OK&&payload_byte(encoded,0)==1);assert(mixer_decode(encoded,n,&decoded)==MIXER_OK&&!decoded.input.fx.count&&!strcmp(decoded.input.name,"Input FX"));
  puts("PASS independent Input FX version4 round-trip/bypass; legacy versions retain empty Input FX and unchanged routing");

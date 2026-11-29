@@ -1,3 +1,5 @@
+#include "native_command_table.h"
+struct PadResampleHistoryTag {};
 #include "pad_resample_history.h"
 #include <memory>
 #include <cstring>
@@ -12,7 +14,7 @@ struct HistoryLease {
 };
 struct History {
     alignas(8) unsigned char header[0x50]{};
-    uintptr_t base,table[11]{};
+    uintptr_t base;NativeCommandTable<PadResampleHistoryTag> table;
     pad_resample_commit *commit=nullptr;
     void *user;
     void (*hold)(void*,void*);
@@ -25,7 +27,7 @@ struct History {
         try{reinterpret_cast<void(*)(void*,const uint64_t*,int,int)>(base+0x19c9850)(this,&title,1,0);}
         catch(...){reinterpret_cast<void(*)(void*)>(base+0xf0a290)(&title);throw;}
         reinterpret_cast<void(*)(void*)>(base+0xf0a290)(&title);
-        std::memcpy(table,reinterpret_cast<void*>(base+0x6e439a0),sizeof(table));
+        table.init(base);
     }
     ~History(){
         reinterpret_cast<void(*)(void*)>(base+0xf0a290)(header+0x38);
@@ -53,7 +55,7 @@ extern "C" int pad_history_prepare(const pad_commit_context*c,const uintptr_t sa
         raw->table[0]=reinterpret_cast<uintptr_t>(dispose);
         raw->table[1]=reinterpret_cast<uintptr_t>(dispose);
         raw->table[8]=reinterpret_cast<uintptr_t>(perform_history);
-        raw->table[9]=reinterpret_cast<uintptr_t>(undo_history);F(raw,0,uintptr_t*)=raw->table;
+        raw->table[9]=reinterpret_cast<uintptr_t>(undo_history);F(raw,0,uintptr_t*)=raw->table.data();
         std::shared_ptr<History> owned(raw,dispose);
         static_assert(sizeof(owned)==2*sizeof(uintptr_t),"Pinned native shared_ptr");
         std::memcpy(out,&owned,sizeof(owned));new(&owned) std::shared_ptr<History>();return 1;

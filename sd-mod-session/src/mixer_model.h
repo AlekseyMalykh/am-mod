@@ -9,6 +9,7 @@ extern "C" {
 /* Control-owner data only. No UI, native pointers, audio buffers or globals.
  * This core is not yet attached to native project/archive/audio services. */
 #define MIXER_TRACKS 8u
+#define MIXER_SOURCES 4u /* Synth, Rear Stereo, Rear L, Rear R */
 #define MIXER_PADS 128u
 #define MIXER_NAME_BYTES 32u
 #define MIXER_MAX_SCENES 128u
@@ -57,6 +58,9 @@ struct mixer_scene {
 };
 struct mixer_project {
     struct mixer_channel track[MIXER_TRACKS],master,input; /* input is independent of Pad/Track/Master buses */
+    struct mixer_channel source[MIXER_SOURCES];
+    unsigned char source_output[MIXER_SOURCES],source_monitor[MIXER_SOURCES]; /* 0 Master, 1..8 A-H; monitor 0/1 */
+    unsigned source_split;
     unsigned char output[MIXER_PADS]; /* 0=Master Direct, 1..8=Track */
     unsigned char send_to[MIXER_TRACKS]; /* 0=Off, 1..8=return track */
     unsigned scene_count;

@@ -2,6 +2,12 @@
 #include <stdint.h>
 #include <time.h>
 #include "synth.h"
+#ifdef MPC_MULTI_INPUT_STAGE1
+extern unsigned music_fx_mode_active(void);
+static int source_autoselect(void){return !music_fx_mode_active();}
+#else
+static int source_autoselect(void){return 1;}
+#endif
 #include "music_settings.h"
 extern unsigned input_fx_mode(void) __attribute__((weak));
 extern void input_fx_set_mode(unsigned) __attribute__((weak));
@@ -20,6 +26,8 @@ struct voice { unsigned note,env,fst;float phase[4],phase2[4],subph,fl,inc,ginc,
 static unsigned noise_state=22222u;
 static float last_inc;
 static struct voice voices[VOICES];
+static _Atomic int hold_note=-1;
+static unsigned char held_voice[VOICES]; /* audio owner only */
 static unsigned long clock_age;
 static _Atomic unsigned mic_on,fader_mode,direct_out=1;static _Atomic int used; /* used: a note was played; the MPC microphone is then muted unless Mic is On */
 static _Atomic unsigned wave,cutoff=100,attack=2,decay=40,sustain=90,release_cc=40,gain=100,midi_channel=15;
@@ -77,6 +85,8 @@ static int pop_command(struct synth_command*out){unsigned t=atomic_load_explicit
 static void push(unsigned value){(void)try_push(value,0);}
 static unsigned long long now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (unsigned long long)t.tv_sec*1000ull+(unsigned long long)t.tv_nsec/1000000ull;}
 static _Atomic unsigned long long last_note_ms;
+void am_synth_hold_set(int note){if(note< -1||note>127)return;if(note>=0){if(source_autoselect()&&input_fx_mode&&input_fx_set_mode&&input_fx_mode()!=2)input_fx_set_mode(2);atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}atomic_store_explicit(&hold_note,note,memory_order_release);}
+int am_synth_hold_get(void){return atomic_load_explicit(&hold_note,memory_order_acquire);}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 int am_synth_owned_on(unsigned note,unsigned velocity,struct am_synth_handle*out){
  if(!out||note>127||!velocity||velocity>127)return 0;
@@ -90,7 +100,7 @@ int am_synth_owned_on(unsigned note,unsigned velocity,struct am_synth_handle*out
  struct synth_command command={1u<<16|velocity<<8|note,atomic_load_explicit(&owned_epoch,memory_order_acquire),serial+1};
  if(!try_push_command(command,16))return 0;
  struct am_synth_handle handle={command.owner,command.epoch};*out=handle;
- if(input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);
+ if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);
  atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());return 1;
 }
 int am_synth_owned_off(struct am_synth_handle handle){
@@ -113,10 +123,10 @@ int am_synth_try_note(unsigned note,unsigned velocity,int on){
  if(note>127||velocity>127)return 0;
  unsigned down=on&&velocity;
  if(!try_push((down?1u:0u)<<16|(velocity&127)<<8|note,down?16u:0u))return 0;
- if(down){if(input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
+ if(down){if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
  return 1;
 }
-void am_synth_note(unsigned note,unsigned velocity,int on){if(note>127)return;if(on&&velocity){if(input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2); /* playing the synth selects it as the Input track input */atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
+void am_synth_note(unsigned note,unsigned velocity,int on){if(note>127)return;if(on&&velocity){if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2); /* legacy autoselect outside the independent-source trial */atomic_store(&used,1);atomic_store(&last_note_ms,now_ms());}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  if(!try_push((on&&velocity?1u:0u)<<16|(velocity&127)<<8|note,0)&&!(on&&velocity))am_synth_force_note_off(note);
 #else
@@ -139,12 +149,12 @@ void am_synth_key(const unsigned char *d,unsigned n){
   case 0xb0:if(d[1]==1)am_synth_cc(1,d[2]);break;
   case 0xe0:push(3u<<16|(d[2]&127u)<<8|(d[1]&127u));break;}
 }
-int am_synth_active(void){return atomic_load_explicit(&active_voices,memory_order_acquire)>0||atomic_load_explicit(&event_head,memory_order_acquire)!=atomic_load_explicit(&event_tail,memory_order_acquire);}
+int am_synth_active(void){return atomic_load_explicit(&hold_note,memory_order_acquire)>=0||atomic_load_explicit(&active_voices,memory_order_acquire)>0||atomic_load_explicit(&event_head,memory_order_acquire)!=atomic_load_explicit(&event_tail,memory_order_acquire);}
 static float freq(unsigned note){return 440.0f*powf(2.0f,((float)note-69.0f)/12.0f);}
-static void start(unsigned note,unsigned velocity,const struct synth_command*command){
+static struct voice*start(unsigned note,unsigned velocity,const struct synth_command*command){
  struct voice *pick=&voices[0];
  for(unsigned i=0;i<VOICES;++i){struct voice *v=&voices[i];if(v->env==ENV_OFF){pick=v;break;}if(v->age<pick->age)pick=v;}
- memset(pick,0,sizeof *pick);pick->note=note;pick->env=ENV_ATTACK;pick->inc=freq(note)/RATE;pick->ginc=(atomic_load(&glide)&&last_inc>0.0f)?last_inc:pick->inc;last_inc=pick->inc;
+ held_voice[pick-voices]=0;memset(pick,0,sizeof *pick);pick->note=note;pick->env=ENV_ATTACK;pick->inc=freq(note)/RATE;pick->ginc=(atomic_load(&glide)&&last_inc>0.0f)?last_inc:pick->inc;last_inc=pick->inc;
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  pick->owner=(struct am_synth_handle){command->owner,command->epoch};
 #else
@@ -152,9 +162,9 @@ static void start(unsigned note,unsigned velocity,const struct synth_command*com
 #endif
  for(unsigned k=0;k<4;++k){pick->phase[k]=(float)k*0.173f;pick->phase2[k]=(float)k*0.173f+0.31f;} /* spread the unison phases */
 pick->fst=ENV_ATTACK;
-pick->velocity=(float)velocity/127.0f;pick->age=++clock_age;
+pick->velocity=(float)velocity/127.0f;pick->age=++clock_age;return pick;
 }
-static void stop(unsigned note){for(unsigned i=0;i<VOICES;++i)if(voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE&&voices[i].note==note
+static void stop(unsigned note){for(unsigned i=0;i<VOICES;++i)if(!held_voice[i]&&voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE&&voices[i].note==note
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  &&!voices[i].owner.id
 #endif
@@ -175,7 +185,7 @@ static void drain(void){
   else switch(a){case 70:atomic_store(&wave,b%4);break;case 71:atomic_store(&cutoff,b);break;case 72:atomic_store(&release_cc,b);break;
    case 73:atomic_store(&attack,b);break;case 75:atomic_store(&decay,b);break;case 76:atomic_store(&sustain,b);break;case 7:atomic_store(&gain,b);break;
    case 1:mod_depth=(float)b/127.0f;break;
-   case 123:case 120:for(unsigned i=0;i<VOICES;++i)if(voices[i].env!=ENV_OFF)voices[i].env=ENV_RELEASE;break;}
+   case 123:case 120:atomic_store(&hold_note,-1);for(unsigned i=0;i<VOICES;++i)if(voices[i].env!=ENV_OFF)voices[i].env=ENV_RELEASE;break;}
  }
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  unsigned epoch=atomic_load_explicit(&owned_epoch,memory_order_acquire);
@@ -188,6 +198,17 @@ static void drain(void){
    atomic_fetch_or_explicit(&forced_off[word],mask,memory_order_release);
  }
 #endif
+ int desired=atomic_load_explicit(&hold_note,memory_order_acquire);struct voice*held=NULL;
+ for(unsigned i=0;i<VOICES;++i)if(held_voice[i]&&voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE){if((int)voices[i].note==desired)held=voices+i;else voices[i].env=ENV_RELEASE;}
+ if(desired>=0&&!held){
+  for(unsigned i=0;i<VOICES;++i)if(!held_voice[i]&&(int)voices[i].note==desired&&voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+      &&!voices[i].owner.id
+#endif
+      ){held=voices+i;break;}
+  if(!held){struct synth_command command={0};held=start((unsigned)desired,100,&command);}
+  held_voice[held-voices]=1;
+ }
 }
 static float lfo_wave(unsigned shape,float x){x-=floorf(x);return shape==0?sinf(6.2831853f*x):shape==1?(x<0.5f?4.0f*x-1.0f:3.0f-4.0f*x):shape==2?(x<0.5f?1.0f:-1.0f):1.0f-2.0f*x;}
 static float osc_wave(unsigned w,float ph){return w==0?sinf(6.2831853f*ph):w==1?2.0f*ph-1.0f:w==2?(ph<0.5f?1.0f:-1.0f):(ph<0.5f?4.0f*ph-1.0f:3.0f-4.0f*ph);}
@@ -357,7 +378,7 @@ void am_synth_pad(unsigned pad,int down){
 }
 void am_synth_keys_set(int on){
  atomic_store(&keys_on,on?1:0);
- if(on&&input_fx_mode&&input_fx_mode()!=2){ /* pad keyboard = play the synth through the Input track */
+ if(on&&source_autoselect()&&input_fx_mode&&input_fx_mode()!=2){ /* legacy selected-input keyboard */
   if(rear_native_use_synth)rear_native_use_synth();else if(input_fx_set_mode)input_fx_set_mode(2);}
  if(!on){
   for(unsigned i=0;i<16;++i){if(atomic_load(&pad_mask)&(1u<<i))am_synth_pad(i,0);}

@@ -1318,6 +1318,14 @@ static int fx_visual_paint(const struct resample_painter*p,const struct fx_catal
                            uint32_t identity,uint64_t now_ms)
 {
     if(!e||!stage)return 0;
+    if(stage->kind==FX_STAGE_NATIVE&&FX_ADDON_ID(stage->native_id)){
+        /* Optional add-on picture (fx_addon.c); 0 = Classic view. Bypass dims it like ours. */
+        if(!fx_addon_paint)return 0;
+        if(fx_addon_set_page)fx_addon_set_page(fxv_page);
+        struct resample_painter dim={(void*)p,fxv_dim_rect,fxv_dim_text};
+        return fx_addon_paint(stage->bypass?&dim:p,stage->native_id,stage->parameter,(int)stage->bypass,
+                              stage->bypass?NULL:m,rate,now_ms,FXV_X,FXV_Y,FXV_W,FXV_H);
+    }
     fxv_idle=stage->bypass;fxv_history_bypass=stage->bypass;
     if(!fxv_idle){fxv_now=now_ms;int result=fx_visual_dispatch(p,e,stage,m,rate,identity,now_ms);fxv_history_bypass=0;return result;}
     struct resample_painter dim={(void*)p,fxv_dim_rect,fxv_dim_text};

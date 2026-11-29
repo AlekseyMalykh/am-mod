@@ -22,6 +22,11 @@ int HISTORY_PROOF_MAIN(int argc,char**argv){
  FIELD(commit_layers[0],0x4a8,uintptr_t)=original[0];FIELD(commit_layers[0],0x4b0,uintptr_t)=original[1];
  struct pad_commit_context c={base,real_properties,real_program,real_service,real_pool,&project_generation,commit_guard,NULL,NULL};
  uintptr_t command[2]={};assert(pad_history_prepare(&c,result,65,1,history_hold,command));
+ /* The native manager compares RTTI with the next Song command even
+  * though this custom command never coalesces. */
+ unsigned char previous_transaction[0x88]={0},next_transaction[0x88]={0};uintptr_t stock_command[10]={base+0x6e439a0},next_command[2]={(uintptr_t)stock_command,0};
+ FIELD(previous_transaction,0x68,void*)=command;FIELD(previous_transaction,0x70,void*)=command+2;FIELD(next_transaction,0x68,void*)=next_command;FIELD(next_transaction,0x70,void*)=next_command+2;
+ assert(!FN(0x19c9f80,int(*)(void*,void*))(previous_transaction,next_transaction));
  assert(!pad_sample_pool_contains(base,real_pool,result)&&FIELD(commit_layers[0],0x4a8,uintptr_t)==original[0]);
  restore_dispatch(argv[1]);stub(0x19d12e0,history_monitor);stub(0x19cd820,history_enter);stub(0x19cd250,history_trim);stub(0x19cbc30,history_add);
  __builtin___clear_cache((char*)base,(char*)(base+0x7500000));
