@@ -6,6 +6,12 @@ For **Akai MPC Sample stock firmware 1.3.0.12**. Continues r31a; the installed f
 
 ![Arrange in r32](media/r32/arrange-r32.png)
 
+## r32a — fix for the pattern library limit
+
+- **Fixed:** adding a sequence to Arrange could fail with *Pattern library limit* in projects that had been used for a while. Every tap of a sequence pad took a new slot of the 32-pattern library, and deleting the block did not free it. Now all blocks of one sequence share one library entry, and entries that no block uses (and unused empty patterns) are removed automatically when room is needed. Existing projects are repaired the next time you add a block.
+- Clearer messages when Arrange is really full: *Pattern library full (32)*, *Arrange: 32 rows max*, *Arrange: 512 blocks max*.
+- Boot screen and About show r32a.
+
 ## In short
 
 - **Several inputs at once.** The Synth and the external inputs (Mic, Rear, USB) are now separate sources with their own level, pan, monitor, effects and output. Sample Record can record them together.

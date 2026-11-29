@@ -1,5 +1,6 @@
 #include "src/pattern_tools.h"
 #include "src/pattern_library.h"
+#include "src/arrangement.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -156,6 +157,29 @@ int main(){
     assert(pt_arr_new_pattern(0,route_source.id,30720,7680,&block)&&pt_pattern_assigned(pt_count()-1));
     assert(pt_arr_info(&info)&&info.length==38400);assert(pt_history(-1)&&pt_count()==2&&pt_arr_info(&info)&&info.length==30720&&!info.tracks&&!info.clips);
     pt_reset();pt_expect_epoch(0);
+    { /* r32a: Seq blocks share one library entry per sequence; unused Seq entries make room. */
+        pt_reset();pt_expect_epoch(0);step_event ev[3];for(unsigned i=0;i<3;++i)ev[i]=notes[i].event;
+        uint64_t lane=0,id=0;assert(pt_arr_add_track("Seq",&lane));
+        for(unsigned k=0;k<40;++k)assert(pt_arr_add_link(lane,int64_t(k)*7680,0,ev,3,7680,"program",map,&id));
+        assert(pt_count()==1&&pt_arr_info(&info)&&info.clips==40&&pt_link_seq(0)==0);
+        ev[2].time=200;assert(pt_arr_add_link(lane,int64_t(40)*7680,0,ev,3,7680,"program",map,&id)&&pt_count()==1); /* live content refreshed */
+        pr_note shown[4];assert(pt_notes(0,shown,4,nullptr)==3);
+        pt_reset();pt_expect_epoch(0);assert(pt_arr_add_track("Seq",&lane));uint64_t blocks[32];
+        for(unsigned k=0;k<32;++k)assert(pt_arr_add_link(lane,int64_t(k)*7680,int(k),ev,3,7680,"program",map,&blocks[k]));
+        assert(pt_count()==library_limit);
+        assert(!pt_arr_add_link(lane,int64_t(32)*7680,40,ev,3,7680,"program",map,&id)&&!std::strcmp(pt_error(),"Pattern library full (32)")&&pt_count()==library_limit);
+        assert(pt_arr_add_link(lane,int64_t(33)*7680,5,ev,3,7680,"program",map,&id)&&pt_count()==library_limit); /* same sequence still fits */
+        for(unsigned k=0;k<32;++k)if(k!=5)assert(pt_arr_remove(blocks[k]));
+        assert(pt_count()==library_limit);
+        assert(pt_arr_add_link(lane,0,40,ev,3,7680,"program",map,&id)&&pt_count()==2&&pt_arr_info(&info)&&info.clips==3);
+        assert(pt_history(-1)&&pt_count()==library_limit&&pt_arr_info(&info)&&info.clips==2);
+        assert(pt_arr_new_pattern(lane,0,7680,3840,&id)&&pt_count()==2);
+        pt_reset();pt_expect_epoch(0);
+        for(unsigned k=0;k<arrangement_track_limit;++k)assert(pt_arr_add_link(0,0,0,ev,3,7680,"program",map,&id));
+        assert(!pt_arr_add_link(0,0,0,ev,3,7680,"program",map,&id)&&!std::strcmp(pt_error(),"Arrange: 32 rows max")&&pt_count()==1);
+        pt_reset();pt_expect_epoch(0);
+        std::cout<<"PASS seq link reuse: one entry per sequence, live refresh, full-library message, unused Seq entries pruned, Undo\n";
+    }
     std::cout<<"PASS direct creation Store: atomic track/pattern/clip and song extension, route-only inheritance, unassigned drafts, archive roundtrip, unique variation per reference, staged clip edit/overlap/stale refusal and "<<new_failures<<" allocation failures without orphan data.\n";
     std::cout<<"PASS arrangement store: shared history, protected references, cut/join, value readers, prepared epoch guard, order-independent archive fields, failed/corrupt/dangling/future loads, reset. Native archive fixtures only.\n";
     std::cout<<"PASS pattern tools: copied source/pads/mixer/manual duplicate split, independent variation, existing Piano Roll edit/copy/paste/delete/history, empty pattern, retained tails, versioned archive roundtrip, legacy/failed/corrupt/duplicate/future fields; "<<failures<<" allocation failures and library limit preserve prior state; source unchanged. Host native archive frame/writer fixtures; hardware not tested.\n";

@@ -1,4 +1,4 @@
-# Arrange guide (r32, beta)
+# Arrange guide (r32a, beta)
 
 Arrange builds a song on a timeline. Rows are free lanes (not Mixer tracks); you place **blocks** on them, and all rows play together. A block is a window into one of two sources:
 
@@ -38,6 +38,8 @@ The grid follows bar lines (beats when zoomed in) and scrolls with the blocks. T
 - **Tap a sequence pad** (the pad bank selects the sequence group): a live Seq block for that sequence is added at the cursor on the current row at once, without a confirmation window.
 - **Shift+B3 New** on an empty place lists the sequences that have notes, plus *Empty pattern*. With **Shift+B2 Range** on, New creates an empty pattern as long as the range.
 - **B3 Actions → Pattern → pattern from library** inserts a pattern you already have.
+
+All blocks of one sequence share one entry of the pattern library (32 patterns per project); entries that no block uses are removed when room is needed.
 
 Seq 128 is the service slot Arrange plays from; do not use it for your own material.
 

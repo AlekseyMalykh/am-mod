@@ -1,14 +1,16 @@
-# Am MOD r32
+# Am MOD r32a
 
 **Arrange, a mixer, a built-in synth, illustrated effects, Piano Roll and MIDI tools for Akai MPC Sample.**
 
-**English** · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32)
+**English** · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32a)
 
-> **r32 — Arrange and recording into Arrange are beta features.** The arrangement is saved inside the project, and stock firmware or older Am MOD versions may drop it when they re-save that project. Back up your projects and card first, and please report problems.
+> **r32a — Arrange and recording into Arrange are beta features.** The arrangement is saved inside the project, and stock firmware or older Am MOD versions may drop it when they re-save that project. Back up your projects and card first, and please report problems.
 
 Am MOD starts from an SD card on firmware **1.3.0.12**. The application runs in RAM; the installed firmware is not flashed. Start without the mod card to use stock firmware.
 
 ![Arrange r32: recording into Arrange, waveforms, pattern notes, grouped Actions, Mixer during playback](docs/media/r32/arrange-r32.png)
+
+> **r32a** fixes *Pattern library limit* when adding sequences to Arrange in projects used for a long time (each tap of a sequence pad used to take a new library slot, even after the block was deleted). Install it over r32.
 
 ## What is new in r32
 
@@ -25,7 +27,7 @@ Am MOD starts from an SD card on firmware **1.3.0.12**. The application runs in 
 ## Install and start
 
 1. Back up your projects, samples and card settings.
-2. Download `am-mod-r32.zip` and `MPC-Sample-Mod-Installer.exe` from the release above. On macOS/Linux use the Python installer.
+2. Download `am-mod-r32a.zip` and `MPC-Sample-Mod-Installer.exe` from the release above. On macOS/Linux use the Python installer.
 3. Connect the card through a reader or SD Card Access, select the ZIP and the card, then Install. The installer detects the boot layout (plain card, D.S.B, SampleBoot, mpc-boot-thingy); do not replace a boot menu's root `autorun` folder by hand.
 4. Safely eject the drive, leave SD Card Access, and power the MPC off and on. On a boot-menu card choose **AM Mod**. The boot screen and **Project → Mod Settings → About** show the version.
 

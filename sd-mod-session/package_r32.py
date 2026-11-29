@@ -1,10 +1,10 @@
-"""Package Am MOD r32 over the published r31a ZIP (standard layout: autorun/ + docs + SOURCE).
+"""Package Am MOD r32 / r32a (--version=r32a) over the published r31a ZIP (standard layout: autorun/ + docs + SOURCE).
 Replaces the library and boot splash, adds optional FX add-on loading to the launcher, re-pins
 every hash and re-signs autorun.check. Never writes a card or publishes.
     python3 package_r32.py --base am-mod-r31a.zip --out OUTDIR"""
 from pathlib import Path,PurePosixPath
 import argparse,hashlib,json,re,subprocess,sys,zipfile
-R=Path(__file__).resolve().parent;ROOT=R.parent;V='r32';B=R/'build'/V
+R=Path(__file__).resolve().parent;ROOT=R.parent;V=next((x.split('=',1)[1] for x in sys.argv if x.startswith('--version=')),'r32');B=R/'build'/V
 sys.path.insert(0,str(ROOT/'installer'));sys.path.insert(0,str(R))
 from mpc_mod_installer import Package,AUTORUN_CHECK_SALT
 from patch_launcher_addons import patch as addons_patch
@@ -20,7 +20,7 @@ def write_zip(path,files):
     with zipfile.ZipFile(path) as z:assert z.testzip() is None and len(z.namelist())==len(set(z.namelist()))
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--base',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--base',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--version',default='r32');a=p.parse_args()
     assert sha(a.base.read_bytes())=='fc1f89ccb49768dbe202fed2dc25142d9aebfac14131cad3ee53dc898c778203','needs the published r31a ZIP'
     with zipfile.ZipFile(a.base) as z:base={i.filename:z.read(i) for i in z.infolist() if not i.is_dir()}
     files={n:b for n,b in base.items() if n.startswith('autorun/')}

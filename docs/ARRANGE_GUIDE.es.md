@@ -1,4 +1,4 @@
-# Guía de Arrange (r32, beta)
+# Guía de Arrange (r32a, beta)
 
 Arrange construye una canción en una línea de tiempo. Las filas son pistas libres (no pistas del mezclador); en ellas se colocan **bloques** y todas las filas suenan a la vez. Un bloque es una ventana a una de dos fuentes:
 
@@ -37,6 +37,8 @@ La rejilla sigue los compases (los tiempos con más zoom) y se desplaza con los 
 - **Toca un pad de secuencia** (el banco de pads elige el grupo de secuencias): se añade al instante un bloque Seq en vivo de esa secuencia en el cursor de la fila actual, sin ventana de confirmación.
 - **Shift+B3 New** en un lugar vacío lista las secuencias con notas y *Empty pattern*. Con **Shift+B2 Range** activo, New crea un patrón vacío con la longitud del rango.
 - **B3 Actions → Pattern → pattern from library** inserta un patrón existente.
+
+Todos los bloques de una secuencia comparten una entrada de la biblioteca de patrones (32 patrones por proyecto); las entradas que ningún bloque usa se eliminan cuando hace falta sitio.
 
 Seq 128 es la ranura de servicio desde la que suena Arrange; no la uses para tu material.
 

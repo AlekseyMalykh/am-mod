@@ -1,5 +1,9 @@
 # Changelog
 
+## r32a — pattern library fix
+
+- Fixed *Pattern library limit* when adding a sequence to Arrange: all blocks of one sequence now share one library entry; Seq entries and empty patterns that no block uses are pruned when the 32-pattern library is full (old projects are repaired on the next add). Clearer messages for a full library, 32 rows and 512 blocks. Host/ASan/ARM/UBSan store checks cover reuse, pruning, Undo and a real 32-entry project archive.
+
 ## r32 — several inputs, recording into Arrange (beta)
 
 New on top of r31a. Details: [release notes](docs/RELEASE_NOTES-r32.md), [Arrange guide](docs/ARRANGE_GUIDE.md).
