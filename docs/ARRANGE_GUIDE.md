@@ -109,10 +109,12 @@ Open a block with **Shift+DATA click** or *Block: open in Piano Roll*. The Piano
 | Play / Shift+Play / Stop | Same as on the timeline; the playhead runs inside the block |
 | **Shift+B2** | Follow on / off |
 | **Loop** | Loop this block (separate from the timeline loop) |
-| **Pad** | Go to that row; on an empty cell **click** or **B3** inserts an event |
-| **Shift+pads** (or hold **B2** + pads) | Select whole rows; several rows can be selected |
+| **Seq Record** | Toggle local Write. With Write on, each pad press adds a note at the cursor with its velocity and a Grid-long gate; the cursor stays put. This does not arm native real-time recording |
+| **Pad** | Write off: go to that row (audition in the sequence editor). **B3 New** inserts on an empty cell; DATA click selects |
+| **Shift+pad** | Toggle the nearby note in the selection |
+| Hold **B2** + pads | Select whole rows; several rows can be selected. Tap B2 to start/end a range |
 | Hold **B2** + pads, then **B3** | Separate: move the selected rows into their own pattern |
-| **Shift+Erase** | Copy the selection; with nothing selected, paste at the cursor. The clipboard is kept when you open another block, so you can copy from a sequence into a pattern |
+| **Shift+Erase** | Copy and deselect the selection; with nothing selected, paste at the cursor. The clipboard is kept when you open another block, so you can copy from a sequence into a pattern |
 | **Erase** | Delete the selection on release; Erase + pad clears that row |
 | Hold **Note Repeat** + DATA / fader | Move the selected events; release applies |
 | **Shift+ − / +** | Undo / Redo (a Seq block uses the stock sequence history) |
@@ -129,6 +131,6 @@ A block cannot be opened while the song plays, but you can start playback from a
 - Recording ends at the end of the song; no named song sections; very long songs (more than 128 bars) are not supported yet; MIDI recording into patterns and MIDI file import are planned.
 - Trimmed or partly played audio blocks are prepared on free pads (`Arrange-…` samples) and use project memory; they are not cleaned up automatically yet.
 - A block cannot be opened while the song plays.
-- After using Arrange the current sequence may be Seq 128.
+- While Arrange plays, leaving it can leave Step Edit on service Seq 128. Edits there do not update Arrange and can be lost on the next render. Stop Arrange before editing; r32b restores the ordinary sequence after Stop. See [r32b notes](RELEASE_NOTES-r32b.md).
 
 [Release notes](RELEASE_NOTES-r32.md) · [Known limitations](KNOWN_ISSUES.md) · [README](../README.md)

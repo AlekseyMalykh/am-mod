@@ -20,6 +20,9 @@ static void*native_api(unsigned offset){if(offset==0x286bbe0)return get_instrume
 #define FN(o,T) ((T)native_api(o))
 int batch_piano_input_stop(uintptr_t b,void*c){assert(b==base&&c==context);return 1;}
 unsigned batch_piano_synth_held(void){return 0;}
+int batch_piano_synth_input(uintptr_t b,void*c,void*p,const void*e,unsigned key,uint64_t occurrence){
+ (void)b;(void)c;(void)p;(void)e;(void)key;(void)occurrence;assert(!"disarmed Synth must not reach native input");return 0;
+}
 void workflow_synth_record_stop(void);
 #include "src/synth_pad_record.inc"
 extern void test_synth_load_binding(const struct am_synth_binding*);
@@ -38,6 +41,9 @@ void am_synth_ui_binding_probe(void){
  assert(route.carrier==15&&!strcmp(route.program_key,b.program_key));
 #endif
  am_synth_param_set(1,17);workflow_synth_record_tick();assert(am_synth_archive_snapshot(&b,&revision,&mode)&&b.parameters[1]==17);
+ workflow_synth_record_disarm();assert(!synth_record_enabled);
+ assert(!workflow_synth_pad(0,60,100,1)); /* ordinary Sample pads no longer record Synth */
+ assert(workflow_synth_record_toggle()==1); /* can be armed again explicitly */
  assert(workflow_synth_record_toggle()==0);assert(am_synth_archive_snapshot(&b,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN);
  assert(workflow_synth_record_toggle()==1);workflow_synth_record_tick();
  b.parameters[1]=88;test_synth_load_binding(&b);workflow_synth_record_tick();

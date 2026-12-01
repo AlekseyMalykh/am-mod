@@ -1,5 +1,16 @@
 # Changelog
 
+## r32b — Sample Record, source Mixer and shared Piano Roll controls
+
+Consolidates Piano Tests 1–5 on r32a. [Release notes](docs/RELEASE_NOTES-r32b.md).
+
+- Sample Record Auto/Button start, cleared targets on entry, independent recording groups, save/retake per pad, blinking recording pads and consistent Pad Bank resets.
+- Input/Synth use the existing FX Chain panel, large L/R meters, K1 Balance/Pan, K2 Output, K3 Monitor and Erase+slot-pad FX removal.
+- Shared Piano Roll gestures and cursor Write; Shift+pad nearest-note and B2+pad whole-row selection; Arrange K1–K3 panel and Grid-aligned drawing.
+- Retained Arrange return without Stop, Mixer/Sample synth input ownership, hidden Recorder controls and ordinary sequence restoration after Stop.
+- Known unresolved issue: leaving a playing Arrange can expose service Seq 128 to Step Edit; edits there do not update Arrange and can be overwritten. Playback/edit separation, coloured transport indication and independent background sequence recording remain planned.
+- Rebuilt as r32b; source-matched Test 5 checks, fresh full ARM bootstrap and input-route checks. Final hardware verification pending.
+
 ## r32a — pattern library fix
 
 - Fixed *Pattern library limit* when adding a sequence to Arrange: all blocks of one sequence now share one library entry; Seq entries and empty patterns that no block uses are pruned when the 32-pattern library is full (old projects are repaired on the next add). Clearer messages for a full library, 32 rows and 512 blocks. Host/ASan/ARM/UBSan store checks cover reuse, pruning, Undo and a real 32-entry project archive.

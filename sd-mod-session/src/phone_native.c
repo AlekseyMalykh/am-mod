@@ -69,6 +69,7 @@ static _Atomic unsigned consumed_rear;
 #include "music_ui.h"
 static void synth_keys_button_refresh(void);
 extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
+extern void am_synth_keys_set(int) __attribute__((weak));
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
     if(sample_record_ui_active())return (int)sample_record_ui_synth_enabled();
@@ -252,7 +253,7 @@ static _Atomic unsigned tail_layout,tail_pads,stop_requested;
 int phone_native_stop_held(void){return atomic_load(&stop_requested)!=0;}
 extern int song_ui_button_light(unsigned code,unsigned*value) __attribute__((weak));
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-static _Atomic unsigned synth_record_stop_serial;
+static _Atomic unsigned synth_record_stop_serial,synth_record_disarm_serial;
 #endif
 static void observe_mute_indicator(unsigned value){
  /* Shift uses the Mute LED as a secondary-function hint. Update on actual
@@ -992,9 +993,8 @@ static void mixer_pad_ui(const struct phone_event *e, struct mixer_control *cont
     }
 }
 
-/* Song/Arrange playing on the Song screen: the stock SongScreen refuses re-entry while the
- * transport runs ("Stop Seq playback to enter Song Mode"), so B1 could not come back.
- * Until that is solved the Mixer does not open from a playing Song. */
+/* Ordinary Song still needs the native stopped-entry guard. A retained
+ * Arrange returns directly through the verified screen manager route. */
 static int mixer_song_playing(void)
 {
 #ifdef MPC_SONG_UI
@@ -1021,6 +1021,7 @@ static int native_show_screen(int id)
     FN(0x1c0e5c0,void(*)(void*,int))(mgr,id);
     return 1;
 }
+int phone_native_show_song(void){return native_show_screen(0x20ac);}
 static void mixer_button_ui(struct phone_event *e, struct mixer_control *control, int suppress)
 {
     unsigned code = e->native[8];
@@ -1170,9 +1171,9 @@ static int mixer_dispatch(struct phone_event *e)
         if(control)mixer_takeover_settings(control);
 #ifdef MPC_KNOB_RESET
         if (!suppress && control && e->generation == mixer_binding && e->native[8] == 0x14 &&
-            (knob_reset_ticket()&2) && mixer_control_active(control)) {
-            /* Pad Bank held + Fader: default Level (0 dB) for the selection. */
-            mixer_control_reset(control,0x14,0,mixer_control_ticket(control));
+            (e->workflow_ticket&2) && mixer_control_active(control)) {
+            /* Use arrival-time modifiers, including when Pad Bank was released before dispatch. */
+            if(knob_reset_begin(e->workflow_ticket,0x14))mixer_control_reset(control,0x14,!!(e->workflow_ticket&1),mixer_control_ticket(control));
             break;
         }
 #endif
@@ -1475,6 +1476,9 @@ static void tick(void *unused)
 #endif
     levels_state_tick();
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+    {static unsigned disarm_was;unsigned disarm=atomic_load(&synth_record_disarm_serial);
+     if(disarm!=disarm_was){workflow_synth_record_disarm();if(am_synth_keys_set)am_synth_keys_set(0);}
+     disarm_was=disarm;}
     {static unsigned synth_stop_was;unsigned synth_stop=atomic_load(&synth_record_stop_serial);
      if(synth_stop!=synth_stop_was)workflow_synth_record_stop();
      synth_stop_was=synth_stop;}
@@ -2111,13 +2115,15 @@ static void name_cursor_paint(void*p,void*g){
     FN(0x10817b0,void(*)(void*,const uint64_t*,int,int,int,int,int,int,float))(g,&str,7,2,w-14,h-4,0x21,1,1.f);
     FN(0x1070d60,void(*)(uint64_t*))(&font);FN(0xf0a290,void(*)(uint64_t*))(&str);
 }
-/* 5i: Mixer from a playing Song/Arrange. The stock SongScreen refuses entry while the
- * transport runs (its check 1523ec0 reads the sequencer's playing flag and shows "Stop Seq
- * playback to enter Song Mode"); B1 from the Mixer then stayed on Sample. Its vtable slot is
- * wrapped: for a short window after the Mixer's own B1 the check passes; every other entry
- * (the Song button, Shift+Pad 12) keeps the stock refusal. */
+/* Native SongScreen refuses entry while the transport runs. A retained Arrange
+ * owns its existing transport/session, so Sample -> Song must be allowed through
+ * this gate as well as through our navigation request. Ordinary Song keeps the
+ * stock check; the r32a Mixer return window remains supported. */
 static int song_can_enter(void *self)
 {
+#if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+    if(song_ui_arrange_retained()){fprintf(stderr,"SONG_ENTER allowed while playing (retained Arrange)\n");return 1;}
+#endif
     if(now_ms()<atomic_load(&song_enter_until)){fprintf(stderr,"SONG_ENTER allowed while playing (Mixer return)\n");return 1;}
     return FN(0x1523ec0,int(*)(void*))(self)&0xff;
 }
@@ -2519,7 +2525,11 @@ static void controller(void *event)
     if(forward_main_volume(event))return;
     if(!phone_events_pending()&&!atomic_load(&ui_dispatching)&&forward_knob_fx(event))return;
 #ifdef MPC_KNOB_RESET
-    if(!atomic_load(&naming_active)&&knob_reset_claim(FIELD(event,8,unsigned char))){
+    int reset_sample_fader=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+    reset_sample_fader=FIELD(event,8,unsigned char)==0x14&&(knob_reset_ticket()&2)&&sample_record_ui_active();
+#endif
+    if(!atomic_load(&naming_active)&&(knob_reset_claim(FIELD(event,8,unsigned char))||reset_sample_fader)){
         struct phone_event e={0};e.kind=PHONE_KNOB_RESET;e.when_ms=now_ms();
         e.workflow_ticket=knob_reset_ticket();memcpy(e.native,event,sizeof(e.native));
         if(!phone_events_push(&e))queue_failed();
@@ -2540,6 +2550,9 @@ static void controller(void *event)
     if (mixer_ticket && ((native_cc >= 0x10 && native_cc <= 0x12) || native_cc == 0x14 || native_cc == 0x64)) {
         struct phone_event e = {.kind=PHONE_MIXER_CC,.generation=mixer_ticket,
             .down=atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31])};
+#ifdef MPC_KNOB_RESET
+        e.workflow_ticket=knob_reset_ticket();
+#endif
         memcpy(e.native,event,16);
         if (!phone_events_push(&e)) mixer_fail_input();
         return;
@@ -2783,13 +2796,25 @@ static int mixer_sample_button(unsigned code,unsigned down){
 extern int rear_mic_screen_visible(void) __attribute__((weak));
 extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
+/* Arrange keeps its recorder alive when hidden behind Sample/Mixer. That
+ * lifetime does not grant the hidden recorder the Sample pad surface. */
+static int sample_synth_surface(void){
+    if(!rear_mic_screen_visible||!rear_mic_screen_visible())return 0;
+#if defined(MPC_MULTI_INPUT_STAGE3) && defined(MPC_SONG_UI)
+    if(sample_record_ui_arranging()&&!song_ui_active())return 0;
+#endif
+#ifdef MPC_MIXER_LIVE
+    if(atomic_load(&mixer_route)&MIXER_OPEN)return 0;
+#endif
+    return 1;
+}
 /* The synth keyboard is never on right after Sample Record opens (or closes): it only starts with the 16 Levels button. */
 static int synth_keys_on_screen(void){
     static int was_visible;
     if(!am_synth_keys_get||!rear_mic_screen_visible)return 0;
-    int visible=rear_mic_screen_visible()?1:0;
+    int visible=sample_synth_surface();
     if(visible!=was_visible){was_visible=visible;if(am_synth_keys_set&&am_synth_keys_get())am_synth_keys_set(0);}
-    return visible&&am_synth_keys_get();
+    return visible&&sample_synth_input()&&am_synth_keys_get();
 }
 /* Sample Record with the synth pad keyboard on: pads show the 16 Levels layout colours. */
 static int synth_keys_light(unsigned pad,uint64_t*out){
@@ -2822,6 +2847,7 @@ static void buttons(void *event)
     }
     if(native_code==0x51)atomic_store(&stop_requested,native_down);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+    if(native_down&&(native_code==6||native_code==7))atomic_fetch_add(&synth_record_disarm_serial,1);
     if(native_code==0x51&&native_down){
         atomic_fetch_add(&synth_record_stop_serial,1);
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
@@ -2836,7 +2862,7 @@ static void buttons(void *event)
     if(mixer_sample_button(native_code,native_down))return;
 #endif
     /* 16 Levels on the Sample Record screen toggles the synth pad keyboard (no MIDI keyboard needed). */
-    if(native_code==0x28&&am_synth_keys_set&&am_synth_keys_get&&rear_mic_screen_visible&&rear_mic_screen_visible()){
+    if(native_code==0x28&&am_synth_keys_set&&am_synth_keys_get&&sample_synth_surface()){
         if(native_down&&sample_synth_input()){am_synth_keys_set(!am_synth_keys_get());synth_keys_button_refresh();}
         return; /* without Synth as the source the button does nothing on Sample Record */
     }
@@ -2991,8 +3017,14 @@ static void pad_event(void *event)
      * even if the user has since opened a different native instrument. */
     if(atomic_load(&consumed_song_pattern)&bit){if(up)atomic_fetch_and(&consumed_song_pattern,~bit);return;}
 #endif
+#if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+    if(pad==11&&down&&atomic_load(&native_shift_requested)&&song_ui_request_arrange_return()){
+        atomic_fetch_or(&consumed_song_pattern,bit);
+        return;
+    }
+#endif
     /* Sample Record screen: pads play the synth (16 Levels layout) while its keyboard is on. */
-    if (am_synth_keys_get && am_synth_pad && rear_mic_screen_visible && am_synth_keys_get() && rear_mic_screen_visible()) {
+    if (am_synth_pad && synth_keys_on_screen()) {
         if (down) am_synth_pad(pad,1);
         if (up) am_synth_pad(pad,0);
         return;
@@ -3091,6 +3123,7 @@ static void pad_event(void *event)
         atomic_fetch_or(&consumed_song_pattern,bit);
         struct phone_event e={0};e.kind=PHONE_SONG_PATTERN_PAD;e.pad=pad;
         e.down=atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31]);
+        int size=FIELD(msg,0x10,int);if(size>0&&size<=8)memcpy(e.midi,msg,24);
         e.workflow_ticket=song_ui_ticket();if(!phone_events_push(&e))queue_failed();
         return;
     }
@@ -3221,7 +3254,7 @@ static unsigned process_events(void)
             ORIG(H_PAD,void(*)(void*))(native);continue;
         }
         if(e.kind==PHONE_KNOB_RESET){
-            unsigned cc=FIELD(e.native,8,unsigned char),shift=!!(e.workflow_ticket&1),column=cc-0x10;
+            unsigned cc=FIELD(e.native,8,unsigned char),shift=!!(e.workflow_ticket&1),column=cc==0x14?3:cc-0x10;
             /* Mod windows that own the K knobs (browser, Batch, Rear Routing)
              * reset their own values; the Sample chain below stays blocked
              * behind them as before. */
@@ -3238,6 +3271,7 @@ static unsigned process_events(void)
 #ifdef MPC_REAR_ROUTING
                 if(!done&&rear_ui_reset_knob)done=rear_ui_reset_knob(column,shift);
 #endif
+                if(cc==0x14){if(!done)note("FADER_RESET no_default_for_current_parameter");continue;}
 #ifdef MPC_COMPRESSOR
                 if(!done)done=compressor_ui_reset_knob(column,shift);
 #endif
@@ -3361,7 +3395,7 @@ static unsigned process_events(void)
         else if(e.kind==PHONE_WORKFLOW_PAD){workflow_pad(e.pad,(int)e.down,e.when_ms,e.workflow_ticket);
         }
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
-        else if(e.kind==PHONE_SONG_PATTERN_PAD){song_ui_pattern_pad(e.pad,(int)e.down,e.workflow_ticket);}
+        else if(e.kind==PHONE_SONG_PATTERN_PAD){song_ui_pattern_pad_velocity(e.pad,(int)e.down,(e.midi[2]&127u)?e.midi[2]&127u:100u,e.workflow_ticket);}
 #endif
         else if (e.kind==PHONE_STEP_PAD) {
             if(e.down)step_native_pad_velocity(e.pad,e.step_ticket,e.midi[0]);else step_native_pad_release(e.pad,e.step_ticket);
@@ -4137,7 +4171,7 @@ static void synth_keys_button_refresh(void)
     uintptr_t s=atomic_load(&button_sender);
     if(!s)return;
     unsigned v=atomic_load(&native_button_lights[0x28]);
-    if(rear_mic_screen_visible&&rear_mic_screen_visible())v=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
+    if(sample_synth_surface())v=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
     ORIG(H_BUTTON_LIGHT,void(*)(void*,unsigned,unsigned))((void*)s,v,0x28);
 }
 static void button_light(void *s,unsigned value,unsigned code)
@@ -4158,7 +4192,7 @@ static void button_light(void *s,unsigned value,unsigned code)
             if(code!=TAP_TEMPO_BUTTON&&logged<200){++logged;fprintf(stderr,"MIXER_BUTTON_LIGHT code=%02x native=%u sent=%u\n",code,before,value);}
         }
     }
-    if(code==0x28&&rear_mic_screen_visible&&rear_mic_screen_visible()) /* Sample Record: lit only with Synth as the source (bright while its keyboard is on) */
+    if(code==0x28&&sample_synth_surface()) /* Sample Record: lit only with Synth as the source (bright while its keyboard is on) */
         value=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
     ORIG(H_BUTTON_LIGHT,void(*)(void*,unsigned,unsigned))(s,value,code);
 }

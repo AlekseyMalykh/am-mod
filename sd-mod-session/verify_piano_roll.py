@@ -8,6 +8,7 @@ sources=['src/piano_roll.c','src/piano_roll.h','src/piano_roll_native.inc','src/
 sources+=['src/midi_voice.c','src/midi_voice.h']
 sources+=['src/usb_drive_lights.h']
 sources+=['src/seq_mutes.c','src/seq_mutes.h']
+sources+=['check_roll_gestures.inc']
 hashes={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in sources}
 checks=[]
 for arch,cc,runner in ([] if args.native_only else [('host','gcc',[]),('arm','aarch64-linux-gnu-gcc',['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808'])]):

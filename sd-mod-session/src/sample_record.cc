@@ -26,17 +26,27 @@ struct Recorder {
  double musical_duration=0;
  std::thread worker;
  ~Recorder(){cancel.store(1);if(worker.joinable())worker.join();std::free(ring);}
-} rec;
-thread_local unsigned block_frames=0;
-thread_local double block_bpm=0,block_ppq=0;
-thread_local const void*block_destination=nullptr;
-thread_local unsigned seen_tracks[3]{};
-std::atomic_flag audio_owner=ATOMIC_FLAG_INIT;
+} recorders[4];
+/* Control/worker context 0 is the grouped Arrange/legacy take; 1..3 are
+ * independent Sample destinations. The render owner visits every live context. */
+thread_local unsigned context=0;
+struct Block {unsigned frames=0;double bpm=0,ppq=0;const void*destination=nullptr;unsigned tracks[3]{};} ;
+thread_local Block blocks[4];
+std::atomic_flag owners[4]={ATOMIC_FLAG_INIT,ATOMIC_FLAG_INIT,ATOMIC_FLAG_INIT,ATOMIC_FLAG_INIT};
+thread_local unsigned audio_mask=0;
+#define rec recorders[context]
+#define block_frames blocks[context].frames
+#define block_bpm blocks[context].bpm
+#define block_ppq blocks[context].ppq
+#define block_destination blocks[context].destination
+#define seen_tracks blocks[context].tracks
+#define audio_owner owners[context]
 float finite(float x){return std::isfinite(x)?x:0;}
 void put(unsigned char*p,uint32_t value,unsigned bytes){for(unsigned i=0;i<bytes;++i)p[i]=(unsigned char)(value>>(i*8));}
 bool write_all(int fd,const void*data,size_t size){auto*p=static_cast<const unsigned char*>(data);while(size){ssize_t n=write(fd,p,size);if(n<0&&errno==EINTR)continue;if(n<=0)return false;p+=n;size-=(size_t)n;}return true;}
 bool header(int fd,uint64_t frames,unsigned rate){unsigned char h[44]{};uint32_t size=(uint32_t)(frames*6);std::memcpy(h,"RIFF",4);put(h+4,size+36,4);std::memcpy(h+8,"WAVEfmt ",8);put(h+16,16,4);put(h+20,1,2);put(h+22,2,2);put(h+24,rate,4);put(h+28,rate*6,4);put(h+32,6,2);put(h+34,24,2);std::memcpy(h+36,"data",4);put(h+40,size,4);return lseek(fd,0,SEEK_SET)==0&&write_all(fd,h,sizeof h)&&fsync(fd)==0;}
-void writer(){
+void writer(unsigned index){
+ context=index;
  int fd[3]={-1,-1,-1};unsigned char empty[44]{};
  for(unsigned g=0;g<rec.count;++g){fd[g]=open(rec.paths[g],O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);if(fd[g]<0||!write_all(fd[g],empty,44))rec.failure.store(FILE_ERROR);}
  rec.state.store(rec.failure.load()?SAMPLE_RECORD_FINISHING:SAMPLE_RECORD_WAITING,std::memory_order_release);
@@ -78,10 +88,11 @@ extern "C" int sample_record_begin(const char*directory,const sample_record_conf
  for(size_t i=0;i<(size_t)ring_size*6;i+=1024)static_cast<volatile float*>(ring)[i]=0;
  std::memset(rec.mix,0,sizeof rec.mix);
  if(std::snprintf(rec.directory,sizeof rec.directory,"%s/RecordInputs-XXXXXX",directory)>=(int)sizeof rec.directory||!mkdtemp(rec.directory)){std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;return 0;}
- for(unsigned g=0;g<count;++g)std::snprintf(rec.paths[g],sizeof rec.paths[g],"%.1023s/Take-%c%02u.wav",rec.directory,'A'+pads[g]/16,pads[g]%16+1);
+ char path_directory[1024];std::memcpy(path_directory,rec.directory,sizeof path_directory);
+ for(unsigned g=0;g<count;++g)std::snprintf(rec.paths[g],sizeof rec.paths[g],"%.1023s/Take-%c%02u.wav",path_directory,'A'+pads[g]/16,pads[g]%16+1);
  for(unsigned i=0;i<3;++i){rec.group[i]=0;while(rec.group[i]<count&&pads[rec.group[i]]!=c->row[i].pad)++rec.group[i];}
  rec.written.store(0);rec.read.store(0);rec.frames.store(0);rec.musical_duration=0;rec.tick.store(-1);rec.end_tick.store(-1);rec.stop.store(0);rec.cancel.store(0);rec.failure.store(0);rec.state.store(SAMPLE_RECORD_PREPARING,std::memory_order_release);
- try{rec.worker=std::thread(writer);}catch(...){rec.state.store(SAMPLE_RECORD_ERROR);rec.failure.store(FILE_ERROR);sample_record_release(0);return 0;}return 1;
+ try{rec.worker=std::thread(writer,context);}catch(...){rec.state.store(SAMPLE_RECORD_ERROR);rec.failure.store(FILE_ERROR);sample_record_release(0);return 0;}return 1;
 }
 extern "C" void sample_record_stop(){rec.stop.store(1,std::memory_order_release);}
 extern "C" void sample_record_cancel(){rec.cancel.store(1,std::memory_order_release);}
@@ -98,25 +109,25 @@ extern "C" void sample_record_release(int keep){
  if(!keep&&rec.directory[0]){for(unsigned g=0;g<rec.count;++g)if(rec.paths[g][0])unlink(rec.paths[g]);rmdir(rec.directory);}
  std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;for(auto&path:rec.paths)path[0]=0;rec.count=0;
 }
-extern "C" int sample_record_audio_begin(unsigned frames,unsigned rate){
+static int context_audio_begin(unsigned frames,unsigned rate){
  if(block_frames||audio_owner.test_and_set(std::memory_order_acquire))return 0;
  rec.users.fetch_add(1,std::memory_order_acq_rel);unsigned state=rec.state.load(std::memory_order_acquire);
  if((state!=SAMPLE_RECORD_WAITING&&state!=SAMPLE_RECORD_RUNNING)||rec.stop.load()||rec.cancel.load()){rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
  if(!frames||frames>max_block||rate!=rec.config.rate){rec.failure.store(rate!=rec.config.rate?RATE_CHANGED:BLOCK_ERROR);rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
  block_bpm=0;block_frames=frames;block_destination=nullptr;for(unsigned g=0;g<rec.count;++g){seen_tracks[g]=0;for(unsigned ch=0;ch<2;++ch)std::memset(rec.mix[g][ch],0,frames*sizeof(float));}return 1;
 }
-extern "C" void sample_record_audio_bind(const void*destination){if(block_frames&&!block_destination)block_destination=destination;}
-extern "C" int sample_record_audio_matches(const void*destination){return block_frames&&block_destination==destination;}
-extern "C" void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gl,float gr){
+static void context_audio_bind(const void*destination){if(block_frames&&!block_destination)block_destination=destination;}
+static int context_audio_matches(const void*destination){return block_frames&&block_destination==destination;}
+static void context_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gl,float gr){
  if(!block_frames||tap!=rec.config.tap||tap==SAMPLE_RECORD_TRACK_FX)return;
  for(unsigned i=0;i<3;++i)if(rec.config.row[i].enabled&&rec.config.row[i].source==source)add(rec.group[i],l,r,gl,gr);
 }
-extern "C" void sample_record_audio_track(unsigned output,const float*l,const float*r){
+static void context_audio_track(unsigned output,const float*l,const float*r){
  if(!block_frames||rec.config.tap!=SAMPLE_RECORD_TRACK_FX||output>8)return;
  for(unsigned i=0;i<3;++i)if(rec.config.row[i].enabled&&rec.config.row[i].output==output){unsigned g=rec.group[i];if(!(seen_tracks[g]&(1u<<output))){add(g,l,r,1,1);seen_tracks[g]|=1u<<output;}}
 }
-extern "C" void sample_record_audio_timing(double bpm,double ppq){if(block_frames&&std::isfinite(bpm)&&bpm>=20&&bpm<=999&&std::isfinite(ppq)&&ppq>=0&&ppq<1e8){block_bpm=bpm;block_ppq=ppq;}}
-extern "C" void sample_record_audio_commit(int good,int playing,int64_t tick){
+static void context_audio_timing(double bpm,double ppq){if(block_frames&&std::isfinite(bpm)&&bpm>=20&&bpm<=999&&std::isfinite(ppq)&&ppq>=0&&ppq<1e8){block_bpm=bpm;block_ppq=ppq;}}
+static void context_audio_commit(int good,int playing,int64_t tick){
  if(!block_frames)return;
  for(unsigned g=0;g<rec.count;++g)for(unsigned ch=0;ch<2;++ch){float peak=0;for(unsigned n=0;n<block_frames;++n)peak=std::max(peak,std::fabs(finite(rec.mix[g][ch][n])));uint32_t bits;std::memcpy(&bits,&peak,4);rec.peaks[g][ch].store(bits,std::memory_order_relaxed);}
  if(rec.config.to_seq&&tick<0)playing=0;
@@ -135,3 +146,17 @@ extern "C" void sample_record_audio_commit(int good,int playing,int64_t tick){
  if(rec.config.to_arrange&&write)rec.end_tick.store(rec.tick.load(std::memory_order_relaxed)+(int64_t)std::llround(rec.musical_duration),std::memory_order_release);
  rec.frames.store(write,std::memory_order_release);rec.written.store(write,std::memory_order_release);block_frames=0;block_destination=nullptr;rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);
 }
+
+extern "C" unsigned sample_record_context(unsigned index){unsigned prior=context;if(index<4)context=index;return prior;}
+extern "C" int sample_record_audio_begin(unsigned frames,unsigned rate){
+ if(audio_mask)return 0;
+ unsigned prior=context;unsigned mask=0;
+ for(context=0;context<4;++context)if(context_audio_begin(frames,rate))mask|=1u<<context;
+ context=prior;audio_mask=mask;return mask!=0;
+}
+extern "C" void sample_record_audio_bind(const void*destination){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_bind(destination);context=prior;}
+extern "C" int sample_record_audio_matches(const void*destination){unsigned prior=context;int matched=0;for(context=0;context<4;++context)if((audio_mask&(1u<<context))&&context_audio_matches(destination))matched=1;context=prior;return matched;}
+extern "C" void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gl,float gr){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_source(source,tap,l,r,gl,gr);context=prior;}
+extern "C" void sample_record_audio_track(unsigned output,const float*l,const float*r){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_track(output,l,r);context=prior;}
+extern "C" void sample_record_audio_timing(double bpm,double ppq){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_timing(bpm,ppq);context=prior;}
+extern "C" void sample_record_audio_commit(int good,int playing,int64_t tick){unsigned prior=context,mask=audio_mask;for(context=0;context<4;++context)if(mask&(1u<<context))context_audio_commit(good,playing,tick);context=prior;audio_mask=0;}

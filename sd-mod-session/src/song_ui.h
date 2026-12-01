@@ -8,6 +8,7 @@
 void song_ui_init(uintptr_t base);
 int song_ui_install(void);      /* SongScreen vtable slots; constructor time only */
 void song_ui_tick(void);        /* UI Timer */
+int song_ui_arrange_retained(void); /* Producer: existing Arrange may be reattached while playing. */
 int song_ui_active(void);       /* SongScreen visible */
 int song_ui_pads_active(void);   /* Sequence pads: Song/Export, except the Pattern editor */
 int song_ui_selected_sequence(void); /* pad-selected sequence on the Song page, -1 unknown */
@@ -24,9 +25,11 @@ int song_ui_control_ticket(void *event,int shift,uint64_t ticket);
 int song_ui_button_ticket(void *event,int shift,uint64_t ticket);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 int song_ui_pattern_pads(void);
+int song_ui_request_arrange_return(void); /* Producer: claim Shift+Pad12 only for a retained Arrange. */
 void song_ui_toast(const char*); /* UI owner: short message on the Song screen */
 int song_ui_name_light(unsigned pad,uint64_t*light); /* RGB thread: Arrange rename pad colours */
 int song_ui_arrange_lane(void); /* numeric producer snapshot, no GUI access */
+void song_ui_pattern_pad_velocity(unsigned pad,int shift,unsigned velocity,uint64_t ticket);
 void song_ui_pattern_pad(unsigned pad,int shift,uint64_t ticket); /* UI owner */
 #endif
 int song_ui_button(void *event,int shift);

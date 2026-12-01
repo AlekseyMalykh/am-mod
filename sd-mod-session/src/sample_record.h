@@ -19,6 +19,8 @@ struct sample_record_config {
 /* Pure grouping: one stereo file per unique pad. Duplicate source rows are
  * invalid; shared destinations are valid. Inactive Stereo/Split siblings
  * must not be armed together. Return 0 for invalid/empty configurations. */
+/* Control owner only: select legacy context 0 or independent Sample group 1..3; returns prior. */
+unsigned sample_record_context(unsigned);
 unsigned sample_record_groups(const struct sample_record_config*,unsigned pads[3]);
 /* Control/worker owner only. Paths remain owned by this take until release.
  * keep=1 retains files (assigned samples or explicit recovery); keep=0

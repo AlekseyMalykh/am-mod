@@ -128,6 +128,6 @@ No se puede abrir un bloque mientras suena la canción, pero sí iniciar la repr
 - La grabación termina al final de la canción; no hay secciones con nombre; las canciones muy largas (más de 128 compases) aún no se admiten; la grabación MIDI en patrones y la importación de archivos MIDI están previstas.
 - Los bloques de audio recortados o reproducidos en parte se preparan en pads libres (samples `Arrange-…`) y ocupan memoria del proyecto; todavía no se limpian solos.
 - No se puede abrir un bloque mientras suena la canción.
-- Después de usar Arrange la secuencia actual puede quedar en Seq 128.
+- Al salir de Arrange durante Play, Step Edit puede seguir en la secuencia de servicio 128. Sus cambios no actualizan Arrange y pueden perderse al reconstruirlo. Detén Arrange antes de editar; r32b restaura la secuencia normal después de Stop. Véanse las [notas r32b](RELEASE_NOTES-r32b.es.md).
 
 [Notas de la versión](RELEASE_NOTES-r32.es.md) · [Limitaciones conocidas](KNOWN_ISSUES.md) · [README](../README.es.md)

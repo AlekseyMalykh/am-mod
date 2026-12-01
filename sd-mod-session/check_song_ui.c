@@ -34,7 +34,7 @@ static void stub(uintptr_t offset,void *fn)
 /* ---- fixture model ---- */
 static int steps[64][2],step_count,row;
 static unsigned char screen_obj[0x1000],controller_obj[0x400],sequencer_obj[0x1400],song_obj[0x100];
-static unsigned char sequences[16][0x210];
+static unsigned char sequences[16][0x490];
 static _Alignas(8) unsigned char export_obj[0xd80];
 static void *songs[1];
 static int ops,last_op,last_step,last_seq,last_rep;

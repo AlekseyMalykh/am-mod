@@ -24,10 +24,10 @@ void knob_reset_button(unsigned code,unsigned down){
 uint64_t knob_reset_ticket(void){return atomic_load(&modifiers);}
 int knob_reset_claim(unsigned cc){return cc>=0x10&&cc<=0x12&&(knob_reset_ticket()&2);}
 int knob_reset_begin(uint64_t ticket,unsigned cc){
- if(!(ticket&2)||cc<0x10||cc>0x12)return 0;
+ if(!(ticket&2)||((cc<0x10||cc>0x12)&&cc!=0x14))return 0;
  uint64_t gesture=ticket>>2;
  if(gesture!=consumed_gesture){consumed_gesture=gesture;consumed_mask=0;}
- unsigned bit=1u<<(cc-0x10+((ticket&1)?3:0));
+ unsigned bit=1u<<(cc==0x14?6+!!(ticket&1):cc-0x10+((ticket&1)?3:0));
  if(consumed_mask&bit)return 0;
  consumed_mask|=bit;return 1;
 }

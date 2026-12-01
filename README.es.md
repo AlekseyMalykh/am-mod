@@ -1,16 +1,21 @@
-# Am MOD r32a
+# Am MOD r32b
 
 **Arrange, mezclador, sintetizador integrado, efectos ilustrados, Piano Roll y herramientas MIDI para Akai MPC Sample.**
 
-[English](README.md) · [Русский](README.ru.md) · **Español** · [Descargar r32a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32a)
+[English](README.md) · [Русский](README.ru.md) · **Español** · [Descargar r32b](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32b)
 
-> **r32a — Arrange y la grabación en Arrange son funciones beta.** El arreglo se guarda dentro del proyecto, y el firmware original o las versiones anteriores de Am MOD pueden perderlo si vuelven a guardar ese proyecto. Haz antes una copia de tus proyectos y de la tarjeta, y por favor informa de los problemas.
+> **r32b — Arrange y la grabación en Arrange son funciones beta.** El arreglo se guarda dentro del proyecto, y el firmware original o las versiones anteriores de Am MOD pueden perderlo si vuelven a guardar ese proyecto. Haz antes una copia de tus proyectos y de la tarjeta, y por favor informa de los problemas.
 
 Am MOD arranca desde una tarjeta SD con el firmware **1.3.0.12**. La aplicación se ejecuta en RAM; el firmware instalado no se reescribe. Arranca sin la tarjeta del mod para usar el firmware original.
 
 ![Arrange r32: recording into Arrange, waveforms, pattern notes, grouped Actions, Mixer during playback](docs/media/r32/arrange-r32.png)
 
-> **r32a** corrige *Pattern library limit* al añadir secuencias a Arrange en proyectos usados durante mucho tiempo (cada toque de un pad de secuencia ocupaba un hueco nuevo de la biblioteca, aunque luego se borrara el bloque). Instálalo sobre r32.
+
+## Cambios de r32b
+
+Sample Record Auto/Button con grupos de pads independientes, controles Input/Synth del Mixer, gestos comunes y Write del Piano Roll, paneles K/Grid de Arrange y correcciones al cambiar de modo. [Cambios y limitaciones](docs/RELEASE_NOTES-r32b.es.md).
+
+**Problema conocido:** al salir de Arrange durante Play, Step Edit puede seguir en la secuencia de servicio 128. Sus cambios no actualizan la canción y pueden sobrescribirse. Detén Arrange antes de abrir un bloque o elegir una secuencia normal para editar.
 
 ## Novedades de r32
 

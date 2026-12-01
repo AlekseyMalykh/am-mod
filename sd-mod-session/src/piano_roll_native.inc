@@ -11,7 +11,6 @@ static void *roll_owner;
 static int roll_reference_note=-1;
 static uint64_t roll_tune_lights;
 static int roll_pad_rows[16],roll_pad_page,roll_audition=-1;
-static int roll_pattern_insert_pending;
 /* Song block shown in the pattern editor: song time = song_start + (local - offset) in the first cycle. */
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 static int roll_song_valid;static int64_t roll_song_start,roll_song_length,roll_song_offset;
@@ -202,6 +201,7 @@ static void roll_close(void){
  roll_pattern_index=-1;roll_patterns_state=0;
 #endif
  if(atomic_load(&piano_active)&&!external)workflow_piano_input_stop();
+ atomic_store(&roll_write_armed,0);roll_rows_held=roll_rows_used=roll_move_held=0;
  roll_input_held=0;roll_data_held=roll_data_moved=roll_erase_held=roll_erase_used=0;roll_row_confirm=-1;
 #ifdef MPC_MIDI_TOOLS
  roll_midi_close();
@@ -211,7 +211,7 @@ static void roll_close(void){
  atomic_store(&piano_active,0);roll_actions=roll_editing=0;roll_owner=NULL;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(external)browse_bank=pattern_saved_bank;
- pattern_host=0;pattern_host_id=pattern_host_clip=pattern_split_result=0;pattern_redraw=NULL;pattern_separated=NULL;pattern_rows_held=pattern_rows_used=0;
+ pattern_host=0;pattern_host_id=pattern_host_clip=pattern_split_result=0;pattern_redraw=NULL;pattern_separated=NULL;roll_rows_held=roll_rows_used=0;
 #endif
 }
 static void roll_project_reset(void){roll_close();if(roll_ready)pr_reset(&roll);}
@@ -237,7 +237,7 @@ static int roll_refresh(int force){
  pr_follow(&roll,play_tick,was_playing);
  uint64_t now=milliseconds();if(!force&&now-roll_last_scan<100)return 1;
  roll_last_scan=now;unsigned n;uint64_t revision;unsigned char loaded[128];
- if(step_native_transport_state()&4u){pr_cancel(&roll);roll_editing=roll_actions=0;}
+ if(step_native_transport_state()&4u){atomic_store(&roll_write_armed,0);pr_cancel(&roll);roll_editing=roll_actions=0;}
  if(!roll_read(&n,&revision,loaded)){roll_close();say("Piano Roll: event limit or unreadable data");return 0;}
  if(!pr_load(&roll,roll_snapshot,n,length,revision,loaded)){roll_close();say("Piano Roll: unsupported event data");return 0;}
  if(roll.layer!=PR_PADS){int chops=0;int original=roll_sample_meta(roll.sound,&chops);
@@ -260,6 +260,7 @@ static int roll_allocate(void){
 static void roll_open(void){
  if(menu)return;
  if(!roll_allocate()){say("Piano Roll allocation failed");return;}
+ atomic_store(&roll_write_armed,0);roll_rows_held=roll_rows_used=roll_move_held=0;
  pr_reset_view(&roll);roll_source_steps=steps;roll_owner=event_list;roll_editing=roll_actions=0;
  atomic_store(&piano_active,1);
  if(!roll_refresh(1))return;
@@ -291,6 +292,27 @@ static void roll_edit_start(void){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "pattern_roll.inc"
 #endif
+static void roll_insert_event(int pad){
+ if(roll.pending_commit){say("Waiting for native history");return;}
+ if(roll.count>=roll.capacity){say("Too many events for editor");return;}
+  unsigned note;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+  if(roll_pattern_index>=0)note=(unsigned)pt_note_number((unsigned)roll_pattern_index,pad);else
+#endif
+  note=(unsigned)FN(0x157f800,int(*)(void*,int))(controller,pad);
+  if(note>127){say("Destination pad has no native note");return;}
+  struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))(note,roll.cursor_tick,pr_grid_ticks(roll.grid),100,0,roll_input_velocity);
+  if(roll.layer==PR_TUNE)event_choice_set(&e,0,roll.rows[roll.cursor_row]-120);
+  if(roll.layer==PR_CHOP){int slice=roll.rows[roll.cursor_row]+1;int available;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+   if(roll_pattern_index>=0)available=128;else
+#endif
+   available=event_slices(&e);
+   if(available<slice){say("This Chop is unavailable");return;}event_choice_set(&e,15,slice);}
+  pr_cancel(&roll);roll.plan.title="Piano Roll Insert";roll.plan.revision=roll.revision;roll.plan.added[0]=e;roll.plan.added_count=1;
+  roll_error(pr_apply(&roll),"Event inserted; Undo / Redo available");
+
+}
 static void roll_action_run(void){
  int action=roll_action;roll_actions=0;
  if(!roll_refresh(1))return;
@@ -307,24 +329,7 @@ static void roll_action_run(void){
  else if(action==11){
   if(roll.layer!=PR_PADS){say("Show target pad is available on Pad rows");return;}
   int pad=roll.rows[roll.cursor_row];pad=(pad+1)%128;roll.pinned[pad]=1;pr_rows(&roll);pr_cursor(&roll,roll.cursor_tick,pr_row_index(&roll,pad));
- }else if(action==12){
-  int pad=roll.layer==PR_PADS?roll.rows[roll.cursor_row]:roll.sound;
-  unsigned note;
-#ifdef MPC_PATTERN_TOOLS_TRIAL
-  if(roll_pattern_index>=0)note=(unsigned)pt_note_number((unsigned)roll_pattern_index,pad);else
-#endif
-  note=(unsigned)FN(0x157f800,int(*)(void*,int))(controller,pad);
-  if(note>127){say("Destination pad has no native note");return;}
-  struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))(note,roll.cursor_tick,pr_grid_ticks(roll.grid),100,0,100.f/127.f);
-  if(roll.layer==PR_TUNE)event_choice_set(&e,0,roll.rows[roll.cursor_row]-120);
-  if(roll.layer==PR_CHOP){int slice=roll.rows[roll.cursor_row]+1;int available;
-#ifdef MPC_PATTERN_TOOLS_TRIAL
-   if(roll_pattern_index>=0)available=128;else
-#endif
-   available=event_slices(&e);
-   if(available<slice){say("This Chop is unavailable");return;}event_choice_set(&e,15,slice);}
-  pr_cancel(&roll);roll.plan.title="Piano Roll Insert";roll.plan.revision=roll.revision;roll.plan.added[0]=e;roll.plan.added_count=1;
-  roll_error(pr_apply(&roll),"Event inserted; Undo / Redo available");
+ }else if(action==12){roll_insert_event(roll.layer==PR_PADS?roll.rows[roll.cursor_row]:roll.sound);
  }else if(action==15)roll_edit_start();
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  else if(action==18){if(pattern_host)say("Return to Events for Parts / Patterns");else roll_patterns_open();}
@@ -349,7 +354,6 @@ static void roll_action_run(void){
 #endif
  else say("Hold Shift and press - Undo or + Redo");
 }
-#ifdef MPC_PATTERN_TOOLS_TRIAL
 static int roll_empty_cell(void){
  if(roll.cursor_row<0||roll.cursor_row>=roll.row_count)return 0;
  for(unsigned i=0;i<roll.count;++i){const struct pr_note*n=roll.notes+i;int64_t gate;memcpy(&gate,n->event.data+24,8);
@@ -357,16 +361,14 @@ static int roll_empty_cell(void){
  }
  return 1;
 }
-#endif
 static int roll_button(unsigned code,int event_shift){
  if(!atomic_load(&piano_active))return 0;
- int insert_pending=roll_pattern_insert_pending;roll_pattern_insert_pending=0;(void)insert_pending;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_patterns_state)return roll_patterns_button(code,event_shift);
  if(roll_pattern_index>=0){
   if((code==BUTTON_MINUS||code==BUTTON_PLUS)&&event_shift){pr_cancel(&roll);roll_editing=roll_actions=0;if(!pt_history(code==BUTTON_MINUS?-1:1))say(pt_error());roll_refresh(1);return 1;}
-  if(code==0x0c&&!event_shift&&!roll_actions&&!roll_editing&&roll.layer==PR_PADS){roll_pattern_index=-1;pr_reset_view(&roll);roll_patterns_open();return 1;}
-  if(code==BUTTON_RECORD||code==BUTTON_MUTE||code==BUTTON_ERASE){say("Use Actions to edit pattern events");return 1;}
+  if(code==0x0c&&!event_shift&&!roll_actions&&!roll_editing&&!roll_row_pending()&&roll.layer==PR_PADS){roll_pattern_index=-1;pr_reset_view(&roll);roll_patterns_open();return 1;}
+  if(code==BUTTON_MUTE){say("Use track mute outside the pattern editor");return 1;}
  }
 #endif
  if(roll_row_pending()&&(code==0x0e||code==0x0c)){
@@ -378,6 +380,24 @@ static int roll_button(unsigned code,int event_shift){
 #ifdef MPC_MIDI_TOOLS
  if(roll_midi_state)return roll_midi_button(code);
 #endif
+ if(code==BUTTON_RECORD){
+  if(!atomic_load(&roll_write_armed)&&(step_native_transport_state()&4u)){say("Stop native recording before Write");return 1;}
+  atomic_store(&roll_write_armed,!atomic_load(&roll_write_armed));
+  pr_cancel(&roll);roll_editing=roll_actions=roll_move_held=0;
+  roll.follow=0;say(atomic_load(&roll_write_armed)?"Write On: pads add notes at cursor":"Write Off: pads choose / audition");return 1;
+ }
+ if(code==0x0b){
+  if(!roll_editing&&!roll_actions){roll_edit_start();roll_move_held=roll_editing;
+   if(roll_move_held)say("Note Repeat held: move; release applies");}
+  repaint();return 1;
+ }
+ if(code==BUTTON_ERASE&&event_shift&&!roll_editing&&!roll_actions){
+  if(pr_selected(&roll)){
+   if(pr_copy(&roll)){for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=0;roll.range=0;pr_cancel(&roll);say("Copied; move cursor, Shift+Erase pastes");}
+   else say(roll.error);
+  }else roll_error(pr_paste(&roll),"Pasted; Undo / Redo available");
+  repaint();return 1;
+ }
  if((code==BUTTON_MINUS||code==BUTTON_PLUS)&&event_shift){
   pr_cancel(&roll);roll_editing=roll_actions=0;roll_last_scan=0;
   return 2; /* Native Shift - / Shift + owns the common Undo / Redo history. */
@@ -394,9 +414,8 @@ static int roll_button(unsigned code,int event_shift){
   }
   repaint();return 1;
  }
- if(code==BUTTON_STOP||code==BUTTON_PLAY||code==BUTTON_RECORD||code==0x31){
+ if(code==BUTTON_STOP||code==BUTTON_PLAY||code==0x31){
   if(code==BUTTON_STOP){workflow_piano_input_stop();roll_input_held=0;}
-  if(code==BUTTON_RECORD){pr_cancel(&roll);roll_editing=roll_actions=0;}
   return 2;
  }
  if(code==0x00){roll_close();steps=roll_source_steps;invalidate();return 1;}
@@ -406,19 +425,14 @@ static int roll_button(unsigned code,int event_shift){
   else if(roll_editing){roll_editing=0;pr_cancel(&roll);}
   else if(roll.layer!=PR_PADS){roll_pad_up((unsigned)roll_audition);pr_view_layer(&roll,PR_PADS,roll.sound);}
   else{int64_t tick=roll.cursor_tick;roll_close();steps=roll_source_steps;FN(0x15814a0,void(*)(void*,int64_t))(controller,tick);edit_tick=tick;cursor=(int)(tick/grid_ticks[grid]);page=cursor/16;invalidate();}
- }else if(code==0x0d){if(event_shift){roll.follow=!roll.follow;pr_follow(&roll,play_tick,was_playing);say(roll.follow?"Follow on":"Follow off");}else if(!roll_editing&&!roll_actions)pr_range(&roll);}
+ }else if(code==0x0d){if(event_shift){roll.follow=!roll.follow;pr_follow(&roll,play_tick,was_playing);say(roll.follow?"Follow on":"Follow off");}else if(!roll_editing&&!roll_actions){roll_rows_held=1;roll_rows_used=0;say("Tap B2: range / hold B2 + pads: rows");}}
  else if(code==0x0e){
   if(event_shift){roll_actions=!roll_actions;roll_action=clamp(roll_action,0,roll_actions_count()-1);roll_editing=0;pr_cancel(&roll);}
   else if(roll_actions)roll_action_run();
   else if(roll_editing){int result=roll.plan.removed_count?pr_apply(&roll):1;roll_editing=0;roll_error(result,"Event edit applied; Undo / Redo available");}
-#ifdef MPC_PATTERN_TOOLS_TRIAL
-  else if(pattern_host&&!pr_selected(&roll)&&roll_empty_cell()){roll_action=12;roll_action_run();}
-#endif
+  else if(!pr_selected(&roll)&&roll_empty_cell()){roll_action=12;roll_action_run();}
   else if(roll.layer==PR_PADS&&!pr_selected(&roll))roll_enter();else roll_edit_start();
  }else if(code==0x6f){if(roll_actions)roll_action_run();
-#ifdef MPC_PATTERN_TOOLS_TRIAL
-  else if(insert_pending&&pattern_host&&!roll_editing&&!pr_selected(&roll)&&roll_empty_cell()){roll_action=12;roll_action_run();}
-#endif
   else if(!roll_editing){roll_data_held=1;roll_data_moved=0;}} /* selects on release unless the area was drawn */
  else if(code==BUTTON_MINUS||code==BUTTON_PLUS){if(!roll_editing&&!roll_actions)pr_cursor(&roll,roll.cursor_tick,roll.cursor_row+(code==BUTTON_PLUS?1:-1));}
  else if(code==BUTTON_ERASE){roll_editing=roll_actions=0;roll_erase_held=1;roll_erase_used=0;} /* Erase alone deletes the selection on release; Erase + pad clears a row. */
@@ -465,10 +479,20 @@ static int roll_control(unsigned cc,unsigned v,int event_shift){
   if(k==2)roll_delta_length=((int64_t)v-64)*(event_shift?1:pr_grid_ticks(roll.grid));
   roll_error(pr_edit(&roll,roll_delta_time,roll_delta_row,roll_delta_length,roll_delta_velocity),NULL);
  }else{
-  if(k==2){roll.follow=0;roll.left=(int64_t)v*(roll.length>roll.span?roll.length-roll.span:0)/127;}
-  if(k==0)roll.top=(int)v*(roll.row_count>roll.rows_visible?roll.row_count-roll.rows_visible:0)/127;
+  if(k==2&&event_shift)pr_zoom(&roll,1,(int)v*10/128);
+  else if(k==2){roll.follow=0;roll.left=(int64_t)v*(roll.length>roll.span?roll.length-roll.span:0)/127;}
+  if(k==0&&event_shift)pr_zoom(&roll,0,12+(int)v*27/128);
+  else if(k==0)roll.top=(int)v*(roll.row_count>roll.rows_visible?roll.row_count-roll.rows_visible:0)/127;
   if(k==1)roll.grid=(int)v*11/128;
  }repaint();return 1;
+}
+static void roll_button_release(unsigned code,int shifted){
+ if(code==0x0b&&roll_move_held){
+  roll_move_held=0;if(roll_editing){int ok=roll.plan.removed_count?pr_apply(&roll):1;roll_editing=0;roll_error(ok,"Move applied; Undo / Redo available");}
+ }
+ if(code==0x6f)roll_data_release(shifted);
+ if(code==BUTTON_ERASE)roll_erase_release();
+ if(code==0x0d&&roll_rows_held){int used=roll_rows_used;roll_rows_held=roll_rows_used=0;if(!used&&!roll_editing&&!roll_actions){pr_range(&roll);repaint();}}
 }
 static void roll_erase_release(void){
  if(!roll_erase_held)return;
@@ -514,12 +538,6 @@ static int roll_near_note(int value){
 static void roll_pad(unsigned pad,int pad_shift){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_patterns_state)return;
- if(roll_pattern_index>=0){
-  if(pad<16){int value=roll.layer==PR_PADS?browse_bank*16+(int)pad:roll_pad_rows[pad];if(roll.layer==PR_PADS&&value>=0&&value<128){roll.pinned[value]=1;pr_rows(&roll);}int row=pr_row_index(&roll,value);if(row>=0){pr_cursor(&roll,roll.cursor_tick,row);if(pad_shift)pr_select(&roll,1);
-   else if(!roll_editing&&!roll_actions&&!pr_selected(&roll)&&roll_empty_cell()){char name[16],msg[64];if(roll.layer==PR_PADS)pad_name(value,name);else snprintf(name,sizeof name,"Row");
-    snprintf(msg,sizeof msg,"%s: click or B3 adds the event here",name);say(msg);roll_pattern_insert_pending=1;}}}
-  repaint();return;
- }
 #endif
 #ifdef MPC_MIDI_TOOLS
  if(roll_midi_state){roll_midi_pad(pad);return;}
@@ -527,6 +545,15 @@ static void roll_pad(unsigned pad,int pad_shift){
  if(!atomic_load(&piano_active)||pad>=16||roll_actions)return;
  int value=roll.layer==PR_PADS?browse_bank*16+(int)pad:roll_pad_rows[pad];
  if(value<0)return;
+ if(roll_rows_held&&!roll_editing){
+  roll_rows_used=1;
+  if(roll.layer==PR_PADS){roll.pinned[value]=1;pr_rows(&roll);}
+  pr_cursor(&roll,roll.cursor_tick,pr_row_index(&roll,value));
+  int any=0,enable=0;
+  for(unsigned i=0;i<roll.count;++i)if(pr_note_row(&roll,roll.notes+i)==value){++any;if(!roll.notes[i].selected)enable=1;}
+  for(unsigned i=0;i<roll.count;++i)if(pr_note_row(&roll,roll.notes+i)==value)roll.notes[i].selected=enable;
+  roll.range=0;pr_cancel(&roll);say(any?"Rows selected: Shift+Erase copy / Note Repeat move":"This row has no events");repaint();return;
+ }
  if((roll_erase_held||atomic_load(&requested_erase))&&!roll_editing){roll_erase_used=1;roll_row_clear(value);repaint();return;}
  roll_row_confirm=-1;
  if(pad_shift&&!roll_editing){ /* Shift + pad: add / remove this pad's event at the cursor to the selection. */
@@ -544,6 +571,10 @@ static void roll_pad(unsigned pad,int pad_shift){
  if(roll.layer==PR_PADS){roll.pinned[value]=1;pr_rows(&roll);value=pr_row_index(&roll,value);}
  else value=pr_row_index(&roll,value);
  pr_cursor(&roll,roll.cursor_tick,value);
+ if(!roll_editing&&atomic_load(&roll_write_armed)){roll_insert_event(roll.layer==PR_PADS?browse_bank*16+(int)pad:roll.sound);return;}
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+ if(roll_pattern_index>=0){repaint();return;} /* pattern drafts never call native audition/Events pointers */
+#endif
  if(!roll_editing){
   unsigned sound=roll.layer==PR_PADS?(unsigned)(browse_bank*16+(int)pad):(unsigned)roll.sound;
   unsigned note=(unsigned)FN(0x157f800,int(*)(void*,int))(controller,(int)sound);
@@ -592,12 +623,10 @@ static void roll_palette(void){
     selected=roll.rows[roll.cursor_row]==value;
    }
    if(near_note>=0){brightness=.85f;near_chosen=roll.notes[near_note].selected;}
-#ifdef MPC_PATTERN_TOOLS_TRIAL
    /* Row selection spans the entire pattern and survives bank changes. A
     * selected row must be visible even when its notes are away from cursor. */
-   if(pattern_host&&pattern_rows_held)for(unsigned i=0;i<roll.count;++i)
+   if(roll_rows_held)for(unsigned i=0;i<roll.count;++i)
     if(roll.notes[i].selected&&(roll.layer==PR_PADS?roll.notes[i].sound:pr_note_row(&roll,roll.notes+i))==value){near_chosen=1;break;}
-#endif
    if(roll_show_transport())for(unsigned i=0;i<roll.count;++i){const struct pr_note *n=roll.notes+i;int row=roll.layer==PR_PADS?n->sound:pr_note_row(&roll,n);
     if(row==value&&!(n->event.type&0x200)&&roll_transport_tick()>=n->event.time&&roll_transport_tick()<n->event.time+FIELD(&n->event,0x28,int64_t)){playing=1;break;}}
   }
@@ -627,14 +656,12 @@ static void roll_paint(void*g){
 #endif
  colour(g,WHITE);text(g,back_label,0,6,105,23,14);
  const char*range_label=shift?(roll.follow?"Follow On":"Follow Off"):roll.range?"End range":"Select range";
-#ifdef MPC_PATTERN_TOOLS_TRIAL
- if(pattern_host&&!shift&&!roll_editing&&!roll_actions)range_label=pattern_rows_held?"Pads: rows":"Range / rows";
-#endif
+ if(!shift)range_label=roll_editing||roll_actions?"--":roll_rows_held?"Pads: rows":roll.range?"End range":"Range / rows";
  colour(g,shift&&roll.follow?AMBER:WHITE);text(g,range_label,107,6,105,23,14);
  const char*primary=roll_row_pending()?"Do It!":shift?"Actions":roll_actions?"Choose":roll_editing?"Apply":roll.layer==PR_PADS&&!pr_selected(&roll)?"Open":"Edit";
+ if(!roll_row_pending()&&!shift&&!roll_actions&&!roll_editing&&!pr_selected(&roll)&&roll_empty_cell())primary="New";
 #ifdef MPC_PATTERN_TOOLS_TRIAL
- if(pattern_host&&!roll_row_pending()&&!shift&&!roll_actions&&!roll_editing&&!pr_selected(&roll)&&roll_empty_cell())primary="New";
- if(pattern_host_clip&&pattern_rows_held&&!shift&&!roll_actions&&!roll_editing&&!roll_row_pending())primary="Separate";
+ if(pattern_host_clip&&roll_rows_held&&!shift&&!roll_actions&&!roll_editing&&!roll_row_pending())primary="Separate";
 #endif
  colour(g,AMBER);text(g,primary,214,6,105,23,14);
  char title[80],pad[8];pad_name(roll.sound,pad);
@@ -776,6 +803,7 @@ static void roll_paint(void*g){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0&&!message[0]&&!roll.error[0]&&!roll.range)footer=pattern_host?"Pattern edit | Shift B3: Actions | B1: Arrange":"Pattern edit | Play: sequence | Shift B3: Actions";
 #endif
+ if(atomic_load(&roll_write_armed)&&!message[0]&&!roll.error[0])footer="WRITE: pads add at cursor | Seq Record: off";
  colour(g,AMBER);left_text(g,footer,4,199,308,9,9);
 }
 #ifdef MPC_MIDI_TOOLS

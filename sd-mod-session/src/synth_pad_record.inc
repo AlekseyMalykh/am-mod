@@ -44,6 +44,9 @@ void workflow_synth_record_stop(void){
  void*c=(void*)atomic_load(&copy_context);
  if(c)batch_piano_input_stop(base,c);
 }
+void workflow_synth_record_disarm(void){
+ workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;
+}
 void workflow_synth_record_tick(void){
  if(synth_record_enabled&&(current_program()!=synth_record_program||am_synth_archive_loading()||synth_record_generation!=am_synth_archive_generation())){
   workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;

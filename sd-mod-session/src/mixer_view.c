@@ -1545,7 +1545,7 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
     const char*name=source_name;
 #ifdef MPC_MULTI_INPUT_STAGE2
     unsigned monitor=s->project->source_monitor[id],mute=s->project->source[id].mix.mute;
-    float level=s->project->source[id].mix.level_db;int pan=(int)lroundf(s->project->source[id].mix.pan*100);char value[40];
+    int pan=(int)lroundf(s->project->source[id].mix.pan*100);char value[40];
 #else
     unsigned monitor=source_channel_get(id,SOURCE_MONITOR),mute=source_channel_get(id,SOURCE_MUTE);
     float level=((float)source_channel_get(id,SOURCE_LEVEL)-600.f)/10.f;
@@ -1558,7 +1558,12 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
     const char*tab[3]={"Back",id==SOURCE_SYNTH?"Instrument":id==SOURCE_REAR_STEREO?"Split":"Stereo",monitor?"Monitor On":"Monitor Off"};
 #endif
     for(unsigned i=0;i<3;++i)text(p,tab[i],(int)i*106,3,106,24,13,i==2&&s->project->source[id].mix.solo?(0xff000000u|MIXER_SOLO_RGB):WHITE,1);
-    rect(p,0,31,320,1,LINE);text(p,name,12,41,220,26,21,WHITE,0);
+    rect(p,0,31,320,1,LINE);
+#ifdef MPC_MULTI_INPUT_STAGE2
+    text(p,name,s->source_tab==2?12:88,41,s->source_tab==2?220:146,26,21,WHITE,0);
+#else
+    text(p,name,12,41,220,26,21,WHITE,0);
+#endif
     text(p,id>=SOURCE_REAR_L?"MONO":"STEREO",239,46,69,17,11,GREY,1);
 #ifdef MPC_MULTI_INPUT_STAGE2
     if(s->source_tab==2){unsigned rows=s->source_page==1?2:4;
@@ -1570,32 +1575,42 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
         }
     }else {
 #endif
+    /* Reuse the complete FX Chain strip, including its fader geometry. */
+#ifdef MPC_MULTI_INPUT_STAGE2
+    mixer_view_channel_strip(s,0,0,80,p);
+#else
+    rect(p,3,75,74,122,PANEL);level_text(value,sizeof value,level);text(p,value,5,77,70,15,12,WHITE,1);
+    pan_bar(pan/100.f,8,96,64,p);fader_rail(level,1,0,30,106,86,18,p);
+#endif
     float peak[2];source_channel_peaks(id,peak);
     int available=id==SOURCE_SYNTH||(rear_native_source&&source_input_external(rear_native_source()));
     for(unsigned c=0;c<2;++c){int y=86+(int)c*30;float db=peak[c]>0?20.f*log10f(peak[c]):-60.f;
-        int width=available?(int)lroundf(fmaxf(0,fminf(1,(db+60)/60))*232):0;
-        text(p,c?"R":"L",12,y,17,15,12,GREY,0);rect(p,35,y+2,232,12,DARK);
-        rect(p,35,y+2,width,12,db>=0?SEND:AMBER);
+        int width=available?(int)lroundf(fmaxf(0,fminf(1,(db+60)/60))*156):0;
+        text(p,c?"R":"L",88,y,17,15,12,GREY,0);rect(p,111,y+2,156,12,DARK);
+        if(width)rect(p,111,y+2,width,12,db>=0?SEND:AMBER);
         if(available)snprintf(value,sizeof value,"%.0f",db);else snprintf(value,sizeof value,"--");text(p,value,273,y,34,16,11,WHITE,1);
     }
-    text(p,"-60",35,143,30,12,10,GREY,0);text(p,"-24",163,143,30,12,10,GREY,0);text(p,"0 dBFS",230,143,72,12,10,GREY,1);
+    text(p,"-60",111,143,30,12,10,GREY,0);text(p,"-24",191,143,30,12,10,GREY,0);text(p,"0 dBFS",243,143,64,12,10,GREY,1);
 #ifdef MPC_MULTI_INPUT_STAGE2
     }
     unsigned dest=s->project->source_output[id];if(dest)snprintf(value,sizeof value,"Output: Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Output: Master");
-    text(p,mute?"Muted":!monitor?"Monitor off":value,12,174,296,17,12,mute?SEND:GREY,0);
+    text(p,mute?"Muted":!monitor?"Monitor off":value,s->source_tab==2?12:88,174,s->source_tab==2?296:220,17,12,mute?SEND:GREY,0);
 #else
     text(p,mute?"Muted":!monitor?"Monitor off":!available?"Select Rear in Input settings":"Output: Master",12,168,296,20,13,mute?SEND:GREY,0);
 #endif
-    if(s->message&&*s->message)text(p,s->message,12,187,296,15,10,AMBER,0);
+    if(s->message&&*s->message)text(p,s->message,s->source_tab==2?12:88,187,s->source_tab==2?296:220,15,10,AMBER,0);
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(!pan)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%d",pan<0?'L':'R',pan<0?-pan:pan);
+    knob_cell(p,0,id>=SOURCE_REAR_L?"Pan":"Balance",value,0,0);
+    if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");
+    knob_cell(p,1,"Output",value,0,0);
+    if(s->source_tab==2&&s->shifted&&s->source_page!=1)knob_cell(p,2,"Input mode",s->project->source_split?"Split":"Stereo",0,2);
+    else knob_cell(p,2,"Monitor",monitor?"On":"Off",0,0);
+#else
     level_text(value,sizeof value,level);knob_cell(p,0,"Level",value,0,0);
     if(!pan)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%d",pan<0?'L':'R',pan<0?-pan:pan);
-    knob_cell(p,1,id>=SOURCE_REAR_L?"Pan":"Balance",value,0,0);
-#ifdef MPC_MULTI_INPUT_STAGE2
-    if(s->source_tab==2){if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");
-        if(s->shifted&&s->source_page!=1)knob_cell(p,2,"Input mode",s->project->source_split?"Split":"Stereo",0,2);else knob_cell(p,2,"Output",value,0,s->source_page!=1);
-    }else
+    knob_cell(p,1,id>=SOURCE_REAR_L?"Pan":"Balance",value,0,0);knob_cell(p,2,"Monitor",monitor?"On":"Off",0,0);
 #endif
-    knob_cell(p,2,"Monitor",monitor?"On":"Off",0,0);
 }
 #endif
 void mixer_view_paint(const struct mixer_view_state*s,const struct resample_painter*p)

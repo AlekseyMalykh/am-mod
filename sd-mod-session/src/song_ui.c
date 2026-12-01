@@ -31,11 +31,13 @@ extern int internal_storage_enabled(void) __attribute__((weak));
 #pragma weak step_pattern_button
 #pragma weak step_pattern_control
 #pragma weak step_pattern_pad
+#pragma weak step_pattern_pad_velocity
 #pragma weak step_pattern_paint
 extern unsigned step_native_transport_state(void) __attribute__((weak));
 static _Atomic unsigned arrangement_active;
 static _Atomic unsigned arrangement_editor;
 static _Atomic unsigned arrange_audio_preparing;
+static _Atomic unsigned arrange_service_busy,arrange_return_available,arrange_return_requested;
 static _Atomic unsigned arrange_naming; /* Arrange rename: pads type letters */
 static void arrange_open(void),arrange_close(void),arrange_paint(void*),arrange_tick(void);
 static int arrange_button(unsigned,int),arrange_control(unsigned,unsigned,int),arrange_forwarded_release(unsigned);
@@ -286,6 +288,19 @@ void song_ui_stems_name_closed(void)
 
 void song_ui_init(uintptr_t b){ base=b; }
 int song_ui_active(void){ return atomic_load(&shown)!=0; }
+int song_ui_arrange_retained(void){
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    return atomic_load(&arrange_return_available)!=0;
+#else
+    return 0;
+#endif
+}
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+int song_ui_request_arrange_return(void){
+    if(atomic_load(&shown)||!atomic_load(&arrange_return_available))return 0;
+    atomic_store(&arrange_return_requested,1);return 1;
+}
+#endif
 int song_ui_selected_sequence(void){ return atomic_load(&selected_sequence); }
 int song_ui_pads_active(void){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
@@ -319,12 +334,13 @@ int song_ui_arrange_lane(void){
 #endif
  return atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor);}
 static void arrange_pad(unsigned pad,int shifted);
-void song_ui_pattern_pad(unsigned pad,int shifted,uint64_t value){
+void song_ui_pattern_pad(unsigned pad,int shifted,uint64_t value){song_ui_pattern_pad_velocity(pad,shifted,100,value);}
+void song_ui_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity,uint64_t value){
     if(value!=song_ui_ticket()||!atomic_load(&shown)||!atomic_load(&arrangement_active))return;
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(sample_record_ui_arranging()&&sample_record_ui_minimized())return;
 #endif
-    if(atomic_load(&arrangement_editor)){if(step_pattern_pad)step_pattern_pad(pad,shifted);}
+    if(atomic_load(&arrangement_editor)){if(step_pattern_pad_velocity)step_pattern_pad_velocity(pad,shifted,velocity);else if(step_pattern_pad)step_pattern_pad(pad,shifted);}
     else arrange_pad(pad,shifted);
 }
 #endif
@@ -346,6 +362,9 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if(!bit) return 0;
     if(!down) return (atomic_load(&owned_buttons)&bit)!=0;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(code==0x50&&atomic_load(&arrange_service_busy)&&!atomic_load(&shown)){
+        atomic_fetch_or(&owned_buttons,bit);return 1;
+    }
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)){
 #ifdef MPC_MULTI_INPUT_STAGE4
         if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
@@ -614,6 +633,10 @@ int song_ui_button(void *e,int shift)
         return 1;
     }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(code==0x50&&atomic_load(&arrange_service_busy)&&!atomic_load(&shown)){
+        report("ARRANGE_RECORD blocked: stop Arrange before native sequence recording");
+        say("Stop Arrange before sequence recording");return 1;
+    }
     if(atomic_load(&shown)&&atomic_load(&arrangement_active))return arrange_button(code,shift);
     if(code==B1&&shift&&atomic_load(&shown)&&!atomic_load(&export_menu_active)&&!atomic_load(&clear_pending)&&
        !atomic_load(&export_shown)&&!atomic_load(&stems_name_stage)&&!atomic_load(&stems_modal_visible)){
@@ -924,7 +947,10 @@ static void paint(void *p,void *g)
 }
 static void forget(void *p){ if(screen==p){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
-    arrange_close();
+    if(atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)&&arrange_epoch==pt_epoch()){
+        arrange_detached=1;atomic_store(&arrange_return_available,1);
+        report("ARRANGE detached: Song screen destroyed, session retained");
+    }else arrange_close();
 #endif
     atomic_fetch_add(&input_epoch,1);screen=NULL; close_clear(); atomic_store(&shown,0); } }
 /* The native Create name dialog is a separate JUCE component tree.
@@ -1017,7 +1043,18 @@ void song_ui_tick(void)
 {
     int v=visible(screen);
     int exporting=visible(export_screen);
+#if defined(MPC_PATTERN_TOOLS_TRIAL) && defined(MPC_MULTI_INPUT_STAGE4)
+    sample_record_ui_arrange_visible(v);
+#endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(atomic_load(&arrangement_active)&&arrange_epoch!=pt_epoch())arrange_close();
+    atomic_store(&arrange_return_available,atomic_load(&arrangement_active)&&arrange_epoch==pt_epoch());
+    if(atomic_exchange(&arrange_return_requested,0)&&atomic_load(&arrange_return_available)){
+        extern int phone_native_show_song(void) __attribute__((weak));
+        if(phone_native_show_song&&phone_native_show_song())report("ARRANGE return requested: native Song navigation");
+        else report("ARRANGE return failed: Song navigation unavailable");
+    }
+    arrange_sequence_restore_tick();
     /* Leaving Song while Arrange plays (Mixer etc.): keep playing and keep Arrange for the return. */
     if(!v){
 #ifdef MPC_MULTI_INPUT_STAGE4

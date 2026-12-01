@@ -1,5 +1,7 @@
 # Known limitations and status — r32
 
+**r32b:** leaving a playing Arrange may expose service Seq 128 in Step Edit. Edits there do not update Arrange and may be overwritten. Stop Arrange before editing; the ordinary sequence is restored after Stop. Playback/edit selection separation is not implemented. [r32b notes](RELEASE_NOTES-r32b.md).
+
 > **r32:** Arrange and recording into Arrange are beta features; see *Open in r32* below. The built-in HS effects were removed. Earlier note — **r31a:** Arrange (Song → Shift+B1) is a beta feature; see the open items below. The mod journals moved to `Logs/` in the mod folder. Compatibility with D.S.B and SampleBoot was checked on a physical MPC in r30d; other mods and boot menus still need wider testing. Known open items: stock Save overwrite warning for same-named projects; "Original location unknown" after a project was last edited under another mod; Pad Bank knob reset not on every native screen.
 
 Updated **17 November 2026**. [Release notes](RELEASE_NOTES-r30b.md) · [USB guide](USB_GUIDE.md) · [Feedback](FEEDBACK.md).

@@ -36,6 +36,9 @@ void workflow_synth_record_stop(void);
 void workflow_synth_record_tick(void);
 #endif
 int workflow_tick(void);
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+void workflow_synth_record_disarm(void); /* UI owner: leave the instrument input context. */
+#endif
 int workflow_startup_loading(void); /* UI-only; false while a native modal is active. */
 int workflow_active(void);
 /* Atomic ownership:0 off,1 sample browser,2 native Copy Pad. RGB must not inspect Components. */

@@ -29,8 +29,8 @@ int main(void){
  F(screen,0,uintptr_t)=image+0x6e212a0;
  assert(!knob_reset_claim(0x10));knob_reset_button(0x23,1);uint64_t normal=knob_reset_ticket();assert(normal&2);
  assert(knob_reset_claim(0x10)&&knob_reset_claim(0x12)&&!knob_reset_claim(0x13));
- assert(knob_reset_begin(normal,0x10)&&!knob_reset_begin(normal,0x10));assert(knob_reset_begin(normal,0x11));
- knob_reset_button(0x31,1);uint64_t shift=knob_reset_ticket();assert(shift==(normal|1));assert(knob_reset_begin(shift,0x10)&&!knob_reset_begin(shift,0x10));
+ assert(knob_reset_begin(normal,0x10)&&!knob_reset_begin(normal,0x10));assert(knob_reset_begin(normal,0x11));assert(knob_reset_begin(normal,0x14)&&!knob_reset_begin(normal,0x14));
+ knob_reset_button(0x31,1);uint64_t shift=knob_reset_ticket();assert(shift==(normal|1));assert(knob_reset_begin(shift,0x14)&&!knob_reset_begin(shift,0x14));assert(knob_reset_begin(shift,0x10)&&!knob_reset_begin(shift,0x10));
  knob_reset_button(0x31,0);assert(knob_reset_ticket()==normal&&!knob_reset_begin(normal,0x10));
  knob_reset_button(0x23,0);assert(!knob_reset_claim(0x10));knob_reset_button(0x23,1);assert(knob_reset_begin(knob_reset_ticket(),0x10));
  /* All bank pads/buttons remain outside this module: only three knob CCs

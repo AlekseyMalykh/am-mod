@@ -30,6 +30,7 @@ static void roll_draw_text(void*g,const uint64_t*s,int x,int y,int w,int h,int f
 #ifndef PIANO_ROLL_PROOF_MAIN
 #define PIANO_ROLL_PROOF_MAIN main
 #endif
+#include "check_roll_gestures.inc"
 int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(argc==3);struct sigaction sa={.sa_sigaction=fault,.sa_flags=SA_SIGINFO};sigaction(SIGSEGV,&sa,NULL);sigaction(SIGILL,&sa,NULL);sigaction(SIGABRT,&sa,NULL);
  load_elf(argv[1],0x1800000000ULL);setup();phase="piano roll real native event tree and modifiers";
@@ -47,9 +48,9 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  /* Both history shortcuts reach stock; the roll does not implement a second history. */
  assert(roll_button(BUTTON_MINUS,1)==2&&roll_button(BUTTON_PLUS,1)==2);
  uint64_t record_ticket=atomic_load(&ticket);atomic_store(&ticket,record_ticket|T_STEPS|T_PIANO);unsigned record_light=99;
- assert(!step_native_record_light(&record_light));atomic_store(&ticket,record_ticket);
+ assert(step_native_record_light(&record_light)&&!record_light);atomic_store(&ticket,record_ticket);
  /* Exercise the complete ownership path: repeated native downs require ups. */
- for(unsigned repeat=0;repeat<3;++repeat)for(unsigned c=0;c<5;++c){unsigned code=(unsigned[]){BUTTON_PLUS,BUTTON_MINUS,BUTTON_STOP,BUTTON_PLAY,BUTTON_RECORD}[c];
+ for(unsigned repeat=0;repeat<3;++repeat)for(unsigned c=0;c<4;++c){unsigned code=(unsigned[]){BUTTON_PLUS,BUTTON_MINUS,BUTTON_STOP,BUTTON_PLAY}[c];
   unsigned char event[16]={0};event[8]=(unsigned char)code;event[9]=1;
   uint64_t t=step_native_ticket()|T_SHIFT;
   assert(step_native_button_at(event,t,milliseconds())==2);
@@ -164,7 +165,8 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&!steps);
  steps=want_steps=1;step_native_tick();button(0x00,1);button(0x00,0);assert(atomic_load(&piano_active));
  assert(roll.clip_count>0); /* Same-project sequence/view transitions retain copied notes. */
- button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps);
+ check_roll_gestures(0);button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);assert(atomic_load(&roll_write_armed));
+ button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps&&!atomic_load(&roll_write_armed));
  step_native_project_changed();step_native_tick();assert(!atomic_load(&piano_active)&&!roll.clip_count);
  char preferences[]="/tmp/am-roll-preferences-XXXXXX";assert(mkdtemp(preferences)&&music_lighting_preferences_open(preferences));
  assert(!music_piano_roll_colour()&&!music_set_piano_roll_colour(2));

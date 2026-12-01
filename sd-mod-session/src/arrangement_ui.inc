@@ -57,6 +57,29 @@ static int arrange_prepare_export;static uint64_t arrange_prepare_serial;
 static int arrange_play_state; /* 0 idle, 1 waiting for swapped song, 2 playing, 3 stopping, 4 preparing audio ranges */
 static int arrange_saved_seq[512],arrange_saved_rep[512],arrange_saved_count=-1,arrange_saved_row;
 static void *arrange_saved_song,*arrange_saved_sequencer;static uint64_t arrange_saved_epoch;
+static int arrange_saved_selection=-1,arrange_restore_selection=-1;
+static void *arrange_restore_sequencer;static uint64_t arrange_restore_epoch;
+/* Pinned native Sequencer::currentSequence property: +0x178, value +0x50.
+ * 0x2909ce0 reads the current Sequence's index; 0x13cf750 sets the pointer
+ * and notifies native observers. Never assign CurrentThings pointers directly. */
+static void arrange_selection_save(void *sequencer){
+    int seq=FN(0x2909ce0,int(*)(void*))(sequencer);
+    arrange_saved_selection=seq>=0&&seq<ARRANGE_SLOT?seq:-1;
+}
+static void arrange_sequence_restore_tick(void){
+    if(arrange_restore_selection<0)return;
+    if(arrange_restore_epoch!=pt_epoch()){arrange_restore_selection=-1;arrange_restore_sequencer=NULL;atomic_store(&arrange_service_busy,0);return;}
+    unsigned tr=step_native_transport_state?step_native_transport_state():0;
+    if(tr&5u)return; /* native Stop/record completion must have reached the audio owner */
+    if(pending_row>=0&&visible(screen))return; /* let Song restore its own step first */
+    void *seq=FN(0x2909be0,void*(*)(void*,int))(arrange_restore_sequencer,arrange_restore_selection);
+    if(seq&&FN(0x2909ce0,int(*)(void*))(arrange_restore_sequencer)==ARRANGE_SLOT){
+        FN(0x13cf750,void(*)(void*,void*))((char*)arrange_restore_sequencer+0x178,seq);
+        char msg[96];snprintf(msg,sizeof msg,"ARRANGE_SEQUENCE restored=%d",arrange_restore_selection+1);report(msg);
+    }
+    arrange_restore_selection=-1;arrange_restore_sequencer=NULL;
+    atomic_store(&arrange_service_busy,0);
+}
 static uint64_t arrange_play_forward_until; /* our injected Play passes to the stock Song */
 static unsigned arrange_forwarded; /* 1 Play, 2 Stop, 4 Minus, 8 Plus: press forwarded, let its release through too */
 static uint64_t arrange_undo_forward_until,arrange_resync_at;
@@ -70,10 +93,11 @@ static int arrange_was_running,arrange_play_retries,arrange_ss_held,arrange_deta
 /* Note Repeat held = move: one block through the Edit preview, several blocks by (dt, drow) on release. */
 static int arrange_nr_edit,arrange_nr_multi,arrange_nr_drow,arrange_nr_top;static int64_t arrange_nr_dt,arrange_nr_first;
 static int64_t arrange_play_from,arrange_play_to;
-#ifdef MPC_MULTI_INPUT_STAGE4
-static unsigned arrange_record_take,arrange_follow=1,arrange_record_mini_was;
-static int64_t arrange_record_start_at=-1;   /* Play: 0, Shift+Play: cursor; -1 = punch-in while playing */
+static unsigned arrange_follow=1;
 static int64_t arrange_restart_from;static uint64_t arrange_restart_at,arrange_restart_deadline; /* Play while playing */
+#ifdef MPC_MULTI_INPUT_STAGE4
+static unsigned arrange_record_take,arrange_record_mini_was;
+static int64_t arrange_record_start_at=-1;   /* Play: 0, Shift+Play: cursor; -1 = punch-in while playing */
 static uint64_t arrange_record_epoch,arrange_record_revision;
 static int64_t arrange_record_from;
 #endif
@@ -166,7 +190,11 @@ static int arrange_song_alive(void*sequencer,void*song){
 static void arrange_song_restore(void){
     if(arrange_saved_count<0)return;
     void *sequencer=arrange_saved_sequencer,*song=arrange_saved_song;
-    if(arrange_saved_epoch!=pt_epoch()||!arrange_song_alive(sequencer,song)){report("ARRANGE_PLAY restore skipped: project changed");arrange_saved_count=-1;return;}
+    if(arrange_saved_epoch!=pt_epoch()||!arrange_song_alive(sequencer,song)){report("ARRANGE_PLAY restore skipped: project changed");arrange_saved_count=-1;arrange_saved_selection=-1;atomic_store(&arrange_service_busy,0);return;}
+    if(arrange_saved_selection>=0&&FN(0x2909ce0,int(*)(void*))(sequencer)==ARRANGE_SLOT){
+        arrange_restore_selection=arrange_saved_selection;arrange_restore_sequencer=sequencer;arrange_restore_epoch=arrange_saved_epoch;
+    }else atomic_store(&arrange_service_busy,0);
+    arrange_saved_selection=-1;
     void *ctx;FN(0x19a0b50,void(*)(void**,void*))(&ctx,sequencer);
     FN(0x19a3a40,void(*)(void**,void*))(&ctx,song);
     for(int i=0;i<arrange_saved_count;++i){
@@ -194,6 +222,7 @@ static int arrange_export_pending;static uint64_t arrange_export_quiet;
 static int arrange_export_active(void){return arrange_export_pending;}
 static int arrange_export_commit(struct song_ref*r,const char*msg){
     if(arrange_audio_cache_missing&&arrange_audio_cache_missing()){say("Export cancelled: missing audio pads");return 0;}
+    arrange_selection_save(r->sequencer);atomic_store(&arrange_service_busy,1);
     arrange_saved_count=r->count;arrange_saved_row=r->row;arrange_saved_song=r->song;arrange_saved_sequencer=r->sequencer;arrange_saved_epoch=pt_epoch();
     for(int i=0;i<r->count;++i)step_at(r,i,&arrange_saved_seq[i],&arrange_saved_rep[i]);
     void *ctx;FN(0x19a0b50,void(*)(void**,void*))(&ctx,r->sequencer);
@@ -219,6 +248,7 @@ static int arrange_export_begin(void){
 static void arrange_play_commit(struct song_ref*r,const char*msg){
     uint64_t now=now_ms();atomic_store(&arrange_audio_preparing,1);
     /* Save the user's steps, then swap in the single Arrange step. */
+    arrange_selection_save(r->sequencer);atomic_store(&arrange_service_busy,1);
     arrange_saved_count=r->count;arrange_saved_row=r->row;arrange_saved_song=r->song;arrange_saved_sequencer=r->sequencer;arrange_saved_epoch=pt_epoch();
     for(int i=0;i<r->count;++i)step_at(r,i,&arrange_saved_seq[i],&arrange_saved_rep[i]);
     void *ctx;FN(0x19a0b50,void(*)(void**,void*))(&ctx,r->sequencer);
@@ -388,10 +418,15 @@ static void arrange_close(void){
     if(arrange_play_state)arrange_play_stop(1);
     if(atomic_exchange(&arrangement_editor,0)&&step_pattern_close)step_pattern_close();
     if(atomic_exchange(&arrangement_active,0))atomic_fetch_add(&input_epoch,1);
+    atomic_store(&arrange_return_available,0);atomic_store(&arrange_return_requested,0);
     arrange_menu=0;arrange_selected=0;memset(&arrange_clipboard,0,sizeof arrange_clipboard);atomic_store(&arrange_naming,0);
     arrange_range=arrange_data_held=arrange_data_moved=arrange_editing=0;
 }
 static void arrange_open(void){
+    if(atomic_load(&arrangement_active)&&arrange_epoch==pt_epoch()){
+        atomic_store(&export_menu_active,0);arrange_detached=0;
+        report("ARRANGE returned: existing session");repaint(screen);return;
+    }
     unsigned transport=step_native_transport_state?step_native_transport_state():0;
     if(!(transport&2u)||(transport&5u)){say("Stop transport before Arrange");return;}
     arrange_epoch=pt_epoch();pt_expect_epoch(arrange_epoch);
@@ -399,7 +434,8 @@ static void arrange_open(void){
     arrange_selected=0;memset(&arrange_clipboard,0,sizeof arrange_clipboard);arrange_span=30720;arrange_rows=4;
     arrange_range=arrange_data_held=arrange_data_moved=arrange_editing=0;
     atomic_store(&export_menu_active,0);atomic_fetch_add(&input_epoch,1);atomic_store(&arrangement_active,1);
-    say("Arrange editor; playback not connected");repaint(screen);
+    atomic_store(&arrange_return_available,1);
+    say("Arrange editor");repaint(screen);
 }
 static int arrange_clip(uint64_t id,struct pt_arr_clip*out){
     struct pt_arrangement a;if(!id||!pt_arr_info(&a))return 0;
@@ -795,8 +831,10 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
                 arrange_cursor=end?end:a.length;if(arrange_cursor>arrange_left+arrange_span)arrange_left=arrange_cursor-arrange_span/2;}}
         else arrange_cursor+=(int64_t)delta*arrange_grid;
     }else if(cc==0x14){if(shifted)arrange_rows=6-(int)value*3/127;else arrange_row=ui_list_fader(value,(int)lane_tracks-1);}
+    else if(cc==0x10&&shifted)arrange_rows=6-(int)value*3/127;
     else if(cc==0x10){int relative=arrange_row-arrange_top;arrange_top=(int)value*(lane_tracks>(unsigned)arrange_rows?(int)lane_tracks-arrange_rows:0)/127;arrange_row=arrange_top+relative;}
     else if(cc==0x11)arrange_grid=arrange_grids[value*5/128];
+    else if(cc==0x12&&shifted){arrange_span=960;for(unsigned i=0;i<value*12/128&&arrange_span<a.length;++i)arrange_span*=2;if(arrange_span>a.length)arrange_span=a.length;}
     else if(cc==0x12)arrange_left=(int64_t)value*(a.length>arrange_span?a.length-arrange_span:0)/127;
     arrange_tick();
     if(cc==DATA_ENCODER&&!shifted&&!arrange_menu){if(arrange_cursor<arrange_left)arrange_left=arrange_cursor;if(arrange_cursor>arrange_left+arrange_span)arrange_left=arrange_cursor-arrange_span;}
@@ -812,10 +850,12 @@ static int arrange_bpm(float*bpm){
     void*sequencer=FIELD(controller,0x28,void*);if(!sequencer)return 0;
     *bpm=FIELD(sequencer,0xac0,float);return *bpm>=20&&*bpm<=999;
 }
-/* Grid on bar lines (beats when zoomed in): it scrolls and zooms with the blocks. */
+/* Bar guides stay visible; subdivisions follow K2 Grid, aligned to song time.
+ * Suppress subpixel subdivisions when zoomed out instead of drawing a solid fill. */
 static int64_t arrange_grid_step(void){int64_t step=3840;while(arrange_span/step>8)step*=2;return step;}
 static void arrange_grid_lines(void*g,int y,int h){
-    int64_t step=arrange_grid_step(),fine=arrange_span<=4*3840?960:0;
+    int64_t step=arrange_grid_step(),fine=arrange_grid;
+    if(fine*240<arrange_span*2)fine=0;
     if(fine)for(int64_t t=(arrange_left+fine-1)/fine*fine;t<=arrange_left+arrange_span;t+=fine){if(t%step==0)continue;int x=arrange_x(t);if(x>=72&&x<312){colour(g,0xff222222u);rect(g,x,y,1,h);}}
     for(int64_t t=(arrange_left+step-1)/step*step;t<=arrange_left+arrange_span;t+=step){int x=arrange_x(t);if(x>=72&&x<312){colour(g,0xff3a3a3au);rect(g,x,y,1,h);}}
 }
@@ -950,6 +990,24 @@ static void arrange_paint(void*g){
     if(arrange_audio_cache_missing&&arrange_audio_cache_missing())snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_audio_cache_missing());
     if(arrange_play_state==4)snprintf(status,sizeof status,"Preparing audio ranges / Stop cancels");
     if(arrange_editing){char s[24];arrange_bbt(arrange_draft.start,s,sizeof s);if(arrange_draft.audio)snprintf(status,sizeof status,"Audio %s / In %.2fb / Len %.2fb",s,arrange_draft.offset/960.,arrange_draft.length/960.);else snprintf(status,sizeof status,"Preview bar %s / Length %.2f bars",s,arrange_draft.length/3840.);}
-    colour(g,0xffaaaaaau);text_at(g,arrange_menu==7?"":arrange_menu?"DATA / Fader: choose":status,6,199,308,15,11,0x21);
-    colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_editing&&arrange_draft.audio?"DATA time / K2 In / K3 length":arrange_menu==7?"Rename: Mod text input":arrange_menu?"B1 Back / B3 or click: Choose":"B3 Actions / Shift+B3 New / Mute: blocks",6,215,308,19,11,0x21);
+    if(!arrange_menu){
+        int sh=atomic_load(&export_shift)!=0;char value[3][40];
+        const char*labels[3]={arrange_editing?"Move":sh?"Zoom rows":"Scroll rows",arrange_editing?(arrange_draft.audio?"Audio In":"Track"):"Grid",arrange_editing?"Length":sh?"Zoom time":"Scroll time"};
+        if(arrange_editing){arrange_bbt(arrange_draft.start,value[0],sizeof value[0]);
+            if(arrange_draft.audio)snprintf(value[1],sizeof value[1],"%.2f beats",arrange_draft.offset/960.);
+            else snprintf(value[1],sizeof value[1],"T%02d",arrange_row+1);
+            snprintf(value[2],sizeof value[2],"%.2f bars",arrange_draft.length/3840.);
+        }else{
+            if(sh)snprintf(value[0],sizeof value[0],"%d rows",arrange_rows);else if(visible_tracks)snprintf(value[0],sizeof value[0],"%d / %u",arrange_top+1,visible_tracks);else snprintf(value[0],sizeof value[0],"No tracks");
+            snprintf(value[1],sizeof value[1],"%.2f beat",arrange_grid/960.);
+            if(sh)snprintf(value[2],sizeof value[2],"%.2f bars",arrange_span/3840.);else arrange_bbt(arrange_left,value[2],sizeof value[2]);
+        }
+        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:status,6,199,308,10,9,0x21);
+        for(int k=0;k<3;++k){int x=k*106;colour(g,0xff242424u);rect(g,x,212,105,28);
+            colour(g,0xffffffffu);text_at(g,labels[k],x+4,213,97,11,10,0x21);
+            colour(g,0xffffc247u);text_at(g,value[k],x+4,226,97,12,11,0x21);}
+    }else{
+        colour(g,0xffaaaaaau);text_at(g,arrange_menu==7?"":"DATA / Fader: choose",6,199,308,15,11,0x21);
+        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu==7?"Rename: Mod text input":"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
+    }
 }

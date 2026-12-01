@@ -5,6 +5,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+int sample_record_native_start_independent(const struct sample_record_config*,unsigned overwrite);
+unsigned sample_record_native_group_count(void);
+unsigned sample_record_native_group_pad(unsigned);
+unsigned sample_record_native_group_rows(unsigned);
+unsigned sample_record_native_group_state(unsigned);
+int sample_record_native_stop_group(unsigned);
+int sample_record_native_resume_group(unsigned,unsigned pad,float threshold);
+unsigned sample_record_native_state(void);
+uint64_t sample_record_native_frames(void);
 int sample_record_native_start(const struct sample_record_config*,unsigned overwrite);
 struct sample_record_take_info {unsigned count,pads[3],sources[3],tap,rate;uint64_t frames;int64_t start,end;char assets[3][128];};
 /* UI owner, immediately after consuming a successful result, before next start. */

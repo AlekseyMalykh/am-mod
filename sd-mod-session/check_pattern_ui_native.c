@@ -40,7 +40,8 @@ int main(int argc,char**argv){
  assert(tree()->size==count);unsigned ordinal=0;for(void*n=tree()->left;n!=&tree()->colour;n=FN(0xb51738,void*(*)(void*))(n))assert(!memcmp((char*)n+0x20,source+ordinal++,sizeof(struct step_event)));
  roll_paint((void*)1);
  assert(roll_button(BUTTON_MINUS,1)==1&&roll_refresh(1));assert(roll_button(BUTTON_PLUS,1)==1&&roll_refresh(1));
- roll_button(0x0c,0);assert(roll_pattern_index<0&&roll_patterns_state==1);
+ roll_button(BUTTON_RECORD,0);assert(atomic_load(&roll_write_armed));
+ roll_button(0x0c,0);assert(roll_pattern_index<0&&roll_patterns_state==1&&!atomic_load(&roll_write_armed));
  roll_patterns_button(0x0d,0);roll_patterns_action=4;roll_patterns_button(0x0e,0);assert(roll_patterns_state==3);
  roll_patterns_control(0x11,64,0);assert(roll_patterns_end>roll_patterns_begin);roll_patterns_paint((void*)1);roll_patterns_button(0x0e,0);assert(pt_count()==original_count+2);
  roll_patterns_button(0x0d,0);roll_patterns_action=7;roll_patterns_button(0x0e,0);assert(!roll_patterns_state&&roll_pattern_index<0&&roll.clip_count);
@@ -83,7 +84,7 @@ int main(int argc,char**argv){
  host_action(12);assert(roll.count==(unsigned)host_count+1);assert(step_pattern_paint((void*)1,0));
  host_action(18);assert(!roll_patterns_state&&step_pattern_active());
  host_press(BUTTON_PLAY,0);host_press(BUTTON_RECORD,0);assert(step_pattern_active());
- host_press(0x0c,0);assert(roll.layer==PR_PADS);host_press(0x0c,0);assert(!step_pattern_active()&&host_redraws&&browse_bank==5&&!step_pattern_light(0,&host_light));
+ host_press(0x0c,0);assert(roll.layer==PR_PADS);host_press(0x0c,0);assert(!step_pattern_active()&&host_redraws&&browse_bank==5&&!step_pattern_light(0,&host_light)&&!atomic_load(&roll_write_armed));
  assert(step_pattern_open(host_entry.id,0,host_redraw));assert(variation>0&&pt_remove(0));assert(step_pattern_active()&&roll_pattern_index==(int)variation-1);
  host_press(BUTTON_MINUS,1);assert(step_pattern_active()&&roll_pattern_index==(int)variation);
  pt_reset();assert(!step_pattern_active()&&!pattern_host);
@@ -91,6 +92,7 @@ int main(int argc,char**argv){
  pt_expect_epoch(pt_epoch());uint64_t fresh_clip=0;assert(pt_arr_new_pattern(0,0,0,3840,&fresh_clip));
  struct pt_arr_clip fresh_block;assert(pt_arr_clip_at(0,&fresh_block)&&step_pattern_open(fresh_block.pattern,0,host_redraw));
  assert(!roll.count&&!pt_pattern_assigned(0)&&!strcmp(message,"Unassigned instrument; editable draft only"));
+ check_roll_gestures(1);
  assert(step_pattern_paint((void*)1,0));host_press(0x0e,0);assert(roll.count==1);
  assert(step_pattern_paint((void*)1,0));host_press(BUTTON_LEVELS,0);assert(roll.layer==PR_TUNE);
  assert(step_pattern_control(0x64,1,0));for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=0;
@@ -109,9 +111,9 @@ int main(int argc,char**argv){
  assert(pt_arr_add_track("Other",&other_row)&&pt_arr_copy(block_id,other_row,0,&other_block));struct pt_entry row_source;assert(pt_info(0,&row_source));
  assert(step_pattern_open_clip(block_id,0,host_redraw,host_separated));
  host_press(0x0d,0);assert(roll.range);host_press(0x0d,0);assert(!roll.range);
- assert(step_pattern_button(0x0d,1,0)&&pattern_rows_held);assert(step_pattern_pad(0,0)&&pr_selected(&roll)==2);
+ assert(step_pattern_button(0x0d,1,0)&&roll_rows_held);assert(step_pattern_pad(0,0)&&pr_selected(&roll)==2);
  assert(step_pattern_pad(1,0)&&pr_selected(&roll)==3);assert(step_pattern_pad(0,0)&&pr_selected(&roll)==1);assert(step_pattern_pad(0,0)&&pr_selected(&roll)==3);
- assert(step_pattern_paint((void*)1,0));assert(step_pattern_button(0x0d,0,0)&&!roll.range&&!pattern_rows_held&&!roll_input_held&&roll_audition<0);
+ assert(step_pattern_paint((void*)1,0));assert(step_pattern_button(0x0d,0,0)&&!roll.range&&!roll_rows_held&&!roll_input_held&&roll_audition<0);
  host_action(19);assert(separated_clip&&!step_pattern_active());struct pt_arr_clip moved,remainder,other;
  assert(pt_arr_clip_by_id(separated_clip,&moved)&&pt_arr_clip_by_id(block_id,&remainder)&&pt_arr_clip_by_id(other_block,&other));
  assert(moved.pattern!=row_source.id&&remainder.pattern!=row_source.id&&other.pattern==row_source.id&&moved.length==15360);
@@ -126,9 +128,9 @@ int main(int argc,char**argv){
  assert(pt_arr_clip_by_id(separated_clip,&moved)&&pt_info((unsigned)pt_pattern_index(moved.pattern),&entry)&&entry.count==1&&entry.length==7680);
  assert(pt_history(-1)&&step_pattern_open_clip(block_id,0,host_redraw,host_separated));separated_clip=0;
  assert(step_pattern_button(0x0d,1,0)&&step_pattern_pad(0,0)&&pr_selected(&roll)==2);host_press(0x0e,0);
- assert(separated_clip&&!step_pattern_active()&&step_pattern_button(0x0d,0,0)&&!pattern_rows_held);
+ assert(separated_clip&&!step_pattern_active()&&step_pattern_button(0x0d,0,0)&&!roll_rows_held);
  assert(pt_history(-1)&&step_pattern_open_clip(block_id,0,host_redraw,host_separated));assert(pt_arr_variation(block_id)&&!step_pattern_active());
- assert(step_pattern_pad(0,0));assert(step_pattern_open_clip(block_id,0,host_redraw,host_separated));assert(step_pattern_button(0x0d,1,0));pt_reset();assert(!step_pattern_active());assert(step_pattern_button(0x0d,0,0)&&!pattern_rows_held);
+ assert(step_pattern_pad(0,0));assert(step_pattern_open_clip(block_id,0,host_redraw,host_separated));assert(step_pattern_button(0x0d,1,0));pt_reset();assert(!step_pattern_active());assert(step_pattern_button(0x0d,0,0)&&!roll_rows_held);
  fclose(draw_file);draw_file=saved_trace;
  /* Select rows across all eight banks while native Events pointers remain
   * poisoned. Bank gestures must not change the native bank model, and the

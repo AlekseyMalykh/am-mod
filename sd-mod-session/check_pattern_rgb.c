@@ -5,6 +5,7 @@
 #define main legacy_pad_rgb_main
 #include "check_pad_colour_rgb.c"
 #undef main
+int mixer_control_synth_input(void){return 0;}
 static int pattern_visible;
 static int pattern_bank_fixture;
 static uint64_t pattern_colours[16];

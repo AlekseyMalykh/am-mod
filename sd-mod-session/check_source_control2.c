@@ -11,7 +11,7 @@ int main(void){
  assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
  rear_source=5;pad(c,8,1);pad(c,8,0);assert(view(c).source_page==1&&view(c).source_tab==0);
  assert(!mixer_control_button(c,MIXER_LOOP,1,mixer_control_ticket(c)));assert(!mixer_control_button(c,MIXER_LOOP,0,mixer_control_ticket(c)));
- cc(c,0x10,86);ack(c);assert(accepted.source[0].mix.level_db<0&&accepted.input.mix.level_db==0&&accepted.track[0].mix.level_db==0);
+ cc(c,0x14,86);ack(c);assert(accepted.source[0].mix.level_db<0&&accepted.input.mix.level_db==0&&accepted.track[0].mix.level_db==0);
  button(c,MIXER_KNOB);assert(view(c).source_tab==1&&view(c).page==MIXER_KNOB_FX);
  button(c,MIXER_PAD_FX);assert(view(c).source_page==1&&view(c).page==MIXER_KNOB_FX);
  button(c,MIXER_SELECT);assert(view(c).fx_catalog);button(c,MIXER_SELECT);ack(c);assert(accepted.source[0].fx.count==1&&!accepted.track[0].fx.count&&!accepted.input.fx.count);
@@ -19,7 +19,7 @@ int main(void){
  struct mixer_fx_monitor packet={.channel=10,.slot=0,.input_peak=.5f};mixer_control_fx_monitor(c,&packet,1000);struct mixer_view_state s;mixer_control_view(c,1001,&s);assert(s.fx_signal);
  button(c,MIXER_B3);ack(c);assert(accepted.source[0].mix.solo);button(c,MIXER_B3);ack(c);assert(!accepted.source[0].mix.solo);
  button(c,MIXER_B1);button(c,MIXER_B1);assert(view(c).source_tab==0);button(c,MIXER_B2);assert(view(c).source_tab==2);
- cc(c,0x12,127);ack(c);assert(accepted.source_output[0]==8);
+ cc(c,0x11,127);ack(c);assert(accepted.source_output[0]==8);
  button(c,MIXER_SELECT);cc(c,0x64,127);ack(c);assert(accepted.source_output[0]==7);button(c,MIXER_SELECT);
  cc(c,0x64,1);button(c,MIXER_SELECT);ack(c);assert(!accepted.source_monitor[0]);button(c,MIXER_MUTE);ack(c);assert(accepted.source[0].mix.mute);
  pad(c,9,1);pad(c,9,0);assert(view(c).source_page==2&&rear_source==5);button(c,MIXER_B2);cc(c,0x64,1);assert(view(c).cursor==1);
@@ -32,7 +32,7 @@ int main(void){
  mixer_control_view(c,1300,&s);assert(!s.fx_signal);
  pad(c,12,1);pad(c,12,0);assert(view(c).source_page==2&&view(c).source_tab==1);
  pad(c,10,1);pad(c,10,0);assert(view(c).source_page==3&&view(c).source_tab==1&&rear_source==0);
- button(c,MIXER_KNOB);cc(c,0x11,127);ack(c);assert(accepted.source[3].mix.pan==1&&accepted.source[2].mix.pan==0);
+ button(c,MIXER_KNOB);cc(c,0x10,127);ack(c);assert(accepted.source[3].mix.pan==1&&accepted.source[2].mix.pan==0);
  button(c,MIXER_KNOB);pad(c,11,1);pad(c,11,0);assert(!view(c).source_page&&view(c).master==1&&view(c).page==MIXER_KNOB_FX);
  pad(c,8,1);pad(c,8,0);button(c,MIXER_KNOB);uint64_t ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);assert(view(c).synth_page);button(c,MIXER_B1);assert(view(c).source_page==1&&!view(c).synth_page);
  s=view(c);assert(mixer_surface_fx_channel(&s)==&s.project->source[0]);
@@ -46,5 +46,26 @@ int main(void){
  assert(mixer_control_source_set(c,2,0,-12));assert(mixer_control_source_set(c,2,1,.5f));assert(mixer_control_source_set(c,2,2,8));
  assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&pending&&snapshot.source[2].mix.level_db==-12);ack(c);assert(accepted.source[2].mix.level_db==-12&&accepted.source[2].mix.pan==.5f&&accepted.source_output[2]==8);
  assert(!mixer_control_source_set(c,4,0,0)&&!mixer_control_source_set(c,2,0,-61)&&!mixer_control_source_set(c,2,2,8.5f));mixer_control_destroy(c);
+ /* All four physical top pads target their own FX slot while Erase is held. */
+ mixer_defaults(&accepted);struct fx_stage stage={0};stage.kind=FX_STAGE_EQ;stage.eq.count=1;stage.eq.band[0]=(struct fx_eq_band){1000,0,1,FX_EQ_BELL,1};
+ accepted.track[0].fx.count=4;for(unsigned i=0;i<4;++i)accepted.track[0].fx.stage[i]=stage;
+ ++revision;++epoch;c=mixer_control_create(&ops,48000);assert(c);assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
+ for(unsigned slot=0;slot<4;++slot){
+  ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));
+  pad(c,12+slot,1);pad(c,12+slot,0);assert(view(c).fx_delete==MIXER_DELETE_EFFECT&&view(c).fx_slot==slot&&accepted.track[0].fx.count==4);
+  assert(mixer_control_button(c,MIXER_ERASE,0,ticket));assert(view(c).fx_delete==MIXER_DELETE_EFFECT);
+  button(c,MIXER_B1);assert(!view(c).fx_delete&&accepted.track[0].fx.count==4);
+ }
+ ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));pad(c,15,1);pad(c,15,0);assert(mixer_control_button(c,MIXER_ERASE,0,ticket));button(c,MIXER_B3);ack(c);assert(accepted.track[0].fx.count==3);
+ ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));pad(c,15,1);pad(c,15,0);assert(mixer_control_button(c,MIXER_ERASE,0,ticket));assert(!view(c).fx_delete&&!view(c).fx_catalog&&accepted.track[0].fx.count==3);
+ pad(c,9,1);pad(c,9,0);button(c,MIXER_KNOB); /* Input page: K1 pan, K2 output, fader level, K3 monitor. */
+ cc(c,0x10,0);ack(c);assert(accepted.source[1].mix.pan==-1);
+ cc(c,0x11,127);ack(c);assert(accepted.source_output[1]==8);
+ cc(c,0x14,103);ack(c);assert(accepted.source[1].mix.level_db==0);
+ cc(c,0x12,0);ack(c);assert(!accepted.source_monitor[1]);assert(mixer_control_reset(c,0x12,0,mixer_control_ticket(c)));ack(c);assert(accepted.source_monitor[1]);cc(c,0x14,0);ack(c);assert(!isfinite(accepted.source[1].mix.level_db));assert(mixer_control_reset(c,0x14,0,mixer_control_ticket(c)));ack(c);assert(accepted.source[1].mix.level_db==0);
+ assert(mixer_control_reset(c,0x10,0,mixer_control_ticket(c)));ack(c);assert(accepted.source[1].mix.pan==0);
+ assert(mixer_control_reset(c,0x11,0,mixer_control_ticket(c)));ack(c);assert(accepted.source_output[1]==0);
+ mixer_control_close(c);mixer_control_destroy(c);
+ puts("PASS Mixer Erase+FX pads 13-16: exact slot, no deletion before confirmation, B1 cancel, B3 removes one, empty slot stays closed; source K1 pan/K2 output/fader level/K3 monitor and resets");
  puts("PASS source MIX/FX/Route UI, separate FX ownership, output and monitor, stored Stereo/Split, busy guard, FX pads and stale/wrong-source spectrum rejection");return 0;
 }

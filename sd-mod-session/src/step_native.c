@@ -68,7 +68,8 @@
 #define T_PICKER (UINT64_C(1)<<50)
 #define T_MUTE (UINT64_C(1)<<51)
 #define T_PIANO (UINT64_C(1)<<52)
-static _Atomic unsigned piano_active;
+static _Atomic unsigned piano_active,roll_write_armed;
+static int roll_rows_held,roll_rows_used,roll_move_held;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 static int pattern_host;
 /* RGB thread reads only this publication and numeric palette entries. The
@@ -78,7 +79,6 @@ static int pattern_saved_bank;
 static uint64_t pattern_host_id;
 static uint64_t pattern_host_clip;
 static uint64_t pattern_split_result;
-static int pattern_rows_held,pattern_rows_used;
 static void (*pattern_separated)(uint64_t);
 static void (*pattern_redraw)(void);
 #endif
@@ -87,6 +87,7 @@ static _Atomic unsigned piano_forwarded_buttons[112];
 static void roll_open(void),roll_close(void),roll_pad(unsigned,int),roll_paint(void*);
 static float roll_input_velocity=100.f/127.f;
 static int roll_refresh(int),roll_button(unsigned,int),roll_control(unsigned,unsigned,int);
+static void roll_button_release(unsigned,int);
 static void roll_erase_release(void);
 static void roll_data_release(int);
 static void roll_palette(void),roll_pad_up(unsigned);
@@ -476,7 +477,7 @@ int step_native_sound_layout(void)
 {uint64_t t=atomic_load(&ticket);return !!(t&T_VISIBLE)&&!(t&(T_STEPS|T_MENU|T_PIANO));}
 int step_native_record_light(unsigned *value)
 {
-    if (atomic_load(&ticket)&T_PIANO) return 0; /* Native Seq Record indicator. */
+    if (atomic_load(&piano_active)) {*value=atomic_load(&roll_write_armed)?2u:0u;return 1;}
     if (!(atomic_load(&ticket)&T_STEPS)) return 0;
     *value=atomic_load(&write_armed) ? 1u : 0u;return 1;
 }
@@ -488,7 +489,8 @@ int step_native_button_light(unsigned code,unsigned *value)
     }
     uint64_t t=atomic_load(&ticket);
     if(code==BUTTON_MUTE && (t&T_STEPS)) {*value=atomic_load(&mute_active)?2u:0u;return 1;}
-    if (!(t&T_VISIBLE) || (t&T_SHIFT)) return 0;
+    if (!(t&T_VISIBLE) && !atomic_load(&piano_active)) return 0;
+    if(t&T_SHIFT)return 0;
     if (code!=BUTTON_LEVELS && code!=BUTTON_CHOP) return 0;
     *value=(atomic_load(&event_edit_mask)&(code==BUTTON_LEVELS ? 1u : 2u)) ? 2u : 0u;
     return 1;
@@ -2140,8 +2142,7 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         step_native_tick();
         return 2; /* Native modifier release; never erase an Events row. */
     }
-    if (code==BUTTON_ERASE && !down) roll_erase_release();
-    if (code==0x6f && !down) roll_data_release(!!(t&T_SHIFT));
+    if (!down && atomic_load(&piano_active)){step_native_tick();if(atomic_load(&piano_active))roll_button_release(code,!!(t&T_SHIFT));}
     if (atomic_load(&owned_buttons[code])) {
         if (!down) {atomic_store(&owned_buttons[code],0);atomic_fetch_sub(&held_buttons,1);}
         return 1;

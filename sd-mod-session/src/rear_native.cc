@@ -110,6 +110,10 @@ struct Session {
     uintptr_t before[3][8]{};
 #ifdef MPC_MULTI_INPUT_STAGE3
     bool multirecord=false;
+    Session*parent=nullptr;
+    std::atomic<Session*> children[3]{};
+    std::atomic<unsigned> independent{0},groups{0},finish_all{0},target_pad{128};
+    unsigned context_id=0,source_rows=0;
     unsigned destinations=0;
     int start_source=-1;
     sample_record_config record_config{};
@@ -125,8 +129,14 @@ struct Session {
 void message(Session *s, unsigned status, const char *text) {
     { std::lock_guard<std::mutex> lock(s->message_mutex); std::snprintf(s->message,sizeof(s->message),"%s",text); }
     s->status.store(status,std::memory_order_release);
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(s->parent)message(s->parent,status,text);
+#endif
 }
 bool model(Session *s) {
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(s->parent&&(!s->parent->live.load()||s->parent->epoch.load()!=s->start_epoch))return false;
+#endif
     if (!s->live.load(std::memory_order_acquire) || s->epoch.load() != s->start_epoch) return false;
     void *things = FIELD(s->copy,0x78,void *);
     return things && FIELD(s->copy,0xc8,void *) == s->properties &&
@@ -194,6 +204,9 @@ struct Assignment {
 int valid_assignment(void *p, pad_commit_operation) {
     auto *a = static_cast<Assignment *>(p);
     if (!a->session->live.load() || a->session->epoch.load() != a->epoch) return 0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(a->session->parent&&(!a->session->parent->live.load()||a->session->parent->epoch.load()!=a->epoch))return 0;
+#endif
     void *things = FIELD(a->copy,0x78,void *);
     return things && FIELD(a->copy,0xc8,void *) == a->properties && FIELD(things,0xb8,void *) == a->program && FIELD(a->properties,0x1278,void *) == a->pool;
 }
@@ -251,17 +264,29 @@ bool assign(Session *s) {
     std::fprintf(stderr,"REAR_ASSIGN destinations=%u result=%d\n",command->count,result);
     return result == 0;
 }
+#ifdef MPC_MULTI_INPUT_STAGE3
+struct RecordContext {unsigned previous;explicit RecordContext(unsigned id):previous(sample_record_context(id)){}~RecordContext(){sample_record_context(previous);}};
+#endif
+int guarded_tick(void*);
 int owner_tick(void *p) {
     auto *s = static_cast<Session *>(p);
     unsigned command = s->command.exchange(0);
     if (!s->live.load()) return 0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(s->independent.load(std::memory_order_acquire)){
+        unsigned busy=0,n=s->groups.load(std::memory_order_acquire);
+        for(unsigned g=0;g<n;++g){auto*child=s->children[g].load(std::memory_order_acquire);if(!child)continue;
+            RecordContext scope(child->context_id);guarded_tick(child);busy|=child->busy.load();}
+        s->busy.store(busy!=0,std::memory_order_release);return 0;
+    }
+#endif
 #ifdef MPC_RECORD_DIAGNOSTICS
     if(command==3){record_probe_snapshot(image,s->copy);return 0;}
 #endif
     if (command == 1) {
         if(s->stop_requested.load()) { s->phase.store(0);s->busy.store(false); return 0; }
 #ifdef MPC_MULTI_INPUT_STAGE3
-        if(s->multirecord&&s->requested_epoch!=s->epoch.load())throw "Project changed before recording";
+        if(s->multirecord&&(s->requested_epoch!=s->epoch.load()||(s->parent&&s->parent->epoch.load()!=s->requested_epoch)))throw "Project changed before recording";
 #endif
         s->start_epoch = s->epoch.load();
         void *things = FIELD(s->copy,0x78,void *);
@@ -294,7 +319,7 @@ int owner_tick(void *p) {
             if(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(things,0x1c8,uintptr_t)!=s->record_config.sequence)throw "Sequence changed before recording";
             for(const auto&row:s->record_config.row)if(row.enabled&&row.source!=0&&!source_input_external(s->start_source))throw "Choose Mic, Rear or USB";
             if(!sample_record_begin("/data/TempProjects/Temp-Project_[ProjectData]",&s->record_config))throw "Cannot create recording files";
-            message(s,1,"Waiting for input");s->phase.store(2,std::memory_order_release);if(s->cancel_requested.load())sample_record_cancel();else if(s->stop_requested.load())sample_record_stop();return 0;
+            message(s,1,"Waiting for input");s->phase.store(2,std::memory_order_release);if(s->cancel_requested.load()){if(s->parent)sample_record_stop();else sample_record_cancel();}else if(s->stop_requested.load())sample_record_stop();return 0;
         }
 #endif
         if (!properties || s->source.load() != 1) throw "Select Rear as input source";
@@ -336,6 +361,33 @@ int guarded_tick(void *p) {
     catch (...) { message(s,3,"Rear recording setup failed"); }
     s->phase.store(0);s->busy.store(false,std::memory_order_release);return 0;
 }
+#ifdef MPC_MULTI_INPUT_STAGE3
+void sample_service_tick(Session*s,int source){
+    if(s->phase.load(std::memory_order_acquire)==2){
+        unsigned multi_state=sample_record_state();
+        if(source!=s->start_source||!model(s)||s->cancel_requested.load()||(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(FIELD(s->copy,0x78,void*),0x1c8,uintptr_t)!=s->record_config.sequence)){
+            if(s->parent)sample_record_stop();else sample_record_cancel();
+            if(multi_state==SAMPLE_RECORD_READY||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_IDLE){
+                int keep=s->parent&&sample_record_frames();
+                if(keep)for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));
+                sample_record_release(keep);message(s,s->parent?(keep?3:0):3,s->parent?(keep?"Input/project changed; recorded WAV retained":"Waiting for next pad"):"Recording cancelled: input/project changed");s->phase.store(0);s->busy.store(false);
+            }
+        }
+        else if(multi_state==SAMPLE_RECORD_READY){s->phase.store(3);s->command.store(2);if(!resample_queue_wake(s->queue)){s->command.store(0);s->phase.store(2);}}
+        else if(multi_state==SAMPLE_RECORD_ERROR&&s->parent&&s->stop_requested.load()&&!sample_record_frames()){sample_record_release(0);message(s,0,"Waiting for next pad");s->busy.store(false);s->phase.store(0);}
+        else if(multi_state==SAMPLE_RECORD_ERROR){message(s,3,sample_record_error());for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));sample_record_release(1);s->busy.store(false);s->phase.store(0);}
+        else if(multi_state==SAMPLE_RECORD_IDLE){sample_record_release(0);message(s,s->parent?0:3,s->parent?"Waiting for next pad":"Recording cancelled");s->busy.store(false);s->phase.store(0);}
+    }
+}
+void independent_tick(Session*s,int source){
+ unsigned busy=0,receipts=0,n=s->groups.load(std::memory_order_acquire);
+ for(unsigned g=0;g<n;++g){auto*child=s->children[g].load(std::memory_order_acquire);if(!child)continue;RecordContext scope(child->context_id);
+  sample_service_tick(child,source);busy|=child->busy.load();receipts|=child->record_complete.load();}
+ s->busy.store(busy!=0,std::memory_order_release);
+ if(!busy&&!receipts&&s->finish_all.load()){s->groups.store(0);s->independent.store(0);s->multirecord=false;s->phase.store(0);}
+}
+#endif
+
 }
 extern "C" unsigned rear_ui_to_seq(void) __attribute__((weak));
 extern "C" unsigned step_native_transport_playing(void) __attribute__((weak));
@@ -667,6 +719,8 @@ extern "C" void rear_native_dead(void *copy) {
     rear_record_cancel(); input_active.store(0); monitor_active.store(0);
 #ifdef MPC_MULTI_INPUT_STAGE3
     sample_record_cancel();
+    if(s)s->finish_all.store(1);
+    if(s)for(unsigned g=0;g<s->groups.load();++g){auto*child=s->children[g].load();if(child){child->cancel_requested.store(1);RecordContext scope(child->context_id);sample_record_stop();}}
 #endif
 }
 extern "C" void rear_native_project_changed() {
@@ -677,6 +731,8 @@ extern "C" void rear_native_project_changed() {
     rear_record_cancel();
 #ifdef MPC_MULTI_INPUT_STAGE3
     sample_record_cancel();
+    if(s)s->finish_all.store(1);
+    if(s)for(unsigned g=0;g<s->groups.load();++g){auto*child=s->children[g].load();if(child){child->cancel_requested.store(1);RecordContext scope(child->context_id);sample_record_stop();}}
 #endif
 }
 extern "C" int rear_mic_screen_visible(void) { return mic_screen_visible.load(std::memory_order_acquire)
@@ -753,16 +809,9 @@ extern "C" void rear_native_tick(int visible) {
      if(key!=last_log){last_log=key;std::fprintf(stderr,"REAR_MONITOR source=%d monitor=%d enabled=%d have_native_monitor=%d visible=%d custom=%d suppress_native=%d\n",source,monitor,enabled?1:0,have_monitor?1:0,visible?1:0,custom_monitor?1:0,s->monitor_suppressed?1:0);}}
     unsigned state = rear_record_state();
 #ifdef MPC_MULTI_INPUT_STAGE3
-    if(s->multirecord&&s->phase.load(std::memory_order_acquire)==2){
-        unsigned multi_state=sample_record_state();
-        if(source!=s->start_source||!model(s)||s->cancel_requested.load()||(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(FIELD(s->copy,0x78,void*),0x1c8,uintptr_t)!=s->record_config.sequence)){
-            sample_record_cancel();
-            if(multi_state==SAMPLE_RECORD_READY||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_IDLE){sample_record_release(0);message(s,3,"Recording cancelled: input/project changed");s->phase.store(0);s->busy.store(false);}
-        }
-        else if(multi_state==SAMPLE_RECORD_READY){s->phase.store(3);s->command.store(2);if(!resample_queue_wake(s->queue)){s->command.store(0);s->phase.store(2);}}
-        else if(multi_state==SAMPLE_RECORD_ERROR){message(s,3,sample_record_error());for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));sample_record_release(1);s->busy.store(false);s->phase.store(0);}
-        else if(multi_state==SAMPLE_RECORD_IDLE){sample_record_release(0);message(s,3,"Recording cancelled");s->busy.store(false);s->phase.store(0);}
-    }else
+    if(s->independent.load(std::memory_order_acquire)){independent_tick(s,source);}
+    else if(s->multirecord){sample_service_tick(s,source);}
+    else
 #endif
     if (s->phase.load(std::memory_order_acquire)==2) {
         if ((source != 1 || !model(s)) && state >= REAR_PREPARING && state <= REAR_FINISHING) rear_record_cancel();
@@ -855,28 +904,83 @@ extern "C" void rear_native_monitor_on() {
 extern "C" void rear_native_stop() {
     auto *s=session.load();if(s)s->stop_requested.store(1);
 #ifdef MPC_MULTI_INPUT_STAGE3
+    if(s&&s->independent.load()){
+        s->finish_all.store(1);
+        for(unsigned g=0;g<s->groups.load();++g)sample_record_native_stop_group(g);
+        return;
+    }
     if(s&&s->multirecord){sample_record_stop();return;}
 #endif
     rear_record_stop();
 }
 #ifdef MPC_MULTI_INPUT_STAGE3
+extern "C" int sample_record_native_start_independent(const sample_record_config*config,unsigned overwrite){
+ auto*s=session.load();unsigned pads[3];unsigned count=sample_record_groups(config,pads);
+ if(!s||!count||config->to_arrange||!s->live.load()||!s->loader||!s->properties_input||!s->queue||s->independent.load()||s->busy.exchange(true))return 0;
+ if(rear_record_state()!=REAR_IDLE||sample_record_state()!=SAMPLE_RECORD_IDLE){s->busy.store(false);return 0;}
+ for(unsigned g=0;g<count;++g){RecordContext scope(g+1);if(sample_record_state()!=SAMPLE_RECORD_IDLE){s->busy.store(false);return 0;}}
+ Session*children[3]{};
+ for(unsigned g=0;g<count;++g){auto*child=new(std::nothrow)Session{};if(!child){for(auto*c:children)delete c;s->busy.store(false);return 0;}children[g]=child;
+  child->parent=s;child->copy=s->copy;child->services=s->services;child->properties_input=s->properties_input;child->loader=s->loader;child->queue=s->queue;child->looked_up=true;
+  child->context_id=g+1;child->source.store(s->source.load());child->epoch.store(s->epoch.load());child->requested_epoch=s->epoch.load();child->record_config=*config;child->multirecord=true;
+  for(unsigned i=0;i<3;++i){child->record_config.row[i].enabled=config->row[i].enabled&&config->row[i].pad==pads[g];if(child->record_config.row[i].enabled)child->source_rows|=1u<<i;}
+  child->target_pad.store(pads[g]);child->overwrite=(overwrite>>g)&1u;child->busy.store(true);child->phase.store(1);child->command.store(1);
+ }
+ s->record_config=*config;s->record_complete.store(0);message(s,0,"");s->multirecord=true;s->finish_all.store(0);s->stop_requested.store(0);
+ for(unsigned g=0;g<count;++g)s->children[g].store(children[g],std::memory_order_release);
+ s->groups.store(count,std::memory_order_release);s->independent.store(1,std::memory_order_release);
+ if(resample_queue_wake(s->queue))return 1;
+ s->independent.store(0);s->groups.store(0);s->busy.store(false);for(auto*c:children)delete c;for(auto&c:s->children)c.store(nullptr);return 0;
+}
+extern "C" unsigned sample_record_native_group_count(){auto*s=session.load();return s&&s->independent.load()?s->groups.load():0;}
+static Session*sample_child(unsigned g){auto*s=session.load();return s&&s->independent.load()&&g<s->groups.load()?s->children[g].load():nullptr;}
+extern "C" unsigned sample_record_native_group_pad(unsigned g){auto*c=sample_child(g);return c?c->target_pad.load():128;}
+extern "C" unsigned sample_record_native_group_rows(unsigned g){auto*c=sample_child(g);return c?c->source_rows:0;}
+extern "C" unsigned sample_record_native_group_state(unsigned g){auto*c=sample_child(g);if(!c)return SAMPLE_RECORD_IDLE;RecordContext scope(c->context_id);return c->busy.load()&&c->phase.load()==1?(unsigned)SAMPLE_RECORD_PREPARING:sample_record_state();}
+extern "C" int sample_record_native_stop_group(unsigned g){auto*c=sample_child(g);if(!c||!c->busy.load())return 0;c->stop_requested.store(1);RecordContext scope(c->context_id);
+ /* Stop drains any in-flight first audio block; Cancel could discard that block. */
+ sample_record_stop();return 1;}
+extern "C" int sample_record_native_resume_group(unsigned g,unsigned pad,float threshold){
+ auto*s=session.load();auto*c=sample_child(g);if(!s||!c||pad>=128||!std::isfinite(threshold)||threshold<0||threshold>1||s->finish_all.load()||c->busy.load()||c->record_complete.load()||c->command.load())return 0;
+ for(unsigned k=0;k<s->groups.load();++k)if(k!=g){auto*other=sample_child(k);if(other&&other->busy.load()&&other->target_pad.load()==pad)return 0;}
+ if(rear_native_bank_occupied(pad/16)&(1u<<(pad%16)))return 0;
+ {RecordContext scope(c->context_id);if(sample_record_state()!=SAMPLE_RECORD_IDLE)return 0;}
+ if(s->epoch.load()!=c->requested_epoch)return 0;
+ for(unsigned i=0;i<3;++i)if(c->source_rows&(1u<<i)){c->record_config.row[i].pad=pad;s->record_config.row[i].pad=pad;}
+ message(s,0,"");c->source.store(s->source.load());c->record_config.threshold=threshold;c->target_pad.store(pad);c->overwrite=0;c->cancel_requested.store(0);c->stop_requested.store(0);c->busy.store(true);c->phase.store(1);c->command.store(1);s->busy.store(true);
+ if(resample_queue_wake(s->queue))return 1;
+ c->command.store(0);c->phase.store(0);c->busy.store(false);return 0;
+}
+extern "C" unsigned sample_record_native_state(){
+ auto*s=session.load();if(!s||!s->independent.load())return sample_record_state();unsigned state=SAMPLE_RECORD_IDLE;
+ for(unsigned g=0;g<s->groups.load();++g){unsigned v=sample_record_native_group_state(g);if(v==SAMPLE_RECORD_RUNNING)return v;if(v==SAMPLE_RECORD_WAITING)state=v;else if(v!=SAMPLE_RECORD_IDLE&&state!=SAMPLE_RECORD_WAITING)state=v;}return state;
+}
+extern "C" uint64_t sample_record_native_frames(){auto*s=session.load();if(!s||!s->independent.load())return sample_record_frames();uint64_t frames=0;for(unsigned g=0;g<s->groups.load();++g){auto*c=sample_child(g);if(c&&c->busy.load()){RecordContext scope(c->context_id);frames=std::max(frames,sample_record_frames());}}return frames;}
 extern "C" int sample_record_native_start(const sample_record_config*config,unsigned overwrite){
     unsigned pads[3];unsigned count=sample_record_groups(config,pads);if(!count)return 0;
     std::fprintf(stderr,"MULTI_RECORD_PLAN tap=%u inputs=%u%u%u files=%u to_seq=%u\n",config->tap,config->row[0].enabled,config->row[1].enabled,config->row[2].enabled,count,config->to_seq);
     for(unsigned i=0;i<3;++i)std::fprintf(stderr,"MULTI_RECORD_ROW row=%u on=%u source=%u output=%u pad=%u\n",i,config->row[i].enabled,config->row[i].source,config->row[i].output,config->row[i].pad);
     auto*s=session.load();if(!s||!s->live.load()||!s->loader||!s->properties_input||!s->queue||s->busy.exchange(true))return 0;
-    if(rear_record_state()!=REAR_IDLE||sample_record_state()!=SAMPLE_RECORD_IDLE){s->busy.store(false);return 0;}
+    if(s->independent.load()||rear_record_state()!=REAR_IDLE||sample_record_state()!=SAMPLE_RECORD_IDLE){s->busy.store(false);return 0;}
     sample_record_release(0);s->record_config=*config;s->requested_epoch=s->epoch.load();s->multirecord=true;s->record_complete.store(0);s->cancel_requested.store(0);s->overwrite=overwrite;s->stop_requested.store(0);s->phase.store(1);s->command.store(1);
     if(resample_queue_wake(s->queue))return 1;
     s->command.store(0);s->phase.store(0);s->busy.store(false);return 0;
 }
 extern "C" int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uintptr_t*sequence,unsigned*to_seq){
-    auto*s=session.load();if(!s||!s->record_complete.exchange(0,std::memory_order_acq_rel))return 0;
+    auto*s=session.load();if(!s)return 0;
+    if(s->independent.load()){
+        for(unsigned g=0;g<s->groups.load();++g){auto*child=s->children[g].load();if(child&&child->record_complete.exchange(0,std::memory_order_acq_rel)){
+            if(!model(child))return 0;
+            *count=child->destinations;std::memcpy(pads,child->targets,sizeof child->targets);*tick=child->result_tick;*sequence=child->record_config.sequence;*to_seq=child->record_config.to_seq;return 1;}}
+        return 0;
+    }
+    if(!s->record_complete.exchange(0,std::memory_order_acq_rel))return 0;
     if(!model(s))return 0;
     *count=s->destinations;std::memcpy(pads,s->targets,sizeof s->targets);*tick=s->result_tick;*sequence=s->record_config.sequence;*to_seq=s->record_config.to_arrange?0:s->record_config.to_seq;return 1;
 }
 extern "C" int sample_record_native_take_info(sample_record_take_info*out){auto*s=session.load();if(!out||!s||!model(s)||!s->take_info.count)return 0;*out=s->take_info;return 1;}
-extern "C" void sample_record_native_cancel(){auto*s=session.load();if(s&&s->multirecord){s->cancel_requested.store(1);s->stop_requested.store(1);}sample_record_cancel();}
+extern "C" void sample_record_native_cancel(){auto*s=session.load();
+ if(s&&s->independent.load()){rear_native_stop();return;}if(s&&s->multirecord){s->cancel_requested.store(1);s->stop_requested.store(1);}sample_record_cancel();}
 #endif
 extern "C" unsigned rear_native_occupied() { auto *s = session.load(); return s ? s->occupied.load() : 0; }
 extern "C" unsigned rear_native_bank_occupied(unsigned bank) {

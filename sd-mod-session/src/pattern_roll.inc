@@ -3,6 +3,7 @@ extern int mixer_phone_pad_output(unsigned) __attribute__((weak));
 static const char*const roll_pattern_actions[]={"Split by Pads","Split by Mixer","Manual: selected + rest","Empty pattern","Extract range","Create variation","Delete pattern","Copy to sequence"};
 static void roll_patterns_open(void){
  if(step_native_transport_state()&4u){say("Stop recording before Patterns");return;}
+ atomic_store(&roll_write_armed,0);roll_rows_held=roll_rows_used=roll_move_held=0;
  workflow_piano_input_stop();roll_input_held=0;if(roll_audition>=0){workflow_event_preview_stop(0);roll_audition=-1;}
  roll_erase_held=roll_erase_used=0;roll_row_confirm=-1;
  roll_patterns_epoch=pt_epoch();pt_expect_epoch(roll_patterns_epoch);roll_patterns_state=1;roll_actions=roll_editing=0;pr_cancel(&roll);

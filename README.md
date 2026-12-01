@@ -1,16 +1,21 @@
-# Am MOD r32a
+# Am MOD r32b
 
 **Arrange, a mixer, a built-in synth, illustrated effects, Piano Roll and MIDI tools for Akai MPC Sample.**
 
-**English** · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32a)
+**English** · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32b](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32b)
 
-> **r32a — Arrange and recording into Arrange are beta features.** The arrangement is saved inside the project, and stock firmware or older Am MOD versions may drop it when they re-save that project. Back up your projects and card first, and please report problems.
+> **r32b — Arrange and recording into Arrange are beta features.** The arrangement is saved inside the project, and stock firmware or older Am MOD versions may drop it when they re-save that project. Back up your projects and card first, and please report problems.
 
 Am MOD starts from an SD card on firmware **1.3.0.12**. The application runs in RAM; the installed firmware is not flashed. Start without the mod card to use stock firmware.
 
 ![Arrange r32: recording into Arrange, waveforms, pattern notes, grouped Actions, Mixer during playback](docs/media/r32/arrange-r32.png)
 
-> **r32a** fixes *Pattern library limit* when adding sequences to Arrange in projects used for a long time (each tap of a sequence pad used to take a new library slot, even after the block was deleted). Install it over r32.
+
+## Changes in r32b
+
+Auto/Button Sample Record with independent pad groups, updated Input/Synth Mixer controls, shared Piano Roll gestures and cursor Write, Arrange Grid/knob panels and mode-transition fixes. [All changes and remaining limits](docs/RELEASE_NOTES-r32b.md).
+
+**Known issue:** leaving a playing Arrange may expose service Seq 128 in Step Edit. Edits there do not update the song and can be overwritten. Stop Arrange before opening a block or choosing an ordinary sequence to edit.
 
 ## What is new in r32
 

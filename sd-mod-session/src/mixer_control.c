@@ -65,6 +65,7 @@ struct mixer_control {
     unsigned active,shift,owned_buttons,owned_pads,held_tracks,temporary,dirty,exit_requested,fx_editing;
     unsigned pickup,last_fader_valid,last_fader;
     float anchors[8];
+    unsigned erase_held,erase_used;
     unsigned takeover_mode[3];
     struct {uint64_t key;unsigned valid,physical,picked,mode;float position,expected;} takeover[4];
     unsigned catalog,parameter_page,fx_copied;
@@ -157,10 +158,11 @@ int mixer_control_confirm(struct mixer_control*c,const struct mixer_project*p,ui
 int mixer_control_open(struct mixer_control*c,int ready,int blocked)
 {
     if(!c||!ready||blocked||!c->epoch)return 0;
+    if(am_synth_keys_set)am_synth_keys_set(0);
     clear_fx_page(c);c->name_since=0;
     c->view.route_tab=c->view.route_focus=0;
     if(c->view.master==2)c->view.master=1;
-    c->view.source_page=0;c->view.synth_page=0;c->view.synth_keys=0;c->view.synth_pick=0;c->active=1;c->view.page=MIXER_OVERVIEW;c->temporary=0;c->held_tracks=0;
+    c->view.source_page=0;c->view.synth_page=0;c->view.synth_keys=0;c->view.synth_pick=0;c->active=1;c->erase_held=c->erase_used=0;c->view.page=MIXER_OVERVIEW;c->temporary=0;c->held_tracks=0;
     c->view.cursor=c->view.scroll=c->view.colour_edit=c->view.fx_delete=0;c->message="";++c->ticket;pickup(c);return 1;
 }
 int mixer_control_reject(struct mixer_control*c,uint64_t revision,const char *reason)
@@ -235,7 +237,7 @@ static void synth_control(struct mixer_control*c,unsigned cc,unsigned value){
 }
 void mixer_control_close(struct mixer_control*c)
 {
-    if(c){synth_release_all(c);c->view.synth_page=0;c->view.synth_keys=0;c->view.synth_pick=0;c->active=0;c->naming=0;c->temporary=0;c->held_tracks=0;c->shift=c->view.colour_edit=0;++c->ticket;pickup(c);}
+    if(c){synth_release_all(c);c->erase_held=c->erase_used=0;if(am_synth_keys_set)am_synth_keys_set(0);c->view.synth_page=0;c->view.synth_keys=0;c->view.synth_pick=0;c->active=0;c->naming=0;c->temporary=0;c->held_tracks=0;c->shift=c->view.colour_edit=0;++c->ticket;pickup(c);}
 }
 int mixer_control_active(const struct mixer_control*c){return c&&c->active;}
 uint64_t mixer_control_name_light(const struct mixer_control*c,unsigned pad)
@@ -504,10 +506,11 @@ static int source_button(struct mixer_control*c,enum mixer_action action){
 static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset){
     if(!c->view.source_page||c->view.source_tab==1)return 0;
     unsigned id=source_index(c);struct mixer_mix*m=&selected(c)->mix;
-    if(cc==0x10||cc==0x14){m->level_db=reset?0:mixer_fader_db(value);c->view.cursor=c->view.source_tab==2?c->view.cursor:PARAM_LEVEL;changed(c);}
-    else if(cc==0x11){m->pan=reset||value==64?0:((float)value-64)/(value<64?64:63);if(c->view.source_tab!=2)c->view.cursor=PARAM_PAN;changed(c);}
+    if(cc==0x14){m->level_db=reset?0:mixer_fader_db(value);c->view.cursor=c->view.source_tab==2?c->view.cursor:PARAM_LEVEL;changed(c);}
+    else if(cc==0x10){m->pan=reset||value==64?0:((float)value-64)/(value<64?64:63);if(c->view.source_tab!=2)c->view.cursor=PARAM_PAN;changed(c);}
+    else if(cc==0x11){c->desired.source_output[id]=(unsigned char)(reset?0:value*9/128);changed(c);}
     else if(cc==0x12){
-        if(c->view.source_tab==2){if(c->shift&&c->view.source_page!=1)source_mode(c,reset?0:value>=64);else{c->desired.source_output[id]=(unsigned char)(reset?0:value*9/128);changed(c);}}
+        if(c->view.source_tab==2&&c->shift&&c->view.source_page!=1)source_mode(c,reset?0:value>=64);
         else{c->desired.source_monitor[id]=(unsigned char)(reset?1:value>=64);changed(c);}
     }else if(cc==0x64&&!reset){int delta=value>64?(int)value-128:value==64?0:(int)value;
         if(c->view.source_tab==2){if(c->view.input_edit){
@@ -522,13 +525,20 @@ static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset
     return 1;
 }
 #endif
+static void request_fx_delete(struct mixer_control*c,int whole_effect){
+ const struct fx_chain_config*chain=&selected(c)->fx;
+ if(c->catalog||c->view.fx_slot>=chain->count)return;
+ const struct fx_stage*stage=chain->stage+c->view.fx_slot;
+ if(whole_effect||!c->view.fx_parameters)c->view.fx_delete=MIXER_DELETE_EFFECT;
+ else if(stage->kind==FX_STAGE_EQ&&c->parameter_page<stage->eq.count)c->view.fx_delete=MIXER_DELETE_POINT;
+}
 int mixer_control_button(struct mixer_control*c,enum mixer_action action,int down,uint64_t ticket)
 {
     if(!c||(unsigned)action>MIXER_RECORD)return 0;
     unsigned bit=1u<<action;
     if(action==MIXER_RECORD){
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-        if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
+    if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
         if(down&&c->shift&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming){
             synth_release_all(c);int state=workflow_synth_record_toggle();
             c->message=state>0?"MIDI trial: empty A16":state==0?"MIDI trial off":state==-2?"Synth data read-only":state==-3?"Synth binding unavailable":"A16 must be empty";
@@ -543,6 +553,13 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         if(c->shift!=(down!=0))pickup(c);
         c->shift=down!=0;
         return 0;
+    }
+    if(action==MIXER_ERASE&&!c->naming&&c->active&&(c->erase_held||(!c->shift&&!c->view.synth_keys&&!c->view.synth_pick))){
+        if(ticket!=c->ticket)return 1;
+        if(down){if(!c->erase_held){c->erase_held=1;c->erase_used=0;}c->owned_buttons|=bit;}
+        else{int used=c->erase_used;c->erase_held=c->erase_used=0;c->owned_buttons&=~bit;
+            if(!used&&c->view.page==MIXER_KNOB_FX&&c->fx_editing&&!c->view.fx_delete)request_fx_delete(c,0);}
+        return 1;
     }
     if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
     if(down&&(c->owned_buttons&bit))return 1;
@@ -672,16 +689,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         else{c->fx_clipboard=chain->stage[c->view.fx_slot];c->fx_copied=1;c->message="Effect copied";}
         return 1;
     }
-    if(action==MIXER_ERASE){
-        const struct fx_chain_config *chain=&selected(c)->fx;
-        if(!c->catalog&&c->view.fx_slot<chain->count){
-            const struct fx_stage *stage=chain->stage+c->view.fx_slot;
-            if(!c->view.fx_parameters)c->view.fx_delete=MIXER_DELETE_EFFECT;
-            else if(stage->kind==FX_STAGE_EQ&&c->parameter_page<stage->eq.count)
-                c->view.fx_delete=MIXER_DELETE_POINT;
-        }
-        return 1;
-    }
+    if(action==MIXER_ERASE){request_fx_delete(c,0);return 1;}
     if(action==MIXER_MUTE&&c->view.master==2){c->desired.input.mix.mute^=1u;changed(c);return 1;} /* Mute button = Input mute */
     if(action==MIXER_MUTE){
         if(c->view.page==MIXER_INSPECT)return 1;
@@ -901,6 +909,18 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
        (c->view.page==MIXER_OVERVIEW||c->view.page==MIXER_KNOB_FX)){
         c->view.master=2;c->view.selected=0;c->held_tracks=0;clear_fx_page(c);c->view.input_tab=1;c->view.input_edit=0;c->view.input_tuner=0;
         c->view.page=MIXER_KNOB_FX;c->temporary=2;c->view.fx_slot=0;open_fx(c);return 1;
+    }
+    if(c->erase_held&&!c->naming&&!c->view.fx_delete&&fx_pad&&
+       (c->view.page==MIXER_OVERVIEW||c->view.page==MIXER_KNOB_FX)){
+        c->erase_used=1;
+        if(!one(c)){c->message="Select one Track";return 1;}
+        unsigned slot=pad-8;
+        if(slot>=selected(c)->fx.count){c->message="FX slot is empty";return 1;}
+        c->view.page=MIXER_KNOB_FX;c->temporary=2;c->fx_editing=1;c->view.fx_slot=slot;
+#ifdef MPC_MULTI_INPUT_STAGE2
+        if(c->view.source_page)c->view.source_tab=1;
+#endif
+        open_fx(c);request_fx_delete(c,1);return 1;
     }
     if(INPUT_PAGE(c)&&c->view.input_tab!=1&&fx_pad)c->view.input_tab=1;
     if(c->view.page==MIXER_KNOB_FX&&c->view.fx_delete)return 1;
@@ -1375,9 +1395,10 @@ void mixer_control_takeover(struct mixer_control*c,unsigned parameter,unsigned f
 static float takeover_target(struct mixer_control*c,unsigned cc){
 #ifdef MPC_MULTI_INPUT_STAGE2
  if(c->view.source_page&&c->view.source_tab!=1){unsigned id=source_index(c);const struct mixer_mix*m=&c->desired.source[id].mix;
-  if(cc==0x10||cc==0x14)return !isfinite(m->level_db)?0:m->level_db<=0?1+(m->level_db+60)*102/60:103+m->level_db*4;
-  if(cc==0x11)return 64+m->pan*(m->pan<0?64:63);
-  if(cc==0x12)return c->view.source_tab==2?(c->desired.source_output[id]+.5f)*128/9:c->desired.source_monitor[id]*127.f;
+  if(cc==0x14)return !isfinite(m->level_db)?0:m->level_db<=0?1+(m->level_db+60)*102/60:103+m->level_db*4;
+  if(cc==0x10)return 64+m->pan*(m->pan<0?64:63);
+  if(cc==0x11)return (c->desired.source_output[id]+.5f)*128/9;
+  if(cc==0x12)return c->view.source_tab==2&&c->shift&&c->view.source_page!=1?c->desired.source_split*127.f:c->desired.source_monitor[id]*127.f;
   return -1.f;
  }
 #elif defined(MPC_MULTI_INPUT_STAGE1)
