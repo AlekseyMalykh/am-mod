@@ -106,7 +106,9 @@ def main():
  normal=a.output/("am-mod-"+VERSION+".zip");write_zip(normal,package);assert Package.from_file(normal).revision==VERSION
  prefix="autorun/mods/"+MODULE+"/"
  nested={prefix+name[8:] if name.startswith("autorun/") else name:data for name,data in package.items()}
- isolated=a.output/("am-mod-"+VERSION+"-sampleboot.zip");write_zip(isolated,nested)
+ # The existing installer takes the first am-mod-*.zip asset. Keep the
+ # pre-nested manual layout outside that pattern so auto-download stays valid.
+ isolated=a.output/(("sampleboot-"+VERSION+".zip") if release else ("am-mod-"+VERSION+"-sampleboot.zip"));write_zip(isolated,nested)
  assert all(not name.startswith("autorun/") or name.startswith(prefix) for name in nested)
  payload={name:sha(data) for name,data in files.items()}
  report=dict(passed=True,revision=VERSION,title=TITLE,module=MODULE,base_envelope="r32a",base_sha256=BASE_SHA,base_source_tag="r32a",base_source_commit=base_commit,fx_addons_preserved=True,seq_pattern_reuse_preserved=True,

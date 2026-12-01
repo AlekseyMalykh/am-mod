@@ -17,6 +17,6 @@ Separate playback/edit selections, the shared coloured transport bar and indepen
 
 All 16 Test 5 verification reports match the current source hashes, including ARM/QEMU and UBSan checks. r32b has a fresh full build, real stock ARM ELF bootstrap/hook checks and production input-route checks. ZIP integrity, loader signatures and payload hashes are verified. Final r32b hardware validation is pending.
 
-Use `am-mod-r32b.zip` with the installer. `am-mod-r32b-sampleboot.zip` provides the `autorun/mods/AM-Mod/` layout for SampleBoot. Both contain the same library; install one layout. Installer unchanged from r32a. Source and reports are included under `SOURCE/`.
+Use `am-mod-r32b.zip` with the installer. `sampleboot-r32b.zip` provides the `autorun/mods/AM-Mod/` layout for SampleBoot. Both contain the same library; install one layout. Installer unchanged from r32a. Source and reports are included under `SOURCE/`.
 
 [Installation](INSTALL.md) · [Full Russian notes](RELEASE_NOTES-r32b.ru.md) · [Arrange guide](ARRANGE_GUIDE.md)

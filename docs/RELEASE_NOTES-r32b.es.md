@@ -15,6 +15,6 @@ No se incluyen la separación de selección de reproducción/edición, la barra 
 
 Los 16 informes de pruebas Test 5 coinciden con los hashes del código. r32b tiene una compilación y comprobación ARM/QEMU de carga y rutas de entrada nuevas. Falta validar la versión final en el MPC físico.
 
-`am-mod-r32b.zip`: instalador. `am-mod-r32b-sampleboot.zip`: estructura `autorun/mods/AM-Mod/` para SampleBoot. Instala sólo una; ambas contienen la misma biblioteca. Instalador sin cambios desde r32a. Fuentes e informes en `SOURCE/`.
+`am-mod-r32b.zip`: instalador. `sampleboot-r32b.zip`: estructura `autorun/mods/AM-Mod/` para SampleBoot. Instala sólo una; ambas contienen la misma biblioteca. Instalador sin cambios desde r32a. Fuentes e informes en `SOURCE/`.
 
 [Instalación](INSTALL.es.md) · [Notas completas en inglés](RELEASE_NOTES-r32b.md)
