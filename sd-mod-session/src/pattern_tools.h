@@ -62,6 +62,11 @@ int pt_arr_multi(const uint64_t*ids,unsigned n,int64_t dt,int drow,int mode);
 int pt_rename(uint64_t pattern,const char*name);
 int pt_arr_rename_track(uint64_t track,const char*name);
 int pt_arr_track_state(uint64_t,int,int);
+struct pt_track_instrument {char program[128];unsigned pad;};
+int pt_arr_instrument(uint64_t,struct pt_track_instrument*);
+int pt_arr_set_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);
+/* Resolves a clip track override. 1 explicit / 2 inherited / 0 stale or mismatched. */
+int pt_arr_audition_target(uint64_t clip,unsigned original_pad,const char*program,unsigned*out);
 int pt_arr_length(int64_t);
 /* One Store/history transaction. track=0 creates a track; template=0 makes
  * an explicitly unassigned draft. Other templates copy only owned routes. */

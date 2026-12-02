@@ -31,6 +31,8 @@ Result Arrangement::validate(const Library&library)const{
     for(const auto&e:library.entries)if(!e.pattern.id()||!pattern_ids.insert(e.pattern.id()).second)return Result::invalid;
     for(const auto&t:tracks){
         if(!t.id||t.id>=next||!ids.insert(t.id).second||t.name.empty()||t.name.size()>31||t.name.find('\0')!=std::string::npos)return Result::invalid;
+        if(t.instrument.program_key.empty()){if(t.instrument.pad)return Result::invalid;}
+        else if(t.instrument.program_key==unassigned_program_key||t.instrument.program_key.size()>=128||t.instrument.program_key.find('\0')!=std::string::npos||t.instrument.pad>=128)return Result::invalid;
         track_ids.insert(t.id);
     }
     std::vector<const ArrangementClip*>ordered;ordered.reserve(clips.size());
@@ -94,6 +96,7 @@ Result Arrangement::join_clips(Id first,Id second,const Library&library){return 
     Id remove=b->id;a->length+=b->length;s.clips.erase(std::find_if(s.clips.begin(),s.clips.end(),[&](const ArrangementClip&c){return c.id==remove;}));return Result::ok;
 });}
 Result Arrangement::track_state(Id id,bool muted,bool solo,const Library&library){return change(*this,library,[&](Arrangement&s){for(auto&t:s.tracks)if(t.id==id){t.muted=muted;t.solo=solo;return Result::ok;}return Result::invalid;});}
+Result Arrangement::track_instrument(Id id,const TrackInstrument&instrument,const Library&library){return change(*this,library,[&](Arrangement&s){for(auto&t:s.tracks)if(t.id==id){t.instrument=instrument;return Result::ok;}return Result::invalid;});}
 Result Arrangement::clip_state(Id id,bool muted,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;c->muted=muted;return Result::ok;});}
 Result Arrangement::song_length(std::int64_t value,const Library&library){return change(*this,library,[&](Arrangement&s){s.length=value;return Result::ok;});}
 bool PreparedArrangement::matches(std::uint64_t epoch,const Arrangement&song,const Library&library)const{return project_epoch==epoch&&arrangement_revision==song.revision&&library_revision==library.revision;}
@@ -108,23 +111,25 @@ Result prepare_arrangement(const Arrangement&song,const Library&library,std::uin
         if(first<c.length){auto occurrences=std::uint64_t((c.length-1-first)/p->length())+1;if(occurrences>max_events-count)return Result::limit;count+=std::size_t(occurrences);}
     }}
     PreparedArrangement value;value.project_epoch=epoch;value.arrangement_revision=song.revision;value.library_revision=library.revision;value.length=song.length;value.notes.reserve(count);
-    std::map<std::tuple<std::string,unsigned,unsigned>,unsigned>targets;
+    std::map<std::tuple<std::string,unsigned,unsigned,bool>,unsigned>targets;
     for(const auto&c:song.clips)if(!c.muted&&audible.count(c.track)){
       if(!c.audio_asset.empty()){
-        auto key=std::make_tuple(std::string(unassigned_program_key),c.audio_pad,c.audio_pad);auto it=targets.find(key);
+        auto key=std::make_tuple(std::string(unassigned_program_key),c.audio_pad,c.audio_pad,false);auto it=targets.find(key);
         if(it==targets.end()){if(value.targets.size()>=max_routes)return Result::limit;unsigned index=value.targets.size();InstrumentTarget t;t.program_key=unassigned_program_key;t.pad=c.audio_pad;t.source_note=c.audio_pad;value.targets.push_back(t);it=targets.emplace(key,index).first;}
         ScheduledNote n;n.native.time=c.start;n.native.type=3;float velocity=1;std::memcpy(n.native.data,&velocity,4);std::memcpy(n.native.data+24,&c.length,8);n.native.data[32]=(unsigned char)c.audio_pad;n.native.data[34]=100;
         n.track=c.track;n.clip=c.id;n.pattern=c.id;n.event=c.id;n.target=it->second;n.track_order=audible[c.track];value.notes.push_back(n);continue;
       }
       const auto*p=pattern(library,c.pattern);for(const auto&e:p->events()){
         auto first=phase(e.native.time,p->length()-c.offset,p->length());if(first>=c.length)continue;
-        const auto&r=p->routes()[e.route];auto key=std::make_tuple(r.program_key,r.pad,r.source_note);auto it=targets.find(key);
-        if(it==targets.end()){if(value.targets.size()>=max_routes)return Result::limit;unsigned index=value.targets.size();InstrumentTarget target;target.program_key=r.program_key;target.pad=r.pad;target.source_note=r.source_note;value.targets.push_back(target);it=targets.emplace(key,index).first;}
+        const auto&r=p->routes()[e.route];const auto&instrument=song.tracks[audible[c.track]].instrument;
+        bool explicit_program=!instrument.program_key.empty();
+        auto key=std::make_tuple(explicit_program?instrument.program_key:r.program_key,explicit_program?instrument.pad:r.pad,r.source_note,explicit_program);auto it=targets.find(key);
+        if(it==targets.end()){if(value.targets.size()>=max_routes)return Result::limit;unsigned index=value.targets.size();InstrumentTarget target;target.program_key=std::get<0>(key);target.pad=std::get<1>(key);target.source_note=r.source_note;target.explicit_program=explicit_program;value.targets.push_back(target);it=targets.emplace(key,index).first;}
         for(auto delta=first;delta<c.length;){
             ScheduledNote note;note.native=e.native;note.native.time=c.start+delta;note.native.type&=~0x100u;
             std::int64_t gate;std::memcpy(&gate,note.native.data+24,8);if(gate>INT64_MAX-note.native.time)return Result::invalid;
             note.track=c.track;note.clip=c.id;note.pattern=c.pattern;note.event=e.id;note.target=it->second;note.track_order=audible[c.track];
-            note.cycle=std::uint64_t(delta/p->length())+(delta%p->length()>=p->length()-c.offset?1u:0u);value.notes.push_back(note);
+            note.source_pad=r.pad;note.cycle=std::uint64_t(delta/p->length())+(delta%p->length()>=p->length()-c.offset?1u:0u);value.notes.push_back(note);
             if(p->length()>=c.length-delta)break;
             delta+=p->length();
         }

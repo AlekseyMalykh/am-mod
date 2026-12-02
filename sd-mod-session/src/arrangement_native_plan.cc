@@ -5,7 +5,7 @@ namespace {
 bool identity(const std::string&key){return !key.empty()&&key.size()<128&&key.find('\0')==std::string::npos;}
 bool same(const NativeDestination&a,const NativeDestination&b){
     return a.project_epoch==b.project_epoch&&a.routing_revision==b.routing_revision
-        &&a.destination_revision==b.destination_revision&&a.program_key==b.program_key
+        &&a.destination_revision==b.destination_revision&&a.any_program==b.any_program&&a.program_key==b.program_key
         &&a.sequence_ticks==b.sequence_ticks&&a.transport_valid==b.transport_valid
         &&a.playing==b.playing&&a.recording==b.recording
         &&a.pad_to_note==b.pad_to_note&&a.note_to_pad==b.note_to_pad;
@@ -32,7 +32,7 @@ NativePlanResult prepare_native_plan(const PreparedArrangement&prepared,const Na
         ||destination.note_to_pad[i]<-1||destination.note_to_pad[i]>127)return NativePlanResult::invalid;
     for(const auto&t:prepared.targets){
         if(t.pad>=128||t.source_note>=128)return NativePlanResult::invalid;
-        if(!destination.any_program){
+        if(!destination.any_program||t.explicit_program){
             if(t.program_key==unassigned_program_key)return NativePlanResult::program_mismatch;
             if(!identity(t.program_key))return NativePlanResult::invalid;
             if(t.program_key!=destination.program_key)return NativePlanResult::program_mismatch;

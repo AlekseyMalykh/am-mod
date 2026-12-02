@@ -5,7 +5,10 @@ namespace am_pattern {
 /* Value model on the control owner. No native pointers, transport thread,
  * audio callback or native Sequence mutations. Pattern IDs refer to Library. */
 constexpr unsigned arrangement_track_limit=32,arrangement_clip_limit=512;
-struct ArrangementTrack {Id id=0;std::string name;bool muted=false,solo=false;};
+/* Empty program_key inherits every original pattern route. Explicit pad routing
+ * changes the playback destination only; recorded note/row identity is retained. */
+struct TrackInstrument {std::string program_key;unsigned pad=0;};
+struct ArrangementTrack {Id id=0;std::string name;bool muted=false,solo=false;TrackInstrument instrument;};
 struct ArrangementClip {
     Id id=0,track=0,pattern=0;
     std::int64_t start=0,length=0,offset=0;
@@ -34,14 +37,15 @@ struct Arrangement {
     Result erase_clip(Id,const Library&);
     Result erase_track(Id,const Library&);
     Result track_state(Id,bool,bool,const Library&);
+    Result track_instrument(Id,const TrackInstrument&,const Library&);
     Result clip_state(Id,bool,const Library&);
     Result song_length(std::int64_t,const Library&);
 };
-struct InstrumentTarget {std::string program_key;unsigned pad=0,source_note=0;};
+struct InstrumentTarget {std::string program_key;unsigned pad=0,source_note=0;bool explicit_program=false;};
 struct ScheduledNote {
     step_event native{};
     Id track=0,clip=0,pattern=0,event=0;
-    std::uint64_t cycle=0;unsigned target=0,track_order=0;
+    std::uint64_t cycle=0;unsigned target=0,track_order=0,source_pad=128;
 };
 struct PreparedArrangement {
     std::uint64_t project_epoch=0,arrangement_revision=0,library_revision=0;

@@ -127,7 +127,9 @@ static void roll_pattern_audition(unsigned pad){
  void*things=FIELD(c,0x248,void*),*program=things?FIELD(things,0xb8,void*):NULL;
  const char*key=program?FIELD(program,0xdc8,const char*):NULL;
  unsigned sound=roll.layer==PR_PADS?(unsigned)(browse_bank*16+(int)pad):(unsigned)roll.sound;
- if(!key||!pt_pattern_pad_matches((unsigned)roll_pattern_index,sound,key)){say("Pattern instrument unavailable");return;}
+ unsigned resolved=sound;int assignment=pattern_host_clip?pt_arr_audition_target(pattern_host_clip,sound,key,&resolved):2;
+ if(!key||!assignment||(assignment==2&&!pt_pattern_pad_matches((unsigned)roll_pattern_index,sound,key))){say("Pattern instrument unavailable");return;}
+ sound=resolved;
  int note=FN(0x157f800,int(*)(void*,int))(c,(int)sound);if(note<0||note>127)return;
  struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)note,0,roll_editing?pr_grid_ticks(roll.grid):0,100,0,roll_input_velocity);
  if(roll.layer!=PR_PADS)event_choice_set(&e,roll.layer==PR_TUNE?0:15,roll.layer==PR_TUNE?roll_pad_rows[pad]-120:roll_pad_rows[pad]+1);

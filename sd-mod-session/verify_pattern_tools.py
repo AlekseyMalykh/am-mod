@@ -14,7 +14,7 @@ tracked+=['check_pattern_rgb.c','check_pad_colour_rgb.c','src/phone_input.c','sr
 tracked+=['check_roll_gestures.inc']
 tracked+=['src/piano_roll_transport.inc']
 tracked+=['src/synth_archive.h','src/synth_binding.h','src/synth.h']
-tracked+=['src/pattern_library.h']
+tracked+=['src/pattern_library.h','check_track_instrument.inc']
 
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
 before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]

@@ -77,6 +77,13 @@ int main(){
     p.notes.push_back(p.notes[0]);refuse(p,destination,NativePlanResult::limit);
     p=prepared;for(auto&t:p.targets)t.program_key=unassigned_program_key;auto unbound_destination=destination;unbound_destination.program_key=unassigned_program_key;refuse(p,unbound_destination,NativePlanResult::program_mismatch);
     p=prepared;p.notes.clear();p.targets.clear();assert(prepare_native_plan(p,destination,nullptr,zero)==NativePlanResult::ok&&zero.notes.empty());
+    {auto routed=prepared;auto d=destination;d.any_program=true;
+     routed.targets[0].explicit_program=true;routed.targets[0].program_key="another-program";
+     refuse(routed,d,NativePlanResult::program_mismatch);
+     routed.targets[0].program_key=d.program_key;routed.targets[0].pad=33;
+     NativeArrangementPlan p;assert(prepare_native_plan(routed,d,nullptr,p)==NativePlanResult::ok);
+     for(unsigned i=0;i<routed.notes.size();++i)if(routed.notes[i].target==0){assert(p.notes[i].pad==33&&p.notes[i].native.data[32]==d.pad_to_note[33]);assert(!std::memcmp(p.notes[i].native.data,routed.notes[i].native.data,32));}
+     d.any_program=false;assert(!p.matches(routed,d));}
     unsigned failures=0;bool done=false;
     auto allocation_input=prepared;auto allocation_destination=destination;
     allocation_destination.program_key=std::string(70,'p');for(auto&t:allocation_input.targets)t.program_key=allocation_destination.program_key;

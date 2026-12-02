@@ -1680,6 +1680,25 @@ static void read_sample_for_pad(int pad,char out[513])
     }
     if (sample[1]) FN(0x123bca0,void(*)(void*))((void*)sample[1]);
 }
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+#include "pattern_tools.h"
+#include "synth_archive.h"
+#pragma weak am_synth_archive_snapshot
+int step_native_arrange_instrument(unsigned pad,struct pt_track_instrument*out,char*name,unsigned size){
+ if(!on_ui()||pad>=128||!out||!name||!size)return 0;
+ void*c=core_step_controller();void*things=c?FIELD(c,0x248,void*):NULL;void*program=things?FIELD(things,0xb8,void*):NULL;
+ const char*key=program?FIELD(program,0xdc8,const char*):NULL;if(!key||!key[0]||strnlen(key,128)>=128)return 0;
+ int note=FN(0x157f800,int(*)(void*,int))(c,(int)pad);if(note<0||note>127)return 0;
+ struct pt_track_instrument value={0};snprintf(value.program,sizeof value.program,"%s",key);value.pad=pad;snprintf(name,size,"Empty");
+ void*instrument=FN(0x286bbe0,void*(*)(void*,int))(program,(int)pad);
+ if(instrument&&FIELD(instrument,0x22e8,void*)){uintptr_t sample[2]={0};step_layer_sample(instrument,0,sample,base+0x2803b90);
+  if(sample[0]){const char*label=FIELD((void*)sample[0],0xa8,const char*);if(label&&strnlen(label,513)<=512)snprintf(name,size,"%s",label);}
+  if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);}
+ struct am_synth_binding synth;uint64_t revision;unsigned mode;
+ if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&synth,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN&&synth.carrier==pad&&!strcmp(synth.program_key,key))snprintf(name,size,"Project Synth (shared)");
+ *out=value;return 1;
+}
+#endif
 static unsigned read_sound_presence(void)
 {
     if(!controller)return 0;
