@@ -6,13 +6,13 @@ if not a.stock:p.error('pass --stock or MPC_STOCK_APP')
 R=Path(__file__).resolve().parent;stock=Path(a.stock).resolve();expected='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 assert hashlib.sha256(stock.read_bytes()).hexdigest()==expected
 O=R/'build/synth-live-native';O.mkdir(exist_ok=True);proof=O/'verification.json';proof.unlink(missing_ok=True)
-sources=['check_synth_live_native.c','check_synth_drain_exception.cc','check_arrangement_native_choices.cc','src/arrangement.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/synth.c','src/synth_sequence.c','src/synth_binding.c','src/synth_route.c','src/synth_accept_native.cc','src/midi_context.c','src/midi_event.c','src/midi_wire.c','src/midi_voice.c','src/midi_route.c','src/midi_tools.c']
+sources=['check_synth_live_native.c','check_synth_drain_exception.cc','check_arrangement_native_choices.cc','src/arrangement.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/synth.c','src/synth_tracks.c','src/synth_sequence.c','src/synth_binding.c','src/synth_route.c','src/synth_accept_native.cc','src/midi_context.c','src/midi_event.c','src/midi_wire.c','src/midi_voice.c','src/midi_route.c','src/midi_tools.c']
 tracked=sources+['check_synth_repeat.inc','src/midi_native.c','src/midi_live.inc','src/synth_live.inc','src/synth_accept_native.h','src/synth_route.h','src/synth_binding.h','src/synth_sequence.h','src/synth.h','src/synth_archive.h','check_fx_native.c','verify_synth_live_native.py']
 sources+=['src/resample_fast_native.cc','src/resample_fast_plan.c','src/resample_fault.c','src/pad_source_abi.S']
 sources+=['src/arrangement_native_material.cc']
 tracked+=['src/arrangement_native_material.h']
 tracked+=sources+['src/arrangement.h','src/arrangement_native_plan.h','src/pattern_model.h','src/pattern_library.h','src/midi_event.h','src/step_native.h','src/synth_phone_gate.h','src/resample_fast_native.h','src/resample_fast_plan.h','src/resample_fault.h','src/resample_output_file.h','src/resample_file_probe.h']
-tracked+=['src/arrange_voice_key.h','src/midi_native.h','check_arrange_voice_reconcile.inc']
+tracked+=['src/synth_tracks.h','src/synth_values.h','check_synth_track_native.inc','src/arrange_voice_key.h','src/midi_native.h','check_arrange_voice_reconcile.inc']
 
 digest=lambda:{f:hashlib.sha256((R/f).read_bytes()).hexdigest() for f in tracked};before=digest();checks=[]
 for mode,extra in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:

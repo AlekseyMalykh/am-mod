@@ -8,6 +8,15 @@ struct arrange_midi_early_event{unsigned key,down;uint64_t at;struct step_event 
 static struct arrange_midi_early_event arrange_midi_buffer[64];static unsigned arrange_midi_buffer_count;
 
 int song_ui_arrange_midi_monitoring(void){return atomic_load(&arrangement_active)&&sample_record_ui_arranging()&&(!am_synth_record_mode_get||am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI);}
+#include "synth_tracks.h"
+#pragma weak am_synth_track_slot
+unsigned song_ui_arrange_synth_slot(void){
+ if(!atomic_load(&arrangement_active)||!sample_record_ui_arranging()||!am_synth_track_slot)return 0;
+ struct pt_arr_track track;uint64_t id=atomic_load(&arrange_midi_phase)?arrange_midi_track:pt_arr_track_at((unsigned)arrange_row,&track)?track.id:0;unsigned slot=0;
+ struct pt_track_instrument value;if(!id||!pt_arr_instrument(id,&value)||!value.synth)return 0;
+ if(step_native_arrange_synth_prepare&&!step_native_arrange_synth_prepare())return AM_SYNTH_INSTANCES;
+ return am_synth_track_slot(id,pt_epoch(),&slot)?slot:AM_SYNTH_INSTANCES;
+}
 static void arrange_midi_tick(void);
 static void arrange_midi_check_input(void){
  if(workflow_synth_record_fault_serial&&workflow_synth_record_fault_serial()!=arrange_midi_input_serial)arrange_midi.fault=1;

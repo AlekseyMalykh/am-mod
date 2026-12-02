@@ -24,6 +24,16 @@ static int roll_song_local(int64_t song,int64_t*local){
 static int64_t roll_song_time(int64_t local){return roll_song_valid?roll_song_start-roll_song_offset+local:local;}
 #endif /* pattern editor: pad chose a row, click/B3 adds the event */
 static unsigned roll_input_held;
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+#include "synth.h"
+#pragma weak am_synth_instance_preview_on
+#pragma weak am_synth_instance_owned_off
+#pragma weak am_synth_instance_preview_reset
+static unsigned roll_synth_held,roll_synth_slot[16];static struct am_synth_handle roll_synth_handle[16];
+static void roll_synth_release(unsigned key){if(key<16&&(roll_synth_held&(1u<<key))&&am_synth_instance_owned_off){if(!am_synth_instance_owned_off(roll_synth_slot[key],roll_synth_handle[key])&&am_synth_instance_preview_reset)(void)am_synth_instance_preview_reset(roll_synth_slot[key]);roll_synth_held&=~(1u<<key);}}
+#else
+static void roll_synth_release(unsigned key){(void)key;}
+#endif
 static int roll_data_held,roll_data_moved; /* DATA held: encoder + fader draw a selection area */
 static void roll_data_begin_move(void){if(roll_data_held&&!roll_data_moved){if(!roll.range){roll.anchor_tick=roll.cursor_tick;roll.anchor_row=roll.cursor_row;}roll.range=1;roll_data_moved=1;}}
 static void roll_data_release(int shift){
@@ -194,6 +204,7 @@ static int roll_commit(void *user,const struct pr_plan *plan){
  roll_last_scan=0;return 1;
 }
 static void roll_close(void){
+ for(unsigned key=0;key<16;++key)roll_synth_release(key);
  cursor_play_cancel();
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  atomic_store(&pattern_lights_active,0);
@@ -691,7 +702,7 @@ static void roll_pad(unsigned pad,int pad_shift){
   if(program&&workflow_event_preview(program,&e,pad,roll.layer==PR_TUNE?1:8)==1)roll_audition=(int)pad;
  }repaint();
 }
-static void roll_pad_up(unsigned pad){if(pad<16&&(roll_input_held&(1u<<pad))){workflow_piano_input(NULL,NULL,pad);roll_input_held&=~(1u<<pad);}if(roll_audition>=0&&(unsigned)roll_audition==pad){workflow_event_preview_stop(0);roll_audition=-1;}}
+static void roll_pad_up(unsigned pad){roll_synth_release(pad);if(pad<16&&(roll_input_held&(1u<<pad))){workflow_piano_input(NULL,NULL,pad);roll_input_held&=~(1u<<pad);}if(roll_audition>=0&&(unsigned)roll_audition==pad){workflow_event_preview_stop(0);roll_audition=-1;}}
 #define ROLL_DIM .22f /* pads with events elsewhere; pads at the cursor are brighter, selected ones white */
 static int roll_show_transport(void){
 #ifdef MPC_PATTERN_TOOLS_TRIAL

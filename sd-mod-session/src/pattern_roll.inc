@@ -8,6 +8,7 @@ static void roll_pattern_open_view(int64_t phase){
  roll_pattern_melodic=0;
  if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
   pad=pt_pattern_synth_pad((unsigned)roll_pattern_index,binding.program_key,binding.carrier);
+ if(pattern_host_clip){struct pt_arr_clip clip;struct pt_track_instrument instrument;if(pt_arr_clip_by_id(pattern_host_clip,&clip)&&pt_arr_instrument(clip.track,&instrument)&&instrument.synth){int source=roll.count?roll.notes[0].sound:roll.rows[0];int same=1;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound!=source)same=0;if(same)pad=source;}}
  if(pad<0){pr_view_layer(&roll,PR_PADS,roll.rows[0]);pr_cursor(&roll,phase,0);return;}
  roll_pattern_melodic=1;roll_layer_open(PR_TUNE,pad);
  int pitch=120;int64_t nearest=INT64_MAX;
@@ -129,6 +130,15 @@ static void roll_pattern_audition(unsigned pad){
  unsigned sound=roll.layer==PR_PADS?(unsigned)(browse_bank*16+(int)pad):(unsigned)roll.sound;
  unsigned resolved=sound;int assignment=pattern_host_clip?pt_arr_audition_target(pattern_host_clip,sound,key,&resolved):2;
  if(!key||!assignment||(assignment==2&&!pt_pattern_pad_matches((unsigned)roll_pattern_index,sound,key))){say("Pattern instrument unavailable");return;}
+ if(assignment==3){
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+  int pitch=roll.layer==PR_TUNE?roll_pad_rows[pad]-60:60;roll_synth_release(pad);
+  if(pitch>=0&&pitch<128&&am_synth_instance_preview_on&&am_synth_instance_preview_on(resolved,(unsigned)pitch,(unsigned)clamp((int)(roll_input_velocity*127.f+.5f),1,127),roll_synth_handle+pad)){roll_synth_slot[pad]=resolved;roll_synth_held|=1u<<pad;}else say("Synth audition unavailable");
+#else
+  say("Synth audition unavailable in this build");
+#endif
+  return;
+ }
  sound=resolved;
  int note=FN(0x157f800,int(*)(void*,int))(c,(int)sound);if(note<0||note>127)return;
  struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)note,0,roll_editing?pr_grid_ticks(roll.grid):0,100,0,roll_input_velocity);

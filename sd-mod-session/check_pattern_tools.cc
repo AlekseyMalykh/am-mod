@@ -125,7 +125,7 @@ int main(){
     try{pt_archive_read(nullptr,nullptr,read_original);}catch(const std::exception&){refused=true;}assert(refused&&pt_arr_info(&info)&&info.clips==1&&pt_count()==2);
     Input dangling("");dangling.count=0;dangling.bounds();dangling.song(song_saved);std::memmove(dangling.members,dangling.members+48,48);dangling.count=1;dangling.bounds();input=&dangling;refused=false;
     try{pt_archive_read(nullptr,nullptr,read_original);}catch(const std::exception&){refused=true;}assert(refused&&pt_count()==2);
-    Input future_song(library_saved);future_song.song("AAR5 opaque song\n");read(future_song);pt_expect_epoch(pt_epoch());assert(pt_arr_info(&info)&&info.read_only&&!pt_remove(0)&&!pt_arr_add_track("New",&row));
+    Input future_song(library_saved);future_song.song("AAR6 opaque song\n");read(future_song);pt_expect_epoch(pt_epoch());assert(pt_arr_info(&info)&&info.read_only&&!pt_remove(0)&&!pt_arr_add_track("New",&row));
     pt_archive_save(nullptr,nullptr,original);assert(arrangement_written==future_song.arrangement&&written==library_saved);
     pt_reset();pt_expect_epoch(0);pr_destroy(&roll);
     assert(!pt_native_plan_current(native_plan,native_destination));

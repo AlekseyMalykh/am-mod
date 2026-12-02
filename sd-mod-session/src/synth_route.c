@@ -4,6 +4,7 @@
 #if ATOMIC_CHAR_LOCK_FREE!=2 || ATOMIC_LONG_LOCK_FREE!=2 || ATOMIC_LLONG_LOCK_FREE!=2 || ATOMIC_INT_LOCK_FREE!=2
 #error Synth route publication requires lock-free atomics
 #endif
+extern void am_synth_tracks_stop(void) __attribute__((weak));
 static _Atomic unsigned ready,carrier;
 static _Atomic unsigned char key[128];
 static _Atomic uint64_t serial,generation,stop_serial=1;
@@ -12,7 +13,7 @@ void am_synth_route_stop(void){
  unsigned advanced=0;
  for(unsigned attempt=0;attempt<64&&s!=UINT64_MAX;++attempt)if(atomic_compare_exchange_weak(&stop_serial,&s,s+1)){advanced=1;break;}
  if(!advanced){atomic_store(&ready,0);atomic_store(&stop_serial,UINT64_MAX);}
- (void)am_synth_owned_reset();
+ (void)am_synth_owned_reset();if(am_synth_tracks_stop)am_synth_tracks_stop();
 }
 uint64_t am_synth_route_stop_serial(void){return atomic_load_explicit(&stop_serial,memory_order_acquire);}
 void am_synth_route_clear(void){if(atomic_exchange_explicit(&ready,0,memory_order_acq_rel))(void)am_synth_owned_reset();}

@@ -1,13 +1,13 @@
-/* Real Synth queue/DSP; inspect audio-owned voices to verify exact ownership. */
+/* Real Synth queue/DSP; inspect audio-owned state()->voices to verify exact ownership. */
 #define MPC_PAD_MIDI_RECORDING_TRIAL 1
 #include "src/synth.c"
 #include <assert.h>
 #include <stdio.h>
 static unsigned live_owned(struct am_synth_handle h){
- unsigned n=0;for(unsigned i=0;i<VOICES;++i)n+=voices[i].owner.id==h.id&&voices[i].owner.epoch==h.epoch&&voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE;return n;
+ unsigned n=0;for(unsigned i=0;i<VOICES;++i)n+=state()->voices[i].owner.id==h.id&&state()->voices[i].owner.epoch==h.epoch&&state()->voices[i].env!=ENV_OFF&&state()->voices[i].env!=ENV_RELEASE;return n;
 }
 static unsigned live_legacy(unsigned note){
- unsigned n=0;for(unsigned i=0;i<VOICES;++i)n+=!voices[i].owner.id&&voices[i].note==note&&voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE;return n;
+ unsigned n=0;for(unsigned i=0;i<VOICES;++i)n+=!state()->voices[i].owner.id&&state()->voices[i].note==note&&state()->voices[i].env!=ENV_OFF&&state()->voices[i].env!=ENV_RELEASE;return n;
 }
 static float render(void){
  float l[256]={0},r[256]={0},energy=0;am_synth_render_add(l,r,256);
@@ -48,18 +48,18 @@ int main(void){
  for(unsigned i=0;i<QUEUE;++i)am_synth_cc(71,100);
  assert(am_synth_owned_reset());render();assert(!live_owned(b)&&live_legacy(67)==1);
  /* An unpublished producer cannot resurrect a revoked On after reset. */
- unsigned h=atomic_load(&event_head);assert(h==atomic_load(&event_tail));
- atomic_store(&event_head,h+1);assert(am_synth_owned_on(69,100,&a));
+ unsigned h=atomic_load(&state()->event_head);assert(h==atomic_load(&state()->event_tail));
+ atomic_store(&state()->event_head,h+1);assert(am_synth_owned_on(69,100,&a));
  assert(am_synth_owned_reset());render();assert(!live_owned(a));
- event_queue[h%QUEUE].command=(struct synth_command){2u<<16|71u,0,0};
- atomic_store(&event_queue[h%QUEUE].sequence,h+1);render();assert(!live_owned(a));
+ state()->event_queue[h%QUEUE].command=(struct synth_command){2u<<16|71u,0,0};
+ atomic_store(&state()->event_queue[h%QUEUE].sequence,h+1);render();assert(!live_owned(a));
  /* Transactional rejection at On capacity; no borrowed handle or ID reuse. */
  for(unsigned i=0;i<QUEUE-16;++i)am_synth_cc(71,100);
  a=(struct am_synth_handle){777,77};assert(!am_synth_owned_on(60,100,&a)&&a.id==777&&a.epoch==77);render();
  am_synth_note(67,0,0);assert(am_synth_owned_reset());
  for(unsigned i=0;i<1000;++i)render();
  assert(!am_synth_active());
- atomic_store(&owned_serial,UINT64_MAX);assert(!am_synth_owned_on(60,100,&a));
- atomic_store(&owned_epoch,UINT32_MAX);assert(!am_synth_owned_reset());
+ atomic_store(&state()->owned_serial,UINT64_MAX);assert(!am_synth_owned_on(60,100,&a));
+ atomic_store(&state()->owned_epoch,UINT32_MAX);assert(!am_synth_owned_reset());
  puts("PASS owned Synth: independent unisons/velocity, stale Off, stealing, queue retry, reset barrier, legacy isolation, finite PCM");
 }

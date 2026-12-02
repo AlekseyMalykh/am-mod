@@ -62,7 +62,9 @@ int pt_arr_multi(const uint64_t*ids,unsigned n,int64_t dt,int drow,int mode);
 int pt_rename(uint64_t pattern,const char*name);
 int pt_arr_rename_track(uint64_t track,const char*name);
 int pt_arr_track_state(uint64_t,int,int);
-struct pt_track_instrument {char program[128];unsigned pad;};
+struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];};
+struct pt_track_synth {uint64_t id;unsigned output;unsigned char parameters[36];};
+int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
 int pt_arr_instrument(uint64_t,struct pt_track_instrument*);
 int pt_arr_set_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);
 /* Resolves a clip track override. 1 explicit / 2 inherited / 0 stale or mismatched. */

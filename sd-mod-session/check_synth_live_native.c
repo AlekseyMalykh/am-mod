@@ -55,7 +55,7 @@ static void synth_fault(int signal,siginfo_t*info,void*context){
  ucontext_t*u=context;fprintf(stderr,"TRACE lr=%lx x0=%lx x1=%lx x2=%lx\n",(unsigned long)(u->uc_mcontext.regs[30]-base),(unsigned long)u->uc_mcontext.regs[0],(unsigned long)u->uc_mcontext.regs[1],(unsigned long)u->uc_mcontext.regs[2]);fault(signal,info,context);
 }
 static void backend_sink(void*owner,uint64_t offset,int route,void*out,const void*command){
- assert(owner==program_data+0xdf0&&route==321&&(!out||out==track_data+0x228||out==second_track+0x228));assert(((const unsigned char*)command)[0]==50);
+ assert(owner==program_data+0xdf0&&route==321&&(!out||out==track_data+0x228||out==second_track+0x228));assert(((const unsigned char*)command)[0]>=50&&((const unsigned char*)command)[0]<=52);
  backend_offset=offset;++backend_count;
  if(midi_layer)FN(0x28a8d00,void(*)(void*,uint64_t,int,const void*))(midi_backend,offset,route,command);
 }
@@ -69,7 +69,7 @@ static void notification(void*owner,int changed){
  if(action==1)am_synth_route_stop();
  if(action==2){struct am_synth_binding b;assert(am_synth_binding_capture("native-synth-program",15,&b));++project_generation;assert(am_synth_route_publish(&b,project_generation));}
 }
-static void *instrument_get(void*p,int pad){assert(p==program_data&&pad==15);return instrument_data;}
+static void *instrument_get(void*p,int pad){assert(p==program_data&&pad>=13&&pad<=15);return instrument_data;}
 static int sample_exists(void*p){assert(p==instrument_data);return occupied;}
 static unsigned drain_gate(void*filter,unsigned kind,unsigned flags){(void)filter;(void)flags;assert(kind==2||kind==3);++drain_filter_count;return drain_gate_open;}
 static void drain_tail(void*owner,unsigned offset,unsigned flags){(void)owner;(void)offset;(void)flags;++drain_tail_count;}
@@ -91,6 +91,9 @@ static void filter_init(unsigned char*filter){
 }
 static unsigned count_synth(void){unsigned count=0;for(unsigned i=0;i<LIVE_COUNT;++i)count+=!!live[i].synth.occurrence;return count;}
 static struct live_note *latest(void){struct live_note*n=NULL;for(unsigned i=0;i<LIVE_COUNT;++i)if(live[i].synth_handled&&(!n||live[i].id>n->id))n=live+i;assert(n);return n;}
+static float bank_energy[9];
+static int bank_emit(void*context,unsigned output,const float*l,const float*r,unsigned frames){(void)context;assert(output<9);for(unsigned i=0;i<frames;++i){assert(isfinite(l[i])&&isfinite(r[i]));bank_energy[output]+=fabsf(l[i])+fabsf(r[i]);}return 1;}
+static void bank_render(void){memset(bank_energy,0,sizeof bank_energy);assert(am_synth_tracks_render(256,bank_emit,NULL));}
 static void render(void){float left[256]={0},right[256]={0};am_synth_render_add(left,right,256);}
 static void push(void*scheduler,const struct step_event*event,uint64_t end,void*track){
  unsigned char entry[96]={0};memcpy(entry,event,sizeof *event);memcpy(entry+56,&end,8);entry[64]=50;
@@ -402,6 +405,7 @@ int main(int argc,char**argv){
  uint64_t faults=synth_faults;due(scheduler,&event,3360);assert(synth_faults==faults+1&&!count_synth());
  render();for(unsigned i=0;i<300;++i)render();assert(!am_synth_peek(&state)||!state.voices);
  #include "check_arrange_voice_reconcile.inc"
+ #include "check_synth_track_native.inc"
  void*storage;memcpy(&storage,scheduler+0x6c8,8);free(storage);memcpy(&storage,foreign+0x6c8,8);free(storage);
  memcpy(&storage,scheduler+0x6e8,8);free(storage);
  puts("PASS native Synth: real common Engine scope/scheduling, native Track cancel with cross-Track/Engine isolation and retry after partial failure, native tail clamping with positive/zero/negative remaining duration and loop identities, stock Track/filters/MIDI, three due paths, drain/exception scopes, queue-full panic");return 0;

@@ -22,6 +22,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "pad_palette.h"
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+#include "pattern_tools.h"
+#endif
 #include "sample_mute.h"
 #ifdef MPC_MIXER_LIVE
 #include "mixer_sample_feedback.h"
@@ -1425,19 +1428,27 @@ void step_native_set_render_from(int64_t from){step_native_set_render_range(from
 #include "arrange_audio_cache.h"
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #include "arrange_audio_player.h"
+#include "synth_tracks.h"
+#pragma weak am_synth_tracks_export_enabled
 #include "pattern_tools.h"
 static _Atomic unsigned render_audio_direct; /* 0 native, 1 live Arrange, 2 offline Arrange */
 int step_native_arrange_audio_export(void){return atomic_load(&render_audio_direct)==2;}
 void step_native_arrange_audio_collect(void){arrange_audio_player_collect(pt_epoch(),render_audio_direct);}
 void step_native_arrange_audio_enable(int on){arrange_audio_player_enable(on&&render_audio_direct);}
-void step_native_set_audio_direct(int on){render_audio_direct=on==1||on==2?(unsigned)on:0;if(!on)arrange_audio_player_enable(0);}
+void step_native_set_audio_direct(int on){if(am_synth_tracks_export_enabled)am_synth_tracks_export_enabled(on==2);render_audio_direct=on==1||on==2?(unsigned)on:0;if(!on)arrange_audio_player_enable(0);}
 #endif
 static struct arrange_audio_window render_audio[ARRANGE_AUDIO_WINDOWS];
 #endif
 static int render_live;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+int step_native_arrange_synth_prepare(void);
+#endif
 /* Shared writer: whole arrangement into (seq,list). seq_index is for messages only. */
 static int render_into(void *c,void *things,void *seq,void *list,int confirm,char*msg,unsigned msg_size)
 {
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(!step_native_arrange_synth_prepare()){snprintf(msg,msg_size,"Synth routing: no free carrier or changed project");return -1;}
+#endif
     void *program=FIELD(things,0xb8,void*);
     if(!program||!seq||!list){snprintf(msg,msg_size,"Sequence has no event list");return -1;}
     const char *key=FIELD(program,0xdc8,const char*);
@@ -1513,6 +1524,10 @@ int step_native_render_arrangement(int confirm,char*msg,unsigned msg_size)
     if(!msg||!msg_size)return -1;
     msg[0]=0;
     if(!on_ui()){snprintf(msg,msg_size,"Arrange render: wrong thread");return -1;}
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    struct pt_track_synth instruments[8];if(pt_arr_synths(instruments,8)>0){snprintf(msg,msg_size,"Independent Synth: use Mixdown or Stems");return -1;}
+#endif
+
     if(atomic_load(&clock_running)||atomic_load(&clock_recording)){snprintf(msg,msg_size,"Stop transport first");return -1;}
     void *c=core_step_controller();
     void *things=c?FIELD(c,0x248,void*):NULL;
@@ -1684,6 +1699,41 @@ static void read_sample_for_pad(int pad,char out[513])
 #include "pattern_tools.h"
 #include "synth_archive.h"
 #pragma weak am_synth_archive_snapshot
+#include "synth_tracks.h"
+#pragma weak am_synth_tracks_publish
+#pragma weak am_synth_tracks_clear
+#pragma weak am_synth_track_binding
+#pragma weak am_synth_archive_generation
+static uint64_t track_synth_receipt,track_synth_epoch,track_synth_generation;
+static void*track_synth_program;
+int step_native_arrange_synth_prepare(void){
+ if(!on_ui())return 0;
+ struct pt_track_synth instruments[8];int count=pt_arr_synths(instruments,8);if(count<0)return 0;
+ if(!count){if(track_synth_receipt&&am_synth_tracks_clear)am_synth_tracks_clear();track_synth_receipt=0;return 1;}
+ if(!am_synth_tracks_publish||!am_synth_archive_generation)return 0;
+ void*c=core_step_controller();void*things=c?FIELD(c,0x248,void*):NULL;void*program=things?FIELD(things,0xb8,void*):NULL;
+ const char*key=program?FIELD(program,0xdc8,const char*):NULL;if(!key||!key[0]||strnlen(key,128)>=128)return 0;
+ uint64_t epoch=pt_epoch(),receipt=pt_serial(),generation=am_synth_archive_generation();
+ if(receipt==track_synth_receipt&&epoch==track_synth_epoch&&generation==track_synth_generation&&program==track_synth_program)return 1;
+ uint64_t reserved[2]={0};if(!pt_arr_audio_reserved(reserved))return 0;
+ for(int i=0;i<count;++i){unsigned old;if(am_synth_track_binding&&am_synth_track_binding(instruments[i].id,epoch,&old))reserved[old/64]&=~(UINT64_C(1)<<(old%64));}
+ for(unsigned index=0;index<pt_count();++index)for(unsigned pad=0;pad<128;++pad)if(pt_note_number(index,pad)>=0)reserved[pad/64]|=UINT64_C(1)<<(pad%64);
+ struct pt_arrangement song;if(!pt_arr_info(&song))return 0;
+ for(unsigned i=0;i<song.tracks;++i){struct pt_arr_track t;struct pt_track_instrument v;if(pt_arr_track_at(i,&t)&&pt_arr_instrument(t.id,&v)&&!v.synth&&v.program[0])reserved[v.pad/64]|=UINT64_C(1)<<(v.pad%64);}
+ struct am_synth_binding legacy;uint64_t revision;unsigned mode;if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&legacy,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)reserved[legacy.carrier/64]|=UINT64_C(1)<<(legacy.carrier%64);
+ struct am_track_synth values[8]={0};
+ for(int i=0;i<count;++i){unsigned carrier=128,old=128;if(am_synth_track_binding)am_synth_track_binding(instruments[i].id,epoch,&old);
+  for(int pass=0;pass<2&&carrier==128;++pass)for(int p=pass?127:(int)old;p>=0;--p){if(p>=128){if(!pass)break;continue;}unsigned pad=(unsigned)p;if(!(reserved[pad/64]&(UINT64_C(1)<<(pad%64)))){
+   int note=FIELD(program,0x12a8+pad*4,int);void*instrument=FN(0x286bbe0,void*(*)(void*,int))(program,p);
+   if(note>=0&&note<128&&FIELD(program,0x14a8+(unsigned)note*4,int)==p&&instrument&&!FN(0x2804760,int(*)(void*))(instrument)){carrier=pad;break;}}
+   if(!pass)break;}
+  if(carrier==128)return 0;
+  reserved[carrier/64]|=UINT64_C(1)<<(carrier%64);
+  values[i].id=instruments[i].id;values[i].carrier=carrier;values[i].output=instruments[i].output;memcpy(values[i].parameters,instruments[i].parameters,36);
+ }
+ if(pt_epoch()!=epoch||pt_serial()!=receipt||!am_synth_tracks_publish(key,epoch,generation,values,(unsigned)count))return 0;
+ track_synth_receipt=receipt;track_synth_epoch=epoch;track_synth_generation=generation;track_synth_program=program;return 1;
+}
 int step_native_arrange_instrument(unsigned pad,struct pt_track_instrument*out,char*name,unsigned size){
  if(!on_ui()||pad>=128||!out||!name||!size)return 0;
  void*c=core_step_controller();void*things=c?FIELD(c,0x248,void*):NULL;void*program=things?FIELD(things,0xb8,void*):NULL;

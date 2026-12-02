@@ -32,7 +32,7 @@ int step_pattern_open_clip(uint64_t id,int64_t phase,void(*redraw)(void),void(*s
  if(!separated||!pt_arr_clip_by_id(id,&clip)||pt_serial()!=receipt)return 0;
  if(!step_pattern_open(clip.pattern,phase,redraw))return 0;
  if(pt_serial()!=receipt){roll_close();return 0;}
- pattern_host_clip=id;pattern_separated=separated;
+ pattern_host_clip=id;pattern_separated=separated;roll_pattern_open_view(phase%roll.length);browse_bank=roll.layer==PR_PADS?roll.rows[roll.cursor_row]/16:roll.sound/16;
  roll_song_valid=1;roll_song_start=clip.start;roll_song_length=clip.length;roll_song_offset=clip.offset;return 1;
 }
 static void pattern_separate_selection(int copy){

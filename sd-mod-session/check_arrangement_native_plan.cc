@@ -84,6 +84,7 @@ int main(){
      NativeArrangementPlan p;assert(prepare_native_plan(routed,d,nullptr,p)==NativePlanResult::ok);
      for(unsigned i=0;i<routed.notes.size();++i)if(routed.notes[i].target==0){assert(p.notes[i].pad==33&&p.notes[i].native.data[32]==d.pad_to_note[33]);assert(!std::memcmp(p.notes[i].native.data,routed.notes[i].native.data,32));}
      d.any_program=false;assert(!p.matches(routed,d));}
+    {auto routed=prepared;auto d=destination;routed.targets[0].synth_track=77;d.synth_carriers[77]=33;NativeArrangementPlan p;assert(prepare_native_plan(routed,d,nullptr,p)==NativePlanResult::ok);for(unsigned i=0;i<routed.notes.size();++i)if(routed.notes[i].target==0)assert(p.notes[i].pad==33&&p.notes[i].native.data[32]==d.pad_to_note[33]);d.synth_carriers.clear();refuse(routed,d,NativePlanResult::mapping_unavailable);}
     unsigned failures=0;bool done=false;
     auto allocation_input=prepared;auto allocation_destination=destination;
     allocation_destination.program_key=std::string(70,'p');for(auto&t:allocation_input.targets)t.program_key=allocation_destination.program_key;

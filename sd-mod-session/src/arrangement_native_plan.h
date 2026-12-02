@@ -2,6 +2,7 @@
 #define AM_ARRANGEMENT_NATIVE_PLAN_H
 #include "arrangement.h"
 #include <array>
+#include <map>
 namespace am_pattern {
 /* Value-only preflight for the first single-native-Track backend. A future
  * owner must obtain these values under a real Project/Program/Sequence lease.
@@ -14,6 +15,7 @@ struct NativeDestination {
     /* Render into the one project Program: match routes by pad, not by Program key. */
     bool any_program=false;
     std::array<int,128>pad_to_note,note_to_pad;
+    std::map<Id,unsigned>synth_carriers;
     NativeDestination(){pad_to_note.fill(-1);note_to_pad.fill(-1);}
 };
 enum class NativePlanResult {ok,invalid,limit,stale,transport_unavailable,

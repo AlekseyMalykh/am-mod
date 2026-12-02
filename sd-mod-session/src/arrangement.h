@@ -7,7 +7,7 @@ namespace am_pattern {
 constexpr unsigned arrangement_track_limit=32,arrangement_clip_limit=512;
 /* Empty program_key inherits every original pattern route. Explicit pad routing
  * changes the playback destination only; recorded note/row identity is retained. */
-struct TrackInstrument {std::string program_key;unsigned pad=0;};
+struct TrackInstrument {std::string program_key;unsigned pad=0;bool synth=false;unsigned output=0;std::array<unsigned char,36>parameters{};};
 struct ArrangementTrack {Id id=0;std::string name;bool muted=false,solo=false;TrackInstrument instrument;};
 struct ArrangementClip {
     Id id=0,track=0,pattern=0;
@@ -41,7 +41,7 @@ struct Arrangement {
     Result clip_state(Id,bool,const Library&);
     Result song_length(std::int64_t,const Library&);
 };
-struct InstrumentTarget {std::string program_key;unsigned pad=0,source_note=0;bool explicit_program=false;};
+struct InstrumentTarget {std::string program_key;unsigned pad=0,source_note=0;bool explicit_program=false;Id synth_track=0;};
 struct ScheduledNote {
     step_event native{};
     Id track=0,clip=0,pattern=0,event=0;

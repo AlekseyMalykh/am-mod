@@ -7,7 +7,7 @@
 static struct am_synth_sequence player;
 static struct am_synth_sequence_voice a,b;
 static void render(void){float l[128]={0},r[128]={0};am_synth_render_add(l,r,128);for(unsigned i=0;i<128;++i)assert(isfinite(l[i])&&isfinite(r[i]));}
-static unsigned held(void){unsigned n=0;for(unsigned i=0;i<VOICES;++i)n+=voices[i].owner.id&&voices[i].env!=ENV_OFF&&voices[i].env!=ENV_RELEASE;return n;}
+static unsigned held(void){unsigned n=0;for(unsigned i=0;i<VOICES;++i)n+=state()->voices[i].owner.id&&state()->voices[i].env!=ENV_OFF&&state()->voices[i].env!=ENV_RELEASE;return n;}
 int main(void){
  struct am_midi_event e={.tick=7600,.duration=960,.tune=0,.source_note=51,.velocity=73,.probability=25,.repeats=4};
  assert(am_synth_sequence_configure(&player,1)==1);

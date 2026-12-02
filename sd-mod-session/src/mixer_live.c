@@ -9,6 +9,9 @@
 #include <math.h>
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #include "arrange_audio_player.h"
+#include "synth_tracks.h"
+#pragma weak am_synth_tracks_render_at
+static int synth_emit(void*bus,unsigned output,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate_destination(bus,output,l,r)==MIXER_BUS_OK;}
 static _Thread_local const void*arrange_offline_position;
 extern int mixer_live_native_input_position(void*) __attribute__((weak));
 static int arrange_emit(void*bus,unsigned pad,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate(bus,pad,l,r,2,0)==MIXER_BUS_OK;}
@@ -103,6 +106,7 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     struct mixer_live*s=user;
     s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
 #ifdef MPC_ARRANGE_PCM_TRIAL
+    if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
     {_Alignas(8) unsigned char position[88];int have=0;
         if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
         else if(!offline_kit_vptr&&mixer_live_native_input_position)have=mixer_live_native_input_position(position)&&position[56];

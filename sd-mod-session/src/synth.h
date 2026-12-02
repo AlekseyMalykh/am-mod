@@ -1,10 +1,11 @@
 #ifndef AM_SYNTH_H
 #define AM_SYNTH_H
+#define AM_SYNTH_INSTANCES 9u /* legacy Synth plus eight independent instruments */
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Minimal polyphonic synth (trial). Notes on the synth MIDI channel (default 16) play it; the output is added to the
+/* Legacy project Synth plus explicit isolated instrument contexts (trial). Notes on the synth MIDI channel (default 16) play it; the output is added to the
  * shared input chain so Input FX, monitoring and recording treat it as an input source.
  * CC on channel 16: 70 wave (0 sine, 1 saw, 2 square, 3 triangle), 71 cutoff, 72 release,
  * 73 attack, 75 decay, 76 sustain, 7 level. */
@@ -50,6 +51,19 @@ unsigned am_synth_param_get(unsigned index);
 int am_synth_param_value_valid(unsigned index,unsigned value);
 void am_synth_param_set(unsigned index,unsigned value);
 void am_synth_render_add(float *left,float *right,unsigned frames);
+unsigned am_synth_instance_param_get(unsigned slot,unsigned index);
+int am_synth_instance_param_set(unsigned slot,unsigned index,unsigned value);
+void am_synth_instance_render(unsigned slot,float*,float*,unsigned);
+int am_synth_instance_active(unsigned slot);
+int am_synth_instance_peek(unsigned slot,struct am_synth_state*);
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+int am_synth_instance_owned_on(unsigned,unsigned,unsigned,struct am_synth_handle*);
+int am_synth_instance_preview_on(unsigned,unsigned,unsigned,struct am_synth_handle*);
+int am_synth_instance_preview_reset(unsigned);
+int am_synth_instance_owned_off(unsigned,struct am_synth_handle);
+int am_synth_instance_owned_reset(unsigned);
+int am_synth_instance_clear(unsigned);
+#endif
 #ifdef __cplusplus
 }
 #endif

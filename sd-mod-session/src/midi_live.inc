@@ -7,7 +7,7 @@ struct live_note {
  struct am_midi_event source;uint16_t mask;unsigned char choices[16];
  struct live_route routes[4];
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
- struct am_synth_sequence_voice synth;uint64_t synth_stop,synth_generation;uintptr_t synth_heap;int64_t synth_anchor;unsigned synth_handled,synth_cancel_pending,synth_has_anchor,synth_source_channel;
+ struct am_synth_sequence_voice synth;uint64_t synth_stop,synth_generation;uintptr_t synth_heap;int64_t synth_anchor;unsigned synth_slot,synth_handled,synth_cancel_pending,synth_has_anchor,synth_source_channel;
 #endif
 };
 static struct live_note live[LIVE_COUNT];

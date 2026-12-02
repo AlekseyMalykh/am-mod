@@ -16,6 +16,8 @@ tracked+=['src/piano_roll_transport.inc']
 tracked+=['src/synth_archive.h','src/synth_binding.h','src/synth.h']
 tracked+=['src/pattern_library.h','check_track_instrument.inc']
 
+tracked+=['src/synth_values.h','src/synth_tracks.h']
+
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
 before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')

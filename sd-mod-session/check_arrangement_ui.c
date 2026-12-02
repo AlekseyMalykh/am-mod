@@ -73,10 +73,12 @@ static void check_track_instrument(void){
  uint64_t before=pt_serial();action(22);assert(arrange_menu==9&&!arrange_pick);turn(DATA_ENCODER,17,0);assert(arrange_pick==17&&pt_serial()==before);shot();press(B1,0);assert(!arrange_menu&&pt_serial()==before);
  action(22);turn(DATA_ENCODER,17,0);press(B3,0);struct pt_track_instrument value;assert(!arrange_menu&&pt_arr_instrument(row,&value)&&value.pad==16&&!strcmp(value.program,"program"));
  press(MINUS,1);assert(pt_arr_instrument(row,&value)&&!value.program[0]);press(PLUS,1);assert(pt_arr_instrument(row,&value)&&value.pad==16);
- action(22);assert(arrange_pick==17);turn(K1,127,0);assert(arrange_pick==128);shot();turn(DATA_ENCODER,1,0);assert(arrange_pick==128);turn(DATA_ENCODER,127,0);assert(arrange_pick==127);
+ action(22);assert(arrange_pick==17);turn(K1,127,0);assert(arrange_pick==129);shot();turn(DATA_ENCODER,1,0);assert(arrange_pick==129);turn(DATA_ENCODER,127,0);assert(arrange_pick==128);
  assert(pt_arr_rename_track(row,"Changed"));before=pt_serial();press(B3,0);assert(arrange_menu==9&&pt_serial()==before);press(B1,0);
  action(22);arrange_pick=0;press(B3,0);assert(pt_arr_instrument(row,&value)&&!value.program[0]);
- transport_state=3;action(22);assert(arrange_menu!=9);transport_state=2;arrange_play_state=0;press(B1,0);pt_reset();pt_expect_epoch(0);
+ transport_state=3;action(22);assert(arrange_menu!=9);transport_state=2;arrange_play_state=0;press(B1,0);
+ action(22);arrange_pick=129;press(B3,0);assert(arrange_menu==10);uint64_t draft_serial=pt_serial();turn(K1,127,0);assert(arrange_synth_draft.output==8&&pt_serial()==draft_serial);turn(DATA_ENCODER,1,0);turn(K1,127,0);assert(arrange_synth_draft.parameters[0]==3);shot();press(B1,0);assert(pt_serial()==draft_serial);
+ action(22);arrange_pick=129;press(B3,0);turn(K1,127,0);turn(DATA_ENCODER,1,0);turn(K1,127,0);press(B3,0);assert(!arrange_menu&&pt_arr_instrument(row,&value)&&value.synth&&value.output==8&&value.parameters[0]==3);press(MINUS,1);assert(pt_arr_instrument(row,&value)&&!value.synth);press(PLUS,1);assert(pt_arr_instrument(row,&value)&&value.synth);action(22);assert(arrange_pick==129);press(B1,0);pt_reset();pt_expect_epoch(0);
  puts("PASS track instrument UI: grouped action, cancel, encoder bounds, apply, Undo/Redo, stale dialog and running transport refusal; painter bounded");
 }
 static void shot(void){paint(screen_obj,(void*)0x10);}

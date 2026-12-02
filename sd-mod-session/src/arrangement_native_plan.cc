@@ -32,13 +32,14 @@ NativePlanResult prepare_native_plan(const PreparedArrangement&prepared,const Na
         ||destination.note_to_pad[i]<-1||destination.note_to_pad[i]>127)return NativePlanResult::invalid;
     for(const auto&t:prepared.targets){
         if(t.pad>=128||t.source_note>=128)return NativePlanResult::invalid;
-        if(!destination.any_program||t.explicit_program){
+        if(!t.synth_track&&(!destination.any_program||t.explicit_program)){
             if(t.program_key==unassigned_program_key)return NativePlanResult::program_mismatch;
             if(!identity(t.program_key))return NativePlanResult::invalid;
             if(t.program_key!=destination.program_key)return NativePlanResult::program_mismatch;
         }
-        int note=destination.pad_to_note[t.pad];
-        if(note<0||destination.note_to_pad[(unsigned)note]!=int(t.pad))return NativePlanResult::mapping_unavailable;
+        unsigned pad=t.pad;if(t.synth_track){auto it=destination.synth_carriers.find(t.synth_track);if(it==destination.synth_carriers.end()||it->second>=128)return NativePlanResult::mapping_unavailable;pad=it->second;}
+        int note=destination.pad_to_note[pad];
+        if(note<0||destination.note_to_pad[(unsigned)note]!=int(pad))return NativePlanResult::mapping_unavailable;
     }
     std::int64_t previous=-1;
     /* Validate every value before allocating the result. A forged tag-4 event
@@ -58,9 +59,10 @@ NativePlanResult prepare_native_plan(const PreparedArrangement&prepared,const Na
     for(const auto&n:prepared.notes){
         const auto&t=prepared.targets[n.target];NativeBoundNote note;
         note.native=n.native;note.native.type&=~0x100u;
-        note.native.data[32]=(unsigned char)destination.pad_to_note[t.pad];
+        unsigned pad=t.synth_track?destination.synth_carriers.at(t.synth_track):t.pad;
+        note.native.data[32]=(unsigned char)destination.pad_to_note[pad];
         note.track=n.track;note.clip=n.clip;note.pattern=n.pattern;note.event=n.event;
-        note.cycle=n.cycle;note.pad=t.pad;note.source_note=t.source_note;result.notes.push_back(note);
+        note.cycle=n.cycle;note.pad=pad;note.source_note=t.source_note;result.notes.push_back(note);
     }
     out=std::move(result);return NativePlanResult::ok;
 }

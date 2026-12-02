@@ -669,6 +669,9 @@ int song_ui_button(void *e,int shift)
 #endif
             struct song_ref song;
             unsigned selected=export_kind(atomic_load(&export_choice));
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+            if(arrange_export_active()&&(selected==1||selected>=4)){struct pt_track_synth instruments[8];if(pt_arr_synths(instruments,8)>0){say("Independent Synth: use Mixdown or Stems");repaint(screen);return 1;}}
+#endif
             if(!song_ref(&song)||(!song.count&&selected!=5))return 1;
             if(!song_export_ready(selected)){repaint(screen);return 1;}
 #ifdef MPC_MIDI_TOOLS

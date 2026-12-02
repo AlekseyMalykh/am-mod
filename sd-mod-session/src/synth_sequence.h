@@ -10,13 +10,13 @@ enum am_synth_sequence_result {AM_SYNTH_SEQUENCE_INVALID=-2,AM_SYNTH_SEQUENCE_BU
     AM_SYNTH_SEQUENCE_IGNORED=0,AM_SYNTH_SEQUENCE_ACCEPTED=1};
 /* Embed one token in the existing native/MIDI live_note. No second event pool. */
 struct am_synth_sequence_voice {uint64_t epoch,transport,occurrence;struct am_synth_handle handle;unsigned releasing;};
-/* One music-executor owner for the current single Synth engine. Zero-init;
+/* One music-executor owner per Synth engine; slot zero is the legacy Synth. Zero-init;
  * never copy live state, serialize it, or call it from UI/audio concurrently.
  * This is an event sink, not a clock: native accepted/scheduled On and exact
  * scheduled Off call these functions. No duration timer, probability reroll,
  * ratchet expansion, selected-pad lookup or instrument inference occurs here.
  * A future adapter must first resolve an explicit validated Synth binding. */
-struct am_synth_sequence {uint64_t epoch,transport,last_occurrence;};
+struct am_synth_sequence {uint64_t epoch,transport,last_occurrence;unsigned slot;};
 /* New binding/project requires a monotonically increasing source epoch.
  * Native/runtime identities belong to the adapter, not to this value sink. */
 int am_synth_sequence_configure(struct am_synth_sequence*,uint64_t epoch);
