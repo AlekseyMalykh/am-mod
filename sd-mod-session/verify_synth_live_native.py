@@ -12,6 +12,8 @@ sources+=['src/resample_fast_native.cc','src/resample_fast_plan.c','src/resample
 sources+=['src/arrangement_native_material.cc']
 tracked+=['src/arrangement_native_material.h']
 tracked+=sources+['src/arrangement.h','src/arrangement_native_plan.h','src/pattern_model.h','src/pattern_library.h','src/midi_event.h','src/step_native.h','src/synth_phone_gate.h','src/resample_fast_native.h','src/resample_fast_plan.h','src/resample_fault.h','src/resample_output_file.h','src/resample_file_probe.h']
+tracked+=['src/arrange_voice_key.h','src/midi_native.h','check_arrange_voice_reconcile.inc']
+
 digest=lambda:{f:hashlib.sha256((R/f).read_bytes()).hexdigest() for f in tracked};before=digest();checks=[]
 for mode,extra in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
     objects=[]

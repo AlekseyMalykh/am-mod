@@ -5,6 +5,8 @@
 #include <string.h>
 #define FIELD(p,off,type) (*(type *)((char *)(p)+(off)))
 static _Atomic int current=-1,variant;
+static _Atomic int playback=-1;
+void seq_mutes_playback_source(int sequence){atomic_store(&playback,sequence==-2?-2:sequence>=0&&sequence<128?sequence:-1);}
 /* Audio-path snapshot: one bit per MIDI note (the note -> pad map of the current program applied). */
 static _Atomic uint64_t gate_serial,gate_notes[2];
 static _Atomic unsigned gate_hits;
@@ -15,8 +17,9 @@ void seq_mutes_refresh(void *program,void *sequence)
     int index=FIELD(sequence,0x480,int);
     if(index<0||index>=128)index=-1;
     atomic_store(&current,index);
+    int source=atomic_load(&playback);int gate_index=source==-2?-1:source>=0?source:index;
     uint64_t pads[2]={0,0},notes[2]={0,0};
-    if(index>=0)music_sequence_mutes_get((unsigned)index,pads);
+    if(gate_index>=0)music_sequence_mutes_get((unsigned)gate_index,pads);
     if(pads[0]|pads[1])
         for(unsigned note=0;note<128;++note){
             int pad=FIELD(program,0x14a8+note*4,int);
@@ -36,6 +39,7 @@ void seq_mutes_refresh(void *program,void *sequence)
 int seq_mutes_event_muted(const void *event)
 {
     /* Called from the sequencer route on the audio path: atomics only. */
+    if(atomic_load(&playback)==-2)return 0;
     unsigned note=((const unsigned char *)event)[16+0x20];
     if(note>=128)return 0;
     for(unsigned attempt=0;attempt<2;++attempt){

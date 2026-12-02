@@ -66,31 +66,58 @@ static void arrange_draw_wave(void*g,const struct pt_arr_clip*c,int x,int end,in
     for(int px=x;px<end;++px){int64_t t=c->offset+(int64_t)(px-x0)*c->length/(x1-x0);if(t<0||t>=c->audio_ticks)continue;
         unsigned b=(unsigned)(t*ARRANGE_WAVE_BUCKETS/c->audio_ticks);int a=peak[b<ARRANGE_WAVE_BUCKETS?b:ARRANGE_WAVE_BUCKETS-1]*half/255;if(a<1)a=1;rect(g,px,mid-a,1,2*a);}
 }
-/* Pattern notes: (time, pad) pairs per pattern revision. */
+/* Synth thumbnails use decoded pitch/gate; pad parts retain their pad rows.
+ * Include project generation and binding mode in cache identity. */
+#include "synth_archive.h"
+#pragma weak am_synth_archive_snapshot
 #define ARRANGE_NOTE_SLOTS 24
 #define ARRANGE_NOTE_MAX 384
-struct arrange_notes {uint64_t pattern,revision,used;int64_t length;unsigned count;unsigned char low,high;int64_t time[ARRANGE_NOTE_MAX];unsigned char pad[ARRANGE_NOTE_MAX];};
+struct arrange_notes {uint64_t pattern,revision,epoch,used;unsigned melodic;int64_t length;unsigned count;unsigned char low,high;int64_t time[ARRANGE_NOTE_MAX],duration[ARRANGE_NOTE_MAX];unsigned char pad[ARRANGE_NOTE_MAX],source_pad[ARRANGE_NOTE_MAX];};
 static struct arrange_notes arrange_note_cache[ARRANGE_NOTE_SLOTS];
 static const struct arrange_notes*arrange_notes_for(uint64_t pattern){
     int p=pt_pattern_index(pattern);struct pt_entry e;if(p<0||!pt_info((unsigned)p,&e)||e.length<=0)return NULL;
+    struct am_synth_binding binding;uint64_t binding_revision=0;unsigned mode=0,melodic=0;
+    if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&binding_revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
+        melodic=pt_pattern_synth_pad((unsigned)p,binding.program_key,binding.carrier)>=0;
+    uint64_t epoch=pt_epoch();
     static uint64_t tick;++tick;struct arrange_notes*slot=arrange_note_cache;
     for(unsigned i=0;i<ARRANGE_NOTE_SLOTS;++i){struct arrange_notes*n=arrange_note_cache+i;
-        if(n->pattern==pattern&&n->revision==e.revision){n->used=tick;return n;}
+        if(n->pattern==pattern&&n->revision==e.revision&&n->epoch==epoch&&n->melodic==melodic){n->used=tick;return n;}
         if(n->used<slot->used)slot=n;}
     static struct pr_note buffer[ARRANGE_NOTE_MAX];
     unsigned have=e.count<ARRANGE_NOTE_MAX?e.count:ARRANGE_NOTE_MAX;int got=e.count<=ARRANGE_NOTE_MAX?pt_notes((unsigned)p,have?buffer:NULL,have,NULL):-1;
-    slot->pattern=pattern;slot->revision=e.revision;slot->used=tick;slot->length=e.length;slot->count=0;slot->low=127;slot->high=0;
-    if(got>0)for(int i=0;i<got;++i){unsigned pad=(unsigned)buffer[i].sound&127u;slot->time[slot->count]=buffer[i].event.time;slot->pad[slot->count++]=(unsigned char)pad;if(pad<slot->low)slot->low=(unsigned char)pad;if(pad>slot->high)slot->high=(unsigned char)pad;}
+    slot->pattern=pattern;slot->revision=e.revision;slot->epoch=epoch;slot->melodic=melodic;slot->used=tick;slot->length=e.length;slot->count=0;slot->low=127;slot->high=0;
+    if(got>0)for(int i=0;i<got;++i){
+        int row=melodic?60+buffer[i].tune:buffer[i].sound;
+        if(row<0)row=0;
+        if(row>127)row=127;
+        unsigned at=slot->count++;slot->time[at]=buffer[i].event.time;slot->pad[at]=(unsigned char)row;
+        slot->source_pad[at]=(unsigned char)buffer[i].sound;
+        int64_t duration;memcpy(&duration,buffer[i].event.data+24,8);
+        slot->duration[at]=duration>0?(duration<e.length?duration:e.length):1;
+        if(row<slot->low)slot->low=(unsigned char)row;
+        if(row>slot->high)slot->high=(unsigned char)row;
+    }
     return slot;
 }
 static void arrange_draw_notes(void*g,const struct pt_arr_clip*c,int x,int end,int y,int bh,uint32_t rgb){
     const struct arrange_notes*n=arrange_notes_for(c->pattern);if(!n||!n->count||bh<8)return;
     int top=y+(bh>20?11:2),height=y+bh-2-top;if(height<3)return;
     unsigned span=n->high>n->low?(unsigned)(n->high-n->low):1;
-    colour(g,0xff000000u|rgb);
+    uint64_t muted[2]={0,0};int pattern=pt_pattern_index(c->pattern);if(pattern>=0)pt_pattern_mutes_get((unsigned)pattern,muted);
     for(int64_t loop=(c->offset/n->length)*n->length;loop<c->offset+c->length;loop+=n->length)
-        for(unsigned i=0;i<n->count;++i){int64_t t=loop+((n->time[i]%n->length)+n->length)%n->length-c->offset;if(t<0||t>=c->length)continue;
-            int px=arrange_x(c->start+t);if(px<x||px>=end-1)continue;
+        for(unsigned i=0;i<n->count;++i){int64_t t=loop+((n->time[i]%n->length)+n->length)%n->length-c->offset;
+            if(t>=c->length)continue;
+            int64_t tail=t+(n->melodic?n->duration[i]:1);
+            if((n->melodic?tail<=0:t<0))continue;
+            int px=arrange_x(c->start+(t>0?t:0));
+            int ne=n->melodic?arrange_x(c->start+(tail<c->length?tail:c->length)):px+2;
+            if(px<x){if(!n->melodic)continue;px=x;}
+            if(ne>end)ne=end;
+            if(px>=end-1||ne<=x)continue;
+            if(ne<=px)ne=px+1;
             int py=n->high>n->low?top+(int)((unsigned)(n->high-n->pad[i])*(unsigned)(height-2)/span):top+height/2-1;
-            rect(g,px,py,2,2);}
+            unsigned pad=n->source_pad[i];int off=pad<128&&((muted[pad/64]>>(pad%64))&1u);
+            colour(g,off?0xff777777u:0xff000000u|rgb);
+            rect(g,px,py,n->melodic?ne-px:2,n->melodic?1:2);}
 }

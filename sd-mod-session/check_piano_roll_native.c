@@ -3,12 +3,17 @@
 #undef main
 #include "src/usb_drive_lights.h"
 #include "src/seq_mutes.h"
+static unsigned cursor_play_calls,cursor_seek_calls;static int64_t cursor_seek_time;
+void phone_native_play_continue(void){++cursor_play_calls;}
+static void cursor_seek(void*engine,int64_t tick,unsigned quantize,unsigned publish){assert(engine==(void*)0x1234&&!quantize&&publish==1);++cursor_seek_calls;cursor_seek_time=tick;}
 static void*roll_instrument(void *p,int pad){assert(p==program);return instruments[pad];}
 static unsigned rendered_events;static int a01_y=-1,a02_y=-1,h16_y=-1;
 static int names_separator,playback_end,shift_actions,shift_follow,bar_x;
 static unsigned row_mute_marks,roll_sm_marks,grid_footer;
+static int capture_edit_pixels;static uint32_t edit_pixels[240][320];
 static void roll_draw_rect(void*g,int x,int y,int w,int h){
  (void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
+ if(capture_edit_pixels)for(int py=y;py<y+h;++py)for(int px=x;px<x+w;++px)edit_pixels[py][px]=draw_ink;
  if(x>=70&&x<310&&y>=57&&y<190&&h>2)++rendered_events;
  if(x==68&&y==70&&w==1&&h==120&&draw_ink==WHITE)names_separator=1;
  if(x==309&&y==189&&w==1&&h==5&&draw_ink==AMBER)playback_end=1;
@@ -53,11 +58,21 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  for(unsigned repeat=0;repeat<3;++repeat)for(unsigned c=0;c<4;++c){unsigned code=(unsigned[]){BUTTON_PLUS,BUTTON_MINUS,BUTTON_STOP,BUTTON_PLAY}[c];
   unsigned char event[16]={0};event[8]=(unsigned char)code;event[9]=1;
   uint64_t t=step_native_ticket()|T_SHIFT;
-  assert(step_native_button_at(event,t,milliseconds())==2);
-  assert(step_native_button_owns(code)&&atomic_load(&piano_forwarded_buttons[code]));
-  event[9]=0;assert(step_native_button_at(event,0,milliseconds())==2);
+  int observed=code==BUTTON_PLAY?1:2;
+  assert(step_native_button_at(event,t,milliseconds())==observed);
+  assert(step_native_button_owns(code)&&!!atomic_load(&piano_forwarded_buttons[code])==(observed==2));
+  event[9]=0;assert(step_native_button_at(event,0,milliseconds())==observed);
   assert(!atomic_load(&piano_forwarded_buttons[code]));
  }
+ stub(0x211f960,cursor_seek);FIELD(sequence,0x480,int)=0;atomic_store(&clock_valid,1);atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
+ pr_cursor(&roll,480,roll.cursor_row);assert(roll_button(BUTTON_PLAY,1)==1&&cursor_play_state==1);
+ cursor_play_observe((void*)0x1234,1,0,0,0);assert(!cursor_seek_calls); /* wrong sequence cannot receive locate */
+ cursor_play_observe((void*)0x1234,0,0,0,0);assert(cursor_seek_calls==1&&cursor_seek_time==480&&cursor_play_state==2);
+ cursor_play_tick();assert(!cursor_play_calls);cursor_play_observe((void*)0x1234,0,480,0,0);cursor_play_tick();assert(cursor_play_calls==1&&!cursor_play_state);
+ pr_cursor(&roll,960,roll.cursor_row);assert(roll_button(BUTTON_PLAY,1)==1);cursor_play_observe((void*)0x1234,0,480,1,0);assert(cursor_seek_time==960);cursor_play_observe((void*)0x1234,0,960,1,0);cursor_play_tick();assert(cursor_play_calls==1&&!cursor_play_state);
+ assert(roll_button(BUTTON_PLAY,1)==1);step_native_requested(BUTTON_STOP,1);cursor_play_observe((void*)0x1234,0,0,0,0);assert(!cursor_play_state);
+ assert(roll_button(BUTTON_PLAY,0)==2); /* plain Play keeps the native start-from-zero path */
+ puts("PASS Piano Roll yellow cursor: exact native locate, stopped start waits for clock acknowledgement, running seek, wrong sequence refused, Stop cancels, plain Play unchanged");
  roll_action=15;roll_action_run();assert(roll_editing&&roll.layer==PR_PADS);
  assert(roll_button(0x0c,0)==1&&!roll_editing); /* Pad-level length needs neither Orig Note nor chops. */
  assert(roll_button(0x0e,0)==1&&roll_editing); /* Selection exposes Edit directly on B3. */
@@ -112,6 +127,38 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(!music_piano_roll_colour());pr_cursor(&roll,480,0);roll_paint((void*)1);fclose(draw_file);draw_file=NULL;
  assert(rendered_events&&a01_y>a02_y&&a02_y>h16_y&&h16_y>=57);
  draw_file=fopen("/dev/null","w");assert(draw_file);
+ /* Verify final pixels from the production painter, with an overlapping white
+  * note drawn after the selection. Shrinking must expose the new right edge. */
+ {struct piano_roll saved=roll;assert(pr_init(&roll,saved.ops));
+  struct pr_note fixture[2]={0};fixture[0].event=make_note(0,480,.7f);fixture[0].sound=0;
+  FIELD(&fixture[0].event,0x28,int64_t)=1920;
+  fixture[1]=fixture[0];fixture[1].event.time=960;FIELD(&fixture[1].event,0x28,int64_t)=480;
+  assert(pr_load(&roll,fixture,2,3840,1,NULL));roll.notes[0].selected=1;roll.notes[1].selected=0;
+  roll.span=3840;roll.left=0;roll.row_height=24;roll.rows_visible=5;roll.cursor_tick=0;roll_editing=1;capture_edit_pixels=1;
+  assert(pr_edit(&roll,0,0,-960,0));roll_paint((void*)1);
+  int y=roll_y(pr_row_index(&roll,0))+2,mid=y+(roll.row_height-3)/2;
+  assert(edit_pixels[mid][159]==0xff55efcdu); /* New shortened end, inside old fill. */
+  assert(edit_pixels[mid][120]==0xff176c68u&&edit_pixels[mid][190]==0xff222d32u);
+  assert(pr_edit(&roll,480,0,0,0));roll_paint((void*)1);
+  assert(edit_pixels[mid][110]==0xff222d32u&&edit_pixels[mid][249]==0xff55efcdu);
+  assert(edit_pixels[mid][145]==0xff176c68u); /* Above the unselected overlapping note. */
+  assert(pr_edit(&roll,0,1,0,0));roll_paint((void*)1);
+  int moved_y=roll_y(pr_row_index(&roll,1))+2+(roll.row_height-3)/2;
+  assert(edit_pixels[moved_y][120]==0xff176c68u&&edit_pixels[mid][120]==0xff222d32u);
+  assert(pr_edit(&roll,0,0,-1919,0));roll_paint((void*)1);
+  y=roll_y(pr_row_index(&roll,0))+2;mid=y+(roll.row_height-3)/2;
+  assert(edit_pixels[mid][101]==0xff55efcdu); /* One-tick note retains a visible end cap. */
+  pr_cancel(&roll);roll_editing=0;roll_paint((void*)1);assert(edit_pixels[mid][190]==AMBER);
+  fixture[0].event.time=480;FIELD(&fixture[0].event,0x28,int64_t)=480;
+  fixture[1].event.time=240;FIELD(&fixture[1].event,0x28,int64_t)=1920;
+  assert(pr_load(&roll,fixture,2,3840,2,NULL));pr_select_all(&roll);roll_editing=1;
+  assert(pr_edit(&roll,480,0,0,0));roll_paint((void*)1);
+  mid=roll_y(pr_row_index(&roll,0))+2+(roll.row_height-3)/2;
+  assert(edit_pixels[mid][159]==0xff55efcdu); /* Later preview fill must not cover an earlier end cap. */
+  roll_editing=0;
+  capture_edit_pixels=0;pr_destroy(&roll);roll=saved;
+  puts("PASS edit preview pixels: shortening, horizontal/pitch moves, overlapping notes, one-tick end caps and Cancel restore; destination above fills, dim source ghost");
+ }
  /* Existing sequence state is visible; Mute changes only the cursor's pad. */
  FIELD(seq,0x480,int)=3;assert(music_sequence_pad_toggle(3,1)==1&&music_sequence_pad_toggle(9,0)==1);
  row_mute_marks=roll_sm_marks=0;roll_paint((void*)1);assert(row_mute_marks==1&&!roll_sm_marks);
@@ -119,6 +166,8 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  button(BUTTON_MUTE,1);button(BUTTON_MUTE,0);
  assert(music_sequence_pad_muted(3,0)&&music_sequence_pad_muted(3,1)&&music_sequence_pad_muted(9,0));
  assert(seq_mutes_current()==3&&seq_mutes_event_muted(&roll.notes[0].event));
+ seq_mutes_playback_source(-2);seq_mutes_refresh(program,seq);assert(!seq_mutes_event_muted(&roll.notes[0].event));
+ seq_mutes_playback_source(-1);seq_mutes_refresh(program,seq);assert(seq_mutes_event_muted(&roll.notes[0].event));
  row_mute_marks=roll_sm_marks=0;roll_paint((void*)1);assert(row_mute_marks==2&&!roll_sm_marks);
  fclose(draw_file);char muted_trace[1024];snprintf(muted_trace,sizeof(muted_trace),"%s.muted.txt",argv[2]);
  draw_file=fopen(muted_trace,"w");assert(draw_file);roll_paint((void*)1);fclose(draw_file);
@@ -147,9 +196,9 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(names_separator&&playback_end&&shift_actions&&shift_follow);
  shift=0;roll.follow=0;pr_zoom(&roll,1,2);roll.left=0;bar_x=-1;roll_paint((void*)1);int before_bar=bar_x;
  roll.left=240;bar_x=-1;roll_paint((void*)1);assert(before_bar>=0&&bar_x<before_bar);
- pr_select_all(&roll);roll_edit_start();assert(pr_edit(&roll,10,0,0,0));struct step_event planned=roll.plan.added[0];
+ pr_select_all(&roll);roll_edit_start();roll_delta_time=10;roll_edit_preview();struct step_event planned=roll.plan.added[0];
  int64_t preview_delta=roll_delta_length;assert(roll_control(0x64,1,1)&&roll_control(0x14,127,1));
- assert(roll_editing&&roll.plan.added_count&&!memcmp(&planned,roll.plan.added,sizeof(planned))&&roll_delta_length==preview_delta);
+ ++planned.time;assert(roll_editing&&roll.plan.added_count&&!memcmp(&planned,roll.plan.added,sizeof(planned))&&roll_delta_time==11&&roll_delta_length==preview_delta);
  roll_button(0x0c,0);assert(!roll_editing);roll_button(0x0d,1);assert(roll.follow&&!roll.range);roll_button(0x0d,1);assert(!roll.follow);
  fclose(draw_file);draw_file=NULL;
  /* Sample-style Shift zoom stays on the same axis; fader and DATA span a range. */

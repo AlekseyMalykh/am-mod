@@ -25,6 +25,7 @@ No dependencies beyond the Python 3.8+ standard library.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as _dt
 import hashlib
 import io
@@ -44,7 +45,7 @@ import webbrowser
 import zipfile
 from pathlib import Path, PurePosixPath
 
-__version__ = "1.6.0"
+__version__ = "1.6.2"
 REPO = "AlekseyMalykh/am-mod"
 GITHUB_URL = f"https://github.com/{REPO}"
 VERSION_FILE = "MPC_MOD_VERSION.json"
@@ -101,6 +102,9 @@ class Package:
         bad = zf.testzip()
         if bad:
             raise InstallError(f"{name} is damaged (first bad entry: {bad}).")
+        # Each archive contains one payload, either direct or a boot-menu module.
+        self.sampleboot_module = None
+        prefixes = set()
         self.files: dict[str, bytes] = {}
         self.notes_en = ""
         self.notes_ru = ""
@@ -110,8 +114,25 @@ class Package:
             p = PurePosixPath(info.filename)
             if p.is_absolute() or ".." in p.parts or "\\" in info.filename:
                 raise InstallError(f"Unsafe path in package: {info.filename}")
-            if len(p.parts) == 2 and p.parts[0] == AUTORUN:
-                self.files[p.parts[1]] = zf.read(info)
+            if p.parts and p.parts[0] == AUTORUN:
+                if len(p.parts) == 2:
+                    prefix = AUTORUN
+                elif (len(p.parts) == 4 and p.parts[1] in ("mods", "os")
+                      and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", p.parts[2])):
+                    prefix = "/".join(p.parts[:3])
+                    if p.parts[1] == "mods":
+                        self.sampleboot_module = p.parts[2]
+                else:
+                    raise InstallError(f"Unexpected nested file in autorun/: {info.filename}")
+                prefixes.add(prefix)
+                if len(prefixes) != 1:
+                    raise InstallError("Package contains more than one autorun payload; select a single mod package.")
+                name = p.parts[-1]
+                if ":" in name or name.endswith((".", " ")):
+                    raise InstallError(f"Unsafe path in package: {info.filename}")
+                if name.casefold() in {n.casefold() for n in self.files}:
+                    raise InstallError(f"Duplicate file in package: {info.filename}")
+                self.files[name] = zf.read(info)
             elif info.filename in ("README.ru.md", "README.md"):
                 if info.file_size <= 262144:
                     text = zf.read(info).decode("utf-8", "replace")
@@ -639,10 +660,14 @@ def installation_mode(root: Path) -> str:
     return "dsb-boot" if dsb else "sampleboot" if sampleboot else "boot-thingy-app" if thingy else "direct"
 
 
-def payload_dir(root: Path, app_mode=False) -> Path:
+def payload_dir(root: Path, app_mode=False, app_dir=None) -> Path:
     mode = "boot-thingy-app" if app_mode is True else app_mode
     relative = (DSB_DIR if mode == "dsb-boot" else SAMPLEBOOT_DIR if mode == "sampleboot"
                 else APP_DIR + "/autorun" if mode == "boot-thingy-app" else AUTORUN)
+    if mode == "sampleboot" and app_dir is not None:
+        if not re.fullmatch(r"autorun/mods/[A-Za-z0-9][A-Za-z0-9._-]*", app_dir):
+            raise InstallError("Invalid SampleBoot module directory; nothing was written.")
+        relative = app_dir
     target, card = Path(root) / relative, Path(root).resolve()
     cursor = target
     while cursor != Path(root):
@@ -657,7 +682,46 @@ def payload_dir(root: Path, app_mode=False) -> Path:
 
 
 
+@contextlib.contextmanager
+def card_operation_lock(root: Path):
+    """Serialize writers in threads and processes without adding files to the SD."""
+    locks = Path(tempfile.gettempdir()) / "am-mod-installer-locks"
+    locks.mkdir(exist_ok=True)
+    key = sha256(os.path.normcase(str(Path(root).resolve())).encode("utf-8"))
+    # Keep the file after release: unlinking would allow locks on different inodes.
+    with open(locks / (key + ".lock"), "a+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise InstallError("Another installation or removal is already running on this card. "
+                               "Wait for it to finish before trying again. / "
+                               "На этой карте уже выполняется установка или удаление. Дождитесь завершения.") from exc
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
+    with card_operation_lock(card.root):
+        return _install(pkg, card, log, dry_run)
+
+
+def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
     check_card(card, log)
     filesystem = "exfat" if card.fs.lower() == "exfat" else "vfat"
     if filesystem not in pkg.filesystems:
@@ -673,7 +737,10 @@ def install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
     app_mode = mode == "boot-thingy-app"
     dsb_mode = mode == "dsb-boot"
     sb_mode = mode == "sampleboot"
-    a = payload_dir(root, mode)
+    if pkg.sampleboot_module and not sb_mode:
+        raise InstallError("This package requires a SampleBoot card; select the normal package for this card. Nothing was written.")
+    sb_dir = f"autorun/mods/{pkg.sampleboot_module}" if pkg.sampleboot_module else SAMPLEBOOT_DIR
+    a = payload_dir(root, mode, sb_dir if sb_mode else None)
     if dsb_mode:
         if "sampleboot.inplace" not in pkg.files or b"BOOTLOADER_START_CLEAN_STOCK" not in pkg.files["autorun.sh"]:
             raise InstallError("This AM package has no D.S.B-compatible entry. Select the updated package; nothing was written.")
@@ -681,7 +748,7 @@ def install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
     if sb_mode:
         if "sampleboot.inplace" not in pkg.files or b"BOOTLOADER_START_CLEAN_STOCK" not in pkg.files["autorun.sh"]:
             raise InstallError("This AM package has no SampleBoot-compatible entry. Select the updated package; nothing was written.")
-        log(f"SampleBoot found: install AM Mod into {SAMPLEBOOT_DIR}; boot menu and other systems are preserved.")
+        log(f"SampleBoot found: install AM Mod into {sb_dir}; boot menu and other systems are preserved.")
         clash = sampleboot_root_files(root)
         if clash:
             log(f"Note: SampleBoot is set to show {', '.join(clash)} from the card root inside mods/. "
@@ -738,7 +805,7 @@ def install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
     }
     if mode != "direct":
         info["mode"] = mode
-        info["app_dir"] = DSB_DIR if dsb_mode else SAMPLEBOOT_DIR if sb_mode else APP_DIR
+        info["app_dir"] = DSB_DIR if dsb_mode else sb_dir if sb_mode else APP_DIR
     _write(root / VERSION_FILE, (json.dumps(info, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     _sync(root)
     log("Verifying...")
@@ -750,6 +817,11 @@ def install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
 
 
 def remove(card: Card, log=print) -> None:
+    with card_operation_lock(card.root):
+        _remove(card, log)
+
+
+def _remove(card: Card, log=print) -> None:
     root = card.root
     v = root / VERSION_FILE
     if not v.exists():
@@ -757,7 +829,7 @@ def remove(card: Card, log=print) -> None:
     info = json.loads(v.read_text(encoding="utf-8-sig"))
     backup_card(root, log)
     app_mode = info.get("mode") == "boot-thingy-app"
-    a = payload_dir(root, info.get("mode", "direct"))
+    a = payload_dir(root, info.get("mode", "direct"), info.get("app_dir"))
     for n in info.get("payload_sha256", {}):
         p = a / PurePosixPath(n).name
         if p.is_file() and not p.is_symlink():
@@ -785,7 +857,7 @@ def status(card: Card, log=print) -> None:
         log(f"{card.root}: no mod installed by this tool.")
         return
     info = json.loads(v.read_text(encoding="utf-8-sig"))
-    base = payload_dir(card.root, info.get("mode", "direct"))
+    base = payload_dir(card.root, info.get("mode", "direct"), info.get("app_dir"))
     bad = [n for n, h in info.get("payload_sha256", {}).items()
            if not (base / n).is_file() or file_sha256(base / n) != h]
     log(f"{card.root}: {info.get('revision')} installed {info.get('installed_at')}; "
@@ -1007,7 +1079,18 @@ def gui() -> None:
             except InstallError as e:
                 messagebox.showerror(T("Package"), str(e))
 
+    operation_busy = False
+
     def run(fn) -> None:
+        nonlocal operation_busy
+        if operation_busy:
+            return
+        operation_busy = True
+
+        def finished():
+            nonlocal operation_busy
+            operation_busy = False
+
         def worker():
             try:
                 fn()
@@ -1015,6 +1098,8 @@ def gui() -> None:
                 error = str(e)
                 log(f"ERROR: {error}")
                 win.after(0, lambda message=error: messagebox.showerror("AM Mod", message))
+            finally:
+                win.after(0, finished)
         threading.Thread(target=worker, daemon=True).start()
 
     def latest() -> None:
@@ -1076,7 +1161,10 @@ def gui() -> None:
                         "on this computer. Projects and samples are not touched.")
         try:
             mode = installation_mode(c.root)
-            target = payload_dir(c.root, mode).relative_to(c.root)
+            if p.sampleboot_module and mode != "sampleboot":
+                raise InstallError("This package requires a SampleBoot card; select the normal package for this card.")
+            module_dir = f"autorun/mods/{p.sampleboot_module}" if p.sampleboot_module else None
+            target = payload_dir(c.root, mode, module_dir).relative_to(c.root)
         except InstallError as exc:
             messagebox.showerror("AM Mod", str(exc))
             return

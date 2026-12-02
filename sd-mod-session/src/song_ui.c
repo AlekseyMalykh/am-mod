@@ -32,7 +32,9 @@ extern int internal_storage_enabled(void) __attribute__((weak));
 #pragma weak step_pattern_control
 #pragma weak step_pattern_pad
 #pragma weak step_pattern_pad_velocity
+#pragma weak step_pattern_pad_release
 #pragma weak step_pattern_paint
+#pragma weak step_native_transport_view
 extern unsigned step_native_transport_state(void) __attribute__((weak));
 static _Atomic unsigned arrangement_active;
 static _Atomic unsigned arrangement_editor;
@@ -312,7 +314,7 @@ int song_ui_pads_active(void){
 /* Arrange owns the pads: in the block editor they play/choose rows, on the lane they choose a sequence. */
 int song_ui_pattern_pads(void){
 #ifdef MPC_MULTI_INPUT_STAGE4
- if(atomic_load(&shown)&&sample_record_ui_arranging()&&sample_record_ui_minimized())return 1;
+ if(atomic_load(&shown)&&sample_record_ui_arranging()&&sample_record_ui_minimized())return !song_ui_arrange_midi_status(NULL);
 #endif
  return atomic_load(&shown)&&atomic_load(&arrangement_active)&&(atomic_load(&arrangement_editor)||atomic_load(&arrange_naming));}
 /* Arrange lane: the pad still selects the sequence natively; Arrange also asks to add it. */
@@ -334,6 +336,10 @@ int song_ui_arrange_lane(void){
 #endif
  return atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor);}
 static void arrange_pad(unsigned pad,int shifted);
+void song_ui_pattern_pad_release(unsigned pad,uint64_t value){
+ /* Paired release remains ours after a screen/ticket change. */
+ (void)value;if(step_pattern_pad_release)step_pattern_pad_release(pad);
+}
 void song_ui_pattern_pad(unsigned pad,int shifted,uint64_t value){song_ui_pattern_pad_velocity(pad,shifted,100,value);}
 void song_ui_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity,uint64_t value){
     if(value!=song_ui_ticket()||!atomic_load(&shown)||!atomic_load(&arrangement_active))return;
@@ -623,7 +629,7 @@ int song_ui_button(void *e,int shift)
     if(!bit) return 0;
     if(!down){ atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
-        if(arrange_forwarded_release(code))return 0; /* press went to the stock transport */
+        int release=arrange_forwarded_release(code);if(release)return release==2?1:0; /* matched owner: consume chord or forward stock transport */
 #ifdef MPC_MULTI_INPUT_STAGE4
         if(sample_record_ui_arranging()&&sample_record_ui_button_at(code,0,(unsigned)shift))return 1;
 #endif
@@ -1041,6 +1047,8 @@ static void destroy_delete(void *p){ forget(p); FN(NATIVE_DELETE,void(*)(void*))
 
 void song_ui_tick(void)
 {
+    extern void step_native_arrange_audio_collect(void) __attribute__((weak));
+    if(step_native_arrange_audio_collect)step_native_arrange_audio_collect();
     int v=visible(screen);
     int exporting=visible(export_screen);
 #if defined(MPC_PATTERN_TOOLS_TRIAL) && defined(MPC_MULTI_INPUT_STAGE4)
@@ -1055,6 +1063,7 @@ void song_ui_tick(void)
         else report("ARRANGE return failed: Song navigation unavailable");
     }
     arrange_sequence_restore_tick();
+    song_ui_prepare_editor();
     /* Leaving Song while Arrange plays (Mixer etc.): keep playing and keep Arrange for the return. */
     if(!v){
 #ifdef MPC_MULTI_INPUT_STAGE4

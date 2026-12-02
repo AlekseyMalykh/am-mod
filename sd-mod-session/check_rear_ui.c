@@ -14,6 +14,22 @@ void rear_native_stop(void){stops++;busy=0;}
 void rear_native_clear(void){}
 void rear_native_monitor_on(void){monitor_on++;}
 int rear_native_source(void){return 1;}
+int rear_native_mic_waiting(void){return 0;}
+void rear_ui_wake(void){}
+int rear_native_monitor(void){return 2;}
+void rear_audio_meters(float levels[2]){levels[0]=levels[1]=0;}
+unsigned rear_record_state(void){return 0;}
+uint64_t rear_record_frames(void){return 0;}
+const char*rear_native_message(void){return "fixture";}
+unsigned rear_native_status(void){return 0;}
+static unsigned keys_enabled,key_cfg[5]={2,0,0,3,24},keys_panels,keys_ids[3],keys_texts;
+static unsigned char key_colours[16];
+int am_synth_keys_get(void){return (int)keys_enabled;}
+void am_synth_keys_get_cfg(unsigned*l,unsigned*r,unsigned*s,unsigned*o,unsigned*t,unsigned char*c){*l=key_cfg[0];*r=key_cfg[1];*s=key_cfg[2];*o=key_cfg[3];*t=key_cfg[4];if(c)memcpy(c,key_colours,16);}
+void am_synth_keys_cfg(unsigned l,unsigned r,unsigned s,unsigned o,unsigned t,const unsigned char*c){key_cfg[0]=l;key_cfg[1]=r;key_cfg[2]=s;key_cfg[3]=o;key_cfg[4]=t;if(c)memcpy(key_colours,c,16);}
+void mixer_view_synth_cfg_text(unsigned id,unsigned l,unsigned r,unsigned s,unsigned t,unsigned role,const unsigned char*c,char*lab,unsigned ln,char*val,unsigned vn){(void)l;(void)r;(void)s;(void)t;(void)role;(void)c;keys_ids[keys_texts++%3]=id;snprintf(lab,ln,"Key %u",id);snprintf(val,vn,"value");}
+static void keys_rect(void*u,int x,int y,int w,int h,uint32_t c){(void)u;assert(x>=0&&y>=0&&x+w<=320&&y+h<=240);keys_panels+=c==0xff153e48u;}
+static void keys_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){(void)u;(void)s;(void)x;(void)y;(void)w;(void)h;(void)size;(void)c;(void)centre;}
 static void button(unsigned c){unsigned expected=c!=0x51||busy;unsigned char e[16]={0};e[8]=c;e[9]=1;assert(rear_ui_button(e)==(int)expected);e[9]=0;assert(rear_ui_button(e)==(int)expected);}
 static void cc(unsigned c,unsigned v){unsigned char e[16]={0};e[8]=c;e[9]=v;assert(rear_ui_control(e));}
 int main(void){
@@ -58,5 +74,14 @@ int main(void){
  button(0x6c);assert(open_panel&&!panel_on_record);button(0x0c);
  atomic_store(&visible_roots,2);shifted=1;button(0x0d);assert(!open_panel&&!to_seq);
  shifted=0;button(0x0d);assert(to_seq&&!open_panel);button(0x0d);assert(!to_seq&&!open_panel);
+ keys_enabled=1;assert(rear_ui_keys_control(0x10,127,0)&&key_cfg[4]==48);
+ assert(rear_ui_keys_control(0x10,127,1)&&key_cfg[0]==3);
+ assert(rear_ui_keys_control(0x11,64,0)&&key_cfg[1]==6);
+ assert(rear_ui_keys_control(0x12,127,0)&&key_cfg[2]==8);
+ struct resample_painter painter={NULL,keys_rect,keys_text};rear_ui_keys_paint(&painter);
+ assert(keys_panels==3&&keys_ids[0]==14&&keys_ids[1]==11&&keys_ids[2]==12);
+ shifted=1;rear_ui_keys_paint(&painter);assert(keys_panels==6&&keys_ids[0]==10&&keys_ids[1]==16&&keys_ids[2]==15);
+ assert(rear_ui_keys_reset(0,0)&&key_cfg[4]==24);assert(rear_ui_keys_reset(0,1)&&key_cfg[0]==2);
+ assert(rear_ui_keys_reset(1,0)&&key_cfg[1]==0);assert(rear_ui_keys_reset(2,0)&&key_cfg[2]==0);
  puts("PASS Rear recording Stop owns down/up through completion; idle Stop passes; mono/dual selection, occupied confirmation, monitor and FX/Repeat priority");return 0;
 }

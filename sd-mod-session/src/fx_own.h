@@ -19,7 +19,14 @@ extern "C" {
 #define FX_OWN_HS_SATURATOR 0x414d4f09u /* reserved: former built-in HS effects */
 #define FX_OWN_HS_BASS      0x414d4f0au
 #define FX_OWN_HS_HEAT      0x414d4f0bu
-#define FX_OWN_COUNT 11u
+#define FX_OWN_DYNAMIC_EQ 0x414d4f0cu
+#define FX_OWN_MULTIBAND  0x414d4f0du
+#define FX_OWN_SPACE_VERB 0x414d4f0eu
+#define FX_OWN_DEESSER    0x414d4f0fu
+#define FX_OWN_COUNT 15u
+/* Audio-owner meter handoff, copied into the existing monitor packet. */
+void fx_own_meter_reset(void);
+uint32_t fx_own_meter(float bands[3]);
 /* 1 for an id kept only for old projects (no DSP in this build): the slot passes audio through. */
 int fx_own_retired(uint32_t id);
 int fx_own_is(uint32_t id);

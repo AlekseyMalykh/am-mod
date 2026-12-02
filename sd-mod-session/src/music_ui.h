@@ -18,6 +18,7 @@ int music_ui_waveform_tint(uint32_t *rgb);
 /* UI thread only; actual event containers, including automation/muted events. */
 unsigned music_ui_sequence_presence(unsigned bank);
 int music_ui_sequence_selected(void);
+void music_ui_transport_tick(void); /* UI: invalidate only the shared transport strip. */
 int music_ui_install(void (*sample_paint)(void*,void*),void (*project_paint)(void*,void*),void (*tab_paint)(void*,void*));
 void music_ui_tab(void *button,void *graphics);
 void music_ui_sample(void *root,void *graphics);

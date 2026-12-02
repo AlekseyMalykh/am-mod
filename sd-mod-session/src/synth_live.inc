@@ -23,7 +23,8 @@ static void synth_retire_cancelled(void){
  /* Only after a project generation change. A physical Stop request does NOT
   * prove that the native due heap was drained; retain its tombstones.
   * Never dereference retired native backend/track pointers here. */
- for(unsigned i=0;i<LIVE_COUNT;++i)if(live[i].used&&live[i].synth_handled){
+ for(unsigned i=0;i<LIVE_COUNT;++i)if(live[i].used&&(live[i].synth_handled||live[i].sequence_retired)){
+  if(live[i].sequence_retired&&!live[i].synth_handled){live_forget(live+i);continue;}
   memset(&live[i].synth,0,sizeof live[i].synth);live[i].synth_handled=live[i].synth_cancel_pending=0;live[i].synth_heap=0;
   if(!live[i].route_count&&live+i!=live_event)live_forget(live+i);
  }
@@ -58,7 +59,7 @@ static void synth_native_schedule(void*heap,const void*entry){
  ((void(*)(void*,const void*))(image+0x212bc10))(heap,entry);
  if(scope)scope->accepted=0;
  if(id)for(unsigned i=0;i<LIVE_COUNT;++i){struct live_note*n=live+i;
-  if(n->used&&n->id==id&&n->synth_handled&&n->synth_heap==(uintptr_t)heap&&n->track==(uintptr_t)scope->track){
+  if(n->used&&n->id==id&&n->synth_heap==(uintptr_t)heap&&n->track==(uintptr_t)scope->track){
    if(known&&live_same(&n->source,&event)){n->synth_anchor=anchor;n->synth_has_anchor=1;}
    else{++synth_faults;n->synth_cancel_pending=1;live_finish(n,0);}
    break;
@@ -181,4 +182,23 @@ static void *synth_instrument_on(void*owner,uint64_t offset,int route,void*out,c
 static void synth_instrument_end(void*cookie,int failed){
  if(failed)synth_cancel();
  live_event=cookie;
+}
+
+/* Reconcile only the generated sequence's captured voices. Keep tombstones
+ * until the original native due release arrives; it must not steal a new Off. */
+void am_midi_native_arrange_reconcile(void*engine,void*track,const struct am_arrange_voice_key*keys,unsigned count){
+ if(!engine||!track||(!keys&&count)||count>8192)return;
+ unsigned keep[LIVE_COUNT];memset(keep,1,sizeof keep);
+ for(unsigned i=0;i<LIVE_COUNT;++i){struct live_note*n=live+i;
+  if(!n->used||n->released||n->key_owner||n->source.duration<=0||n->synth_heap!=(uintptr_t)engine+0x6c8||n->track!=(uintptr_t)track)continue;
+  struct am_arrange_voice_key key;am_arrange_voice_key_make(&key,&n->source,n->mask,n->choices);
+  unsigned lo=0,hi=count;while(lo<hi){unsigned mid=lo+(hi-lo)/2;if(memcmp(keys+mid,&key,sizeof key)<0)lo=mid+1;else hi=mid;}unsigned first=lo;
+  hi=count;while(lo<hi){unsigned mid=lo+(hi-lo)/2;if(memcmp(keys+mid,&key,sizeof key)<=0)lo=mid+1;else hi=mid;}unsigned allowed=lo-first,rank=0;
+  if(allowed&&!n->synth_has_anchor)continue;
+  for(unsigned j=0;j<LIVE_COUNT;++j){const struct live_note*peer=live+j;if(!peer->used||peer->released||peer->key_owner||peer->id>=n->id||peer->track!=n->track||peer->synth_heap!=n->synth_heap||peer->synth_has_anchor!=n->synth_has_anchor||(n->synth_has_anchor&&peer->synth_anchor!=n->synth_anchor))continue;
+   struct am_arrange_voice_key other;am_arrange_voice_key_make(&other,&peer->source,peer->mask,peer->choices);rank+=!memcmp(&other,&key,sizeof key);
+  }
+  keep[i]=rank<allowed;
+ }
+ for(unsigned i=0;i<LIVE_COUNT;++i)if(!keep[i]){live[i].sequence_retired=1;live_finish(live+i,0);}
 }

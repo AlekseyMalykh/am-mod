@@ -1,8 +1,12 @@
 /* Display mapping only. Native indices/defaults and project storage are unchanged.
  * Main controls come first; Shift holds related secondary controls.
  * Each page contains K1/K2/K3 followed by Shift+K1/K2/K3. */
-struct fx_layout {uint32_t id;unsigned slots;const char*page[3];signed char index[18];};
+struct fx_layout {uint32_t id;unsigned slots;const char*page[8];signed char index[48];};
 static const struct fx_layout layouts[]={
+ {FX_OWN_DYNAMIC_EQ,18,{"Band 1","Band 2","Band 3"},{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17}},
+ {FX_OWN_MULTIBAND,24,{"Low","Mid","High","Split / Output"},{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,-1,-1,-1}},
+ {FX_OWN_SPACE_VERB,12,{"Space","Modulation"},{0,1,2,3,4,6,5,-1,-1,-1,-1,-1}},
+ {FX_OWN_DEESSER,12,{"Detect","Mode"},{0,1,2,3,4,5,6,-1,-1,-1,-1,-1}},
  {0x6146446c,12,{"Main","Tone"},{0,3,9,1,2,8,7,4,5,6,-1,-1}},
  {0x61464444,12,{"Main","Tone"},{1,2,0,5,4,8,6,3,7,-1,-1,-1}},
  {0x41435658,12,{"Main","Heads"},{8,4,12,0,6,14,13,9,5,1,10,-1}},

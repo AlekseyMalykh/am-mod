@@ -14,6 +14,22 @@
 #include "phone_input.h"
 #include "pad_palette.h"
 #include "mod_build.h"
+#include "transport_strip.h"
+#include "record_count_in.h"
+#include "native_meter.h"
+extern int song_ui_record_meter(unsigned*,unsigned*) __attribute__((weak));
+#include "song_ui.h"
+#pragma weak step_native_transport_view
+#pragma weak song_ui_arrange_playback
+#pragma weak song_ui_arrange_position
+#pragma weak song_ui_arrange_progress
+#pragma weak step_native_transport_progress
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record.h"
+#include "sample_record_native.h"
+#pragma weak sample_record_state
+#pragma weak sample_record_native_state
+#endif
 #ifdef MPC_PROJECT_RECOVERY
 #include "project_recovery.h"
 #endif
@@ -96,12 +112,16 @@ static _Atomic unsigned knob_fx_visible;
 int music_ui_knob_fx_active(void){return atomic_load(&knob_fx_visible)!=0;}
 static void sequence_paint(void*,void*);
 static unsigned painted_headers[TAB_SCREEN_COUNT];
+static void *transport_display;
+static void transport_paint(void*,void*);
 static void knob_underlay(void*,void*);
 static void repeat_paint(void*,void*);
 static int choice(unsigned,int,int,int,int);
 #define OVERLAY_AMBER 0xffffb000u
 #define FIELD(p,off,type) (*(type *)((char *)(p)+(off)))
 #define FN(off,type) ((type)(base+(off)))
+static void transport_destroy(void*p){if(transport_display==p)transport_display=NULL;FN(0x15af610,void(*)(void*))(p);}
+static void transport_delete(void*p){if(transport_display==p)transport_display=NULL;FN(0x15af8c0,void(*)(void*))(p);}
 static void knob_fx_destroy(void*p){if(knob_fx_root==p){knob_fx_root=NULL;atomic_store(&knob_fx_visible,0);}FN(0x1627040,void(*)(void*))(p);}
 static void knob_fx_delete(void*p){if(knob_fx_root==p){knob_fx_root=NULL;atomic_store(&knob_fx_visible,0);}FN(0x1628750,void(*)(void*))(p);}
 
@@ -173,13 +193,15 @@ int music_ui_install(void (*sp)(void*,void*),void (*pp)(void*,void*),void (*tp)(
         (uintptr_t*)(base+0x6e1e258+0xd0),(uintptr_t*)(base+0x6e1f060+0xd0),
         (uintptr_t*)(base+0x6e23e38+0xd8),(uintptr_t*)(base+0x6e23e38),(uintptr_t*)(base+0x6e23e38+8),
         (uintptr_t*)(base+0x6e1f060+0xd8),(uintptr_t*)(base+0x6e1f060),(uintptr_t*)(base+0x6e1f060+8),(uintptr_t*)(base+0x6e1e258),(uintptr_t*)(base+0x6e1e258+8),
-        (uintptr_t*)(base+MIDI_CONFIG_VPTR+0xd8),(uintptr_t*)(base+MIDI_CONFIG_VPTR),(uintptr_t*)(base+MIDI_CONFIG_VPTR+8)};
+        (uintptr_t*)(base+MIDI_CONFIG_VPTR+0xd8),(uintptr_t*)(base+MIDI_CONFIG_VPTR),(uintptr_t*)(base+MIDI_CONFIG_VPTR+8),
+        (uintptr_t*)(base+0x6e17160+0xd8),(uintptr_t*)(base+0x6e17160),(uintptr_t*)(base+0x6e17160+8)};
     uintptr_t callbacks[]={(uintptr_t)sp,(uintptr_t)pp,(uintptr_t)tp,(uintptr_t)knob_underlay,(uintptr_t)knob_underlay,(uintptr_t)sequence_paint,(uintptr_t)sequence_destroy,(uintptr_t)sequence_delete,(uintptr_t)repeat_paint,(uintptr_t)repeat_destroy,(uintptr_t)repeat_delete,(uintptr_t)knob_fx_destroy,(uintptr_t)knob_fx_delete,
-        (uintptr_t)config_paint,(uintptr_t)midi_config_destroy,(uintptr_t)midi_config_delete};
+        (uintptr_t)config_paint,(uintptr_t)midi_config_destroy,(uintptr_t)midi_config_delete,
+        (uintptr_t)transport_paint,(uintptr_t)transport_destroy,(uintptr_t)transport_delete};
     static const uintptr_t expected[]={
         0x10e2e10,0x10e2e10,0x10e2e10,0x10e2e10,0x10e2e10,0x10e2e10,
         0x169a0f0,0x169a6d0,0x10e2e10,0x1639740,0x1639df0,0x1627040,0x1628750,
-        0x10e2e10,0x1637230,0x1637710};
+        0x10e2e10,0x1637230,0x1637710,0x10e2e10,0x15af610,0x15af8c0};
     enum { slot_count=sizeof(slots)/sizeof(slots[0]) };
     for(unsigned i=0;i<slot_count;++i)if(*slots[i]!=base+expected[i])return 0;
     /* Frozen r16d footer code: only the Knob FX background MOV W9,#c247.
@@ -589,6 +611,69 @@ static int sequence_index(void){
     return index>=0&&index<128?index:-1;
 }
 int music_ui_sequence_selected(void){return sequence_index();}
+float record_count_in_tempo(void){float value=0,*bpm=&value;
+    void*app=FIELD((void*)(base+0x71e3dc8),0,void*);if(!app||FIELD(app,0,uintptr_t)!=base+0x6e07288)return 0;
+    void*audio=FIELD(app,0xd8,void*);if(!audio||FIELD(audio,0,uintptr_t)!=base+0x6e0c430)return 0;
+    void*core=FIELD(audio,0x148,void*);if(!core||FIELD(core,0,uintptr_t)!=base+0x6e0cf38)return 0;
+    void*controller=FIELD(core,0x588,void*);if(!controller||FIELD(controller,0,uintptr_t)!=base+0x6d95318)return 0;
+    void*sequencer=FIELD(controller,0x28,void*);if(!sequencer)return 0;
+    *bpm=FIELD(sequencer,0xac0,float);return *bpm>=20&&*bpm<=999?*bpm:0;
+}
+
+int record_count_in_meter(unsigned*beats,unsigned*unit){
+ if(song_ui_record_meter){int result=song_ui_record_meter(beats,unit);if(result>=0)return result;}
+ void*app=FIELD((void*)(base+0x71e3dc8),0,void*);if(!app||FIELD(app,0,uintptr_t)!=base+0x6e07288)return 0;
+ void*audio=FIELD(app,0xd8,void*);if(!audio||FIELD(audio,0,uintptr_t)!=base+0x6e0c430)return 0;
+ void*core=FIELD(audio,0x148,void*);if(!core||FIELD(core,0,uintptr_t)!=base+0x6e0cf38)return 0;
+ void*controller=FIELD(core,0x588,void*);if(!controller||FIELD(controller,0,uintptr_t)!=base+0x6d95318)return 0;
+ void*sq=FIELD(controller,0x28,void*);if(!sq)return 0;
+ int index=FN(0x2909ce0,int(*)(void*))(sq);struct step_transport_view view={0,0,-1,-1,-1,0};if(step_native_transport_view)step_native_transport_view(&view);if((view.state&1u)&&view.sequence>=0&&view.sequence<128)index=view.sequence;if(index<0||index>=128)return 0;
+ void*seq=FN(0x2909be0,void*(*)(void*,int))(sq,index);unsigned run=0;int64_t tick=step_native_clock_ticks(NULL,&run);
+ return am_native_meter(base,seq,run&&tick>=0?tick:0,beats,unit);
+}
+static void transport_paint(void*p,void*g){
+    /* AC50Display owns every LCD screen. Paint after its children, so native
+     * and custom screens share exactly one persistent source indication. */
+    if(FIELD(p,0,uintptr_t)!=base+0x6e17160||FIELD(p,0x28,int)!=320||FIELD(p,0x2c,int)!=240)return;
+    transport_display=p;
+    struct step_transport_view native={0,0,-1,-1,-1,0};
+    if(step_native_transport_view)step_native_transport_view(&native);
+    int arrange=song_ui_arrange_playback&&song_ui_arrange_playback();
+    if(arrange&&native.sequence==127&&song_ui_arrange_position)song_ui_arrange_position(&native.bar,&native.beat);
+    int recording=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+    recording=(sample_record_native_state?sample_record_native_state():sample_record_state?sample_record_state():SAMPLE_RECORD_IDLE)==SAMPLE_RECORD_RUNNING;
+#endif
+    struct transport_strip view;transport_strip_format(&view,&native,arrange,sequence_index(),recording);
+    int fill=-1;int64_t position=0,duration=0;
+    if((native.state&3u)==3u){
+        int valid=arrange?(song_ui_arrange_progress&&song_ui_arrange_progress(&position,&duration)):
+            (step_native_transport_progress&&step_native_transport_progress(&position,&duration));
+        if(valid)fill=transport_strip_width(position,duration);
+    }
+    /* Stock NowPosition paints y0..4. Clear its complete footprint before
+     * drawing our thinner replacement, including when its old colour was
+     * green for Arrange's service Sequence 128. */
+    colour(g,0xff242930u);rect(g,0,0,320,TRANSPORT_STRIP_NATIVE_HEIGHT);
+    if(fill<0){colour(g,view.background);rect(g,0,0,320,TRANSPORT_STRIP_HEIGHT);}
+    else{
+        /* One colour row always shows state; two rows show real progress. */
+        colour(g,view.background);rect(g,0,0,320,1);
+        if(fill)rect(g,0,1,fill,TRANSPORT_STRIP_HEIGHT-1);
+    }
+    if(record_count_in_active&&record_count_in_active()){
+        unsigned left=record_count_in_left();char count[24];snprintf(count,sizeof count,"%u",left);
+        colour(g,0xff181b20u);rect(g,80,74,160,79);colour(g,0xffffc247u);text(g,left?"Count-in":"Starting...",84,77,152,20,14);
+        if(left){colour(g,0xffffffffu);text(g,count,84,98,152,31,26);}
+        colour(g,0xffaaaaaau);text(g,"Stop: cancel",84,132,152,16,11);
+    }
+
+}
+void music_ui_transport_tick(void){
+    static unsigned was_counting;unsigned counting=record_count_in_active&&record_count_in_active();
+    if(transport_display)FN(0x1149880,void(*)(void*,uint64_t,uint64_t))(transport_display,0,((uint64_t)(counting||was_counting?240:TRANSPORT_STRIP_NATIVE_HEIGHT)<<32)|320u);
+    was_counting=counting;
+}
 static int clip_map_has_events(void *header,unsigned *budget){
     void *node=FIELD(header,0x10,void*);
     while(node&&node!=header&&*budget){
@@ -724,8 +809,9 @@ void music_ui_tab(void *p,void *g)
      * over the native answer labels, including Erase+pad confirmation. */
     if (FIELD(root,0,uintptr_t)==base+0x6e1fe48) return;
     unsigned column=(unsigned)((x+w/2)*3/320);
+    int seqmute_screen=FIELD(root,0,uintptr_t)==base+SAMPLE_VPTR||FIELD(root,0,uintptr_t)==base+0x6e23e38;
     int mute_selected=0;
-    const char *mute_label=phone_seqmute_header&&FIELD(root,0,uintptr_t)!=base+0x6e1f060?
+    const char *mute_label=phone_seqmute_header&&seqmute_screen?
         phone_seqmute_header(column,&mute_selected):NULL;
     const char *title=mute_label?mute_label:FIELD(p,0xb8,const char*);
     if (!title || !*title || strnlen(title,96)>=96) return;
@@ -765,7 +851,7 @@ void music_ui_tab(void *p,void *g)
     else if (selected) ink=0xffffc247;
     int content=h<29 ? h : 29;
     colour(g,0xff000000); rect(g,0,0,w,h);
-    int sm=column==2&&seqmute_badge_active();
+    int sm=seqmute_screen&&column==2&&seqmute_badge_active();
     colour(g,ink); text(g,title,4,1,w-8-(sm?25:0),content-7,14);
     if(sm){colour(g,0xffff4747u);text(g,"SM",w-25,1,24,15,12);}
     if (count<2) {

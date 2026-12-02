@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -480,6 +481,135 @@ class InstallerTest(unittest.TestCase):
         card = m._windows_card(Path(Path.home().anchor))
         self.assertIsNotNone(card)
         self.assertTrue(card.fs, "GetVolumeInformationW must identify the actual filesystem")
+
+
+class SampleBootArchiveTest(unittest.TestCase):
+    setUp = InstallerTest.setUp
+    tearDown = InstallerTest.tearDown
+    card_obj = InstallerTest.card_obj
+    sampleboot_card = InstallerTest.sampleboot_card
+    dsb_package = InstallerTest.dsb_package
+
+    def module_package(self, module="AM-Mod-Transport-Test6", extra=None):
+        original = self.dsb_package()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in original.files.items():
+                z.writestr(f"autorun/mods/{module}/{name}", data)
+            for name, data in (extra or {}).items():
+                z.writestr(name, data)
+        return m.Package(buf.getvalue(), "am-mod-transport6-sampleboot.zip")
+
+    def test_module_archive_install_update_status_remove(self):
+        self.sampleboot_card()
+        a = self.card / "autorun"
+        (a / "mods/AM-Mod").mkdir(parents=True, exist_ok=True)
+        (a / "mods/AM-Mod/keep.bin").write_bytes(b"existing AM release")
+        (a / "sampleboot/last").write_text("Other-Mod\n")
+        before = {p.relative_to(self.card): p.read_bytes() for p in self.card.rglob("*") if p.is_file()}
+        pkg = self.module_package()
+        target = a / "mods/AM-Mod-Transport-Test6"
+        for _ in range(2):
+            info = m.install(pkg, self.card_obj(), self.log.append)
+            self.assertEqual(info["app_dir"], "autorun/mods/AM-Mod-Transport-Test6")
+            for n, b in pkg.files.items():
+                self.assertEqual((target / n).read_bytes(), b)
+            m.status(self.card_obj(), self.log.append)
+            self.assertIn("all files intact", self.log[-1])
+            for n, b in before.items():
+                self.assertEqual((self.card / n).read_bytes(), b)
+        (target / "payload.bin").write_bytes(b"changed")
+        m.status(self.card_obj(), self.log.append)
+        self.assertIn("payload.bin", self.log[-1])
+        m.remove(self.card_obj(), self.log.append)
+        self.assertFalse(target.exists())
+        for n, b in before.items():
+            self.assertEqual((self.card / n).read_bytes(), b)
+
+    def test_module_archive_requires_sampleboot_without_writes(self):
+        before = list(self.card.rglob("*"))
+        with self.assertRaisesRegex(m.InstallError, "requires a SampleBoot"):
+            m.install(self.module_package(), self.card_obj(), self.log.append)
+        self.assertEqual(before, list(self.card.rglob("*")))
+
+    def test_module_archive_rejects_mixed_and_unsafe_layouts(self):
+        for extra in ({"autorun/extra": b"x"},
+                      {"autorun/mods/Other/extra": b"x"},
+                      {"autorun/mods/AM-Mod-Transport-Test6/nested/extra": b"x"},
+                      {"autorun/mods/../extra": b"x"},
+                      {"autorun/mods/AM-Mod-Transport-Test6/file:stream": b"x"},
+                      {"autorun/mods/AM-Mod-Transport-Test6/PAYLOAD.BIN": b"x"}):
+            with self.subTest(extra=extra), self.assertRaises(m.InstallError):
+                self.module_package(extra=extra)
+
+    def test_module_receipt_cannot_redirect_removal(self):
+        self.sampleboot_card()
+        m.install(self.module_package(), self.card_obj(), self.log.append)
+        receipt = self.card / m.VERSION_FILE
+        data = json.loads(receipt.read_text())
+        data["app_dir"] = "autorun/mods/../../MPC-Sample"
+        receipt.write_text(json.dumps(data))
+        with self.assertRaises(m.InstallError):
+            m.remove(self.card_obj(), self.log.append)
+        self.assertTrue((self.card / "autorun/mods/AM-Mod-Transport-Test6/autorun.sh").is_file())
+
+
+class ConcurrentOperationTest(unittest.TestCase):
+    setUp = InstallerTest.setUp
+    tearDown = InstallerTest.tearDown
+    card_obj = InstallerTest.card_obj
+
+    def test_second_thread_cannot_install_or_remove_during_backup(self):
+        entered, release = threading.Event(), threading.Event()
+        errors = []
+        pkg = m.Package(make_package(), "test.zip")
+        def held_backup(root, log):
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("test timeout")
+            return None
+        def first_install():
+            try:
+                m.install(pkg, self.card_obj(), self.log.append)
+            except BaseException as exc:
+                errors.append(exc)
+        with patch.object(m, "backup_card", side_effect=held_backup) as backup:
+            worker = threading.Thread(target=first_install)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                for action in (lambda: m.install(pkg, self.card_obj()), lambda: m.remove(self.card_obj())):
+                    with self.assertRaisesRegex(m.InstallError, "already running"):
+                        action()
+                self.assertEqual(backup.call_count, 1)
+                self.assertFalse((self.card / "autorun").exists())
+            finally:
+                release.set()
+                worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(errors)
+        m.status(self.card_obj(), self.log.append)
+        self.assertIn("all files intact", self.log[-1])
+
+    def test_another_process_is_blocked_then_lock_is_reusable(self):
+        code = ("import sys; from pathlib import Path; import mpc_mod_installer as m; "
+                "ctx=m.card_operation_lock(Path(sys.argv[1])); ctx.__enter__(); ctx.__exit__(None,None,None)")
+        command = [sys.executable, "-c", code, str(self.card)]
+        cwd = str(Path(m.__file__).parent)
+        with m.card_operation_lock(self.card):
+            result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"already running", result.stderr)
+        result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_failed_install_releases_lock(self):
+        pkg = m.Package(make_package(), "test.zip")
+        with patch.object(m, "backup_card", side_effect=OSError("backup failed")):
+            with self.assertRaisesRegex(OSError, "backup failed"):
+                m.install(pkg, self.card_obj(), self.log.append)
+        m.install(pkg, self.card_obj(), self.log.append)
+        m.remove(self.card_obj(), self.log.append)
 
 
 if __name__ == "__main__":

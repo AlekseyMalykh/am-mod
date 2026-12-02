@@ -1,9 +1,21 @@
+#define _GNU_SOURCE
 /* Production button handler with a destructive native Shift/cache fixture.
  * Text model and glyph receivers are fixtures; no physical screen claim. */
+/* Current non-Mixer fixture still compiles shared transport-return helpers. */
+#include <stdatomic.h>
+#include <stdint.h>
+#ifndef MPC_MIXER_LIVE
+static _Atomic uint64_t song_enter_until;
+static _Atomic int song_enter_hooked,pad_template_ok;
+static _Alignas(8) unsigned char pad_template_down[40],pad_template_up[40];
+#endif
 #define PHONE_RGB_TEST 1
 #include "src/phone_native.c"
 #include "src/phone_events.c"
 #include <assert.h>
+int workflow_blocks_sample_controls(void){return 0;}
+int step_native_browser_bank(int bank){return bank<0?0:bank;}
+unsigned step_native_transport_state(void){return 2;}
 static unsigned native_calls,rebuilds,invalidates,other_routes,claim_background;
 static unsigned musical_calls,musical_pads[8],musical_edges[8];
 static void native_musical_pad(void*e){assert(musical_calls<8);musical_pads[musical_calls]=FIELD(e,8,unsigned char);musical_edges[musical_calls]=FIELD(e,16,unsigned char);++musical_calls;}
@@ -79,7 +91,7 @@ int main(void){void*p=mmap(NULL,0x7500000,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);asse
  stub(0x112fd50,shown);stub(0x112f6b0,unblocked);stub(0x1149880,invalidate_screen);stub(0x11685a0,cursor_range);stub(0xf535c0,make_string);stub(0xf0a290,no_string);stub(0x11c4ec0,write_text);stub(phone_hooks[H_REBUILD].trampoline,glyph_rebuild);stub(phone_hooks[H_BUTTONS].trampoline,native_shift);__builtin___clear_cache((char*)base,(char*)(base+0x7500000));
  phone_init(&state,128);strcpy(text_buffer,"abcd_E#");assert(phone_sync(&state,text_buffer,4));phone_enable(&state,1);state.uppercase=1;
  unsigned char event[16]={0};event[8]=0x31;
- for(unsigned edge=0;edge<2;++edge){event[9]=(unsigned char)!edge;buttons_ui(event,0);assert(!strcmp(text_buffer,"abcd_E#")&&state.cursor==4&&state.uppercase&&state.enabled&&FIELD(editor,0x2c0,int)==4);}
+ for(unsigned edge=0;edge<2;++edge){event[9]=(unsigned char)!edge;buttons_ui(event,0);assert(state.shift==(int)!edge);assert(!strcmp(text_buffer,"abcd_E#")&&state.cursor==4&&state.uppercase&&state.enabled&&FIELD(editor,0x2c0,int)==4);}
  assert(native_calls==2&&rebuilds==2&&invalidates==2&&!other_routes);
  unsigned char move[16]={0};move[8]=0x64;move[9]=127;controller_ui(move,0);assert(state.cursor==3&&!strcmp(text_buffer,"abcd_E#")&&FIELD(editor,0x2c0,int)==3);
  move[9]=1;controller_ui(move,0);assert(state.cursor==4&&!strcmp(text_buffer,"abcd_E#")&&FIELD(editor,0x2c0,int)==4);

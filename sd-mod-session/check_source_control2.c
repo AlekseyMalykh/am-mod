@@ -6,6 +6,9 @@
 #include "src/source_input.h"
 #include "src/rear_audio.h"
 int rear_native_source_set(int value){if(rear_busy)return 0;rear_source=(unsigned)value;return 1;}
+static unsigned external_monitor=2;
+int rear_native_monitor(void){return (int)external_monitor;}
+int rear_native_monitor_set(unsigned mode){if(mode>2)return 0;external_monitor=mode;return 1;}
 int main(void){
  mixer_defaults(&accepted);++revision;++epoch;struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
  assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
@@ -45,7 +48,11 @@ int main(void){
  struct mixer_project snapshot;int pending;assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&!pending);
  assert(mixer_control_source_set(c,2,0,-12));assert(mixer_control_source_set(c,2,1,.5f));assert(mixer_control_source_set(c,2,2,8));
  assert(mixer_control_source_snapshot(c,&snapshot,&pending)&&pending&&snapshot.source[2].mix.level_db==-12);ack(c);assert(accepted.source[2].mix.level_db==-12&&accepted.source[2].mix.pan==.5f&&accepted.source_output[2]==8);
- assert(!mixer_control_source_set(c,4,0,0)&&!mixer_control_source_set(c,2,0,-61)&&!mixer_control_source_set(c,2,2,8.5f));mixer_control_destroy(c);
+ assert(!mixer_control_source_set(c,4,0,0)&&!mixer_control_source_set(c,2,0,-61)&&!mixer_control_source_set(c,2,2,8.5f));
+ assert(mixer_control_open(c,1,0));pad(c,9,1);pad(c,9,0);cc(c,0x12,0);ack(c);assert(external_monitor==0&&!accepted.source_monitor[1]&&!accepted.source_monitor[2]&&!accepted.source_monitor[3]);
+ external_monitor=1;ack(c);assert(accepted.source_monitor[1]&&accepted.source_monitor[2]&&accepted.source_monitor[3]);
+ cc(c,0x12,127);ack(c);assert(external_monitor==2);
+ mixer_control_destroy(c);
  /* All four physical top pads target their own FX slot while Erase is held. */
  mixer_defaults(&accepted);struct fx_stage stage={0};stage.kind=FX_STAGE_EQ;stage.eq.count=1;stage.eq.band[0]=(struct fx_eq_band){1000,0,1,FX_EQ_BELL,1};
  accepted.track[0].fx.count=4;for(unsigned i=0;i<4;++i)accepted.track[0].fx.stage[i]=stage;

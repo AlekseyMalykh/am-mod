@@ -5,8 +5,9 @@
 namespace am_pattern {
 constexpr unsigned library_limit=32;
 constexpr std::int64_t library_tick_limit=INT64_C(960)*128*64;
-/* link>=0: a live Sequence block mirroring stock Seq link+1; mask bit = muted pad. */
-struct LibraryEntry {Pattern pattern;std::string name;bool part=false;int link=-1;std::array<unsigned char,16>mask{};};
+/* link>=0: legacy live Seq link+1; mask excludes separated rows.
+ * link<0: independent Pattern; mask is its persistent pad-row mute state. */
+struct LibraryEntry {Pattern pattern;std::string name;bool part=false;int link=-1;std::uint32_t colour=0;std::array<unsigned char,16>mask{};std::array<std::uint64_t,2>source_mutes{}; /* derived project state, not archive data */};
 struct Library {
     Id next=1;std::uint64_t revision=1;std::vector<LibraryEntry>entries;
     Result split(std::shared_ptr<const Snapshot>,const std::vector<Id>*,SplitBy,am_midi_choice_get);

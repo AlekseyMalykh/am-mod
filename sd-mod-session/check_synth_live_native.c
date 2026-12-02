@@ -401,6 +401,7 @@ int main(int argc,char**argv){
  render();dispatch(track_data,0,&event,NULL);struct am_synth_handle h;while(am_synth_owned_on(60,80,&h)){}while(am_synth_try_note(60,0,0)){}
  uint64_t faults=synth_faults;due(scheduler,&event,3360);assert(synth_faults==faults+1&&!count_synth());
  render();for(unsigned i=0;i<300;++i)render();assert(!am_synth_peek(&state)||!state.voices);
+ #include "check_arrange_voice_reconcile.inc"
  void*storage;memcpy(&storage,scheduler+0x6c8,8);free(storage);memcpy(&storage,foreign+0x6c8,8);free(storage);
  memcpy(&storage,scheduler+0x6e8,8);free(storage);
  puts("PASS native Synth: real common Engine scope/scheduling, native Track cancel with cross-Track/Engine isolation and retry after partial failure, native tail clamping with positive/zero/negative remaining duration and loop identities, stock Track/filters/MIDI, three due paths, drain/exception scopes, queue-full panic");return 0;

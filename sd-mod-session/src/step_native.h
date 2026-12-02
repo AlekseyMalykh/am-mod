@@ -28,11 +28,13 @@ int step_native_tick(void);
  * redraw is a code callback, never an Events/Project/Program pointer. */
 int step_pattern_open(uint64_t pattern,int64_t phase,void(*redraw)(void));
 int step_pattern_open_clip(uint64_t clip,int64_t phase,void(*redraw)(void),void(*separated)(uint64_t));
+int step_pattern_play_cursor(int64_t*song_tick);
 int step_pattern_active(void);
 void step_pattern_close(void);
 int step_pattern_button(unsigned code,int down,int shift);
 int step_pattern_control(unsigned cc,unsigned value,int shift);
 int step_pattern_pad(unsigned pad,int shift);
+int step_pattern_pad_release(unsigned pad);
 int step_pattern_pad_velocity(unsigned pad,int shift,unsigned velocity);
 int step_pattern_paint(void *graphics,int shift);
 int step_pattern_light(unsigned pad,uint64_t *light); /* RGB thread: numeric snapshot only */
@@ -42,6 +44,12 @@ int step_pattern_bank(void); /* numeric snapshot: physical sound bank 0..7, -1 o
 int step_native_playback_pitches(int *out,int max);
 /* Last engine tick seen by the native transport timer (960 per quarter). */
 int64_t step_native_clock_ticks(uint64_t *serial,unsigned *running);
+/* UI-owned native engine snapshot, independent of the selected editor sequence.
+ * sequence = -1 when unavailable; bar/beat are zero-based, -1 if unavailable. */
+struct step_transport_view {unsigned state,song;int sequence,bar,beat;int64_t tick;};
+void step_native_transport_view(struct step_transport_view *out);
+/* UI playback position in the active Sequence, excluding Song's offset. */
+int step_native_transport_progress(int64_t *position,int64_t *duration);
 /* Sample Record > To Seq: add a note of pad at tick (<0: now) to the playing sequence. current_sequence
  * (0 unknown) is the project's sequence when the take started; a pending note is kept for that one. */
 int step_native_insert_pad_note_at(unsigned pad,int64_t tick,uintptr_t current_sequence);

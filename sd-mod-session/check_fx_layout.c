@@ -18,7 +18,7 @@ static void draw_rect(void*u,int x,int y,int w,int h,uint32_t c){
 static void draw_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){
     (void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240&&size>=5);
     if(y==200&&(x==4||x==110||x==216))snprintf(knob_label[(x-4)/106],64,"%s",s);
-    if(y==1&&(x==4||x==110||x==217))snprintf(top_labels[x==217?2:x==110?1:0],64,"%s",s);
+    if(y==5&&(x==4||x==110||x==217))snprintf(top_labels[x==217?2:x==110?1:0],64,"%s",s);
     /* Include text in the deterministic render comparison. */
     uint32_t hash=c;for(const char*t=s;*t;++t)hash=hash*33+(unsigned char)*t;
     pixels[y*320+x]^=hash^(uint32_t)w^(uint32_t)centre;
@@ -38,7 +38,7 @@ static void knobs(const char*out){
     unsigned controls=0;
     for(unsigned n=1;n<fx_mixer_catalog_count();++n){
         const struct fx_catalog_entry*e=fx_mixer_catalog_at(n);uint64_t seen=0,expected=0;
-        unsigned pages=fx_catalog_page_count(e);assert(pages>=1&&pages<=3);
+        unsigned pages=fx_catalog_page_count(e);assert(pages>=1&&pages<=8);
         for(unsigned i=0;i<e->count;++i)if(e->parameter[i]&&*e->parameter[i])expected|=UINT64_C(1)<<i;
         if(e->id==0x61464153u)expected|=UINT64_C(1)<<FX_CONTROL_AMP_MODEL;
         for(unsigned i=0;i<pages*6;++i){int index=fx_catalog_parameter_index(e,i);if(index<0)continue;
@@ -244,7 +244,7 @@ static void shift_mapping(void){
         assert(!memcmp(&original,accepted.track[0].fx.stage,sizeof original));
         mixer_control_destroy(c);
     }
-    puts("PASS all 35 effects including EQ: matching Shift+B2 Paste / Shift+B3 Chain Bypass labels and actions; copy/paste restores parameters without touching the chain");
+    puts("PASS all catalog effects including EQ: matching Shift+B2 Paste / Shift+B3 Chain Bypass labels and actions; copy/paste restores parameters without touching the chain");
 }
 static void export_layout(const char*out){
     char path[1024];snprintf(path,sizeof path,"%s/layout.md",out);FILE*f=fopen(path,"w");assert(f);

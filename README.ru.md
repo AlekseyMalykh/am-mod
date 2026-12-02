@@ -1,102 +1,60 @@
-# Am MOD r32b
+# Am MOD r32c
 
-**Аранжировщик, микшер, встроенный синтезатор, иллюстрированные эффекты, пианоролл и MIDI-инструменты для Akai MPC Sample.**
+**Аранжировщик, совместная MIDI/аудиозапись, микшер, Synth и эффекты для Akai MPC Sample.**
 
-[English](README.md) · **Русский** · [Español](README.es.md) · [Скачать r32b](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32b)
+[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [r32c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32c)
 
-> **r32b — Arrange и запись в Arrange в статусе бета.** Аранжировка сохраняется внутри проекта, и штатная прошивка или старые версии Am MOD могут потерять её, если пересохранят этот проект. Сначала сделайте копию проектов и карты и, пожалуйста, сообщайте о проблемах.
+Firmware **1.3.0.12**. SD-card application, running in RAM; no firmware flashing. Boot without the mod card to return to stock firmware.
 
-Am MOD запускается с SD-карты на прошивке **1.3.0.12**. Приложение работает в ОЗУ, установленная прошивка не перепрошивается. Чтобы вернуться к штатной прошивке, запустите MPC без карты мода.
+## Изменения r32c
 
-![Arrange r32: recording into Arrange, waveforms, pattern notes, grouped Actions, Mixer during playback](docs/media/r32/arrange-r32.png)
+Независимые MIDI-паттерны, запуск от жёлтого курсора, Add track, цвета с образцами, live mute и прямые WAV-регионы без служебных пэдов. Исправлены переходы рекордера, мониторинг Mic после Synth и K-параметры 16 Levels. Добавлены четыре DSP Am MOD и 16 Henry Skillz FX.
 
+[Полный список изменений](docs/RELEASE_NOTES-r32c.ru.md) · [Arrange](docs/ARRANGE_GUIDE.ru.md) · [Дальнейшие планы](docs/REMAINING_PLANS.ru.md)
 
-## Изменения r32b
+![Arrange](docs/media/r32/arrange-r32.png)
 
-Sample Record Auto/Button и независимые группы пэдов, обновлённые страницы Input/Synth микшера, общие жесты Piano Roll и Write у курсора, панели K и Grid Arrange, исправления переходов режимов. [Все изменения и оставшиеся ограничения](docs/RELEASE_NOTES-r32b.ru.md).
+## Henry Skillz FX
 
-**Известная проблема:** после выхода из играющего Arrange в Step Edit может остаться служебная Seq 128. Правки в ней не обновляют песню и могут быть затёрты. Перед открытием блока или выбором обычной секвенции для редактирования остановите Arrange.
+**Спасибо Henry Skillz за разрешение использовать его эффекты в Am MOD!** [Henry Skillz / hs-mpc-plugins](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins).
 
-## Что нового в r32
+![16 Henry Skillz FX](docs/media/r32c/henry-skillz-fx.png)
 
-- **Несколько входов одновременно** — синтезатор и выбранный вход Mic / Rear / USB стали независимыми источниками со своими страницами в микшере (уровень, панорама, mute, мониторинг, индикаторы), цепочкой FX и выходом (Master или A–H). Rear — одна стереопара или два моновхода. **Sample Record** записывает несколько источников за один дубль (WAV на каждый пэд или один микс): Dry, после Source FX или после Track FX.
-- **Запись аудио в Arrange (бета)** — **Seq Rec** взводит запись, **Play / Shift+Play** запускают дубль, **Stop** или **Seq Rec** завершают его, а песня продолжает играть; **Seq Rec** во время воспроизведения — punch-in. Дубли становятся аудиоблоками с **волной**; их можно обрезать, резать Chop и склеивать. B1 — назад, B2 — настройки, B3 — свернуть.
-- **Микшер во время воспроизведения** — Knob FX открывает микшер, пока играет Song или Arrange; **B1 (Exit)** возвращает обратно без остановки.
-- **Аккуратнее Arrange** — **B2** Follow, **B3** Actions, **Shift+B1** экспорт, **Shift+B2** Range, **Shift+B3** New; Actions разбит на разворачиваемые папки; **Mute** глушит выделенные блоки; в блоках паттернов видны ноты; пэд секвенции добавляет блок сразу; Empty pattern заполняет свободный промежуток; тонкая строка заголовка с позицией и темпом.
-- **Необязательные FX-дополнения** из `AmMod/Addons/` на карте. **Встроенные эффекты HS больше не входят в мод**; проекты с ними открываются, эти слоты пропускают звук без изменений.
-- **Исправления:** запись в Arrange не останавливалась, Sample Record + Stop выкидывал из Arrange, Play / двойной Stop во время воспроизведения, кнопки, перехваченные за микшером, сброс фильтра Add Effect, 16 Levels на странице Synth, Empty pattern рядом с блоком, падение после сохранения записи в Arrange. [Все изменения](docs/RELEASE_NOTES-r32.ru.md).
-- Осталось из r31a: Arrange с Seq-блоками и паттернами, пианоролл внутри блока, переименование, папка `Logs/`, меню кнопки питания; микшер на 8 треков, Input и Master, синтезатор из пяти модулей, Input ROUTE, MIDI-инструменты, импорт PGM/XPM, Sample Swap, поддержка D.S.B, SampleBoot и mpc-boot-thingy.
+Рабочие отрисовщики, тестовый PCM, заменённый шрифт; это не фотография MPC. Все 16 эффектов входят в пакет. DSP автора не менялся; приватные исходники не публикуются. [NOTICE](NOTICE.md).
 
-[Изменения](docs/RELEASE_NOTES-r32.ru.md) · [Arrange](docs/ARRANGE_GUIDE.ru.md) · [Установка](docs/INSTALL.ru.md) · [Руководство](docs/USER_GUIDE.ru.md) · [Синтезатор](docs/SYNTH_GUIDE.ru.md) · [Загрузочные меню](docs/BOOTLOADERS.ru.md)
+## Установка
 
-## Установка и запуск
+Сделайте копию проектов и карты. Скачайте `am-mod-r32c.zip` и установщик из релиза; на macOS/Linux используйте Python-установщик. Выберите ZIP и карту: установщик определит обычную карту, SampleBoot, D.S.B или mpc-boot-thingy. Не заменяйте корневой autorun загрузочного меню вручную. Безопасно извлеките карту и перезагрузите MPC. Используйте exFAT и ASCII-метку тома, например MPC. Установщик сохраняет резервную копию autorun, но не проектов.
 
-1. Скопируйте проекты, сэмплы и настройки карты.
-2. Скачайте `am-mod-r32a.zip` и `MPC-Sample-Mod-Installer.exe` по ссылке выше. На macOS/Linux используйте Python-установщик.
-3. Подключите карту через картридер или SD Card Access, выберите ZIP и карту, нажмите Install. Установщик сам определяет раскладку (обычная карта, D.S.B, SampleBoot, mpc-boot-thingy); не заменяйте вручную корневую папку `autorun` загрузочного меню.
-4. Безопасно извлеките диск, выйдите из SD Card Access и перезагрузите MPC. На карте с загрузочным меню выберите **AM Mod**. Версию показывают загрузочный экран и **Project → Mod Settings → About**.
+[Установка и восстановление](docs/INSTALL.ru.md) · [Bootloaders](docs/BOOTLOADERS.md)
 
-Используйте exFAT и ASCII-метку тома, например `MPC`, без пробелов. FAT32 остаётся экспериментальным. Установщик делает копию `autorun/`, но не проектов. [Установка и восстановление](docs/INSTALL.ru.md).
+## Arrange за шесть шагов
 
-## Быстрая навигация
+1. Song при остановленном транспорте → **Shift+B1**.
+2. DATA выбирает время, фейдер — строку; пэд секвенции вставляет независимый блок сразу.
+3. **Play** — с начала; **Shift+Play** — от жёлтого курсора. При Loop старт — начало окна цикла.
+4. **Shift+Note Repeat** → Tracks; DATA на **+ Add track** создаёт дорожку. Erase удаляет выбранную дорожку сразу; Shift− отменяет.
+5. **Seq Rec** → источники/назначения → Play: Synth MIDI и аудио пишутся вместе. Stop/Seq Rec заканчивает дубль; B3 сворачивает рекордер.
+6. Остановите транспорт для открытия блока. **Shift+B1** в Arrange — экспорт. Сохраните проект вместе с WAV.
 
-| Откуда | Действие |
+## Руководства
+
+| Область | Документация |
 |---|---|
-| Song, транспорт остановлен: **Shift+B1** | **Arrange**; B1 — назад, Shift+B1 — экспорт аранжировки |
-| Arrange: нажать пэд секвенции | Сразу добавить эту секвенцию на курсор |
-| Arrange: удерживать **Note Repeat** + DATA / фейдер | Перенос блока или выделения |
-| Arrange: **B3** / **B2** / **Mute** | Actions (папки Pattern / Block / Track / Song) / Follow / заглушить выделенные блоки |
-| Arrange: **Shift+B2** / **Shift+B3** | Range / новый блок |
-| Arrange: **Seq Rec**, затем **Play** | Запись аудио в аранжировку; Stop или Seq Rec завершают дубль, Seq Rec во время воспроизведения — punch-in |
-| Arrange: Play / **Shift+Play** / **Loop** | С начала / от курсора / цикл |
-| Пианоролл блока: **Shift+пэды**, **Shift+Erase** | Выделить строки / копировать и вставить |
-| Knob FX | Микшер; пэды 1–8 = A–H, 13 = Synth, 15 = Input, 16 = Master (в том числе во время воспроизведения Song или Arrange; **B1 Exit** — назад) |
-| Пэд 13 микшера, затем Loop + пэд / + − / DATA | Модули и страницы синта |
-| Shift+Sample (любой экран) | Список Input ROUTE |
-| Пэды 9–12 микшера | Четыре последовательных insert-слота |
-| FX: Shift+Erase / Shift+B2 / Shift+B3 | Copy / Paste / Chain Bypass |
-| Пианоролл: DATA + энкодер + фейдер | Выделение области |
-| Удерживать Stop, затем Chop | Тюнер сэмпла |
-| Step Edit → Events/Steps → Knob FX | Пианоролл; B1 — назад |
-| Shift+Pad8 → B2 Map / Log | MIDI Monitor и MIDI-карты |
-| Browser → Shift+B1 / Shift+B2 | Sample Swap / импорт программ |
-| Shift+Pad16 → Mod Settings → About | Режим, USB-аудио, палитра, экран, **Exit to bootloader** |
-| Кнопка питания | B1 Cancel / B2 Bootloader / B3 Power off |
+| Arrange | [Controls, recording, colours, Loop](docs/ARRANGE_GUIDE.ru.md) |
+| Piano Roll | [Write, notes, K, selection](docs/PIANO_ROLL_CONTROLS.ru.md) |
+| Sample/Seq recording | [Auto / Button, pads, Routing](docs/SAMPLE_RECORD_START.ru.md) |
+| Synth | [Synth guide](docs/SYNTH_GUIDE.ru.md) |
+| Mixer / FX | [Gallery](docs/FX_GALLERY.md), [K controls](docs/FX_KNOB_LAYOUT.ru.md), [new DSP](docs/ADVANCED_FX.ru.md), [HS](docs/HENRY_SKILLZ_BUNDLE.ru.md) |
+| USB | [USB guide](docs/USB_GUIDE.ru.md) |
+| Troubleshooting | [Feedback](docs/FEEDBACK.ru.md), [known limits](docs/KNOWN_ISSUES.ru.md) |
 
-## Arrange за пять шагов
-
-1. Запишите несколько секвенций обычным образом в Seq.
-2. Откройте **Song → Shift+B1**. Фейдером выберите строку, DATA поставьте курсор, **нажмите пэд секвенции** и подтвердите B3. Повторите на других строках.
-3. **Play** (или **Shift+Play** от курсора). Включите **Loop**, чтобы повторять диапазон, выделение или блок.
-4. Откройте блок (**B3 Open**), чтобы править его в пианоролле. В Seq-блоке правится сама секвенция; удерживайте **B2 + пэды, затем B3**, чтобы вынести строки в собственный паттерн для вариаций.
-5. **Shift+B1** экспортирует аранжировку через штатный Song Export (сведение или стемы). Сохраните проект.
-
-## Микшер и эффекты
-
-![Микшер: обзор, цепочка FX, посылы, Input ROUTE и иллюстрированные эффекты](docs/media/r31a/mixer-ru.png)
-
-У восьми треков A–H, Master и Input по четыре последовательных insert-слота. У треков есть посылы, у компрессора — сайдчейн, у каждого эффекта своя иллюстрация, реагирующая на сигнал. У Amp Sim есть дополнительные гитарные/басовые голоса; это штатные пресеты AIR Amp Sim, а не снятые слепки усилителей. [Галерея](docs/FX_GALLERY.md) · [Справочник ручек](docs/FX_KNOB_LAYOUT.ru.md).
-
-<table><tr><td><img src="docs/media/fx/tape-delay.gif" alt="Tape Delay" width="100%"></td><td><img src="docs/media/fx/amp-models.gif" alt="Голоса усилителей" width="100%"></td></tr><tr><td><img src="docs/media/fx/shimmer-reverb.gif" alt="Shimmer" width="100%"></td><td><img src="docs/media/fx/vinyl.gif" alt="Vinyl" width="100%"></td></tr></table>
-
-Картинки сделаны рабочими отрисовщиками с тестовыми данными и заменённым шрифтом (`docs/media/r31a/build_images.py`); это иллюстрации, а не снимки физического MPC.
-
-USB по умолчанию — Stereo Master. **Mod Settings → Quick → USB audio → Master + A–H** и перезапуск включают **18 каналов**: Master 1/2, A 3/4 … H 17/18. Отключите мониторинг входа в DAW, если его воспроизведение возвращается в MPC, чтобы не было обратной связи. SD Card Access останавливает воспроизведение и звук, пока карта общая. [USB](docs/USB_GUIDE.ru.md).
-
-## Загрузочные меню
-
-Am MOD можно держать на обычной карте, под **D.S.B Boot** (`autorun/os/AM-Mod/`), **SampleBoot** (`autorun/mods/AM-Mod/`) или **mpc-boot-thingy**. **Exit to bootloader** (Mod Settings → About или **B2** в диалоге кнопки питания) сохраняет копию проекта и возвращает в меню D.S.B или SampleBoot; с другими загрузчиками запускается штатная прошивка. [Загрузочные меню и выход в загрузчик](docs/BOOTLOADERS.ru.md).
-
-## Журналы и отчёты об ошибках
-
-Мод пишет журналы в **`Logs/`** в своей папке: `autorun/Logs/` на обычной карте, `autorun/mods/AM-Mod/Logs/` под SampleBoot, `autorun/os/AM-Mod/Logs/` под D.S.B. Каждый запуск перезаписывает прошлую сессию. Кнопка **Report a bug** в установщике собирает их (и старые места) в один ZIP. [Сообщить об ошибке](docs/FEEDBACK.ru.md).
+Knob FX opens Mixer during Song/Arrange playback; B1 Exit returns. USB defaults to Stereo Master; Mod Settings → Quick → USB audio → Master + A–H plus restart enables 18 channels. SD Card Access stops sound while sharing the card. Logs are in `Logs/` inside the mod directory; the installer can collect a bug report.
 
 ## Статус и планы
 
-r32 проверен в QEMU-лаборатории MPC Sample (ARM, штатное приложение 1.3.0.12): запись в Arrange, punch-in, микшер во время воспроизведения, новые кнопки Arrange, Mute, папки Actions и загрузчик FX-дополнений. Входы и запись использовались на физическом MPC в тестовых сборках Input Test; **итоговый пакет r32 ещё ждёт проверки на устройстве**. Автоматические проверки host/ARM/QEMU не заменяют проверку на настоящем MPC.
+Arrange и запись в Arrange — бета. Пройдены программные проверки host/ARM/QEMU/UBSan; итоговая r32c ещё требует проверки на физическом MPC. Старые версии могут потерять новые поля проекта при пересохранении. Пределы: 32 дорожки/паттерна, 512 блоков, 128 тактов, 256 MiB декодированного аудио без streaming. Overdub, несколько независимых Synth, автоматизация и VST — в планах.
 
-Дальше в Arrange: именованные части песни, песни длиннее 128 тактов, MIDI-запись в паттерны, импорт MIDI-файлов и очистка подготовленных аудиопэдов `Arrange-…`. SampQOL, D.S.B, SampleBoot и сторонние FX-дополнения скачиваются отдельно и в пакет не входят.
+[Дальнейшие планы](docs/REMAINING_PLANS.ru.md) · [CHANGELOG](CHANGELOG.md) · [Build](docs/BUILD.md) · [LICENSE](LICENSE)
 
-[Известные ограничения](docs/KNOWN_ISSUES.ru.md) · [Сообщить об ошибке](docs/FEEDBACK.ru.md) · [Сборка](docs/BUILD.md) · [Журнал изменений](CHANGELOG.md) · [Лицензия](LICENSE)
-
-Неофициальный проект, не связан с Akai/inMusic. Спасибо Leusha, Henry Skillz (D.S.B), авторам SampleBoot и Virtual MPC Sample и сообществу. Сторонние компоненты сохраняют свои лицензии, см. [NOTICE](NOTICE.md).
+Unofficial project, not affiliated with Akai/inMusic. Thanks to Leusha, Henry Skillz, D.S.B, SampleBoot, Virtual MPC Sample and the community. Third-party components retain their own terms: [NOTICE](NOTICE.md).

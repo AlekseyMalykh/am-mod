@@ -64,4 +64,5 @@ int main(void)
     FILE*request_file=fopen("/run/mpc-trial-app/mod-off.request","rb");assert(request_file&&fgetc(request_file)=='1'&&fgetc(request_file)==EOF);fclose(request_file);struct stat st;assert(!stat("/run/mpc-trial-app/mod-off.request",&st)&&(st.st_mode&0777)==0600);assert(!unlink("/run/mpc-trial-app/mod-off.request"));
     FILE*sentinel=fopen("/run/mpc-trial-app/sentinel","wb");assert(sentinel);fputs("UNCHANGED",sentinel);fclose(sentinel);assert(!symlink("/run/mpc-trial-app/sentinel","/run/mpc-trial-app/mod-off.request"));event[9]=1;music_ui_button(event);event[9]=0;music_ui_button(event);sentinel=fopen("/run/mpc-trial-app/sentinel","rb");assert(sentinel&&fgetc(sentinel)=='U');fclose(sentinel);assert(!unlink("/run/mpc-trial-app/mod-off.request")&&!unlink("/run/mpc-trial-app/sentinel")&&!rmdir("/run/mpc-trial-app"));
     munmap(memory,0x1200000);puts("PASS native QuestionScreen captions left intact; compact tabs still painted");
+    return 0;
 }

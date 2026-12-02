@@ -9,7 +9,7 @@ void fx_hs_update(void*,const float*) __attribute__((weak));
 void fx_hs_destroy(void*) __attribute__((weak));
 float fx_hs_process(void*,float*,size_t) __attribute__((weak));
 static int hs_id(uint32_t id){return fx_hs_is&&fx_hs_is(id);}
-int fx_own_retired(uint32_t id){return id>=FX_OWN_HS_SATURATOR&&id<FX_OWN_SHIMMER+FX_OWN_COUNT&&!hs_id(id);}
+int fx_own_retired(uint32_t id){return id>=FX_OWN_HS_SATURATOR&&id<=FX_OWN_HS_HEAT&&!hs_id(id);}
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +58,7 @@ static float pitch_tick(struct pitchc *s,float in,double ratio,double window)
     float o=(float)(pitch_tap(s,1+s->phase*window)*g1+pitch_tap(s,1+p2*window)*g2);
     s->w=(s->w+1)&s->mask;return o;
 }
+#include "fx_advanced.inc"
 void fx_own_opto_config(const float *p,struct comp_config *c)
 {
     float v[7];for(unsigned i=0;i<7;++i)v[i]=fminf(1.f,fmaxf(0.f,p[i]));
@@ -72,6 +73,7 @@ int fx_own_shimmer_semitones(float v){static const int steps[5]={-12,5,7,12,19};
 void fx_own_destroy(void *object)
 {
     struct fx_own *s=object;if(!s)return;
+    if(fx_advanced_is(s->id)){adv_destroy(object);return;}
     if(FX_ADDON_ID(s->id)){fx_addon_destroy(object);return;}
     if(hs_id(s->id)){fx_hs_destroy(object);return;}
     for(unsigned i=0;i<2;++i)free(s->pitch[i].buf);
@@ -82,6 +84,7 @@ void *fx_own_create(uint32_t id,double rate,const float *parameters)
 {
     if(FX_ADDON_ID(id))return parameters&&isfinite(rate)&&rate>=8000&&rate<=192000?fx_addon_create(id,rate,parameters):NULL;
     if(!fx_own_is(id)||!parameters||!isfinite(rate)||rate<8000||rate>192000)return NULL;
+    if(fx_advanced_is(id))return adv_create(id,rate,parameters);
     if(id>=FX_OWN_HS_SATURATOR)return hs_id(id)?fx_hs_create(id,rate,parameters):NULL;
     struct fx_own *s=calloc(1,sizeof(*s));if(!s)return NULL;
     s->id=id;s->rate=rate;
@@ -239,6 +242,7 @@ int fx_own_can_update(uint32_t id,const float*a,const float*b)
 void fx_own_update(void*object,const float*p)
 {
     struct fx_own*s=object;if(!s)return;
+    if(fx_advanced_is(s->id)){adv_update(object,p);return;}
     if(FX_ADDON_ID(s->id)){fx_addon_update(object,p);return;}
     if(hs_id(s->id)){fx_hs_update(object,p);return;}
     memcpy(s->target,p,sizeof s->target);
@@ -247,6 +251,7 @@ void fx_own_update(void*object,const float*p)
 float fx_own_process(void*object,float*samples,size_t frames)
 {
     struct fx_own*s=object;if(!s||!samples)return 1;
+    if(fx_advanced_is(s->id))return adv_process(object,samples,frames);
     if(FX_ADDON_ID(s->id))return fx_addon_process(object,samples,frames);
     if(hs_id(s->id))return fx_hs_process(object,samples,frames);
     float minimum=1;

@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "record_count_in.h"
 #include "phone_input.h"
 #include "phone_events.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -70,9 +71,10 @@ static _Atomic unsigned consumed_rear;
 static void synth_keys_button_refresh(void);
 extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
+extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    if(sample_record_ui_active())return (int)sample_record_ui_synth_enabled();
+    if(sample_record_ui_active())return (int)sample_record_ui_synth_enabled()||(am_synth_record_mode_get&&!am_synth_record_mode_get());
 #endif
 #ifdef MPC_MIXER_LIVE
     return mixer_control_synth_input();
@@ -109,6 +111,7 @@ static int sample_synth_input(void){
 #include "takeover_native.h"
 #endif
 #include "step_native.h"
+#pragma weak step_native_transport_view
 #pragma weak step_native_bank_or_last
 extern void am_midi_ui_pad_hit(unsigned pad);
 #pragma weak am_midi_ui_pad_hit
@@ -145,7 +148,8 @@ static _Atomic unsigned consumed, passed;
 static uint64_t palette_pad_pairs[16];
 static _Atomic unsigned consumed_step,consumed_workflow;
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
-static _Atomic unsigned consumed_song_pattern;
+static _Atomic unsigned consumed_song_pattern,paired_song_pattern;
+static _Atomic uint64_t song_pattern_pad_ticket[16];
 #endif
 /* Stock Shift+pad11 destination dialog in the Sequence window: 0 or the start time (ms). */
 extern int music_ui_sequence_visible_weak(void) __asm__("music_ui_sequence_visible") __attribute__((weak));
@@ -254,6 +258,7 @@ int phone_native_stop_held(void){return atomic_load(&stop_requested)!=0;}
 extern int song_ui_button_light(unsigned code,unsigned*value) __attribute__((weak));
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 static _Atomic unsigned synth_record_stop_serial,synth_record_disarm_serial;
+static unsigned sample_synth_midi_pads;
 #endif
 static void observe_mute_indicator(unsigned value){
  /* Shift uses the Mute LED as a secondary-function hint. Update on actual
@@ -362,7 +367,42 @@ static void close_levels_for_sample(void *event)
     exit_event[9]=1;ORIG(H_BUTTONS,void(*)(void*))(exit_event);
     exit_event[9]=0;ORIG(H_BUTTONS,void(*)(void*))(exit_event);
 }
+static _Atomic unsigned native_count_project_changed;
+static unsigned native_count_pending,native_count_replay,native_count_armed,native_count_started;static uint64_t native_count_started_at;
+static unsigned char native_count_event[16];
+static int native_count_button(void*event){
+ if(!on_ui()||native_count_replay||!record_count_in_wait)return 0;
+ unsigned code=FIELD(event,8,unsigned char),down=FIELD(event,9,unsigned char)!=0;
+ if(down&&(code==0x51||((code==6||code==7)&&record_count_in_active&&(record_count_in_active()==RCI_NATIVE_PLAY||record_count_in_active()==RCI_NATIVE_RECORD)))){native_count_pending=native_count_armed=native_count_started=0;if(record_count_in_cancel)record_count_in_cancel();return 0;}
+ if(native_count_pending&&code==native_count_event[8])return 1;
+ if(record_count_in_active&&record_count_in_active())return 0; /* custom Arrange/Sample owns its count-in */
+ if(code==0x50&&(atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31])))return 0;
+ unsigned state=step_native_transport_state();
+ if(code==0x50&&down&&!(state&1u))native_count_armed^=1u;
+ int capture_wait=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+ capture_wait=sample_record_ui_active()&&!sample_record_ui_arranging()&&sample_record_ui_to_seq()&&rear_native_busy();
+#endif
+ unsigned tag=code==0x50&&(state&1u)&&!(state&4u)?RCI_NATIVE_RECORD:code==0x52&&!(state&1u)&&(native_count_armed||(state&4u)||capture_wait)?RCI_NATIVE_PLAY:0;
+ if(!down||!tag||!record_count_in_get||!record_count_in_get())return 0;
+ float bpm=record_count_in_tempo?record_count_in_tempo():120.f;
+ int wait=record_count_in_wait(tag,bpm);if(wait<0){fprintf(stderr,"COUNT_IN invalid tempo/meter; choose an explicit meter\n");return 1;}if(!wait)return 0;
+ memcpy(native_count_event,event,16);native_count_pending=tag;return 1;
+}
+static void native_count_tick(void){
+ if(atomic_exchange(&native_count_project_changed,0)){native_count_pending=native_count_armed=native_count_started=0;if(record_count_in_cancel)record_count_in_cancel();}
+ if(native_count_started){if(!record_count_in_active||record_count_in_active()!=native_count_started){native_count_started=0;return;}if((step_native_transport_state()&1u)!=0){record_count_in_finish(native_count_started);native_count_started=0;}
+  else if(now_ms()-native_count_started_at>3000){native_count_started=0;record_count_in_cancel();fprintf(stderr,"COUNT_IN native transport did not start\n");}
+  return;}
+ if(!native_count_pending)return;
+ if(!record_count_in_active||record_count_in_active()!=native_count_pending){native_count_pending=0;return;}
+ if(!record_count_in_due(native_count_pending))return;
+ unsigned tag=native_count_pending;native_count_pending=0;native_count_replay=1;
+ native_count_event[9]=1;forward_buttons(native_count_event);native_count_event[9]=0;forward_buttons(native_count_event);
+ native_count_replay=0;if(tag==RCI_NATIVE_PLAY&&!(step_native_transport_state()&1u)){native_count_started=tag;native_count_started_at=now_ms();}else record_count_in_finish(tag);
+}
 static void forward_buttons(void*event){
+ if(native_count_button(event))return;
  unsigned code=FIELD(event,8,unsigned char),down=FIELD(event,9,unsigned char)!=0;
  if(code==SAMPLE_MODE_BUTTON&&down)close_levels_for_sample(event);
  if((code==0x51||code==0x52)&&down)workflow_button(event,0);
@@ -379,13 +419,13 @@ static void forward_buttons(void*event){
  }
  /* The native app handles buttons on its MIDI input thread. Queued buttons
   * reach it from the UI thread instead, which native code tolerates in the
-  * same way. Only Stop is serialised with the render: its release-all of
+  * same way. Play and Stop are serialised with the render: their voice-list transitions and release-all of
   * Chords voices raced the audio thread (r24f). Holding the render lock
-  * across any other native command risks a deadlock when that command waits
+  * across Record/Recall or other native commands risks a deadlock when that command waits
   * for the audio thread, e.g. Shift+REC Recall with the Resample input
   * (r27q device hang). release_all() keeps its own bounded lock. */
 #ifdef MPC_CHORDS
- int guard=on_ui()&&code==0x51;if(guard)voice_guard_lock();
+ int guard=on_ui()&&(code==0x51||code==0x52);if(guard)voice_guard_lock();
 #endif
  /* Latch the pre-press layout before native Tap Tempo can repaint it. */
  if(code==TAP_TEMPO_BUTTON&&down&&atomic_load(&tap_tempo_mod_palette))
@@ -1458,9 +1498,13 @@ static void tick(void *unused)
     /* Publish the page/ownership resulting from a queued action before
      * allowing native input to bypass this batch. Nested ticks count too. */
     atomic_fetch_add(&ui_dispatching,1);
+#if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+    song_ui_prepare_editor(); /* before queued navigation/Step edits consume CurrentThings */
+#endif
 #ifdef MPC_MIXER_AUTOBIND
     mixer_runtime_ui_tick();
 #endif
+    native_count_tick();
     unsigned action_batch=process_events();
     if(!action_batch)atomic_fetch_sub(&ui_dispatching,1);
 #ifdef MPC_MIXER_LIVE
@@ -1861,7 +1905,9 @@ static void copy_context_dtor(void*p){
 #endif
     workflow_copy_context_dead(p);ORIG(H_COPY_CONTEXT_DTOR,void(*)(void*))(p);}
 static void now_tick(void *p)
-{ ORIG(H_NOW_TICK,void(*)(void*))(p);step_native_clock(p); }
+{ ORIG(H_NOW_TICK,void(*)(void*))(p);step_native_clock(p);
+  music_ui_transport_tick();
+}
 static void audition_ctor(void*p,void*a,void*b,void*c){ORIG(H_AUDITION_CTOR,void(*)(void*,void*,void*,void*))(p,a,b,c);step_native_audition_created(p);}
 static void bank_ctor(void *p,void *a,void *b,void *c,void *d,void *e,void *f,void *g)
 {
@@ -2006,6 +2052,7 @@ static int music_read_instruments(void *p,void *j)
 #endif
 }
 static int music_read(void*p,void*j){
+ atomic_store(&native_count_project_changed,1);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     return pt_archive_read(p,j,music_read_instruments);
 #else
@@ -2016,6 +2063,7 @@ static void music_key(void *p,void *a,const void *pair)
 { music_archive_key(p,a,pair,ORIG(H_MUSIC_KEY,void(*)(void*,void*,const void*))); }
 static void new_project(void *p,int *choice)
 {
+ atomic_store(&native_count_project_changed,1);
     int confirmed=choice && *choice==1;
 #ifdef MPC_REAR_ROUTING
     if(confirmed){rear_native_project_changed();rear_settings_reset();}
@@ -2705,6 +2753,10 @@ static _Atomic unsigned seqmute_eat,seqmute_pads;
 static int seqmute_mute_active(void){return atomic_load(&native_mute_mode)||atomic_load(&native_buttons_down[0x2b]);}
 static int seqmute_context_ok(void){
     if(!seq_mutes_variant||atomic_load(&naming_active))return 0;
+    if(!note_native_sample_visible()&&!music_ui_sequence_visible())return 0;
+#ifdef MPC_SONG_UI
+    if(song_ui_active())return 0;
+#endif
 #ifdef MPC_MIXER_LIVE
     if(atomic_load(&mixer_route)&MIXER_OPEN)return 0;
 #endif
@@ -2799,7 +2851,13 @@ extern void am_synth_keys_set(int) __attribute__((weak));
 /* Arrange keeps its recorder alive when hidden behind Sample/Mixer. That
  * lifetime does not grant the hidden recorder the Sample pad surface. */
 static int sample_synth_surface(void){
-    if(!rear_mic_screen_visible||!rear_mic_screen_visible())return 0;
+    int visible=rear_mic_screen_visible&&rear_mic_screen_visible();
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
+    /* A visible MIDI take may show its growing block instead of the recorder.
+     * Sample/Mixer navigation still fails the Song visibility/route guards. */
+    visible|=sample_record_ui_arranging()&&song_ui_active()&&(!sample_record_ui_minimized()||(am_synth_record_mode_get&&!am_synth_record_mode_get()));
+#endif
+    if(!visible)return 0;
 #if defined(MPC_MULTI_INPUT_STAGE3) && defined(MPC_SONG_UI)
     if(sample_record_ui_arranging()&&!song_ui_active())return 0;
 #endif
@@ -2847,8 +2905,9 @@ static void buttons(void *event)
     }
     if(native_code==0x51)atomic_store(&stop_requested,native_down);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-    if(native_down&&(native_code==6||native_code==7))atomic_fetch_add(&synth_record_disarm_serial,1);
+    if(native_down&&(native_code==6||native_code==7)){workflow_synth_pad_queue_cancel();atomic_fetch_add(&synth_record_disarm_serial,1);}
     if(native_code==0x51&&native_down){
+        workflow_synth_pad_queue_cancel();
         atomic_fetch_add(&synth_record_stop_serial,1);
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
         /* Invalidate accepted input at the request, not a later UI tick
@@ -2976,6 +3035,7 @@ static void buttons(void *event)
 #endif
         )
         && queue_native(event,PHONE_BUTTON)) return;
+    if(!on_ui()&&record_count_in_get&&record_count_in_get()&&(native_code==0x50||native_code==0x51||native_code==0x52)&&queue_native(event,PHONE_BUTTON))return;
     forward_buttons(event);
 #ifdef MPC_SONG_UI
     /* In the fast path Shift-UP is not queued, but it still must be
@@ -2991,6 +3051,19 @@ void phone_native_inject_button(unsigned code,unsigned down){
     if(atomic_load(&button_template_ready))memcpy(event,button_template,16);
     event[8]=(unsigned char)code;event[9]=(unsigned char)(down?1:0);
     buttons(event);
+}
+/* A Piano Roll locate is acknowledged by the native clock before this call.
+ * Continue must then use that position even if physical Shift was released
+ * during the seek. Do not synthesize physical/requested Shift state. */
+void phone_native_play_continue(void){
+    unsigned char event[16]={0};
+    if(atomic_load(&button_template_ready))memcpy(event,button_template,16);
+    unsigned held_shift=atomic_load(&native_buttons_down[0x31]);
+    unsigned released_shift=atomic_exchange(&gesture_released[0x31],0);
+    if(!held_shift){event[8]=0x31;event[9]=1;forward_buttons(event);}
+    event[8]=0x52;event[9]=1;forward_buttons(event);event[9]=0;forward_buttons(event);
+    if(!held_shift||!atomic_load(&native_shift_requested)){event[8]=0x31;event[9]=0;forward_buttons(event);}
+    if(released_shift)atomic_store(&gesture_released[0x31],released_shift);
 }
 
 static void pad_event(void *event)
@@ -3013,13 +3086,26 @@ static void pad_event(void *event)
     if (down) memcpy(pad_template_down,event,40);
     if (up) {memcpy(pad_template_up,event,40);atomic_store(&pad_template_ok,1);}
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
-    /* A captured Pattern pad never started a voice. Its release belongs here
-     * even if the user has since opened a different native instrument. */
-    if(atomic_load(&consumed_song_pattern)&bit){if(up)atomic_fetch_and(&consumed_song_pattern,~bit);return;}
+    /* Captured Pattern pads own both edges, including release after a UI change. */
+    if(atomic_load(&consumed_song_pattern)&bit){
+        if(up){
+            if(atomic_load(&paired_song_pattern)&bit){struct phone_event e={0};e.kind=PHONE_SONG_PATTERN_PAD;e.pad=pad;e.up=1;e.workflow_ticket=atomic_load(&song_pattern_pad_ticket[pad]);if(!phone_events_push_pair(&e,0))queue_failed();atomic_fetch_and(&paired_song_pattern,~bit);}
+            atomic_fetch_and(&consumed_song_pattern,~bit);
+        }return;
+    }
 #endif
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
     if(pad==11&&down&&atomic_load(&native_shift_requested)&&song_ui_request_arrange_return()){
         atomic_fetch_or(&consumed_song_pattern,bit);
+        return;
+    }
+#endif
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+    /* Capture paired releases even after leaving the keyboard or changing record type. */
+    if((sample_synth_midi_pads&bit)||(synth_keys_on_screen()&&am_synth_record_mode_get&&!am_synth_record_mode_get())){
+        unsigned pitch=60;if(am_synth_pad_info)am_synth_pad_info(pad,&pitch);
+        if(down){unsigned velocity=FIELD(msg,2,unsigned char)&127u;workflow_synth_pad_queue(pad,pitch,velocity?velocity:100,1);sample_synth_midi_pads|=bit;}
+        if(up){workflow_synth_pad_queue(pad,pitch,0,0);sample_synth_midi_pads&=~bit;}
         return;
     }
 #endif
@@ -3124,7 +3210,7 @@ static void pad_event(void *event)
         struct phone_event e={0};e.kind=PHONE_SONG_PATTERN_PAD;e.pad=pad;
         e.down=atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31]);
         int size=FIELD(msg,0x10,int);if(size>0&&size<=8)memcpy(e.midi,msg,24);
-        e.workflow_ticket=song_ui_ticket();if(!phone_events_push(&e))queue_failed();
+        e.workflow_ticket=song_ui_ticket();if(phone_events_push_pair(&e,1)){atomic_store(&song_pattern_pad_ticket[pad],e.workflow_ticket);atomic_fetch_or(&paired_song_pattern,bit);}else queue_failed();
         return;
     }
     if(down&&!owned&&!atomic_load(&naming_active)&&song_ui_arrange_lane()){ /* not consumed: native still selects the sequence */
@@ -3395,7 +3481,7 @@ static unsigned process_events(void)
         else if(e.kind==PHONE_WORKFLOW_PAD){workflow_pad(e.pad,(int)e.down,e.when_ms,e.workflow_ticket);
         }
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
-        else if(e.kind==PHONE_SONG_PATTERN_PAD){song_ui_pattern_pad_velocity(e.pad,(int)e.down,(e.midi[2]&127u)?e.midi[2]&127u:100u,e.workflow_ticket);}
+        else if(e.kind==PHONE_SONG_PATTERN_PAD){if(e.up)song_ui_pattern_pad_release(e.pad,e.workflow_ticket);else song_ui_pattern_pad_velocity(e.pad,(int)e.down,(e.midi[2]&127u)?e.midi[2]&127u:100u,e.workflow_ticket);}
 #endif
         else if (e.kind==PHONE_STEP_PAD) {
             if(e.down)step_native_pad_velocity(e.pad,e.step_ticket,e.midi[0]);else step_native_pad_release(e.pad,e.step_ticket);
@@ -3551,10 +3637,14 @@ static void sequence_palette_tick(void){
      * plays; a pad selected while playing is only queued, and the native app
      * breathes it until the switch at the end of the bar. */
     previous_bank=bank;previous_transport=transport;
-    int playing=transport?selected:-1;
+    struct step_transport_view source={0,0,selected,-1,-1,0};
+    if(step_native_transport_view)step_native_transport_view(&source);
+    int playing=transport?source.sequence:-1;
+    int arrange_source=transport&&source.sequence==127;
+    if(arrange_source)playing=-1; /* service playback is named in the transport strip */
     for(unsigned i=0;i<16;++i){
         unsigned index=(unsigned)bank*16+i;
-        int queued=transport&&pulsing[i]&&(int)index!=selected;
+        int queued=transport&&!arrange_source&&pulsing[i]&&(int)index!=playing;
         unsigned brightness=sequence_brightness(!!(present&(1u<<i)),index,selected,playing,when,queued,&timing);
         int chosen=music_sequence_colour((unsigned)bank*16+i);
         unsigned colour=music_identity_rgb(chosen);

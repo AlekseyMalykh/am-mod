@@ -29,8 +29,14 @@ void workflow_event_preview_stop(int cancel_pending);
 unsigned workflow_event_preview_pending(void);
 int workflow_piano_input(void *program,const void *event,unsigned key);
 void workflow_piano_input_stop(void);
+int workflow_arrange_reconcile(void*program,const void*events,unsigned count);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-int workflow_synth_record_toggle(void); /* explicit Synth Keys Shift+Record; empty A16 */
+int workflow_synth_record_toggle(void); /* legacy explicit arm; stable automatic empty carrier */
+int workflow_synth_record_ensure(void); /* MIDI mode: validate binding before native Seq Rec. */
+int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down);
+void workflow_synth_pad_queue_cancel(void); /* producer-safe Stop/context invalidation */
+int workflow_synth_record_error(void); /* atomic status; no native access on producer. */
+uint64_t workflow_synth_record_fault_serial(void); /* sticky evidence of dropped input; UI observer */
 int workflow_synth_pad(unsigned key,unsigned pitch,unsigned velocity,int down);
 void workflow_synth_record_stop(void);
 void workflow_synth_record_tick(void);

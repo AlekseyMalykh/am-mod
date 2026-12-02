@@ -1,12 +1,29 @@
 /* UI owner only. Uses the existing Piano Roll's copied notes and editor. */
 extern int mixer_phone_pad_output(unsigned) __attribute__((weak));
+#include "synth_archive.h"
+#pragma weak am_synth_archive_snapshot
+/* Select an instrument view from persisted routes, never its display name or H16 alone. */
+static void roll_pattern_open_view(int64_t phase){
+ struct am_synth_binding binding;uint64_t revision;unsigned mode;int pad=-1;
+ roll_pattern_melodic=0;
+ if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
+  pad=pt_pattern_synth_pad((unsigned)roll_pattern_index,binding.program_key,binding.carrier);
+ if(pad<0){pr_view_layer(&roll,PR_PADS,roll.rows[0]);pr_cursor(&roll,phase,0);return;}
+ roll_pattern_melodic=1;roll_layer_open(PR_TUNE,pad);
+ int pitch=120;int64_t nearest=INT64_MAX;
+ for(unsigned i=0;i<roll.count;++i){const struct pr_note*n=roll.notes+i;if(n->sound!=pad)continue;
+  int64_t distance=n->event.time>phase?n->event.time-phase:phase-n->event.time;
+  if(distance<nearest){nearest=distance;pitch=pr_note_row(&roll,n);}}
+ int offset=pitch-108;roll_pad_page=clamp(offset>=0?offset/16:(offset-15)/16,-7,7);
+ roll_layout_update();pr_cursor(&roll,phase,pr_row_index(&roll,pitch));
+}
 static const char*const roll_pattern_actions[]={"Split by Pads","Split by Mixer","Manual: selected + rest","Empty pattern","Extract range","Create variation","Delete pattern","Copy to sequence"};
 static void roll_patterns_open(void){
  if(step_native_transport_state()&4u){say("Stop recording before Patterns");return;}
  atomic_store(&roll_write_armed,0);roll_rows_held=roll_rows_used=roll_move_held=0;
  workflow_piano_input_stop();roll_input_held=0;if(roll_audition>=0){workflow_event_preview_stop(0);roll_audition=-1;}
  roll_erase_held=roll_erase_used=0;roll_row_confirm=-1;
- roll_patterns_epoch=pt_epoch();pt_expect_epoch(roll_patterns_epoch);roll_patterns_state=1;roll_actions=roll_editing=0;pr_cancel(&roll);
+ roll_pattern_melodic=0;roll_patterns_epoch=pt_epoch();pt_expect_epoch(roll_patterns_epoch);roll_patterns_state=1;roll_actions=roll_editing=0;pr_cancel(&roll);
  roll_patterns_pick=clamp(roll_patterns_pick,0,pt_count()?(int)pt_count()-1:0);repaint();
 }
 static int roll_pattern_refresh(void){
@@ -60,7 +77,7 @@ static int roll_patterns_button(unsigned code,int shifted){
   if(roll_patterns_state==2)roll_patterns_execute();
   else if(roll_patterns_state==3){if(pt_extract((unsigned)roll_patterns_pick,roll_patterns_begin,roll_patterns_end)){roll_patterns_pick=(int)pt_count()-1;roll_patterns_state=1;say("Extracted; tails retained; save project");}else say(pt_error());}
   else if(roll_patterns_state==4){if(pt_remove((unsigned)roll_patterns_pick)){roll_patterns_pick=clamp(roll_patterns_pick,0,pt_count()?(int)pt_count()-1:0);roll_patterns_state=1;}else say(pt_error());}
-  else {struct pt_entry entry;if(pt_info((unsigned)roll_patterns_pick,&entry)){roll_pattern_index=roll_patterns_pick;roll_patterns_state=0;pr_reset_view(&roll);roll_pattern_refresh();say("Pattern edit; transport plays native sequence");}}
+  else {struct pt_entry entry;if(pt_info((unsigned)roll_patterns_pick,&entry)){roll_pattern_index=roll_patterns_pick;roll_patterns_state=0;pr_reset_view(&roll);if(roll_pattern_refresh())roll_pattern_open_view(0);say("Pattern edit; transport plays native sequence");}}
  }
  repaint();return 1;
 }
@@ -97,4 +114,24 @@ static void roll_patterns_paint(void*g){
  }
  colour(g,GREY);left_text(g,"DATA / Fader: choose | Shift +/-: undo",6,201,308,16,11);
  colour(g,AMBER);left_text(g,message[0]?message:"B1 Back / B2 Actions / B3 Open",6,219,308,17,11);
+}
+
+/* Resolve the current instrument independently of the editor's old Events owner.
+ * Only copied tag-3 events enter the normal paired pad input service. */
+static void roll_pattern_audition(unsigned pad){
+ if(roll_pattern_index<0||pad>=16||(roll_editing&&roll.layer==PR_PADS))return;
+ void*c=core_step_controller();uintptr_t vt=0;
+ if(!c&&fallback_controller&&safe_word((uintptr_t)fallback_controller,&vt)&&vt==base+CONTROLLER_VPTR)c=fallback_controller;
+ if(!c&&controller&&safe_word((uintptr_t)controller,&vt)&&vt==base+CONTROLLER_VPTR)c=controller;
+ if(!c){say("Instrument input unavailable");return;}
+ void*things=FIELD(c,0x248,void*),*program=things?FIELD(things,0xb8,void*):NULL;
+ const char*key=program?FIELD(program,0xdc8,const char*):NULL;
+ unsigned sound=roll.layer==PR_PADS?(unsigned)(browse_bank*16+(int)pad):(unsigned)roll.sound;
+ if(!key||!pt_pattern_pad_matches((unsigned)roll_pattern_index,sound,key)){say("Pattern instrument unavailable");return;}
+ int note=FN(0x157f800,int(*)(void*,int))(c,(int)sound);if(note<0||note>127)return;
+ struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)note,0,roll_editing?pr_grid_ticks(roll.grid):0,100,0,roll_input_velocity);
+ if(roll.layer!=PR_PADS)event_choice_set(&e,roll.layer==PR_TUNE?0:15,roll.layer==PR_TUNE?roll_pad_rows[pad]-120:roll_pad_rows[pad]+1);
+ if(roll_editing){if(roll_audition>=0)workflow_event_preview_stop(0);if(workflow_event_preview(program,&e,pad,roll.layer==PR_TUNE?1:8)==1)roll_audition=(int)pad;}
+ else if(workflow_piano_input(program,&e,pad))roll_input_held|=1u<<pad;
+ else say("Pad input unavailable");
 }

@@ -10,8 +10,11 @@
 #include <chrono>
 #include <unistd.h>
 #include <cerrno>
+#include <sys/stat.h>
 static thread_local bool realtime=false;
-static std::atomic<bool> fail_write{false};
+static std::atomic<bool> fail_write{false},fail_sync{false},fail_directory_sync{false};
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_fsync(int fd){assert(!realtime);struct stat st{};assert(!fstat(fd,&st));if(fail_sync.load()||(fail_directory_sync.load()&&S_ISDIR(st.st_mode))){errno=EIO;return -1;}return __real_fsync(fd);}
 extern "C" ssize_t __real_write(int,const void*,size_t);
 extern "C" ssize_t __wrap_write(int fd,const void*p,size_t n){assert(!realtime);if(fail_write.load()){errno=ENOSPC;return -1;}return __real_write(fd,p,n);}
 static void wait_for(unsigned expected){for(unsigned i=0;i<1000;++i){if(sample_record_state()==expected)return;std::this_thread::sleep_for(std::chrono::milliseconds(2));}std::fprintf(stderr,"Expected %u, state %u, error %s\n",expected,sample_record_state(),sample_record_error());assert(false);}
@@ -35,6 +38,8 @@ int main(int argc,char**argv){
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);sample_record_stop();wait_for(SAMPLE_RECORD_ERROR);assert(std::strstr(sample_record_error(),"No audio"));sample_record_release(0);
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(!sample_record_audio_begin(128,44100));wait_for(SAMPLE_RECORD_ERROR);assert(std::strstr(sample_record_error(),"rate"));sample_record_release(0);
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);fail_write.store(true);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_ERROR);fail_write.store(false);assert(std::strstr(sample_record_error(),"file"));sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);fail_sync.store(true);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,1,1);wait_for(SAMPLE_RECORD_ERROR);fail_sync.store(false);assert(std::strstr(sample_record_error(),"file"));sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);fail_directory_sync.store(true);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,1,1);wait_for(SAMPLE_RECORD_ERROR);fail_directory_sync.store(false);assert(std::strstr(sample_record_error(),"file"));sample_record_release(0);
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);removed=sample_record_file(0);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);assert(access(removed.c_str(),F_OK));
  c.to_arrange=1;c.to_seq=1;c.sequence=0;c.limit=128;c.threshold=0;c.tap=SAMPLE_RECORD_DRY;
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_timing(120,3);sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_READY);assert(sample_record_start_tick()==2880&&sample_record_end_tick()==2885);sample_record_release(0);
@@ -61,5 +66,5 @@ int main(int argc,char**argv){
  sample_record_context(1);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);sample_record_context(0);assert(sample_record_state()==SAMPLE_RECORD_IDLE);
  unlink(kept.c_str());auto slash=kept.rfind('/');rmdir(kept.substr(0,slash).c_str());
  puts("PASS independent pad stop/save/re-arm, uninterrupted other destination, per-pad thresholds, shared-pad sum and legacy/Arrange context isolation");
- puts("PASS Dry/Source FX/Track FX selection, empty Stop without audio callback, rate change and disk-full errors, cancellation and owned-file cleanup");return 0;
+ puts("PASS Dry/Source FX/Track FX selection, empty Stop without audio callback, rate change, disk-full and flush errors, cancellation and owned-file cleanup");return 0;
 }

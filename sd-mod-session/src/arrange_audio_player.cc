@@ -1,0 +1,117 @@
+#include "arrange_audio_player.h"
+#include <atomic>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+#include <pthread.h>
+#include <stdexcept>
+extern "C" uint64_t pt_epoch(void) __attribute__((weak));
+namespace {
+constexpr unsigned capacity=8192;
+constexpr size_t budget=256u*1024u*1024u;
+struct Audio {std::string name;uint64_t epoch,frames;std::vector<float>pcm;};
+struct Clip {arrange_audio_window window;std::shared_ptr<const Audio> audio;};
+struct Graph {uint64_t epoch,receipt;int64_t length;bool looping;std::string directory;std::vector<Clip>clips;std::vector<std::string>assets;};
+struct Job {std::atomic<bool>done{false};std::shared_ptr<Graph>graph;std::shared_ptr<const Graph>previous;char error[128]{};};
+/* Never destruct on RT or at static teardown while a detached IO job is running. */
+struct Control {Job*job=nullptr;std::shared_ptr<const Graph>owner,ready;std::vector<std::shared_ptr<const Graph>>retired;char error[128]{};};
+Control&control(){static Control*c=new Control;return *c;}
+std::atomic<const Graph*>active{nullptr};std::atomic<unsigned>readers{0};std::atomic<bool>enabled{false};
+static_assert(ATOMIC_POINTER_LOCK_FREE==2,"Audio graph pointer must be lock free");
+static float left[capacity],right[capacity]; /* single native audio owner */
+uint32_t le(const unsigned char*p,unsigned n){uint32_t v=0;for(unsigned i=0;i<n;++i)v|=uint32_t(p[i])<<(8*i);return v;}
+void read(std::ifstream&f,void*out,size_t size){if(!f.read((char*)out,size))throw std::runtime_error("Truncated Arrange WAV");}
+std::shared_ptr<const Audio>load(const std::string&dir,const std::string&name,uint64_t epoch,uint64_t frames,size_t&bytes){
+ if(name.empty()||name.size()>127||name[0]=='/'||name.find("..")!=std::string::npos||name.find('\\')!=std::string::npos)throw std::runtime_error("Invalid Arrange WAV name");
+ std::ifstream f(dir+"/"+name,std::ios::binary);if(!f)throw std::runtime_error("Arrange WAV missing");
+ unsigned char h[24];read(f,h,12);if(std::memcmp(h,"RIFF",4)||std::memcmp(h+8,"WAVE",4))throw std::runtime_error("Invalid Arrange WAV");
+ unsigned format=0,channels=0,bits=0,align=0,rate=0;uint64_t size=0;std::streampos data=0;
+ for(unsigned guard=0;guard<128&&f;++guard){read(f,h,8);uint32_t n=le(h+4,4);auto at=f.tellg();
+  if(!std::memcmp(h,"fmt ",4)&&n>=16){read(f,h,16);format=le(h,2);channels=le(h+2,2);rate=le(h+4,4);align=le(h+12,2);bits=le(h+14,2);}
+  else if(!std::memcmp(h,"data",4)){data=at;size=n;break;}
+  f.seekg(at+std::streamoff(n)+std::streamoff(n&1));}
+ if(!data||channels<1||channels>2||rate<8000||rate>192000||align!=channels*(bits/8)||!align||size%align||size/align!=frames||
+  !((format==1&&(bits==16||bits==24||bits==32))||(format==3&&bits==32)))throw std::runtime_error("Unsupported Arrange WAV format or length");
+ if(frames>budget/(2*sizeof(float))||bytes>budget-size_t(frames)*2*sizeof(float))throw std::runtime_error("Arrange audio exceeds 256 MB memory budget");
+ bytes+=size_t(frames)*2*sizeof(float);auto a=std::make_shared<Audio>();a->name=name;a->epoch=epoch;a->frames=frames;a->pcm.resize(size_t(frames)*2);
+ f.seekg(data);unsigned char block[8192];uint64_t at=0;
+ while(at<frames){unsigned count=(unsigned)std::min<uint64_t>(frames-at,sizeof block/align);read(f,block,count*align);
+  for(unsigned i=0;i<count;++i)for(unsigned ch=0;ch<2;++ch){auto p=block+i*align+(ch<channels?ch:0)*(bits/8);float v=0;
+   if(format==3)std::memcpy(&v,p,4);else if(bits==16)v=float(int16_t(le(p,2)))/32768.f;
+   else if(bits==24){int32_t x=int32_t(le(p,3));if(x&0x800000)x-=0x1000000;v=float(x)/8388608.f;}
+   else v=float(int32_t(le(p,4)))/2147483648.f;
+   if(!std::isfinite(v))throw std::runtime_error("Non-finite Arrange WAV audio");
+   a->pcm[size_t(at+i)*2+ch]=v;}
+  at+=count;}
+ return a;
+}
+void*worker(void*ptr){auto&j=*(Job*)ptr;try{size_t bytes=0;
+ for(size_t i=0;i<j.graph->clips.size();++i){auto&c=j.graph->clips[i];const auto&name=j.graph->assets[i];
+  for(size_t k=0;k<i;++k)if(j.graph->assets[k]==name&&j.graph->clips[k].window.frames==c.window.frames){c.audio=j.graph->clips[k].audio;break;}
+  if(!c.audio&&j.previous&&j.previous->epoch==j.graph->epoch&&j.previous->directory==j.graph->directory)
+   for(const auto&old:j.previous->clips)if(old.audio->name==name&&old.audio->frames==c.window.frames){c.audio=old.audio;bytes+=c.audio->pcm.size()*sizeof(float);break;}
+  if(!c.audio)c.audio=load(j.graph->directory,name,j.graph->epoch,c.window.frames,bytes);
+  if(bytes>budget)throw std::runtime_error("Arrange audio exceeds 256 MB memory budget");
+ }
+ }catch(const std::exception&e){std::snprintf(j.error,sizeof j.error,"%s",e.what());}catch(...){std::snprintf(j.error,sizeof j.error,"Arrange audio loading failed");}
+ j.done.store(true,std::memory_order_release);return nullptr;}
+bool matches(const Graph&g,const arrange_audio_window*w,const char assets[][128],unsigned n,const char*dir,uint64_t epoch,uint64_t receipt,int64_t length,int looping){
+ if(g.epoch!=epoch||g.receipt!=receipt||g.length!=length||g.directory!=dir||g.clips.size()!=n||g.looping!=(looping!=0))return false;
+ for(unsigned i=0;i<n;++i){const auto&a=g.clips[i].window;const auto&b=w[i];if(!std::memchr(assets[i],0,128)||g.assets[i]!=assets[i]||a.clip!=b.clip||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length)return false;}return true;
+}
+void reclaim(Control&c){if(!readers.load(std::memory_order_seq_cst))c.retired.clear();}
+}
+extern "C" const char*arrange_audio_player_error(){return control().error;}
+extern "C" void arrange_audio_player_enable(int on){enabled.store(on!=0,std::memory_order_release);}
+extern "C" void arrange_audio_player_collect(uint64_t epoch,int retain){
+ auto&c=control();
+ if(c.job&&(!retain||c.job->graph->epoch!=epoch)&&c.job->done.load(std::memory_order_acquire)){delete c.job;c.job=nullptr;}
+ if(!retain||(c.owner&&c.owner->epoch!=epoch)){
+  active.store(nullptr,std::memory_order_seq_cst);
+  if(!readers.load(std::memory_order_seq_cst)){c.owner.reset();c.retired.clear();if(c.ready&&(!retain||c.ready->epoch!=epoch))c.ready.reset();}
+ }else reclaim(c);
+}
+extern "C" int arrange_audio_player_prepare(const arrange_audio_window*w,const char assets[][128],unsigned n,const char*dir,uint64_t epoch,uint64_t receipt,int64_t length,int looping){
+ auto&c=control();reclaim(c);
+ if(c.retired.size()>=2)return 0; /* defer publication until an audio quiescent point */
+ if(!dir||!epoch||!receipt||length<=0||n>ARRANGE_AUDIO_WINDOWS||(n&&(!w||!assets)))return -1;
+ if(c.job){auto*j=c.job;if(!j->done.load(std::memory_order_acquire))return 0;
+  bool same=matches(*j->graph,w,assets,n,dir,epoch,receipt,length,looping);
+  if(same&&j->error[0]){std::snprintf(c.error,sizeof c.error,"%s",j->error);delete j;c.job=nullptr;return -1;}
+  if(same){c.ready=j->graph;c.error[0]=0;}
+  delete j;c.job=nullptr;if(same)return 1;
+ }
+ if(c.ready&&matches(*c.ready,w,assets,n,dir,epoch,receipt,length,looping))return 1;
+ if(c.owner&&matches(*c.owner,w,assets,n,dir,epoch,receipt,length,looping)){c.ready.reset();return 1;}
+ try{std::unique_ptr<Job>j(new Job);j->graph=std::make_shared<Graph>();j->graph->epoch=epoch;j->graph->receipt=receipt;j->graph->length=length;j->graph->looping=looping!=0;j->graph->directory=dir;j->previous=c.owner;
+  for(unsigned i=0;i<n;++i){const auto&v=w[i];if(v.source>=128||!v.frames||v.first>=v.end||v.end>v.frames||v.start<0||v.length<=0||v.start>length-v.length||!std::memchr(assets[i],0,128))throw std::runtime_error("Invalid Arrange audio window");
+   j->graph->clips.push_back({v,{}});j->graph->assets.emplace_back(assets[i]);}
+  pthread_t t;if(pthread_create(&t,nullptr,worker,j.get()))throw std::runtime_error("Cannot start Arrange audio loader");pthread_detach(t);c.job=j.release();return 0;
+ }catch(const std::exception&e){std::snprintf(c.error,sizeof c.error,"%s",e.what());return -1;}
+}
+extern "C" int arrange_audio_player_commit(uint64_t epoch,uint64_t receipt){
+ auto&c=control();if(!c.ready||c.ready->epoch!=epoch||c.ready->receipt!=receipt)return c.owner&&c.owner->epoch==epoch&&c.owner->receipt==receipt;
+ if(c.retired.size()>=2)return 0;
+ try{if(c.owner)c.retired.push_back(c.owner);}catch(...){return 0;}
+ c.owner=std::move(c.ready);active.store(c.owner.get(),std::memory_order_seq_cst);reclaim(c);return 1;
+}
+extern "C" int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){
+ if(!enabled.load(std::memory_order_acquire)||!frames||frames>capacity||!emit||!std::isfinite(tick)||tick<0||!std::isfinite(step)||step<=0)return 0;
+ readers.fetch_add(1,std::memory_order_seq_cst);const Graph*g=active.load(std::memory_order_seq_cst);int result=0;
+ if(g&&pt_epoch&&pt_epoch()!=g->epoch)g=nullptr;
+ if(g){result=1;for(const auto&c:g->clips){const auto&w=c.window;bool sound=false;
+  double begin=g->looping?std::fmod(tick,double(g->length)):tick,end=begin+double(frames)*step;
+  if(end<=double(g->length)&&(double(w.start)>=end||double(w.start+w.length)<=begin))continue;
+  for(unsigned i=0;i<frames;++i){double t=tick+double(i)*step;if(g->looping)t=std::fmod(t,double(g->length));left[i]=right[i]=0;if(t<w.start||t>=w.start+w.length)continue;
+   double frame=double(w.first)+(t-double(w.start))*double(w.end-w.first)/double(w.length);uint64_t a=(uint64_t)frame,b=std::min(a+1,w.end-1);if(a>=w.end)continue;
+   float f=float(frame-double(a));left[i]=c.audio->pcm[a*2]*(1-f)+c.audio->pcm[b*2]*f;right[i]=c.audio->pcm[a*2+1]*(1-f)+c.audio->pcm[b*2+1]*f;sound=true;
+  }
+  if(sound&&!emit(user,w.source,left,right,frames)){result=-1;break;}
+ }}
+ readers.fetch_sub(1,std::memory_order_seq_cst);return result;
+}

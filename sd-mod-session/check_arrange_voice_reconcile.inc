@@ -1,0 +1,30 @@
+{
+ phase="live Arrange reconcile: duplicate occurrences and delayed old Off";
+ origin_tick=20000;memcpy(music_data+200,&origin_tick,8);drain_gate_open=1;
+ FN(0x2119d00,am_synth_engine_event_fn)(scheduler,0,track_data,&event,3,0);
+ struct live_note*first=latest();
+ FN(0x2119d00,am_synth_engine_event_fn)(scheduler,0,track_data,&event,3,0);
+ struct live_note*removed=latest();drain_gate_open=0;assert(count_synth()==2&&first!=removed&&first->synth_has_anchor&&removed->synth_has_anchor);
+ struct am_midi_event value;assert(am_midi_event_copy(&event,(am_midi_choice_get)(base+0x27e4230),AM_MIDI_EVENT_NOTE_ON,&value));uint16_t mask;memcpy(&mask,event.data+4,2);
+ struct am_arrange_voice_key key;am_arrange_voice_key_make(&key,&value,mask,event.data+6);
+ am_synth_note(72,90,1);render();
+ am_midi_native_arrange_reconcile(scheduler,track_data,&key,1);
+ assert(count_synth()==1&&first->synth.occurrence&&!removed->synth.occurrence&&removed->sequence_retired);
+ origin_tick=21000;memcpy(music_data+200,&origin_tick,8);drain_gate_open=1;
+ FN(0x2119d00,am_synth_engine_event_fn)(scheduler,0,track_data,&event,3,0);drain_gate_open=0;
+ struct live_note*fresh=latest();assert(count_synth()==2&&fresh!=removed);
+ FN(0x21185a0,void(*)(void*,uint64_t,uint64_t))(scheduler,20240,0);assert(count_synth()==1&&fresh->synth.occurrence);
+ am_midi_native_arrange_reconcile(scheduler,track_data,NULL,0);assert(!count_synth());render();
+ assert(am_synth_peek(&state)&&(state.notes[72/32]&(1u<<(72%32))));am_synth_note(72,0,0);
+ FN(0x21185a0,void(*)(void*,uint64_t,uint64_t))(scheduler,21240,0);
+ phase="live Arrange reconcile: captured MIDI Off and cross-track isolation";
+ midi_count=0;native_queue=midi_queue_sink;midi_layer=1;
+ dispatch(track_data,0,&event,NULL);push(scheduler,&event,23000,track_data);
+ dispatch(second_track,0,&event,NULL);push(scheduler,&event,24000,second_track);assert(midi_count==2&&count_synth()==2);
+ am_midi_native_arrange_reconcile(scheduler,track_data,NULL,0);assert(midi_count==3&&midi_log[2].wire.id==midi_log[0].wire.id&&count_synth()==1);
+ am_midi_native_arrange_reconcile(scheduler,track_data,NULL,0);assert(midi_count==3);
+ FN(0x21185a0,void(*)(void*,uint64_t,uint64_t))(scheduler,23000,0);assert(midi_count==3&&count_synth()==1);
+ FN(0x21185a0,void(*)(void*,uint64_t,uint64_t))(scheduler,24000,0);assert(midi_count==4&&!count_synth());
+ midi_layer=0;native_queue=saved_queue;render();
+ puts("PASS live Arrange voice reconcile: duplicate multiplicity, native loop anchors, manual voice and cross-track isolation, captured MIDI Off, delayed old Off cannot steal new voice");
+}

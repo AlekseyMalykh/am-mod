@@ -1,4 +1,7 @@
 #include "src/sample_record_ui.h"
+#include "src/record_count_in.h"
+static uint64_t test_count_now=1000;
+uint64_t record_count_in_now_ms(void){return test_count_now;}
 #include "src/sample_record_native.h"
 #include "src/mixer_model.h"
 #include <assert.h>
@@ -6,9 +9,16 @@
 #include <string.h>
 #include <math.h>
 static struct mixer_project model;
+static unsigned synth_record_mode;
+unsigned am_synth_record_mode_get(void){return synth_record_mode;}
+int am_synth_record_mode_set(unsigned mode){if(mode>1)return 0;synth_record_mode=mode;return 1;}
 static struct sample_record_config started;
 static unsigned starts,overwrite,occupied,native_busy,cancelled,done,notes,source=1,keys,waiting,pending,unready,generation=1;
 static unsigned blue,replace_text,meters,solo_text,to_seq_text,recording_text;
+static unsigned keyboard_controls,keyboard_paints;
+int rear_ui_keys_control(unsigned cc,unsigned v,unsigned s){(void)v;(void)s;if(cc<0x10||cc>0x12)return 0;++keyboard_controls;return 1;}
+int rear_ui_keys_reset(unsigned column,unsigned shift){(void)shift;return column<3;}
+void rear_ui_keys_paint(const struct resample_painter*p){(void)p;++keyboard_paints;}
 static FILE*trace;
 int sample_record_mix_snapshot(struct mixer_project*p,int*wait){*p=model;*wait=(int)pending;return !unready;}
 uint64_t sample_record_mix_generation(void){return generation;}
@@ -28,6 +38,7 @@ int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uin
 int step_native_insert_pad_note_at(unsigned pad,int64_t tick,uintptr_t seq){assert(pad<128&&tick==123&&seq==0x1234);++notes;return 1;}
 int step_native_browser_bank(int bank){(void)bank;return 0;}
 unsigned step_native_transport_playing(void){return !waiting;}
+unsigned step_native_transport_state(void){return 0;}
 int am_synth_keys_get(void){return (int)keys;}
 void source_channel_peaks(unsigned id,float peaks[2]){assert(id<4);peaks[0]=.1f;peaks[1]=.2f;}
 uint32_t music_pad_rgb(unsigned pad){(void)pad;return 0xff0000;}
@@ -40,30 +51,52 @@ static void r(void*u,int x,int y,int w,int h,uint32_t colour){(void)u;assert(x>=
 static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strcmp(s,"To Seq");recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
 static void button(unsigned code){assert(sample_record_ui_button(code,1));assert(sample_record_ui_button(code,0));}
 static void shifted(unsigned code){assert(sample_record_ui_button_at(code,1,1));assert(sample_record_ui_button_at(code,0,1));}
-static void target_rows(unsigned a,unsigned b,unsigned c){
- sample_record_ui_pad(a,1);sample_record_ui_pad(b,1);sample_record_ui_pad(c,1);sample_record_ui_tick(1);
-}
+static uint64_t reserved_pads[2];
+int pt_arr_audio_reserved(uint64_t out[2]){out[0]=reserved_pads[0];out[1]=reserved_pads[1];return 1;}
+static void finish_fixture(void){native_busy=0;done=1;sample_record_ui_tick(1);}
 int main(int argc,char**argv){
- assert(argc==2);mixer_defaults(&model);model.source_split=1;pending=1;sample_record_ui_tick(1);sample_record_ui_control(0x12,127,0);pending=0;sample_record_ui_tick(1);
- assert(!model.source_split&&!sample_record_ui_synth_enabled());struct resample_painter painter={NULL,r,t};uint64_t colour;
- for(unsigned i=0;i<16;++i){assert(sample_record_ui_light(i,&colour)&&colour==0);}button(0x0e);assert(!starts);shifted(0x6f);button(0x0e);assert(!starts);shifted(0x6f);
- sample_record_ui_pad(4,1);button(0x0e);assert(starts==1&&started.row[1].pad==4&&!started.row[0].enabled&&!started.row[2].enabled);native_busy=0;done=1;sample_record_ui_tick(1);
- /* Staged source configuration: Stereo -> Split; Synth off -> on. */
- button(0x0c);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);assert(!model.source_split);button(0x6f);sample_record_ui_tick(1);assert(model.source_split);
- sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);assert(!sample_record_ui_synth_enabled());button(0x6f);button(0x0c);assert(sample_record_ui_synth_enabled());
- sample_record_ui_tick(0);sample_record_ui_tick(1);unsigned before=starts;button(0x0e);assert(starts==before);
- sample_record_ui_pad(0,1);button(0x0e);assert(starts==before);sample_record_ui_pad(1,1);button(0x0e);assert(starts==before);sample_record_ui_pad(2,1);sample_record_ui_tick(1);
- char path[1024];snprintf(path,sizeof path,"%s/record-sources.trace",argv[1]);trace=fopen(path,"w");assert(trace);sample_record_ui_paint(&painter);fclose(trace);trace=NULL;assert(meters==6&&to_seq_text&&!recording_text);
- button(0x0e);assert(starts==before+1&&sample_record_groups(&started,(unsigned[3]){0})==3&&started.row[0].pad==0&&started.row[1].pad==1&&started.row[2].pad==2);native_busy=0;done=1;sample_record_ui_tick(1);
- /* Shared destinations still form one WAV, but each source must be chosen. */
- sample_record_ui_tick(0);sample_record_ui_tick(1);target_rows(6,6,6);button(0x0e);assert(sample_record_groups(&started,(unsigned[3]){0})==1);native_busy=0;done=1;sample_record_ui_tick(1);
- /* Explicit occupied pad confirmation and To Seq remain available. */
- sample_record_ui_tick(0);sample_record_ui_tick(1);occupied=1;target_rows(0,0,0);before=starts;button(0x0d);assert(sample_record_ui_to_seq());button(0x0e);assert(starts==before);sample_record_ui_paint(&painter);assert(replace_text);button(0x0e);assert(starts==before+1&&overwrite==1&&started.to_seq&&started.sequence==0x1234);native_busy=0;done=1;sample_record_ui_tick(1);assert(notes==1);
- /* Re-entry clears the previous target even while that pad remains occupied. */
- sample_record_ui_tick(0);sample_record_ui_tick(1);before=starts;button(0x0e);assert(starts==before);sample_record_ui_pad(9,1);sample_record_ui_pad(10,1);sample_record_ui_pad(11,1);pending=1;sample_record_ui_tick(1);button(0x0e);assert(starts==before);pending=0;sample_record_ui_tick(1);button(0x0e);assert(starts==before+1&&!overwrite);sample_record_ui_tick(0);assert(cancelled==0&&!native_busy);
- sample_record_ui_tick(1);sample_record_ui_control(0x10,0,0);sample_record_ui_reset(0,0);sample_record_ui_control(0x11,127,0);sample_record_ui_reset(1,0);sample_record_ui_control(0x14,0,0);sample_record_ui_reset(3,0);assert(model.source[0].mix.level_db==0&&model.source[0].mix.pan==0);
- keys=1;assert(!sample_record_ui_pad_owns());keys=0;assert(sample_record_ui_pad_owns());
- /* Arrange retains automatic reserved-pad allocation and transport ownership. */
- occupied=3;sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);before=starts;assert(sample_record_ui_start_take()&&starts==before+1&&started.to_arrange&&started.to_seq);native_busy=0;sample_record_ui_arrange(0,0,0);
- puts("PASS Sample Record UI: no inherited targets, explicit destination for every enabled source, staged Stereo/Split and Synth settings, distinct/shared groups, overwrite only after explicit choice, To Seq, no stale selection on reopen, pending mixer guard, close cancellation, knob/fader resets and keyboard lighting; Arrange allocation preserved");return 0;
+ assert(argc==2);(void)argv;mixer_defaults(&model);pending=1;sample_record_ui_tick(1);sample_record_ui_control(0x12,127,0);pending=0;sample_record_ui_tick(1);
+ /* Button starts with Auto, and never reuses occupied or Arrange-reserved pads. */
+ occupied=3;reserved_pads[0]=1u<<2;button(0x0e);assert(starts==1&&started.row[1].pad==3);finish_fixture();
+ /* Enable split inputs and Synth using the real staged settings. */
+ button(0x0c);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_tick(1);
+ sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);button(0x0c);assert(sample_record_ui_synth_enabled()&&model.source_split);
+ sample_record_ui_tick(0);sample_record_ui_tick(1);
+ /* MIDI adds a virtual Synth route row. Leaving that page must clamp the row before a pad press. */
+ synth_record_mode=0;sample_record_ui_tick(1);shifted(0x0d);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x64,1,0);button(0x0c);sample_record_ui_pad(6,1);synth_record_mode=1;sample_record_ui_tick(1);
+ sample_record_ui_tick(0);sample_record_ui_tick(1);shifted(0x0d);
+ sample_record_ui_control(0x10,30,0);sample_record_ui_tick(1);assert(model.source_output[0]==2);
+ sample_record_ui_control(0x11,127,0);sample_record_ui_control(0x12,0,0);assert(strstr(sample_record_ui_notice(),"occupied"));
+ sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x10,75,0);sample_record_ui_tick(1);assert(model.source_output[2]==5);
+ sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,3,0); /* Manual later row is reserved before Auto chooses. */
+ struct resample_painter painter={NULL,r,t};sample_record_ui_paint(&painter);button(0x0e);
+ assert(starts==2&&started.tap==SAMPLE_RECORD_TRACK_FX&&started.row[0].pad==4&&started.row[1].pad==5&&started.row[2].pad==3&&started.row[0].output==2&&started.row[1].output==5);
+ sample_record_ui_control(0x10,0,0);assert(strstr(sample_record_ui_notice(),"Finish recording"));sample_record_ui_paint(&painter);assert(model.source_output[3]==0);finish_fixture();
+ /* Auto reset and shared pads sum the sources once into the chosen destination. */
+ sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x12,7,0);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,7,0);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,7,0);button(0x0e);assert(sample_record_groups(&started,(unsigned[3]){0})==1);finish_fixture();
+ sample_record_ui_reset(2,0);button(0x0c);sample_record_ui_tick(0);sample_record_ui_tick(1);
+ /* Arrange: pads independent of lanes; reject occupied/reserved pads and cross-lane pad aliasing. */
+ sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);shifted(0x0d);sample_record_ui_control(0x12,2,1);assert(strstr(sample_record_ui_notice(),"occupied"));
+ sample_record_ui_control(0x12,12,1);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,12,1);unsigned before=starts;assert(!sample_record_ui_start_take()&&starts==before&&strstr(sample_record_ui_notice(),"Separate"));
+ sample_record_ui_reset(2,1);assert(sample_record_ui_start_take());assert(started.row[0].pad==12&&started.row[1].pad!=12&&started.row[2].pad!=12&&started.to_arrange);sample_record_ui_paint(&painter);native_busy=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);
+ /* Explicit Auto Arm needs a deliberate B3 press and waits for input. */
+ sample_record_ui_tick(1);sample_record_ui_control(0x12,0,0);before=starts;sample_record_ui_tick(1);assert(starts==before);button(0x0e);sample_record_ui_tick(1);assert(starts==before+1&&started.threshold>0);native_busy=0;
+ /* A committed MIDI mode is authoritative even before the next UI tick refreshes the old Audio cache. */
+ sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);shifted(0x0d);
+ for(unsigned k=0;k<3;++k)sample_record_ui_control(0x64,127,0);
+ sample_record_ui_control(0x64,1,0);shifted(0x6f);sample_record_ui_control(0x64,1,0);shifted(0x6f);
+ synth_record_mode=0;before=starts;assert(!sample_record_ui_start_take()&&starts==before&&strstr(sample_record_ui_notice(),"MIDI"));
+ /* Native Sample/Seq entry must release an idle Arrange owner, even minimized.
+  * A live take keeps its capture context and cannot become a To Seq pad take. */
+ sample_record_ui_minimize(1);sample_record_ui_arrange_visible(0);
+ native_busy=1;unsigned old_cancelled=cancelled;
+ assert(!sample_record_ui_sample_open()&&sample_record_ui_arranging()&&cancelled==old_cancelled);
+ native_busy=0;assert(sample_record_ui_sample_open()&&!sample_record_ui_arranging());
+ sample_record_ui_tick(1);assert(sample_record_ui_owns(1,0x10)&&sample_record_ui_owns(2,0x0d));
+ to_seq_text=0;sample_record_ui_paint(&painter);assert(to_seq_text);
+ for(unsigned i=0;i<4;++i){sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);if(i&1)sample_record_ui_minimize(1);assert(sample_record_ui_sample_open());sample_record_ui_tick(1);assert(!sample_record_ui_arranging()&&sample_record_ui_owns(2,0x0c));}
+ for(unsigned arrange=0;arrange<2;++arrange){sample_record_ui_arrange((int)arrange,0,2);sample_record_ui_tick(1);keys=1;unsigned controls=keyboard_controls,paints=keyboard_paints;struct mixer_project unchanged=model;
+  assert(sample_record_ui_control(0x10,127,0)&&sample_record_ui_control(0x11,64,1)&&sample_record_ui_control(0x12,12,0));
+  sample_record_ui_paint(&painter);assert(keyboard_controls==controls+3&&keyboard_paints==paints+1&&!memcmp(&model,&unchanged,sizeof model));assert(sample_record_ui_reset(0,0));keys=0;}
+ puts("PASS Sample/Arrange routing: shared Mixer outputs, Dry/Source FX/Track FX, per-source Auto/manual pads, occupied and Arrange-reference exclusion, manual reservations before Auto, shared-pad sum, cross-lane conflict refusal, frozen routes during capture, deliberate Auto arm; bounded painter");return 0;
 }

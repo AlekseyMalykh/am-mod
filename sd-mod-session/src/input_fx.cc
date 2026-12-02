@@ -3,6 +3,7 @@
 #include "mixer_archive.h"
 #include "mixer_live.h"
 #include "fx_native.h"
+#include "fx_own.h"
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -80,8 +81,11 @@ float monitor_pre[2][8192];
 unsigned monitor_frames=0,monitor_audio_slot=~0u,monitor_audio_mode=~0u,monitor_audio_rate=0,monitor_taps=0;
 int monitor_audio_source=-99;
 uint64_t monitor_audio_flush=0;
-void monitor_restart(unsigned slot){monitor_frames=0;monitor_audio_slot=slot;monitor_work.channel=9;monitor_work.slot=slot;monitor_work.stereo=1;monitor_work.input_peak=monitor_work.output_peak=monitor_work.key_peak=monitor_work.gain_reduction_db=0;}
+void monitor_restart(unsigned slot){monitor_frames=0;monitor_audio_slot=slot;monitor_work.channel=9;monitor_work.slot=slot;monitor_work.stereo=1;monitor_work.input_peak=monitor_work.output_peak=monitor_work.key_peak=monitor_work.gain_reduction_db=0;monitor_work.processor_id=0;std::memset(monitor_work.band_reduction_db,0,sizeof monitor_work.band_reduction_db);}
 void tap(void*,const float*data,size_t frames,int after,float gain){
+    if(!after)fx_own_meter_reset();
+    else {float bands[3];monitor_work.processor_id=fx_own_meter(bands);
+        for(unsigned i=0;i<3;++i)monitor_work.band_reduction_db[i]=std::max(monitor_work.band_reduction_db[i],bands[i]);}
     if(frames>8192)return;
     if(!after){for(size_t n=0;n<frames;++n)for(unsigned ch=0;ch<2;++ch){float v=data[n*2+ch];monitor_pre[ch][n]=std::isfinite(v)?v:0;}return;}
     ++monitor_taps;

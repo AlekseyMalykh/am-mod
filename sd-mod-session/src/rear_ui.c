@@ -51,12 +51,21 @@ static unsigned synth_role_count(unsigned layout){static const unsigned char n[4
 static unsigned synth_role_field(unsigned layout,unsigned role){static const unsigned char scale[4]={0,1,2,3},degrees[5]={0,1,5,4,3};layout%=4;return layout<2?3u:layout==3?degrees[role%5]:scale[role%4];}
 static unsigned rec_role;
 /* Sample Record with the synth keyboard on (16 Levels): K1 Layout / Shift Key, K3 Octave / Shift Scale. */
+extern int sample_record_ui_keys_mode(void) __attribute__((weak));
 static int synth_keys_knobs(void){return am_synth_keys_get&&am_synth_keys_get()&&am_synth_keys_get_cfg&&am_synth_keys_cfg;}
 static int knob_focus=-1;
 static _Atomic unsigned waiting_right;
 static _Atomic unsigned selected_mask;
 static _Atomic uint64_t light_phase;
 static _Atomic unsigned held[112];
+#ifdef MPC_MULTI_INPUT_STAGE3
+static _Atomic unsigned sample_record_blocked;
+static int sample_record_blocked_code(unsigned kind,unsigned code){
+    if(!atomic_load(&sample_record_blocked))return 0;
+    if(kind==1)return (code>=0x10&&code<=0x12)||code==0x14||code==0x64;
+    return kind==2&&((code>=0x0d&&code<=0x0e)||(code>=0x6c&&code<=0x6d)||code==0x6f||code==0x49||code==0x50||code==0x51||code==0x52);
+}
+#endif
 /* One snapshot for RGB readers. High bits store bank+1, low bits store occupancy. */
 static _Atomic unsigned bank_lights;
 extern void rear_ui_wake(void);
@@ -117,7 +126,7 @@ static void panel(void *g,unsigned i,const char *label,const char *value,int bad
     int focused=knob_focus==(int)i&&*label;
     uint32_t ink=focused?REAR_AMBER:REAR_WHITE;
     rect(g,x,198,w,42,0xff000000u);
-    rect(g,x+2,198,w-4,40,focused?0xff302412u:0xff202020u);
+    rect(g,x+2,198,w-4,40,synth_keys_knobs()?0xff153e48u:focused?0xff302412u:0xff202020u);
     if(focused)rect(g,x+2,198,w-4,1,ink);
     text(g,label,x+4,200,badge?w-22:w-8,12,12,ink);text(g,value,x+4,214,w-8,19,16,ink);
     if(badge){
@@ -168,6 +177,39 @@ static void meter(void *g,unsigned ch,int y){
     rect(g,x,y,144,4,0xff242424u);if(width)rect(g,x,y,width,4,level>=-.1f?REAR_RED:0xff1fd8a0u);
 }
 static void pan_name(char *s,unsigned ch){int p=(int)rear_setting(ch,REAR_PAN)-50;if(!p)snprintf(s,24,"C");else snprintf(s,24,"%c%d",p<0?'L':'R',p<0?-p:p);}
+void rear_ui_keys_paint(const struct resample_painter*p){
+    if(!p||!synth_keys_knobs()||!mixer_view_synth_cfg_text)return;
+    unsigned l,r,sc,o,t,shifted=music_ui_shift_active()!=0;unsigned char cols[16]={0};char lab[24],val[24];
+    am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);rec_role%=synth_role_count(l);
+    for(unsigned k=0;k<3;++k){static const unsigned normal[]={14,11,12},shift[]={10,16,15};
+        int x=(int)k*106,w=k==2?108:106;
+        mixer_view_synth_cfg_text(shifted?shift[k]:normal[k],l,r,sc,t,rec_role,cols,lab,sizeof lab,val,sizeof val);
+        p->rect(p->user,x+2,198,w-4,40,0xff153e48u);
+        p->text(p->user,lab,x+4,200,w-8,12,11,0xffaaaaaau,1);
+        p->text(p->user,val,x+4,214,w-8,20,16,0xffffffffu,1);
+    }
+}
+int rear_ui_keys_control(unsigned cc,unsigned value,unsigned shift){
+    if(cc<0x10||cc>0x12||!synth_keys_knobs())return 0;
+    unsigned l,r,sc,o,t;unsigned char cols[16]={0};
+    am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);
+    if(cc==0x10){if(shift){l=value*4/128;rec_role%=synth_role_count(l);}else t=value*49/128;}
+    else if(cc==0x11){if(shift)rec_role=value*synth_role_count(l)/128;else r=value*13/128;}
+    else if(shift){unsigned n=music_light_colour_count?music_light_colour_count():6;
+        if(music_light_colour_choice)cols[synth_role_field(l,rec_role%synth_role_count(l))]=(unsigned char)music_light_colour_choice(value*n/128);
+    }else sc=value*9/128;
+    am_synth_keys_cfg(l,r,sc,o,t,cols);knob_focus=(int)(cc-0x10);return 1;
+}
+int rear_ui_keys_reset(unsigned column,unsigned shift){
+    if(column>2||!synth_keys_knobs())return 0;
+    unsigned l,r,sc,o,t;unsigned char cols[16]={0};
+    am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);
+    if(!column){if(shift){l=2;rec_role=0;}else t=24;}
+    else if(column==1){if(shift)rec_role=0;else r=0;}
+    else if(shift){static const unsigned char defaults[]={5,1,10,4,8,3};unsigned f=synth_role_field(l,rec_role%synth_role_count(l));cols[f]=defaults[f];}
+    else sc=0;
+    am_synth_keys_cfg(l,r,sc,o,t,cols);return 1;
+}
 static void paint(void *p,void *g){
     unsigned kind=FIELD(p,0,uintptr_t)==image+0x6e22970?1:0;
     rear_ui_wake();roots[kind]=p;atomic_store(&dead[kind],0);
@@ -175,7 +217,16 @@ static void paint(void *p,void *g){
     if(!kind&&am_midi_ui_input_opened)am_midi_ui_input_opened(p);
     if(!kind&&am_midi_ui_input_host&&am_midi_ui_input_host(p)&&am_midi_ui_paint){am_midi_ui_paint(p,g);return;}
 #ifdef MPC_MULTI_INPUT_STAGE3
-    if(kind&&music_fx_mode_active()==1){if(!sample_record_ui_active())sample_record_ui_tick(1);const struct resample_painter painter={g,tuner_rect,tuner_text};sample_record_ui_paint(&painter);return;}
+    if(kind&&music_fx_mode_active()==1){
+        if(!sample_record_ui_sample_open()){
+            atomic_store(&sample_record_blocked,1);
+            rect(g,0,0,320,240,0xff000000u);
+            text(g,"Arrange recording active",8,65,304,28,17,REAR_AMBER);
+            text(g,"Return to Arrange to finish the take",8,100,304,35,12,0xffffffffu);return;
+        }
+        atomic_store(&sample_record_blocked,0);
+        if(!sample_record_ui_active())sample_record_ui_tick(1);
+        const struct resample_painter painter={g,tuner_rect,tuner_text};sample_record_ui_paint(&painter);return;}
 #endif
     if(kind&&mixer_view_tuner&&atomic_load(&tuner_open)){
         const struct resample_painter painter={g,tuner_rect,tuner_text};
@@ -324,6 +375,7 @@ int rear_ui_tick(void){
     if(!(visible_mask&2))atomic_store(&tuner_open,0);
     rear_native_tick((visible_mask&2)!=0);
 #ifdef MPC_MULTI_INPUT_STAGE3
+    atomic_store(&sample_record_blocked,(visible_mask&2)&&music_fx_mode_active()==1&&!sample_record_ui_sample_open());
     sample_record_ui_tick(sample_record_ui_arranging()||((visible_mask&2)&&music_fx_mode_active()==1));
     if(sample_record_ui_active())atomic_store(&to_seq,0); /* the grouped recorder owns its own To Seq transaction */
 #endif
@@ -381,6 +433,7 @@ int rear_ui_tick(void){
 
 int rear_ui_owns(unsigned kind,unsigned code){
 #ifdef MPC_MULTI_INPUT_STAGE3
+    if(sample_record_blocked_code(kind,code))return 1;
     if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_owns(kind,code))return 1;
 #endif
     if(kind==1&&code==0x11&&(atomic_load(&visible_roots)&2))atomic_store(&k2_until,now_ms_ui()+500); /* K2 (Free/Seq) is the stock's: repaint the screen while it turns so the switch redraws */
@@ -403,6 +456,7 @@ int rear_ui_owns(unsigned kind,unsigned code){
 int rear_ui_button(void *event){
     unsigned code=FIELD(event,8,unsigned char),down=FIELD(event,9,unsigned char)!=0;
 #ifdef MPC_MULTI_INPUT_STAGE3
+    if(sample_record_blocked_code(2,code))return 1;
     if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_button_at(code,(int)down,music_ui_shift_active())){repaint();return 1;}
 #endif
     if(code>=112||!rear_ui_owns(2,code))return 0;
@@ -447,6 +501,9 @@ static unsigned adjusted(unsigned value,unsigned max){unsigned n=value*(max+1)/1
  * K1 (record mode) is a choice, not a parameter: consumed, unchanged. */
 int rear_ui_reset_knob(unsigned column,unsigned shift){
 #ifdef MPC_MULTI_INPUT_STAGE3
+    if(atomic_load(&sample_record_blocked))return column<=3;
+#endif
+#ifdef MPC_MULTI_INPUT_STAGE3
     if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_reset(column,shift)){repaint();return 1;}
 #endif
     if(column>2||!rear_ui_owns(1,0x10+column))return 0;
@@ -459,20 +516,15 @@ int rear_ui_reset_knob(unsigned column,unsigned shift){
 int rear_ui_control_at(void *event,unsigned shift){
     unsigned cc=FIELD(event,8,unsigned char),value=FIELD(event,9,unsigned char);
 #ifdef MPC_MULTI_INPUT_STAGE3
+    if(sample_record_blocked_code(1,cc))return 1;
+#endif
+#ifdef MPC_MULTI_INPUT_STAGE3
     if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_control(cc,value,shift)){repaint();return 1;}
 #endif
     if(!rear_ui_owns(1,cc))return 0;
     if(cc==0x13)return 0;
     if((cc==0x10||cc==0x11||cc==0x12)&&!atomic_load(&open_panel)&&synth_keys_knobs()){
-        unsigned l,r,sc,o,t;unsigned char cols[16]={0};
-        am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);
-        if(cc==0x10){if(shift){l=value*4/128;rec_role%=synth_role_count(l);}else t=value*49/128;}
-        else if(cc==0x11){if(shift)rec_role=value*synth_role_count(l)/128;else r=value*13/128;}
-        else{if(shift){unsigned n=music_light_colour_count?music_light_colour_count():6;
-                if(music_light_colour_choice)cols[synth_role_field(l,rec_role%synth_role_count(l))]=(unsigned char)music_light_colour_choice(value*n/128);}
-            else sc=value*9/128;}
-        (void)o;
-        am_synth_keys_cfg(l,r,sc,o,t,cols);knob_focus=(int)(cc-0x10);repaint();return 1;
+        rear_ui_keys_control(cc,value,shift);repaint();return 1;
     }
     if(cc==0x10&&!atomic_load(&open_panel)&&mixer_input_row_apply){
         /* Sample Record K1: input Source (Mic, Rear, USB, Resample, Synth); Shift+K1: Rear mode / USB mode. */

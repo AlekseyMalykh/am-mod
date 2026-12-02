@@ -38,6 +38,8 @@ struct piano_roll {
  unsigned char preview_rows[241];
  int preview_valid,preview_low,preview_high,preview_anchor_row;
  int64_t preview_start,preview_end,preview_anchor_tick;
+ int64_t edit_time_delta,edit_length_delta;
+ int edit_row_delta,edit_velocity_delta;
  struct pr_plan plan;
  struct pr_ops ops;
  char error[96];

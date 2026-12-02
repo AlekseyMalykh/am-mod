@@ -303,7 +303,7 @@ void am_synth_param_set(unsigned index,unsigned value){if(index<AM_SYNTH_PARAMS)
 int am_synth_direct_out(void){return atomic_load(&direct_out)!=0;}
 
 /* The microphone is muted only while the synth is being played (10 s after the last note), so the mic works again by itself. */
-int am_synth_mic_muted(void){return atomic_load_explicit(&used,memory_order_acquire)&&!atomic_load_explicit(&mic_on,memory_order_acquire)&&(am_synth_active()||now_ms()-atomic_load(&last_note_ms)<10000ull);}
+int am_synth_mic_muted(void){return source_autoselect()&&atomic_load_explicit(&used,memory_order_acquire)&&!atomic_load_explicit(&mic_on,memory_order_acquire)&&(am_synth_active()||now_ms()-atomic_load(&last_note_ms)<10000ull);}
 
 extern void music_get_key(int*,int*) __attribute__((weak));
 extern uint64_t music_light_snapshot(const struct music_sample*,int) __attribute__((weak));

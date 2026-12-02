@@ -1,4 +1,5 @@
 #include "fx_catalog.h"
+#include "fx_advanced.h"
 #include "fx_own.h"
 #include "fx_addon.h"
 #include <math.h>
@@ -77,6 +78,7 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
     if(e&&e->id==0x61464153u&&index==FX_CONTROL_AMP_MODEL)return "Amp Model";
     if(!e||index>=e->count||!e->parameter[index])return "";
     const char*label=e->parameter[index];
+    if(fx_advanced_is(e->id))return label;
     static const char*const short_names[][2]={
         {"Freq","Frequency"},{"Res","Resonance"},{"Thresh","Threshold"},
         {"Rels","Release"},{"DryWet","Mix"},{"Feedbk","Feedback"},
@@ -92,11 +94,15 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
     return label;
 }
 unsigned fx_catalog_choice_count(const struct fx_catalog_entry*e,unsigned index){
+    if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return 3;
+    if(e&&index==6&&e->id==FX_OWN_DEESSER)return 2;
     if(e&&e->id==FX_OWN_HS_HEAT)return index==0||index==3?8u:index==14?7u:0u;
     return e&&e->id==0x61464153u?(index==FX_CONTROL_AMP_MODEL?fx_amp_model_count():index==9?11u:index==10?2u:0u):0u;
 }
 const char *fx_catalog_choice_name(const struct fx_catalog_entry*e,unsigned index,float v)
 {
+    if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return v<.25f?"Hall":v<.75f?"Plate":"Shimmer";
+    if(e&&index==6&&e->id==FX_OWN_DEESSER)return v<.5f?"Split":"Wideband";
     /* Labels and round-to-nearest spacing verified on the actual pinned AIR instance. */
     static const char*const cab[11]={"D.I.","Brit","1x8\"","1x12\"","2x10\"","2x12\"","4x10\"","4x12\"","1x15 Bass","4x10 Bass","Radio"};
     unsigned n=fx_catalog_choice_count(e,index);
@@ -135,6 +141,14 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
  {FX_OWN_HS_SATURATOR,"HS Saturator","Drive",3,{"Drive","Tone","Mix"},{.25f,.5f,1.f}},
  {FX_OWN_HS_BASS,"HS Bass Focus","Dynamics",3,{"Crossover","Bass","Mono Bass"},{.5f,.75f,1.f}},
  {FX_OWN_HS_HEAT,"HS Heat","Drive",18,{"Circuit","Drive","Wet","Filter Type","Filter Freq","Resonance","Dirt","EQ Low","EQ High","Env > Freq","Env Attack","Env Release","LFO > Freq","LFO Speed","LFO Wave","Freq Pan","Mix","Volume"},{.1429f,.25f,.8f,0.f,.75f,0.f,0.f,.5039f,.5039f,.502f,.25f,.5f,.502f,.5f,0.f,.5039f,1.f,.6667f}},
+ {FX_OWN_DYNAMIC_EQ,"Dynamic EQ","Dynamics",18,
+  {"Freq","Gain","Range","Thresh","Q","Release","Freq","Gain","Range","Thresh","Q","Release","Freq","Gain","Range","Thresh","Q","Release"},
+  {.25938375f,.5f,.75f,.5f,.1948052f,.2280702f,.65141417f,.5f,.5f,.5f,.1948052f,.2280702f,.8480227f,.5f,.6666667f,.5f,.1948052f,.2280702f}},
+ {FX_OWN_MULTIBAND,"Multiband Compressor","Dynamics",21,
+  {"Thresh","Ratio","Makeup","Attack","Release","Knee","Thresh","Ratio","Makeup","Attack","Release","Knee","Thresh","Ratio","Makeup","Attack","Release","Knee","Low/Mid","Mid/High","Output"},
+  {.5f,.1818182f,0,.1414141f,.2631579f,.5f,.5833333f,.1363636f,0,.1414141f,.2631579f,.5f,.4583333f,.2727273f,0,.1414141f,.2631579f,.5f,.2361111f,.29411765f,.6666667f}},
+ {FX_OWN_SPACE_VERB,"Space Verb","Reverb",7,{"Decay","Size","Mix","Pre-delay","Damping","Mod Depth","Mode"},{.27027027f,.7555556f,.28f,.12f,.3235294f,.22f,0}},
+ {FX_OWN_DEESSER,"De-esser","Dynamics",7,{"Freq","Thresh","Range","Width","Attack","Release","Mode"},{.45f,.4166667f,.4f,.3333333f,.0675676f,.2608696f,0}},
 };
 /* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
 static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}

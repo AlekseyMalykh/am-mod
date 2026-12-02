@@ -132,6 +132,9 @@ static _Atomic(uintptr_t) root_identity;
 static _Atomic unsigned dead,project_reset,queue_fault,requested_shift,requested_sound,requested_erase,active;
 static _Atomic uint64_t ticket,clock_tick;
 static _Atomic unsigned clock_running,clock_recording;
+static int clock_sequence=-1,clock_bar=-1,clock_beat=-1;
+static unsigned clock_song;
+static int64_t clock_duration,clock_local_tick;
 static _Atomic(uintptr_t) bank_owner,bank_model;
 static int last_native_bank=-1,browse_bank,sound_initialized;
 static _Atomic unsigned write_armed,toggle_armed;
@@ -162,6 +165,8 @@ static void preview_gate_set(void*track,const struct step_event*event){
 }
 extern int seq_mutes_event_muted(const void *event) __attribute__((weak));
 extern void seq_mutes_refresh(void *program,void *sequence) __attribute__((weak));
+extern void seq_mutes_playback_source(int sequence) __attribute__((weak));
+extern int song_ui_arrange_service_active(void) __attribute__((weak));
 int step_native_preview_suppressed(void*track,const void*event,unsigned mask){
  /* Only sequence scheduling; the ordinary Sample input uses7ffffffa and
   * must still audition the original pitch. No models, locks or I/O here. */
@@ -498,8 +503,10 @@ int step_native_button_light(unsigned code,unsigned *value)
 int step_native_pad_route(uint64_t t)
 { return t&(T_PICKER|T_PIANO) ? 1 : !(t&T_STEPS) ? ((t&T_VISIBLE) && !(t&T_MENU) && (t&T_ERASE) ? 3 : 0) : (t&T_SHIFT) ? 2 : 1; }
 uint64_t step_native_ticket(void) { return atomic_load(&ticket); }
+static void cursor_play_stop_requested(void);
 void step_native_requested(unsigned code,unsigned down)
 {
+    if(code==BUTTON_STOP&&down)cursor_play_stop_requested();
     if(code==BUTTON_MUTE){
         uint64_t t=atomic_load(&ticket);
         if(down && (t&T_STEPS) && !(t&(T_SHIFT|T_MENU)))atomic_fetch_or(&ticket,T_MUTE);
@@ -556,10 +563,11 @@ void step_native_destroyed(void *p)
         atomic_store(&dead,1); atomic_store(&ticket,0); atomic_store(&active,0);
     }
 }
+#include "piano_roll_transport.inc"
 void step_native_project_changed(void)
-{ atomic_store(&project_reset,1); atomic_store(&ticket,0); }
+{ atomic_fetch_add(&cursor_play_generation,1);atomic_store(&project_reset,1); atomic_store(&ticket,0); }
 void step_native_queue_fault(void)
-{ atomic_store(&queue_fault,1); atomic_store(&ticket,0); }
+{ atomic_fetch_add(&cursor_play_generation,1);atomic_store(&queue_fault,1); atomic_store(&ticket,0); }
 unsigned step_native_transport_state(void)
 {return atomic_load(&clock_running)|(atomic_load(&clock_valid)?2u:0u)|(atomic_load(&clock_recording)?4u:0u);}
 void step_native_clock(void *p)
@@ -584,8 +592,40 @@ void step_native_clock(void *p)
     /* Armed counts too: Rec+Play waiting for the start already gives the
      * pads to the Sample layout. */
     atomic_store(&clock_recording,transport&&!(FN(0x2133870,int(*)(void*))(transport)&1));
+    /* Native 2113e40 reads the active player at +448 and its Sequence at
+     * +c0. Engine+450 / 2114020 is NEXT sequence (-1 for no queued change),
+     * not the playing source. Never derive playback from CurrentSequence. */
+    /* Match native NowPosition 2109ac4: source/BBT are not initialized
+     * until its model has a current sequence. The transport clock itself
+     * is already live while a project is loading. */
+    void *position_model=FIELD(p,0x260,void*);
+    int source_ready=position_model&&FIELD(position_model,0x140,void*);
+    void *player=source_ready?FIELD(engine,0x448,void*):NULL,*playing_seq=player?FIELD(player,0xc0,void*):NULL;
+    int playing_sequence=playing_seq&&FIELD(playing_seq,0,uintptr_t)==base+0x6ecdff0?FIELD(playing_seq,0x480,int):-1;
+    clock_sequence=playing_sequence>=0&&playing_sequence<128?playing_sequence:-1;
+    /* Native length getter follows the active source's bars/signature. */
+    clock_duration=clock_sequence>=0?FN(0x29571f0,int64_t(*)(void*))(playing_seq):0;
+    /* 2113b10 adds Engine+668 for Song. Native position +130 precedes it. */
+    clock_local_tick=FIELD(FIELD(engine,0x790,void*),0x130,int64_t);
+    if(seq_mutes_playback_source)seq_mutes_playback_source(running&&song_ui_arrange_service_active&&song_ui_arrange_service_active()?-2:running?clock_sequence:-1);
+    /* Same is-Song virtual predicate as native 2113ca0. A normal sequence
+     * controller is also non-null, so pointer presence is not a mode. */
+    void *chain=source_ready?FIELD(engine,0x418,void*):NULL;
+    uintptr_t chain_vt=chain?FIELD(chain,0,uintptr_t):0,kind=chain_vt?FIELD((void*)chain_vt,0x48,uintptr_t):0;
+    clock_song=kind&&(((unsigned(*)(void*))kind)(chain)&1u);
+    clock_bar=clock_beat=-1;
+    if(source_ready&&FIELD(engine,0x5b0,void*)&&FIELD(engine,0x790,void*)){
+        /* Same overall BBT getter as the native NowPosition Timer. */
+        struct bbt b=FN(0x2113ca0,struct bbt(*)(void*))(engine);
+        if(b.bar>=0&&b.beat>=0&&b.beat<64){clock_bar=b.bar;clock_beat=b.beat;}
+    }
     atomic_store(&clock_tick,(uint64_t)t); atomic_store(&clock_valid,method!=0);
     atomic_fetch_add(&clock_serial,1);
+    int locate_sequence=clock_sequence;
+    if(cursor_play_state&&!running&&position_model){void*selected=FIELD(position_model,0x140,void*);
+        if(selected&&FIELD(selected,0,uintptr_t)==base+0x6ecdff0)locate_sequence=FIELD(selected,0x480,int);
+    }
+    cursor_play_observe(engine,locate_sequence,clock_local_tick,running,atomic_load(&clock_recording));
     if (step_native_custom() && clock_reports<8 && t!=last_reported_clock) {
         last_reported_clock=t;++clock_reports;
         fprintf(stderr,"PAD_STEPS CLOCK engine_ticks=%lld queued_property_ticks=%lld running=%u\n",
@@ -625,6 +665,10 @@ int step_native_bank_or_last(void)
 /* Sample Record > To Seq: when the recorder gets its signal, a note of the target pad goes into the
  * playing sequence at the current position (native add, one Undo). Returns 1 added, 0 failed, -1 not playing. */
 unsigned step_native_transport_playing(void){return atomic_load(&clock_running)&&atomic_load(&clock_valid);}
+int step_native_transport_progress(int64_t*position,int64_t*duration){
+    if(!position||!duration||!step_native_transport_playing()||clock_sequence<0||clock_duration<=0||clock_local_tick<0)return 0;
+    *duration=clock_duration;*position=clock_local_tick%clock_duration;return 1;
+}
 static int insert_pad_note_at(unsigned,int64_t);
 static void *fallback_controller;
 static int safe_word(uintptr_t address,uintptr_t *value)
@@ -1010,6 +1054,8 @@ void step_native_playback_context(void *things,int transpose,int sample_visible)
     int enabled=picker || sample_visible==1 || seq_mute;
     void *program=things ? FIELD(things,0xb8,void*) : NULL;
     void *seq=things ? FIELD(things,0x1c8,void*) : NULL;
+    /* A stopped editor must not flash its own notes to the Arrange clock. */
+    if(running&&clock_sequence>=0&&!picker&&seq&&FIELD(seq,0x480,int)!=clock_sequence)running=0;
     if(seq_mutes_refresh)seq_mutes_refresh(program,seq);
     void *clip=things ? FIELD(things,0x3d0,void*) : NULL;
     void *list=clip ? (char*)clip+0x688 : NULL;
@@ -1121,6 +1167,12 @@ int64_t step_native_clock_ticks(uint64_t *serial,unsigned *running)
     if(serial)*serial=atomic_load(&clock_serial);
     if(running)*running=atomic_load(&clock_running)&&atomic_load(&clock_valid);
     return (int64_t)atomic_load(&clock_tick);
+}
+void step_native_transport_view(struct step_transport_view*out){
+    if(!out)return;
+    out->state=step_native_transport_state();out->song=clock_song;
+    out->sequence=(out->state&2u)?clock_sequence:-1;
+    out->bar=clock_bar;out->beat=clock_beat;out->tick=(int64_t)atomic_load(&clock_tick);
 }
 int step_native_playback_pitches(int *out,int max)
 {
@@ -1371,8 +1423,18 @@ void step_native_set_render_from(int64_t from){step_native_set_render_range(from
 #include "arrangement_timing.h"
 #ifdef MPC_MULTI_INPUT_STAGE5
 #include "arrange_audio_cache.h"
+#ifdef MPC_ARRANGE_PCM_TRIAL
+#include "arrange_audio_player.h"
+#include "pattern_tools.h"
+static _Atomic unsigned render_audio_direct; /* 0 native, 1 live Arrange, 2 offline Arrange */
+int step_native_arrange_audio_export(void){return atomic_load(&render_audio_direct)==2;}
+void step_native_arrange_audio_collect(void){arrange_audio_player_collect(pt_epoch(),render_audio_direct);}
+void step_native_arrange_audio_enable(int on){arrange_audio_player_enable(on&&render_audio_direct);}
+void step_native_set_audio_direct(int on){render_audio_direct=on==1||on==2?(unsigned)on:0;if(!on)arrange_audio_player_enable(0);}
+#endif
 static struct arrange_audio_window render_audio[ARRANGE_AUDIO_WINDOWS];
 #endif
+static int render_live;
 /* Shared writer: whole arrangement into (seq,list). seq_index is for messages only. */
 static int render_into(void *c,void *things,void *seq,void *list,int confirm,char*msg,unsigned msg_size)
 {
@@ -1407,8 +1469,18 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
 #ifdef MPC_MULTI_INPUT_STAGE5
     /* Validate routing, event limits, destination length/list and replacement
      * confirmation before allocating any Extract samples or playback pads. */
-    int prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);
-    if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_cache_error():"Preparing audio ranges...");return prepared<0?-1:-3;}
+    int prepared;const char*preparation_error;
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    if(render_audio_direct){char assets[ARRANGE_AUDIO_WINDOWS][128];
+        for(int i=0;i<audio_count;++i)if(!pt_arr_clip_asset(render_audio[i].clip,assets[i],sizeof assets[i])){snprintf(msg,msg_size,"Audio asset unavailable");return -1;}
+        struct pt_arrangement a;if(!pt_arr_info(&a))return -1;
+        prepared=arrange_audio_player_prepare(render_audio,assets,(unsigned)audio_count,"/data/TempProjects/Temp-Project_[ProjectData]",pt_epoch(),receipt,render_to?render_to-render_from:a.length-render_from,render_to>render_from);
+        for(int i=0;i<audio_count;++i)render_audio[i].pad=128; /* PCM player owns audio, no native pad trigger */
+        preparation_error=arrange_audio_player_error();
+    }else
+#endif
+    {prepared=arrange_audio_cache_prepare(render_audio,(unsigned)audio_count,receipt);preparation_error=arrange_audio_cache_error();}
+    if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?preparation_error:"Preparing audio ranges...");return prepared<0?-1:-3;}
     r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
     arrange_audio_cache_consumed();
     if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused after preparation");return -1;}
@@ -1427,6 +1499,12 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     controller=old_c;sequence=old_s;event_list=old_e;length=old_l;
     {char text[128];snprintf(text,sizeof text,"ARRANGE_RENDER seq=%d bars=%d song=%lld added=%u removed=%u ok=%d",seq_index+1,bars,(long long)song,added,removed,ok);report(text);}
     if(!ok){snprintf(msg,msg_size,"Native write failed");return -1;}
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    if(render_audio_direct&&!arrange_audio_player_commit(pt_epoch(),receipt)){snprintf(msg,msg_size,"Audio publication became stale");return -1;}
+#endif
+#if defined(MPC_SYNTH_NATIVE_PLAYBACK_TRIAL) && defined(MPC_ARRANGE_PCM_TRIAL)
+    if(render_live&&render_audio_direct&&!workflow_arrange_reconcile(program,render_added,added)){snprintf(msg,msg_size,"Preparing voice releases...");return -3;}
+#endif
     snprintf(msg,msg_size,"Seq %02d: %u notes, %d bars",seq_index+1,added,bars);
     return (int)added;
 }
@@ -1511,7 +1589,7 @@ int step_native_read_seq(void *sequencer,int slot,struct step_event*out,unsigned
     if(n||slot<0){char text[96];snprintf(text,sizeof text,"ARRANGE_READ_SEQ seq=%d notes=%u len=%lld",index+1,n,(long long)*len);report(text);}
     return index;
 }
-static int render_live; /* Arrange edit while Seq 128 plays: the stock sequencer accepts event edits during playback */
+/* Arrange edit while Seq 128 plays: the stock sequencer accepts event edits during playback */
 int step_native_render_arrangement_live(void *sequencer,int slot,char*msg,unsigned msg_size)
 {
     if(atomic_load(&clock_recording)){if(msg&&msg_size)snprintf(msg,msg_size,"Recording: not now");return -1;}
@@ -1881,6 +1959,8 @@ int step_native_tick(void)
     if (!controller || FIELD(controller,0,uintptr_t)!=base+CONTROLLER_VPTR) { roll_close();stop_picker_audition();preview_gate_set(NULL,NULL);showing=0;publish();return 0; }
     void *things=FIELD(controller,0x248,void*);
     sequence=things ? FIELD(things,0x1c8,void*) : NULL;
+    if(cursor_play_state&&(!sequence||FIELD(sequence,0x480,int)!=cursor_play_sequence))cursor_play_cancel();
+    if(atomic_load(&piano_active))cursor_play_tick();
     void *program=things ? FIELD(things,0xb8,void*) : NULL;
     event_list=FIELD(controller,0xc0,void*);
     length=sequence ? FN(0x29571f0,int64_t(*)(void*))(sequence) : 0;
@@ -1909,6 +1989,7 @@ int step_native_tick(void)
     /* CurrentThings+0x88 is not the transport facade. Use the running
      * snapshot captured from the same engine as the position. */
     was_playing=!!atomic_load(&clock_running);
+    if(clock_sequence>=0&&sequence&&FIELD(sequence,0x480,int)!=clock_sequence)was_playing=0;
     unsigned serial=atomic_load(&clock_serial);
     if (serial!=last_clock_serial) last_clock_serial=serial;
     play_tick=(int64_t)atomic_load(&clock_tick);

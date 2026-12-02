@@ -9,12 +9,15 @@ extern unsigned rear_setting(unsigned,unsigned) __attribute__((weak));
 extern int rear_native_source(void) __attribute__((weak));
 extern int rear_native_threshold(float *db) __attribute__((weak));
 extern unsigned input_fx_mode(void) __attribute__((weak));
+extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 #include "fx_catalog.h"
 #include "fx_own.h"
 #include "fx_addon.h"
 #include "compressor.h"
 #include "shift_badge.h"
 #include "spectrum_plot.h"
+#include "spectrum_trace.h"
+#include "fx_advanced.h"
 #include "mixer_sample_feedback.h"
 #include <math.h>
 #include <stdio.h>
@@ -200,6 +203,9 @@ static void mixer_key(const struct resample_painter*p,const char*label,int x,int
                       unsigned size,uint32_t ink,int lit)
 {
     if(!*label)return;
+    /* Leave the shared transport strip clear; retain the physical top-key
+     * hit areas and the channel heading below y20. */
+    if(y==1&&h==18){y=5;h=15;}
     rect(p,x,y,w,h,lit?SELECTED:0xff202020u);
     rect(p,x,y+h-1,w,1,lit?ink:LINE);
     text(p,label,x+2,y,w-4,h-1,size,ink,1);
@@ -376,7 +382,7 @@ static void header(const struct mixer_view_state*s,const struct resample_painter
         int gates=!s->source_page&&!s->name_edit&&!s->shifted&&(s->page==MIXER_OVERVIEW||s->page==MIXER_ASSIGN||s->page==MIXER_KNOB_FX);
         uint32_t ink=i&&(off||(i==2&&(s->master&&gates)))?GREY:lit[i]?active:i==2&&gates?GREY:WHITE;
         mixer_key(p,names[i],x+2,1,w-4,18,strlen(names[i])>10?(i==2&&s->sequence_muted?10:12):14,ink,lit[i]);}
-    if(s->sequence_muted)text(p,"SM",294,1,24,15,12,0xffff4747u,1);
+    if(s->sequence_muted)text(p,"SM",294,5,24,15,12,0xffff4747u,1);
     unsigned group=0;for(unsigned i=0;i<8;++i)if(s->selected&(1u<<i))++group;
     int overview=s->page==MIXER_OVERVIEW&&!s->name_edit;
     if(overview){
@@ -443,6 +449,26 @@ static void knob_scale(const struct resample_painter*p,unsigned column,double va
     if(end>start)rect(p,x+start,235,end-start,2,AMBER);
     if(bipolar)rect(p,x+start,234,1,4,WHITE);
 }
+/* HS author's charcoal knobs, light pointer and coloured value arc. The
+ * normalized position comes from the same mapped parameter as its readout. */
+static void hs_knob_cell(const struct resample_painter*p,unsigned column,const char*label,
+                         const char*value,unsigned alternate,float position,uint32_t accent)
+{
+    int x=(int)column*106,w=column==2?108:106,cx=x+18,cy=220;
+    rect(p,x+2,198,w-4,40,0xff1e1e1eu);
+    rect(p,x+2,198,w-4,1,0xff47474bu);
+    text(p,label,x+34,200,w-38-(alternate?10:0),12,strlen(label)>11?9:10,0xffc7c9ceu,0);
+    if(alternate)SHIFT_BADGE_COLOURED(p->rect,p->user,x+94,200,WHITE);
+    text(p,value,x+34,215,w-38,17,strlen(value)>9?10:13,WHITE,0);
+    if(!*label)return;
+    position=fmaxf(0,fminf(1,position));
+    for(int i=0;i<34;++i){float a=2.3561945f+(float)i*4.712389f/33;
+        rect(p,cx+(int)(cosf(a)*13),cy+(int)(sinf(a)*13),2,2,i<=(int)(position*33)?accent:0xff414146u);}
+    for(int yy=-9;yy<=9;++yy){int dx=(int)sqrtf((float)(81-yy*yy));
+        rect(p,cx-dx,cy+yy,dx*2+1,1,yy< -5?0xff434348u:0xff2b2b30u);}
+    float angle=2.3561945f+position*4.712389f;
+    for(int i=3;i<9;++i)rect(p,cx+(int)(cosf(angle)*i),cy+(int)(sinf(angle)*i),2,2,0xffe6e7ebu);
+}
 static void knob_steps(const struct resample_painter*p,unsigned column,int selected,
                        unsigned count,uint32_t ink)
 {
@@ -493,7 +519,7 @@ static void plot_sample(const struct resample_painter*p,int x,int y,int previous
     rect(p,x,top,2,abs(y-previous)+1,ink);
 }
 static void fx_spectrum(const struct resample_painter*p,const float*pcm,double rate,
-                        int left,int top,int width,int height,uint32_t ink,int fill)
+                        int left,int top,int width,int height,uint32_t ink)
 {
     float re[MIXER_FX_MONITOR_FRAMES],im[MIXER_FX_MONITOR_FRAMES]={0};
     for(unsigned i=0;i<MIXER_FX_MONITOR_FRAMES;++i){
@@ -501,17 +527,18 @@ static void fx_spectrum(const struct resample_painter*p,const float*pcm,double r
         re[i]=pcm[i]*w;
     }
     spectrum_fft(re,im,MIXER_FX_MONITOR_FRAMES);
+    int previous_y=-1;
     for(int x=0;x<width;++x){
         float db=spectrum_column(re,im,MIXER_FX_MONITOR_FRAMES,rate,x,width);
-        int h=(int)((fmaxf(-72,fminf(db,0))+72)*height/72);
-        if(h)rect(p,left+x,top+height-h,1,fill?h:1,ink);
+        spectrum_trace_column(p,left+x,top,height,db,&previous_y,ink);
     }
 }
-static void fx_stereo_spectrum(const struct resample_painter*p,const float*mono,const float*right,unsigned stereo,double rate,int left,int top,int width,int height,uint32_t ink,int fill){
-    if(!stereo){fx_spectrum(p,mono,rate,left,top,width,height,ink,fill);return;}
+static void fx_stereo_spectrum(const struct resample_painter*p,const float*mono,const float*right,unsigned stereo,double rate,int left,int top,int width,int height,uint32_t ink){
+    if(!stereo){fx_spectrum(p,mono,rate,left,top,width,height,ink);return;}
     float re[MIXER_FX_MONITOR_FRAMES],im[MIXER_FX_MONITOR_FRAMES],rr[MIXER_FX_MONITOR_FRAMES],ri[MIXER_FX_MONITOR_FRAMES];
     spectrum_stereo_power(mono,right,MIXER_FX_MONITOR_FRAMES,re,im,rr,ri);
-    for(int x=0;x<width;++x){float db=spectrum_column(re,im,MIXER_FX_MONITOR_FRAMES,rate,x,width);int h=(int)((fmaxf(-72,fminf(db,0))+72)*height/72);if(h)rect(p,left+x,top+height-h,1,fill?h:1,ink);}
+    int previous_y=-1;
+    for(int x=0;x<width;++x){float db=spectrum_column(re,im,MIXER_FX_MONITOR_FRAMES,rate,x,width);spectrum_trace_column(p,left+x,top,height,db,&previous_y,ink);}
 }
 static void eq_plot(const struct mixer_view_state*s,const struct resample_painter*p,const struct fx_eq_config*eq)
 {
@@ -521,8 +548,8 @@ static void eq_plot(const struct mixer_view_state*s,const struct resample_painte
     const struct mixer_channel*channel=mixer_view_selected(s);
     int bypass=eq->bypass||channel->fx_bypass||(s->fx_slot<channel->fx.count&&channel->fx.stage[s->fx_slot].bypass);
     if(s->fx_signal){const struct mixer_fx_monitor*m=s->fx_signal;
-        if(!bypass)fx_stereo_spectrum(p,m->pcm,m->output_right,m->stereo,rate,left,top,width,height,0xe05a4419u,1);
-        fx_stereo_spectrum(p,m->input_pcm,m->input_right,m->stereo,rate,left,top,width,height,0xff386477u,bypass);
+        if(!bypass)fx_stereo_spectrum(p,m->pcm,m->output_right,m->stereo,rate,left,top,width,height,0xe05a4419u);
+        fx_stereo_spectrum(p,m->input_pcm,m->input_right,m->stereo,rate,left,top,width,height,0xff386477u);
     }
     for(int db=-18;db<=18;db+=9){
         int y=top+(18-db)*height/36;
@@ -655,12 +682,34 @@ static void eq_knob_bars(const struct mixer_view_state*s,const struct resample_p
     }
 }
 #include "fx_visual.inc"
+static void fx_signal_panel(const struct resample_painter*p,const float*pcm,int x,
+                            const char*label,uint32_t ink)
+{
+    rect(p,x,51,109,19,0xff0a1014u);
+    text(p,label,x+2,52,18,17,8,ink,0);
+    rect(p,x+22,60,84,1,0xff30393fu);
+    /* A short scope window keeps individual cycles readable rather than
+     * collapsing the whole FFT snapshot into a solid envelope bar. */
+    unsigned window=MIXER_FX_MONITOR_FRAMES<512?MIXER_FX_MONITOR_FRAMES:512;
+    unsigned offset=MIXER_FX_MONITOR_FRAMES-window;
+    for(unsigned col=0;col<84;++col){
+        unsigned begin=offset+col*window/84,end=offset+(col+1)*window/84;
+        float low=0,high=0;
+        if(pcm&&begin<end){low=high=isfinite(pcm[begin])?pcm[begin]:0;
+            for(unsigned i=begin+1;i<end;++i){float v=isfinite(pcm[i])?pcm[i]:0;if(v<low)low=v;if(v>high)high=v;}}
+        low=fmaxf(-1,fminf(1,low));high=fmaxf(-1,fminf(1,high));
+        int top=60-(int)lroundf(high*7),bottom=60-(int)lroundf(low*7);
+        rect(p,x+22+(int)col,top,1,bottom-top+1,ink);
+    }
+}
 static void effect_editor(const struct mixer_view_state*s,const struct resample_painter*p,const struct fx_stage*stage)
 {
     const struct fx_catalog_entry*e=fx_catalog_find(stage->kind==FX_STAGE_EQ?0:stage->native_id);
     const char*label[3]={"","",""};
     char value[3][20]={{0}},status[64];
     unsigned alternate[3]={0};
+    int illustrated_drawn=0;
+    const struct mixer_fx_monitor*illustrated_signal=NULL;
     const struct mixer_channel*ch=mixer_view_selected(s);
     rect(p,0,36,320,204,BLACK);
     uint32_t accent=0xff000000u|mixer_fx_slot_rgb(s->fx_slot);
@@ -673,10 +722,6 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
     if(is_eq_message)text(p,s->message,148,39,158,12,10,AMBER,1);
     else if(stage->bypass||ch->fx_bypass)
         text(p,ch->fx_bypass?"CHAIN OFF":"BYPASS",237,39,69,12,10,SEND,1);
-    if(stage->native_id==0x61464153u&&fx_amp_model_index(stage)){
-        char title[48];snprintf(title,sizeof title,"Amp Sim / %s",fx_amp_model_name(fx_amp_model_index(stage)));
-        text(p,title,13,50,229,20,17,WHITE,0);
-    }else text(p,fx_catalog_stage_name(stage),13,50,229,20,18,WHITE,0);
     int is_eq=stage->kind==FX_STAGE_EQ;
     rect(p,6,72,308,112,PANEL);
     if(is_eq&&stage->eq.count){
@@ -720,7 +765,7 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
         fxv_page=s->parameter_page;
         if(s->fx_illustrated&&fx_visual_paint(p,e,&visual_stage,m,s->rate?s->rate:48000,
                 (e?e->id:0)^(s->fx_slot<<28)^((s->master?8u:s->primary)<<24),s->now_ms)){
-            /* Illustrated view drawn above; knobs and status follow. */
+            illustrated_drawn=1;illustrated_signal=m;
         }else if(e&&!strcmp(e->category,"Dynamics")){
             fx_dynamics(p,e,stage,m);
         }else{
@@ -733,8 +778,8 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
             if(filter){
                 double rate=s->rate?s->rate:48000;
                 if(m){
-                    fx_spectrum(p,m->input_pcm,rate,16,87,288,31,0xff386477u,1);
-                    fx_spectrum(p,m->pcm,rate,16,87,288,31,AMBER,0);
+                    fx_spectrum(p,m->input_pcm,rate,16,87,288,31,0xff386477u);
+                    fx_spectrum(p,m->pcm,rate,16,87,288,31,AMBER);
                 }
                 text(p,"20 Hz",16,118,54,11,9,GREY,0);
                 text(p,"1 kHz",154,118,50,11,9,GREY,1);
@@ -763,7 +808,9 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
                     if(v)snprintf(value[knob],sizeof(value[knob]),"Track %c",'A'+(int)v-1);
                     else snprintf(value[knob],sizeof(value[knob]),"Off");
                 }else snprintf(value[knob],sizeof(value[knob]),formats[index],v);
-            }else if(e&&e->id==0x6153436c&&index==0)
+            }else if(e&&fx_advanced_is(e->id))
+                fx_advanced_text(e->id,(unsigned)index,stage->parameter[index],value[knob],sizeof value[knob]);
+            else if(e&&e->id==0x6153436c&&index==0)
                 snprintf(value[knob],sizeof(value[knob]),"%+.1f dB",80.f*stage->parameter[0]-40.f);
             else if(fx_catalog_choice_count(e,(unsigned)index))
                 snprintf(value[knob],sizeof(value[knob]),"%s",fx_catalog_choice_name(e,(unsigned)index,fx_catalog_parameter_value(stage,(unsigned)index)));
@@ -776,11 +823,17 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
     }
     if(!is_eq)text(p,s->message&&*s->message?s->message:status,10,171,300,13,10,GREY,1);
     else if(s->shifted)text(p,"Shift+DATA: +",84,176,86,10,8,GREY,1);
-    for(unsigned i=0;i<3;++i)knob_cell(p,i,label[i],value[i],0,alternate[i]);
+    int hs=e&&FX_ADDON_ID(e->id)&&!strncmp(e->name,"HS ",3);
+    for(unsigned i=0;i<3;++i){
+        if(hs){int index=fx_catalog_parameter_index(e,s->parameter_page*6+(s->shifted&&fx_catalog_shift_layer(e,s->parameter_page)?3:0)+i);
+            uint32_t accent=!strcmp(e->category,"Drive")?0xffffa31au:!strcmp(e->category,"EQ")?0xff77bcb0u:0xffe50b48u;
+            hs_knob_cell(p,i,label[i],value[i],alternate[i],index>=0?fx_catalog_parameter_value(stage,(unsigned)index):0,accent);
+        }else knob_cell(p,i,label[i],value[i],0,alternate[i]);
+    }
     if(is_eq){
         if(stage->eq.count)eq_knob_bars(s,p,&stage->eq);
         else if(s->shifted)knob_scale(p,2,(stage->eq.output_db+24)/36,0);
-    }else for(unsigned k=0;k<3;++k){
+    }else if(!hs)for(unsigned k=0;k<3;++k){
         int index=fx_catalog_parameter_index(e,s->parameter_page*6+(s->shifted&&fx_catalog_shift_layer(e,s->parameter_page)?3:0)+k);
         if(index<0)continue;
         if(stage->kind==FX_STAGE_SIDECHAIN&&index==0)
@@ -790,6 +843,15 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
             knob_steps(p,k,(int)lroundf(fx_catalog_parameter_value(stage,(unsigned)index)*(count-1)),count,AMBER);
         }else knob_scale(p,k,fx_catalog_parameter_value(stage,(unsigned)index),0);
     }
+    if(illustrated_drawn){
+        /* The picture carries the effect name. Use the freed title row for
+         * actual input/output PCM, retaining all specialized plots. */
+        fx_signal_panel(p,illustrated_signal?illustrated_signal->input_pcm:NULL,13,"IN",0xff5b9da7u);
+        fx_signal_panel(p,illustrated_signal?illustrated_signal->pcm:NULL,127,"OUT",0xffffbe60u);
+    }else if(stage->native_id==0x61464153u&&fx_amp_model_index(stage)){
+        char title[48];snprintf(title,sizeof title,"Amp Sim / %s",fx_amp_model_name(fx_amp_model_index(stage)));
+        text(p,title,13,50,229,20,17,WHITE,0);
+    }else text(p,fx_catalog_stage_name(stage),13,50,229,20,18,WHITE,0);
     mixer_view_meters(s,1u<<(s->master?8:s->primary),p);
 }
 static void fx_hint(const struct resample_painter*p,const char*label,const char*action,int y)
@@ -1490,7 +1552,7 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
     unsigned page=s->synth_cursor%MIXER_SYNTH_PAGES,mod=mixer_view_synth_module(page);
     rect(p,0,0,320,240,BLACK);
     rect(p,2,2,102,26,0xff242424u);text(p,"Back",2,2,102,25,13,WHITE,1);
-    rect(p,108,2,102,26,page==MIXER_SYNTH_KEYS_PAGE?0xff4a3a10u:0xff242424u);text(p,"16 Levels",108,2,102,25,13,s->synth_keys?AMBER:WHITE,1);
+    rect(p,108,2,102,26,page==MIXER_SYNTH_KEYS_PAGE?0xff4a3a10u:0xff242424u);text(p,s->synth_shift?(am_synth_record_mode_get&&am_synth_record_mode_get()?"Use MIDI":"Use Audio"):"16 Levels",108,2,102,25,13,s->synth_keys||s->synth_shift?AMBER:WHITE,1);
     {char hold[16]="Hold note";
     if(s->synth_hold){static const char*const nn[12]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         unsigned n=s->synth_hold_note;snprintf(hold,sizeof(hold),"Hold %s%d",nn[n%12],(int)(n/12)-1);}
@@ -1516,16 +1578,17 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
         char t[24];snprintf(t,sizeof t,"%u %s",m+1,shortn[m]);
         text(p,t,cx+1,cy+41,40,12,10,sel?AMBER:WHITE,0);
     }
-    text(p,"Loop+pad or +/-: module",8,150,304,12,10,GREY,0);
+    text(p,"Loop+pad or +/-: module",8,150,214,12,10,GREY,0);
+    text(p,am_synth_record_mode_get&&am_synth_record_mode_get()?"REC: Audio":"REC: MIDI",226,148,86,16,12,AMBER,1);
     text(p,"DATA: pages  Shift: hidden parameter",8,164,304,12,10,GREY,0);
-    text(p,s->message&&*s->message?s->message:"B2: 16 Levels keyboard",8,178,304,12,10,s->message&&*s->message?AMBER:GREY,0);
+    text(p,s->message&&*s->message?s->message:am_synth_record_mode_get&&am_synth_record_mode_get()?"Record Audio / Shift+B2: MIDI":"Record MIDI / Shift+B2: Audio",8,178,304,12,10,s->message&&*s->message?AMBER:GREY,0);
     /* bottom: one row of K panels as everywhere; Shift shows the hidden parameter of each knob */
     for(unsigned k=0;k<3;++k){
         int x=(int)k*106,w=k==2?108:106;
-        int idd=mixer_view_synth_slot(page,k,0),ids=mixer_view_synth_slot(page,k,1);
+        int idd=mixer_view_synth_slot(s->synth_keys?MIXER_SYNTH_KEYS_PAGE:page,k,0),ids=mixer_view_synth_slot(s->synth_keys?MIXER_SYNTH_KEYS_PAGE:page,k,1);
         int id=s->synth_shift?ids:idd;
         char nn[24],vv[16];synth_text(s,id,nn,sizeof nn,vv,sizeof vv);
-        rect(p,x+2,198,w-4,40,0xff202020u);rect(p,x+2,198,w-4,1,s->synth_shift&&ids>=0?0xffff4747u:LINE);
+        rect(p,x+2,198,w-4,40,s->synth_keys?0xff153e48u:0xff202020u);rect(p,x+2,198,w-4,1,s->synth_shift&&ids>=0?0xffff4747u:LINE);
         text(p,id>=0&&nn[0]?nn:"",x+4,200,ids>=0?w-22:w-8,12,strlen(nn)>14?9:strlen(nn)>11?10:12,GREY,1);
         if(ids>=0)SHIFT_BADGE_COLOURED(p->rect,p->user,x+94,200,s->synth_shift?0xffff4747u:WHITE);
         text(p,id>=0?vv:"-",x+4,214,w-8,19,16,id>=0?AMBER:GREY,1);
@@ -1545,6 +1608,7 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
     const char*name=source_name;
 #ifdef MPC_MULTI_INPUT_STAGE2
     unsigned monitor=s->project->source_monitor[id],mute=s->project->source[id].mix.mute;
+    const char*monitor_name=id!=SOURCE_SYNTH&&rear_native_monitor&&rear_native_monitor()==1?"Auto":monitor?"On":"Off";
     int pan=(int)lroundf(s->project->source[id].mix.pan*100);char value[40];
 #else
     unsigned monitor=source_channel_get(id,SOURCE_MONITOR),mute=source_channel_get(id,SOURCE_MUTE);
@@ -1570,7 +1634,7 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
         for(unsigned row=0;row<rows;++row){int y=77+(int)row*23;rect(p,10,y,300,22,row==s->cursor?SELECTED:PANEL);
             const char*label=row==0?"Output":rows==4&&row==1?"Input mode":row==3?"Source (L+R)":"Monitor";
             if(row==0){unsigned dest=s->project->source_output[id];if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");}
-            else if(rows==4&&row==1)snprintf(value,sizeof value,s->project->source_split?"L+R Split":"Stereo");else if(row==3)snprintf(value,sizeof value,"%s",source_input_name(rear_native_source?rear_native_source():-1));else snprintf(value,sizeof value,monitor?"On":"Off");
+            else if(rows==4&&row==1)snprintf(value,sizeof value,s->project->source_split?"L+R Split":"Stereo");else if(row==3)snprintf(value,sizeof value,"%s",source_input_name(rear_native_source?rear_native_source():-1));else snprintf(value,sizeof value,"%s",monitor_name);
             text(p,label,17,y+2,135,21,14,WHITE,0);text(p,value,157,y+2,145,21,14,s->input_edit&&row==s->cursor?AMBER:WHITE,1);
         }
     }else {
@@ -1605,7 +1669,7 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
     if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");
     knob_cell(p,1,"Output",value,0,0);
     if(s->source_tab==2&&s->shifted&&s->source_page!=1)knob_cell(p,2,"Input mode",s->project->source_split?"Split":"Stereo",0,2);
-    else knob_cell(p,2,"Monitor",monitor?"On":"Off",0,0);
+    else knob_cell(p,2,"Monitor",monitor_name,0,0);
 #else
     level_text(value,sizeof value,level);knob_cell(p,0,"Level",value,0,0);
     if(!pan)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%d",pan<0?'L':'R',pan<0?-pan:pan);

@@ -22,6 +22,8 @@ void mixer_live_destroy(struct mixer_live*);
 /* Offline owner only (export worker): bind engine/Program identities, and
  * read a Track/Direct bus of the last applied block. */
 int mixer_live_render_offline(struct mixer_live*,void*,void*,unsigned,uintptr_t);
+/* Native Song position is borrowed only for this offline block. */
+int mixer_live_render_offline_at(struct mixer_live*,void*,void*,unsigned,uintptr_t,const void*);
 void mixer_live_rebind(struct mixer_live*,void*engine,void*program);
 int mixer_live_bus_view(const struct mixer_live*,unsigned bus,struct mixer_pcm_view*);
 /* Control producer, complete absolute snapshot; OK queues ownership internally.

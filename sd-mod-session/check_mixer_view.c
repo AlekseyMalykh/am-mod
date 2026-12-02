@@ -5,10 +5,13 @@
 #include <stdio.h>
 #include <math.h>
 #include <string.h>
+extern void mixer_view_synth(const struct mixer_view_state*,const struct resample_painter*);
 unsigned rear_setting(unsigned ch,unsigned field){return field==4?4:field==1?(ch?65:80):field==2?(ch?70:30):0;}
 int rear_native_source(void){return 1;}
 static FILE*trace;
 static unsigned delete_probe,delete_buttons,add_point_ink;
+static unsigned synth_mode,midi_badge,audio_badge,use_midi,use_audio;
+unsigned am_synth_record_mode_get(void){return synth_mode;}
 static unsigned overview_keys,fader_focus,master_cap_x,master_cap_ink,knob_centres,knob_bars[3];
 static unsigned dynamic,draws,na,thumbs,letters,mstr,tabs,eq_labels,fx_headers,amber_spectrum,send_height,send_x,send_width,threshold_line,threshold_label,input_label,output_label,key_label,catalog_hint;
 static void r(void*u,int x,int y,int w,int h,uint32_t c){(void)u;
@@ -28,11 +31,12 @@ static void r(void*u,int x,int y,int w,int h,uint32_t c){(void)u;
 static unsigned comp_status;
 static unsigned seq_badges,seq_badge_probe;
 static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){(void)u;
-    if(!strcmp(s,"SM")){assert(x==294&&y==1&&w==24&&c==0xffff4747u);++seq_badges;}
-    else if(seq_badge_probe&&y==1&&x>=213)assert(x+w<=294);
+    midi_badge+=!strcmp(s,"REC: MIDI");audio_badge+=!strcmp(s,"REC: Audio");use_midi+=!strcmp(s,"Use MIDI");use_audio+=!strcmp(s,"Use Audio");
+    if(!strcmp(s,"SM")){assert(x==294&&y==5&&w==24&&c==0xffff4747u);++seq_badges;}
+    else if(seq_badge_probe&&y==5&&x>=213)assert(x+w<=294);
     if(!strcmp(s,"Sample Comp")&&y>=60)++comp_status;
     assert(s&&x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240&&size>=8);++draws;
-    if(delete_probe&&y==1){
+    if(delete_probe&&y==5){
         if(!strcmp(s,"Cancel")){assert(c==0xffffffffu);delete_buttons|=1;}
         if(!strcmp(s,"Delete")){assert(c==0xffff4040u);delete_buttons|=2;}
     }
@@ -240,5 +244,11 @@ int main(int argc,char**argv)
     s.master=0;s.fx_editing=s.fx_parameters=1;s.fx_slot=0;
     paint_trace(argv[1],"seq-mute-fx",&s,&painter);
     s.sequence_muted=seq_badge_probe=0;seq_badges=0;mixer_view_paint(&s,&painter);assert(!seq_badges);
+    /* The current mode survives status messages; Shift+B2 names the next mode. */
+    dynamic=delete_probe=0;s.synth_cursor=0;s.synth_shift=0;s.message="Unrelated status";midi_badge=audio_badge=use_midi=use_audio=0;
+    mixer_view_synth(&s,&painter);assert(midi_badge==1&&!audio_badge&&!use_midi&&!use_audio);
+    s.synth_shift=1;mixer_view_synth(&s,&painter);assert(use_audio==1&&!use_midi);
+    synth_mode=1;s.synth_shift=0;mixer_view_synth(&s,&painter);assert(audio_badge==1);
+    s.synth_shift=1;mixer_view_synth(&s,&painter);assert(use_midi==1);
     mixer_buses_destroy(b);mixer_meters_destroy(m);puts("PASS Mixer page 2x4 Track cells with A-H, MSTR header meter, no tab labels, PAD FX/KNOB FX left area, bounds, stale/epoch invalidation and meter-only repaint; red SM reserves B3 caption space across Mixer/FX/Input pages");return 0;
 }

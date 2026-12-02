@@ -540,6 +540,7 @@ extern "C" int batch_event_preview_stop(uintptr_t b,void*c,int cancel){
  return queue_event_preview(c,nullptr,nullptr,nullptr,0,0,epoch);
 }
 #include "piano_input.inc"
+#include "arrange_reconcile.inc"
 static std::shared_ptr<Batch> prepare_chops(void*context,void*services,unsigned source,const unsigned*slices,const unsigned*dst,unsigned count){
  std::fprintf(stderr,"CHOP PREPARE source=%u count=%u\n",source,count);
  if(!context||!services||!slices||!dst||source>=128||!count||count>BATCH_MAX_ITEMS)return {};

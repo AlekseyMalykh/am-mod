@@ -43,8 +43,8 @@ static void fxv_filter(const struct resample_painter*p,const struct fx_stage*sta
     rect(p,FXV_X,fxv_db_y(0),FXV_W,1,LINE);
     rect(p,FXV_X,fxv_db_y(-24),FXV_W,1,DARK);
     if(m){
-        fx_spectrum(p,m->input_pcm,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff2a4a5au,0);
-        fx_spectrum(p,m->pcm,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff3a2c10u,1);
+        fx_spectrum(p,m->input_pcm,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff2a4a5au);
+        fx_spectrum(p,m->pcm,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff3a2c10u);
     }
     int previous=fxv_db_y(fxv_filter_db(kind,20.0,cutoff,res));
     for(int x=0;x<FXV_W;x+=2){
@@ -1227,6 +1227,7 @@ static void fxv_hs_bass(const struct resample_painter*p,const struct fx_stage*st
     rect(p,cx+1,base-(base-top)/3,w-(cx-x0)-1,(base-top)/3,0xff2a323aU);
     fxv_hs_credit(p);
 }
+#include "fx_advanced_visual.inc"
 static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct fx_catalog_entry*e,
                            const struct fx_stage*stage,const struct mixer_fx_monitor*m,double rate,
                            uint32_t identity,uint64_t now_ms)
@@ -1234,6 +1235,7 @@ static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct
     if(!e||!stage)return 0;
     if(stage->kind==FX_STAGE_SIDECHAIN){fxv_history_push(identity,now_ms,m);fxv_sidechain(p,stage,m);return 1;}
     if(stage->kind!=FX_STAGE_NATIVE)return 0;
+    if(fx_advanced_is(e->id)){fxv_advanced(p,stage,m,rate,identity,now_ms);return 1;}
     switch(e->id){
     case 0x41435663:fxv_filter(p,stage,0,m,rate);return 1; /* HP Filter */
     case 0x41435662:fxv_filter(p,stage,1,m,rate);return 1; /* LP Filter */

@@ -29,5 +29,14 @@ int main(void){
         assert(phone_pad(&s,1,0,1500)&&!(s.held&1u));
         assert(phone_pad(&s,3,1,1600)&&s.cursor==2);
     }
+{struct phone_input c;phone_init(&c,32);phone_enable(&c,1);
+ tap(&c,12,1000);assert(c.uppercase);tap(&c,14,1010);expect(&c,"A");
+ c.shift=1;tap(&c,14,1100);expect(&c,"Aa");c.shift=0;tap(&c,14,1200);expect(&c,"AaA");
+ tap(&c,12,1300);assert(!c.uppercase);tap(&c,14,1310);expect(&c,"AaAa");
+ c.shift=1;tap(&c,14,1400);expect(&c,"AaAaA");c.shift=0;tap(&c,14,1500);expect(&c,"AaAaAa");
+ phone_commit(&c);phone_turn_character(&c,1);assert(!c.uppercase);
+ tap(&c,4,1600);tap(&c,14,1700);assert(c.numeric&&!c.uppercase);
+ phone_enable(&c,0);phone_enable(&c,1);assert(!c.uppercase);
+ puts("PASS text case: Pad12 latches Caps Lock, physical Shift inverts only while held, multitap case boundary, DATA does not latch Caps");}
 puts("PASS pad input insertion and multi-tap, encoder cursor without text change, display-only caret, Backspace/Delete at beginning/end/middle, Unicode boundaries and capacity");return 0;
 }

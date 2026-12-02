@@ -1,3 +1,5 @@
+> **Current r32c status.** Use the [current Arrange guide](ARRANGE_GUIDE.md) and [r32c release notes](RELEASE_NOTES-r32c.md). Older reports below describe earlier versions. Bundled HS effects, independent new MIDI copies, direct WAV playback and joint MIDI/audio recording supersede their former limitations. Hardware validation of the final build is still pending.
+
 # Known limitations and status — r32
 
 **r32b:** leaving a playing Arrange may expose service Seq 128 in Step Edit. Edits there do not update Arrange and may be overwritten. Stop Arrange before editing; the ordinary sequence is restored after Stop. Playback/edit selection separation is not implemented. [r32b notes](RELEASE_NOTES-r32b.md).

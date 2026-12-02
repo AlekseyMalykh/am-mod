@@ -3,6 +3,7 @@
 #include "src/music_ui.h"
 #include "pad_lighting_project.h"
 #include "src/mod_build.h"
+#include <time.h>
 static unsigned char screen[0x1600],controller[0x22b0];
 static unsigned char sequence_screen[0x300],sequence_model[0x800],empty_sequence[0x800],current_things[0x1300];
 static void *sequence_array[128];
@@ -63,6 +64,14 @@ static int key(unsigned code,int down){unsigned char e[16]={0};e[8]=code;e[9]=do
 static void knob(unsigned cc,unsigned v){unsigned char e[16]={0};e[8]=cc;e[9]=v;assert(music_ui_control(e));}
 static void paint_ui(void){captions[0]=0;graph_cleared=0;music_ui_filter_spectrum_paint(screen,screen);music_ui_sample(screen,screen);}
 static void noop_paint(void*p,void*g){(void)p;(void)g;}
+/* Selected palette LEDs briefly flash white. Sample the colour during the
+ * steady part of that existing animation, without changing production clocks. */
+static int palette_light_steady(unsigned pad,uint64_t *out){
+ struct timespec ts;
+ for(;;){clock_gettime(CLOCK_MONOTONIC,&ts);uint64_t ms=(uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;if(ms%900<500)break;usleep(1000);}
+ music_ui_tick();return music_ui_palette_light(pad,out);
+}
+
 int workflow_mono_open(void*p){(void)p;return 0;}
 int main(int argc,char**argv){
  assert(!audio_proof_main(argc,argv));assert(F((void*)base,0x16739f4,uint32_t)==0x91394280); /* Native constructor: B3 Filter group is SampleScreen+e50, not Chop Split+a10. */phase="physical EQ tab controls";music_reset();
@@ -251,14 +260,15 @@ int main(int argc,char**argv){
   assert(strstr(captions,"About")&&!strstr(captions,"Exit to bootloader?"));
   assert(key(0x0c,1)&&key(0x0c,0));puts("PASS About retains version/repository; no exit row/footer or DATA exit action; B1 closes");return 0;
  }
- assert(strstr(captions,"Pad lighting")&&strstr(captions,"Am MOD")&&strstr(captions,"Restore recommended"));
+ assert(strstr(captions,"Pad lighting")&&strstr(captions,"Am MOD")&&strstr(captions,"Pad Link")&&strstr(captions,"Mute Group"));
 #ifdef SCREEN_MIRROR_FLAG
+ /* Mirror is now a separate Project entry, not a row in Quick settings. */
+ music_ui_request_project((void*)((uintptr_t)project_screen|3));music_ui_tick();captions[0]=0;music_ui_project(project_screen,screen);
  assert(strstr(captions,"Screen Mirror")&&access(SCREEN_MIRROR_FLAG,F_OK)!=0);
- knob(0x64,1);
  assert(key(0x6f,1)&&key(0x6f,0)&&!access(SCREEN_MIRROR_FLAG,F_OK));
- knob(0x10,0);assert(access(SCREEN_MIRROR_FLAG,F_OK)!=0);
- knob(0x64,127);
- puts("PASS Screen Mirror defaults off; encoder toggles on, K1 toggles off");
+ assert(key(0x0e,1)&&key(0x0e,0)&&access(SCREEN_MIRROR_FLAG,F_OK)!=0);
+ music_ui_request_project((void*)((uintptr_t)project_screen|2));music_ui_tick();
+ puts("PASS Project Screen Mirror defaults off; DATA toggles on, B3 toggles off; return to Mod Settings");
 #endif
  knob(0x10,0);assert(music_pad_lighting_mode()==MUSIC_LIGHTING_STANDARD);
  assert(music_pad_colour(18)==13&&music_sequence_colour(11)==4);
@@ -267,7 +277,7 @@ int main(int argc,char**argv){
  knob(0x10,127);uint32_t wave=0;assert(music_mod_setting(MUSIC_SETTING_WAVE)&&music_ui_waveform_tint(&wave)&&wave==music_identity_rgb(13));
  knob(0x64,1);knob(0x10,127);assert(music_mod_setting(MUSIC_SETTING_SPECTRUM));
  knob(0x64,1);knob(0x10,0);assert(music_tail_ms((unsigned)music_mod_setting(MUSIC_SETTING_TAIL))==100);
- knob(0x64,1);uint64_t before_reset=music_mod_settings_snapshot();
+ knob(0x64,63);uint64_t before_reset=music_mod_settings_snapshot(); /* Last row, after newer Sample options. */
  assert(key(0x6f,1)&&key(0x6f,1)&&key(0x6f,0)&&music_mod_settings_snapshot()==before_reset);
  captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"Only this section is reset.")&&strstr(captions,"Sample")&&strstr(captions,"Cancel"));
  knob(0x10,0);knob(0x64,127);assert(key(0x6f,1)&&key(0x6f,0)&&music_mod_settings_snapshot()==before_reset);
@@ -279,40 +289,43 @@ int main(int argc,char**argv){
  uint32_t saved_cursor=music_palette_rgb(music_service_colour(0));
  captions[0]=0;music_ui_project(project_screen,screen);
  assert(strstr(captions,"RGB Palette Editor")&&strstr(captions,"Press DATA: open"));
- knob(0x10,127);assert(music_service_colour(0)==MUSIC_USER_COLOURS);
+ /* The grid opens at slot 0, independently of the selected system role.
+  * Use the known white factory slot for RGB edits; keep user slots 14/15 empty. */
+ assert(music_set_service_colour(0,8)&&music_set_led_vivid(0));saved_cursor=music_palette_rgb(8);
  assert(key(0x6f,1)&&key(0x6f,0));
+ knob(0x64,8);
  captions[0]=0;music_ui_project(project_screen,screen);
  assert(strstr(captions,"#FFFFFF")&&strstr(captions,"Red")&&strstr(captions,"Save"));
  knob(0x10,13);knob(0x11,23);knob(0x12,37);
  uint64_t draft_light;
- assert(music_ui_palette_light(music_service_colour(0),&draft_light)&&(draft_light&0xffffffu)==0x1a2e4a);
+ assert(palette_light_steady(music_service_colour(0),&draft_light)&&(draft_light&0xffffffu)==0x1a2e4a);
  assert(music_palette_rgb(music_service_colour(0))==saved_cursor);
  assert(key(0x0e,1)&&key(0x0e,0)&&music_palette_rgb(music_service_colour(0))==0x1a2e4a);
  uint64_t palette_ticket=music_ui_palette_ticket(),light=1;
- assert(palette_ticket&&music_ui_palette_light(14,&light)&&!light);
+ assert(palette_ticket&&palette_light_steady(14,&light)&&!light);
  music_ui_palette_pad(14,1,0,100,palette_ticket);
  music_ui_palette_pad(14,0,0,101,palette_ticket);
  assert(key(0x0d,1)&&key(0x0d,0));
  knob(0x64,1);assert(key(0x0e,1)&&key(0x0e,0)); /* encoder types A */
  knob(0x11,95);
- assert(music_ui_palette_light(14,&light)&&(light&0xffffffu)==0x00bf00);
- assert(!music_palette_present(14)&&music_ui_palette_light(15,&light)&&!light);
+ assert(palette_light_steady(14,&light)&&(light&0xffffffu)==0x00bf00);
+ assert(!music_palette_present(14)&&palette_light_steady(15,&light)&&!light);
  knob(0x12,63);
- assert(music_ui_palette_light(14,&light)&&(light&0xffffffu)==0x00bf7e);
+ assert(palette_light_steady(14,&light)&&(light&0xffffffu)==0x00bf7e);
  knob(0x12,0);
  palette_ticket=music_ui_palette_ticket();
  music_ui_palette_pad(15,1,0,150,palette_ticket);
  music_ui_palette_pad(15,0,0,151,palette_ticket);
- assert(music_ui_palette_light(14,&light)&&(light&0xffffffu)==0x00bf00);
+ assert(palette_light_steady(14,&light)&&(light&0xffffffu)==0x00bf00);
  assert(key(0x0d,1)&&key(0x0d,0));knob(0x10,127);
  palette_ticket=music_ui_palette_ticket();
  music_ui_palette_pad(13,1,0,200,palette_ticket); /* pad 14 types a */
  music_ui_palette_pad(13,0,0,201,palette_ticket);
  assert(key(0x0e,1)&&key(0x0e,0));knob(0x10,63);
  assert(!music_palette_present(14)&&!music_palette_present(15));
- assert(music_ui_palette_light(15,&light)&&(light&0xffffffu)==0x7e0000);
+ assert(palette_light_steady(15,&light)&&(light&0xffffffu)==0x7e0000);
  knob(0x64,127); /* encoder returns to the first edited slot */
- assert(music_ui_palette_light(14,&light)&&(light&0xffffffu)==0x00bf00);
+ assert(palette_light_steady(14,&light)&&(light&0xffffffu)==0x00bf00);
  assert(key(0x0e,1)&&key(0x0e,0));
  assert(music_palette_present(14)&&music_palette_rgb(14)==0x00bf00&&!strcmp(music_palette_name(14),"A"));
  assert(music_palette_present(15)&&music_palette_rgb(15)==0x7e0000&&!strcmp(music_palette_name(15),"a"));
@@ -320,18 +333,19 @@ int main(int argc,char**argv){
  assert(key(0x0c,1)&&key(0x0c,0)&&!music_ui_palette_ticket());
  assert(music_palette_rgb(14)==0x00bf00&&music_palette_rgb(15)==0x7e0000);
  music_ui_requested(0x31,1);assert(key(0x0d,1)&&key(0x0d,0));music_ui_requested(0x31,0);
+ knob(0x64,8);
  music_ui_requested(0x31,1);assert(key(0x0d,1)&&key(0x0d,0));music_ui_requested(0x31,0);
  assert(key(0x0e,1)&&key(0x0e,0)&&music_palette_rgb(music_service_colour(0))==saved_cursor);
  assert(key(0x0c,1)&&key(0x0c,0));
  puts("PASS 4x4 Palette pad/encoder selection, live LEDs, both name inputs, batch Save, Cancel and Shift shortcut");
- knob(0x64,1);knob(0x10,127);assert(music_service_colour(0)==MUSIC_PALETTE_SIZE-1);
- knob(0x64,6);captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"Restore recommended")&&!strstr(captions,"Cursor / selection"));
- assert(key(0x6f,1)&&key(0x6f,0)&&music_service_colour(0)==MUSIC_PALETTE_SIZE-1);
+ knob(0x64,1);knob(0x10,127);assert(music_service_colour(0)==15);
+ knob(0x64,63);captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"Restore recommended")&&!strstr(captions,"Cursor / selection"));
+ assert(key(0x6f,1)&&key(0x6f,0)&&music_service_colour(0)==15);
  captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"Default colour roles are restored."));
  assert(key(0x0e,1)&&key(0x0e,0)&&music_service_colour(0)==MUSIC_USER_COLOURS);
  assert(key(0x0e,1)&&key(0x0e,0));knob(0x10,0);assert(!music_mod_setting(MUSIC_SETTING_BLINK));
  assert(key(0x6f,1)&&key(0x6f,0));knob(0x64,1);assert(music_mod_setting(MUSIC_SETTING_BLINK)==1);
- assert(key(0x6f,1)&&key(0x6f,0));knob(0x64,1);assert(key(0x6f,1)&&key(0x6f,0)&&music_mod_setting(MUSIC_SETTING_BLINK)==1);
+ assert(key(0x6f,1)&&key(0x6f,0));knob(0x64,63);assert(key(0x6f,1)&&key(0x6f,0)&&music_mod_setting(MUSIC_SETTING_BLINK)==1);
  assert(key(0x0e,1)&&key(0x0e,0)&&music_mod_setting(MUSIC_SETTING_BLINK)==2);
  assert(key(0x0e,1)&&key(0x0e,0));captions[0]=0;music_ui_project(project_screen,screen);
  assert(key(0x36,1)&&key(0x36,0)&&key(0x37,1)&&key(0x37,0));
@@ -351,11 +365,12 @@ int main(int argc,char**argv){
  phase="Standard retains 16 Levels layout controls";
  sequence_only=0;F(screen,0x7f0+0x218,int)=1;paint_ui();
  assert(key(0x0d,1)&&key(0x0d,0)&&music_ui_owns(0x10));
- paint_ui();assert(strstr(captions,"Layout")&&strstr(captions,"Tonic")&&strstr(captions,"Scale"));
- knob(0x10,40);knob(0x11,127);knob(0x12,127);
+ paint_ui();assert(strstr(captions,"Transpose16")&&strstr(captions,"Tonic")&&strstr(captions,"Scale"));
+ F(controller,0x22a0,unsigned char)=1;paint_ui();assert(strstr(captions,"Layout"));knob(0x10,40);
+ F(controller,0x22a0,unsigned char)=0;knob(0x11,127);knob(0x12,127);
  struct music_sample layout;assert(music_get_sample("Shared",&layout));
  assert(layout.mode==MUSIC_PIANO&&layout.tonic==11&&layout.scale==7);
- F(controller,0x22a0,unsigned char)=1;knob(0x10,127);paint_ui();
+ knob(0x10,127);paint_ui();
  assert(music_get_sample("Shared",&layout)&&layout.transpose==24&&strstr(captions,"Transpose16"));
  F(controller,0x22a0,unsigned char)=0;
  music_ui_requested(0x0b,1);assert(!music_ui_owns(0x10)&&!key(0x0d,1));music_ui_requested(0x0b,0);
@@ -367,6 +382,11 @@ int main(int argc,char**argv){
  puts("PASS native Seq screen hook: twelve colours by native sequence index, global and clip event presence, empty initialized slots excluded, Shift K1 only; Note Repeat keeps its controls");char path[128];
  snprintf(path,sizeof(path),"%s/.am-mod-palette",preferences);assert(!unlink(path));
  snprintf(path,sizeof(path),"%s/.am-mod-settings",preferences);assert(!unlink(path));
+ snprintf(path,sizeof(path),"%s/.am-mod-piano-roll",preferences);assert(!unlink(path));
+ snprintf(path,sizeof(path),"%s/.am-mod-colour-roles",preferences);assert(!unlink(path));
+ snprintf(path,sizeof(path),"%s/.am-mod-play-cursor",preferences);assert(!unlink(path));
  assert(!rmdir(preferences));
  return 0;
 }
+
+int64_t step_native_clock_ticks(uint64_t *serial,unsigned *running){if(serial)*serial=0;if(running)*running=0;return 0;}

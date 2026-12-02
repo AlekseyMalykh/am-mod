@@ -52,6 +52,7 @@ uintptr_t image;
 struct Session;
 std::atomic<Session *> session{nullptr};
 std::atomic<unsigned> input_active{0}, monitor_active{0};
+std::atomic<unsigned> external_monitor_audible{1};
 std::atomic<float> synth_main_gain{1.f}; /* master volume for the synth's direct output (unknown reads as full) */
 float synth_current_gain = 1.f;
 float raw[2][8192];
@@ -463,7 +464,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
         /* Mic Off in the instrument mutes only the microphone's live monitor
          * while Synth is active. Raw input remains available to an armed take;
          * Rear and USB are never muted by this synth preference. */
-        source_monitor_external_monitor(source_input_monitor_allowed(selected_source,am_synth_mic_muted?am_synth_mic_muted():0));
+        source_monitor_external_monitor(external_monitor_audible.load(std::memory_order_relaxed)&&source_input_monitor_allowed(selected_source,am_synth_mic_muted?am_synth_mic_muted():0));
         source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
 #ifdef MPC_MULTI_INPUT_STAGE2
         if(source_input_external(selected_source)){
@@ -769,6 +770,7 @@ extern "C" void rear_native_tick(int visible) {
     if (!properties) return;
     int source = FIELD(properties,0x24,int), monitor = FIELD(properties,0x98,int);
     s->source.store(source); s->monitor.store(monitor);
+    external_monitor_audible.store(monitor==2||(monitor==1&&visible),std::memory_order_relaxed);
     {float db = FIELD(properties,0x44,float);
      hit_threshold.store(!std::isfinite(db) || db <= -96.f ? 0.f : std::pow(10.f,db/20.f),std::memory_order_relaxed);}
     bool rear = source == 1;
@@ -889,17 +891,17 @@ extern "C" int rear_native_threshold_restore(float db) {
     if(FIELD(s->properties_input,0x44,float)!=db)native<void(*)(void *,float)>(0x13bbb20)(static_cast<char *>(s->properties_input)+0x28,db);
     return 1;
 }
-extern "C" int rear_native_monitor() { auto *s = session.load(); return s ? s->monitor.load() : 0; }
+extern "C" int rear_native_monitor() { auto *s = session.load(); return s&&s->live.load()&&s->properties_input ? s->monitor.load() : -1; }
 extern "C" int rear_native_monitor_set(unsigned value) {
     auto *s=session.load();
     if(!s||!s->live.load()||!s->properties_input||value>2)return 0;
     native<void(*)(void *,unsigned)>(0x15636c0)(static_cast<char *>(s->properties_input)+0x48,value);
+    s->monitor.store((int)value);
     return 1;
 }
 extern "C" void rear_native_monitor_on() {
     auto *s=session.load();
-    if(s&&s->live.load()&&s->properties_input)
-        native<void(*)(void *,unsigned)>(0x15636c0)(static_cast<char *>(s->properties_input)+0x48,2);
+    if(s&&s->live.load()&&s->properties_input)rear_native_monitor_set(2);
 }
 extern "C" void rear_native_stop() {
     auto *s=session.load();if(s)s->stop_requested.store(1);

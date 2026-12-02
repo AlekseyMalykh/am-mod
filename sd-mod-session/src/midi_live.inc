@@ -3,7 +3,7 @@
 #define LIVE_COUNT 256u
 struct live_route {void *owner;int route;unsigned note,channel,released;};
 struct live_note {
- unsigned used,released,sound,layer,route_count;uint64_t id;uintptr_t track,key_owner;unsigned key;
+ unsigned used,released,sound,layer,route_count,sequence_retired;uint64_t id;uintptr_t track,key_owner;unsigned key;
  struct am_midi_event source;uint16_t mask;unsigned char choices[16];
  struct live_route routes[4];
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
@@ -46,7 +46,7 @@ static struct live_note *live_start(const struct am_midi_context *context,const 
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
  synth_scope_tick();
 #endif
- for(unsigned i=0;i<LIVE_COUNT;++i)if(!live[i].used||(live[i].released
+ for(unsigned i=0;i<LIVE_COUNT;++i)if(!live[i].used||(live[i].released&&!live[i].sequence_retired
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
     &&!live[i].synth_handled
 #endif
@@ -67,7 +67,7 @@ static struct live_note *live_start(const struct am_midi_context *context,const 
  return NULL;
 }
 static struct live_note *live_repeat(const struct live_note *source){
- for(unsigned i=0;i<LIVE_COUNT;++i)if(!live[i].used||(live[i].released
+ for(unsigned i=0;i<LIVE_COUNT;++i)if(!live[i].used||(live[i].released&&!live[i].sequence_retired
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
     &&!live[i].synth_handled
 #endif
@@ -116,6 +116,9 @@ static void live_on(void *owner,uint64_t offset,int route,const void *command){
  __typeof__(live_command) previous=live_command;
  live_command.note=n;live_command.accepted=accepted;live_command.owner=owner;live_command.route=route;live_command.off=0;
  native_on(owner,offset,route,command);live_command=previous;
+#ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
+ if(n->id&&n->synth_heap&&!n->key_owner&&synth_event_scope)synth_event_scope->accepted=n->id;
+#endif
 }
 static void live_off_route(struct live_note *n,struct live_route *r,uint64_t offset){
  if(n->released||r->released)return;
@@ -193,7 +196,7 @@ static void live_release_note(void *engine,uint64_t offset,void *track,unsigned 
   if(entry&&am_midi_event_copy(entry,(am_midi_choice_get)(image+0x27e4230),AM_MIDI_EVENT_NOTE_ON,&value))
    for(unsigned i=0;i<LIVE_COUNT;++i)if(live[i].used&&live[i].track==(uintptr_t)track){
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
-    unsigned score=live[i].synth_handled?(unsigned)synth_release_same(live+i,engine,entry,&value):2u*live_same(&live[i].source,&value);
+    unsigned score=live[i].synth_heap?(unsigned)synth_release_same(live+i,engine,entry,&value):2u*live_same(&live[i].source,&value);
     if(score&&(score>best_score||(score==best_score&&(!match||live[i].id<match->id)))){match=live+i;best_score=score;}
 #else
     if(live_same(&live[i].source,&value)){match=live+i;break;}

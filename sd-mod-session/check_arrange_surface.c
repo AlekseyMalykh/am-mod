@@ -1,14 +1,19 @@
+#define _GNU_SOURCE
 /* Production keyboard ownership when the Arrange recorder survives navigation. */
 #define PHONE_RGB_TEST 1
 #define MPC_MIXER_LIVE 1
 #define MPC_MIXER_ARCHIVE 1
 #define MPC_SONG_UI 1
 #define MPC_MULTI_INPUT_STAGE3 1
+#define MPC_MULTI_INPUT_STAGE4 1
 #define MPC_PATTERN_TOOLS_TRIAL 1
+#include "src/rear_native.h"
 #include "src/phone_native.c"
 #include <assert.h>
-static int record_visible,arranging,song_visible,keys,source_synth=1;
-int rear_mic_screen_visible(void){return record_visible||arranging;}
+static int record_visible,arranging,song_visible,keys,minimized,record_type=1,source_synth=1;
+int rear_mic_screen_visible(void){return record_visible;}
+int sample_record_ui_minimized(void){return minimized;}
+unsigned am_synth_record_mode_get(void){return (unsigned)record_type;}
 int sample_record_ui_arranging(void){return arranging;}
 int sample_record_ui_active(void){return record_visible||arranging;}
 unsigned sample_record_ui_synth_enabled(void){return source_synth;}
@@ -30,6 +35,9 @@ int main(void){
  atomic_store(&song_enter_hooked,1);song_visible=1;assert(!mixer_song_playing());assert(sample_synth_surface());assert(!synth_keys_on_screen()&&!keys);
  keys=1;assert(synth_keys_on_screen());
  source_synth=0;assert(!synth_keys_on_screen());
+ record_type=0;assert(synth_keys_on_screen()); /* MIDI Synth monitors on the real Arrange overlay without the native Mic screen. */
+ minimized=1;assert(sample_synth_surface()&&synth_keys_on_screen()&&keys); /* MIDI timeline preserves held-key ownership. */
+ record_type=1;assert(!sample_synth_surface()&&!synth_keys_on_screen()&&!keys);record_type=0;minimized=0;
  song_visible=0;assert(!synth_keys_on_screen()&&!keys);
  record_visible=0;arranging=0;song_visible=1;assert(!sample_synth_surface()&&!mixer_song_playing());
  atomic_store(&song_enter_hooked,0);assert(mixer_song_playing());
@@ -43,5 +51,5 @@ int main(void){
  assert(song_can_enter((void*)0x1234)&&stock_entry_calls==3);
  atomic_store(&song_enter_until,now_ms()-1);assert(!song_can_enter((void*)0x1234)&&stock_entry_calls==4);
  puts("PASS retained Arrange entry: native running refusal bypassed only for a retained session or Mixer return window; ordinary Song preserves stock entry check");
- puts("PASS Arrange surface: hidden recorder cannot own Sample or Mixer pads/Levels; keyboard resets at transitions and remains available on the visible recorder");return 0;
+ puts("PASS Arrange surface: hidden recorder cannot own Sample or Mixer pads/Levels; keyboard resets at transitions and remains available on the visible recorder and minimized MIDI timeline");return 0;
 }

@@ -40,7 +40,7 @@ for name, prefix, flags, runner in [
     assert "PASS Mixer archive owner" in result.stdout
     checks.append(dict(name=name, passed=True))
 runtime = Path(os.environ.get("MPC_RUNTIME_ROOT", str(R.parent))).resolve()
-stock = runtime / "extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample"
+stock = Path(os.environ.get("MPC_STOCK_APP", str(runtime / "extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample")))
 expected = "b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508"
 assert sha(stock) == expected
 native_sources = [p for p in sources if p != "check_mixer_archive.cc"] + [

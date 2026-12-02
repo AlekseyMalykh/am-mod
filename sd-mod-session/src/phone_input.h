@@ -16,7 +16,7 @@ struct phone_input {
     size_t pending_position;
     unsigned held, pending_pad, cycle;
     uint64_t down_ms[16]; /* last down per pad: a lost release must not lock a pad */
-    int enabled, numeric, uppercase, pending, shift;
+    int enabled, numeric, uppercase, pending, shift, pending_case;
 };
 void phone_init(struct phone_input *s, size_t limit);
 int phone_sync(struct phone_input *s, const char *utf8, size_t cursor);

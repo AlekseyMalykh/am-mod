@@ -1,5 +1,11 @@
 # Changelog
 
+## r32c — 2026-12-02
+
+Independent new MIDI clips; Synth melody editing; joint MIDI/audio capture; direct WAV region playback and export; live mute/move/trim; Tracks focus and Add track; duplicate collision fallback; colour swatches; cursor Shift+Play; recorder context and microphone monitoring fixes; 16 Levels K panel; Caps Lock; four Am MOD DSP effects and 16 permitted Henry Skillz FX with distinct displays.
+
+Full scope, software validation and remaining hardware checks: [English](docs/RELEASE_NOTES-r32c.md) · [Русский](docs/RELEASE_NOTES-r32c.ru.md) · [Español](docs/RELEASE_NOTES-r32c.es.md).
+
 ## r32b — Sample Record, source Mixer and shared Piano Roll controls
 
 Consolidates Piano Tests 1–5 on r32a. [Release notes](docs/RELEASE_NOTES-r32b.md).

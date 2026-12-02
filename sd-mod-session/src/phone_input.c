@@ -148,9 +148,7 @@ int phone_pad(struct phone_input *s, unsigned pad, int down, uint64_t now_ms)
     if (!s->enabled || pad < 1 || pad > 16) return 0;
     unsigned bit = 1u << (pad - 1);
     if (!down) {
-        int was_held = !!(s->held & bit);
         s->held &= ~bit;
-        if (pad == 12 && was_held) { phone_commit(s); s->uppercase = 0; }
         return 1;
     }
     /* A duplicate down right after the first is not another tap. A down long
@@ -160,7 +158,7 @@ int phone_pad(struct phone_input *s, unsigned pad, int down, uint64_t now_ms)
     s->held |= bit;
     s->down_ms[pad - 1] = now_ms;
     phone_tick(s, now_ms);
-    if (pad == 12) { phone_commit(s); s->uppercase = 1; return 1; }
+    if (pad == 12) { phone_commit(s); s->uppercase = !s->uppercase; return 1; }
     if (pad == 4) { phone_commit(s); s->numeric = !s->numeric; return 1; }
     if (pad == 1 || pad == 3) {
         phone_commit(s);
@@ -180,7 +178,8 @@ int phone_pad(struct phone_input *s, unsigned pad, int down, uint64_t now_ms)
     }
     if (!group) return 1;
     size_t count = strlen(group);
-    int replace=s->pending && s->pending_pad == pad;
+    int upper=!!s->uppercase ^ !!s->shift;
+    int replace=s->pending && s->pending_pad == pad && s->pending_case==upper;
     if (replace) {
         s->cycle = (s->cycle + 1) % (unsigned)count;
         s->cursor = s->pending_position;
@@ -189,8 +188,9 @@ int phone_pad(struct phone_input *s, unsigned pad, int down, uint64_t now_ms)
         s->cycle = 0;
     }
     uint32_t c = (unsigned char)group[s->cycle];
-    if (s->uppercase && c >= 'a' && c <= 'z') c -= 'a' - 'A';
+    if (upper && c >= 'a' && c <= 'z') c -= 'a' - 'A';
     if (put(s, c,replace)) {
+        s->pending_case = upper;
         s->pending_position = s->cursor;
         s->pending_pad = pad;
         s->last_ms = now_ms;
@@ -234,6 +234,6 @@ void phone_turn_character(struct phone_input*name,int delta)
     { /* 5i: the pad keypad follows the letter chosen with DATA (caps / digits light up) */
         unsigned char ch=(unsigned char)alphabet[position];
         if(ch>='0'&&ch<='9')name->numeric=1;
-        else if((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')){name->numeric=0;name->uppercase=ch<='Z';}
+        else if((ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')){name->numeric=0;}
     }
 }

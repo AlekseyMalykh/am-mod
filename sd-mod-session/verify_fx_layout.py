@@ -7,6 +7,8 @@ sources=['check_fx_layout.c','src/mixer_control.c','src/mixer_input.c','src/phon
 tracked=sources+['src/fx_layout.inc','src/fx_catalog.h','src/fx_visual.inc','src/mixer_view.c','src/mixer_view.h','verify_fx_layout.py']
 sha=lambda p:hashlib.sha256((R/p).read_bytes()).hexdigest()
 tracked += ['src/fx_amp_models.inc']
+tracked += ['src/spectrum_plot.h','src/spectrum_trace.h']
+tracked += ['src/fx_advanced.h','src/fx_advanced.inc','src/fx_advanced_visual.inc','src/fx_own.h','src/mixer_buses.h']
 before={p:sha(p) for p in tracked};checks=[]
 for name,cc,flags,runner in [('host','gcc',[],[]),('host-asan','gcc',['-fsanitize=address,undefined','-fno-sanitize-recover=all'],[]),('arm','aarch64-linux-gnu-gcc',[],['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808'])]:
  target=out/name

@@ -17,6 +17,8 @@ struct mixer_fx_monitor {
     float input_pcm[MIXER_FX_MONITOR_FRAMES];
     float pcm[MIXER_FX_MONITOR_FRAMES];
     float input_right[MIXER_FX_MONITOR_FRAMES],output_right[MIXER_FX_MONITOR_FRAMES];
+    uint32_t processor_id;
+    float band_reduction_db[3]; /* actual DSP reduction, never UI simulation */
 };
 /* Audio owner only. The final Master graph may borrow the Track graph's
  * pre-FX detector levels for this block. */

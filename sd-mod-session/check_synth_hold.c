@@ -4,7 +4,10 @@
 #include "src/synth.h"
 #include "src/music_settings.h"
 #include "src/source_input.h"
-static unsigned mono=1;
+static unsigned mono=1,record_mode,record_ensures;
+unsigned am_synth_record_mode_get(void){return record_mode;}
+int am_synth_record_mode_set(unsigned m){if(m>1)return 0;record_mode=m;return 1;}
+int workflow_synth_record_ensure(void){++record_ensures;return 1;}
 unsigned music_fx_mode_active(void){return 1;}
 int workflow_synth_pad(unsigned a,unsigned b,unsigned c,int down){(void)a;(void)b;(void)c;(void)down;return 0;}
 int workflow_synth_record_toggle(void){return 0;}
@@ -23,10 +26,14 @@ int main(void){
  for(unsigned n=0;n<5;++n){pad(c,0,1);pad(c,0,0);assert(render(30)>.1f&&view(c).synth_hold);}
  am_synth_note(48,100,1);assert(render(10)>.1f);am_synth_note(48,0,0);assert(render(40)>.1f&&view(c).synth_hold); /* External MIDI Note Off at the held pitch. */
  pad(c,1,1);pad(c,1,0);assert(render(30)>.1f); /* Mono: another physical pad, same pitch. */
- assert(am_synth_mic_muted()&&!source_input_monitor_allowed(0,1)&&source_input_monitor_allowed(1,1)&&source_input_monitor_allowed(5,1));am_synth_param_set(8,1);assert(!am_synth_mic_muted()&&source_input_monitor_allowed(0,0));am_synth_param_set(8,0);
+ assert(!am_synth_mic_muted()&&source_input_monitor_allowed(0,am_synth_mic_muted()));am_synth_param_set(8,1);assert(!am_synth_mic_muted()&&source_input_monitor_allowed(0,0));am_synth_param_set(8,0);
  pad(c,0,1);button(c,MIXER_B3);assert(!view(c).synth_hold&&render(30)>.1f);pad(c,0,0);assert(render(40)<1e-6f);
  pad(c,0,1);pad(c,1,1);pad(c,0,0);assert(render(30)>.1f);pad(c,1,0);assert(render(40)<1e-6f);
  button(c,MIXER_B3);assert(render(30)>.1f);mono=0;pad(c,1,1);button(c,MIXER_B3);pad(c,1,0);assert(view(c).synth_hold&&view(c).synth_hold_note==49&&render(40)>.1f);button(c,MIXER_B3);assert(render(40)<1e-6f);
  button(c,MIXER_B3);assert(render(30)>.1f);am_synth_cc(123,0);assert(render(40)<1e-6f);mixer_control_tick(c);assert(!view(c).synth_hold);
+ assert(record_mode==0);assert(!mixer_control_button(c,MIXER_RECORD,1,mixer_control_ticket(c)));assert(!mixer_control_button(c,MIXER_RECORD,0,mixer_control_ticket(c)));assert(record_ensures==1);
+ uint64_t ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);assert(record_mode==1&&strstr(mixer_control_message(c),"Audio"));
+ button(c,MIXER_RECORD);assert(record_ensures==1&&strstr(mixer_control_message(c),"Sample Record"));
+ mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);assert(record_mode==0&&strstr(mixer_control_message(c),"MIDI"));
  am_synth_keys_set(1);mixer_control_close(c);assert(!am_synth_keys_get());mixer_control_destroy(c);puts("PASS real Synth DSP: Hold survives repeated pad and external MIDI Note Off, Mono duplicate pads; physical key ownership, move/release and panic; Mic Off/On only gates Mic monitoring");return 0;
 }

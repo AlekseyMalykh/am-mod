@@ -1,14 +1,51 @@
 /* UI-owned, explicitly armed session prototype. The native worker validates
  * the empty carrier again before every On; binding has an optional XPJ field. */
 #include "pad_midi_note.h"
+#include "synth.h"
+#include <time.h>
 #include "synth_archive.h"
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
 #include "synth_route.h"
 #endif
 static void*synth_record_program;
 static unsigned synth_record_enabled,synth_record_keys,synth_record_stopping;
+static unsigned synth_record_carrier=128;
 static uint64_t synth_record_serial,synth_record_ids[16];
+static struct am_synth_handle synth_arrange_handles[16];
+static unsigned synth_arrange_keys;
+extern int song_ui_arrange_midi_monitoring(void) __attribute__((weak));
 static uint64_t synth_record_generation,synth_applied_generation,synth_applied_revision;
+extern int pt_arr_audio_reserved(uint64_t[2]) __attribute__((weak));
+extern int sample_record_ui_reserved(uint64_t[2]) __attribute__((weak));
+struct synth_input_event{unsigned key,pitch,velocity,down,epoch;uint64_t generation,at;};
+static struct synth_input_event synth_inputs[64];
+static _Atomic unsigned synth_input_write,synth_input_read,synth_input_fault;
+static _Atomic unsigned synth_input_epoch;
+static _Atomic int synth_input_error;
+static _Atomic unsigned synth_input_fault_serial;
+extern unsigned batch_piano_synth_faults(void) __attribute__((weak));
+static void synth_input_failed(int error){atomic_store(&synth_input_error,error);atomic_fetch_add(&synth_input_fault_serial,1);}
+static void synth_input_drain(void);
+extern int song_ui_arrange_midi_input(unsigned,const struct step_event*) __attribute__((weak));
+extern int song_ui_arrange_midi_input_at(unsigned,const struct step_event*,uint64_t) __attribute__((weak));
+static uint64_t synth_input_at;
+static uint64_t synth_input_now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+static void synth_record_note(unsigned key,const struct step_event*note){if(song_ui_arrange_midi_input_at)song_ui_arrange_midi_input_at(key,note,synth_input_at?synth_input_at:synth_input_now());else if(song_ui_arrange_midi_input)song_ui_arrange_midi_input(key,note);}
+
+int workflow_synth_pad(unsigned,unsigned,unsigned,int);
+/* One native pad receiver -> UI owner. No native calls or archive mutex here. */
+int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down){
+ if(key>=16||pitch>=128||velocity>=128)return 0;
+ unsigned write=atomic_load_explicit(&synth_input_write,memory_order_relaxed),read=atomic_load_explicit(&synth_input_read,memory_order_acquire);
+ if(write-read>=64){atomic_store(&synth_input_fault,1);synth_input_failed(-5);return 1;}
+ synth_inputs[write%64]=(struct synth_input_event){key,pitch,velocity,down!=0,atomic_load(&synth_input_epoch),am_synth_archive_generation(),synth_input_now()};
+ atomic_store_explicit(&synth_input_write,write+1,memory_order_release);return 1;
+}
+int workflow_synth_record_error(void){return atomic_load(&synth_input_error);}
+/* A later successful On may clear the displayed error, but cannot repair a lost
+ * event in an active take. Include music-worker rejections before UI polling. */
+uint64_t workflow_synth_record_fault_serial(void){return ((uint64_t)atomic_load(&synth_input_fault_serial)<<32)|(batch_piano_synth_faults?batch_piano_synth_faults():0);}
+void workflow_synth_pad_queue_cancel(void){atomic_fetch_add(&synth_input_epoch,1);}
 /* UI owner only. Native readers/writers publish one coherent metadata state;
  * no archive mutex is acquired by the audio render or event receiver. */
 static void synth_binding_tick(void){
@@ -40,14 +77,17 @@ static void synth_binding_tick(void){
 #endif
 }
 void workflow_synth_record_stop(void){
+ for(unsigned key=0;key<16;++key)if(synth_arrange_keys&(1u<<key)){if(!am_synth_owned_off(synth_arrange_handles[key]))synth_input_failed(-7);}
+ synth_arrange_keys=0;
  synth_record_keys=0;synth_record_stopping=1;
  void*c=(void*)atomic_load(&copy_context);
  if(c)batch_piano_input_stop(base,c);
 }
 void workflow_synth_record_disarm(void){
- workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;
+ workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;
 }
 void workflow_synth_record_tick(void){
+ if(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO&&synth_record_enabled)workflow_synth_record_disarm();
  if(synth_record_enabled&&(current_program()!=synth_record_program||am_synth_archive_loading()||synth_record_generation!=am_synth_archive_generation())){
   workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;
  }
@@ -56,40 +96,84 @@ void workflow_synth_record_tick(void){
   void*c=(void*)atomic_load(&copy_context);
   if(c&&batch_piano_input_stop(base,c)&&!batch_piano_synth_held())synth_record_stopping=0;
  }
+ synth_input_drain();
 }
 int workflow_synth_record_toggle(void){
  workflow_synth_record_stop();
- if(synth_record_enabled){synth_record_enabled=0;synth_record_program=NULL;return 0;}
+ if(synth_record_enabled){synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;return 0;}
  void*program=current_program();if(!program)return -1;
- void*instrument=FN(0x286bbe0,void*(*)(void*,int))(program,15);
- if(!instrument||FN(0x2804760,int(*)(void*))(instrument))return -1;
  struct am_synth_binding binding;uint64_t revision;unsigned mode;
  if(!am_synth_archive_snapshot(&binding,&revision,&mode)||am_synth_archive_loading())return -3;
  if(mode==AM_SYNTH_ARCHIVE_OPAQUE)return -2;
  const char*key=FIELD(program,0xdc8,const char*);
- if(!am_synth_binding_capture(key,15,&binding)||am_synth_archive_replace(&binding,revision)!=AM_SYNTH_EDIT_OK)return -3;
- synth_record_generation=am_synth_archive_generation();synth_record_program=program;synth_record_enabled=1;return 1;
+ if(!key)return -3;
+ /* Existing notes retain their stable binding. Never migrate them to a new pad implicitly. */
+ if(mode==AM_SYNTH_ARCHIVE_KNOWN&&strcmp(binding.program_key,key))return -6;
+ uint64_t reserved[2]={0},recording[2]={0};
+ if(pt_arr_audio_reserved&&!pt_arr_audio_reserved(reserved))return -3;
+ if(sample_record_ui_reserved&&!sample_record_ui_reserved(recording))return -3;
+ reserved[0]|=recording[0];reserved[1]|=recording[1];
+ unsigned carrier=128;
+ for(int pad=mode==AM_SYNTH_ARCHIVE_KNOWN?binding.carrier:127;pad>=0;--pad){
+  if(!(reserved[(unsigned)pad/64]&(UINT64_C(1)<<((unsigned)pad%64)))){
+   int note=FIELD(program,0x12a8+(unsigned)pad*4,int);
+   void*instrument=FN(0x286bbe0,void*(*)(void*,int))(program,pad);
+   if(note>=0&&note<128&&FIELD(program,0x14a8+(unsigned)note*4,int)==pad&&instrument&&!FN(0x2804760,int(*)(void*))(instrument)){carrier=(unsigned)pad;break;}
+  }
+  if(mode==AM_SYNTH_ARCHIVE_KNOWN)break;
+ }
+ if(carrier>=128)return -1;
+ if(!am_synth_binding_capture(key,carrier,&binding)||am_synth_archive_replace(&binding,revision)!=AM_SYNTH_EDIT_OK)return -3;
+ synth_record_generation=am_synth_archive_generation();synth_record_program=program;synth_record_carrier=carrier;synth_record_enabled=1;return 1;
+}
+int workflow_synth_record_ensure(void){
+ if(am_synth_record_mode_get()!=AM_SYNTH_RECORD_MIDI)return -4;
+ if(synth_record_enabled&&current_program()==synth_record_program&&synth_record_generation==am_synth_archive_generation()){atomic_store(&synth_input_error,0);return 1;}
+ workflow_synth_record_disarm();int result=workflow_synth_record_toggle();
+ if(result>0){synth_binding_tick();void*c=(void*)atomic_load(&copy_context);if(c&&batch_piano_input_stop(base,c)&&!batch_piano_synth_held())synth_record_stopping=0;}
+ if(result>0)atomic_store(&synth_input_error,0);else synth_input_failed(result);return result;
+}
+static void synth_input_drain(void){
+ unsigned read=atomic_load_explicit(&synth_input_read,memory_order_relaxed),write=atomic_load_explicit(&synth_input_write,memory_order_acquire);
+ if(atomic_exchange(&synth_input_fault,0)){workflow_synth_record_disarm();atomic_store(&synth_input_error,-5);atomic_store_explicit(&synth_input_read,write,memory_order_release);return;}
+ for(unsigned n=0;n<64&&read!=write;++n,++read){struct synth_input_event e=synth_inputs[read%64];
+  if(e.generation!=am_synth_archive_generation()||e.epoch!=atomic_load(&synth_input_epoch)){workflow_synth_record_disarm();continue;}
+  if(e.down&&workflow_synth_record_ensure()<=0)continue;
+  synth_input_at=e.at;workflow_synth_pad(e.key,e.pitch,e.velocity,(int)e.down);synth_input_at=0;
+ }
+ atomic_store_explicit(&synth_input_read,read,memory_order_release);
 }
 int workflow_synth_pad(unsigned key,unsigned pitch,unsigned velocity,int down){
  if(key>=16)return 0;
  unsigned bit=1u<<key;void*c=(void*)atomic_load(&copy_context);
  if(!down){
   if(!(synth_record_keys&bit))return 0;
-  if(c&&batch_piano_synth_input(base,c,NULL,NULL,key,synth_record_ids[key]))synth_record_keys&=~bit;
-  else workflow_synth_record_stop();
+  if(synth_arrange_keys&bit){
+   if(am_synth_owned_off(synth_arrange_handles[key])){synth_arrange_keys&=~bit;synth_record_keys&=~bit;synth_record_note(key,NULL);}
+   else{synth_input_failed(-7);workflow_synth_record_stop();}
+   return 1;
+  }
+  if(c&&batch_piano_synth_input(base,c,NULL,NULL,key,synth_record_ids[key])){synth_record_note(key,NULL);synth_record_keys&=~bit;}
+  else{synth_input_failed(-7);workflow_synth_record_stop();}
   return 1;
  }
- if(!synth_record_enabled)return 0;
- if(!c||current_program()!=synth_record_program||synth_record_stopping)return 1;
+ if(!synth_record_enabled||am_synth_record_mode_get()!=AM_SYNTH_RECORD_MIDI)return 0;
+ unsigned direct=song_ui_arrange_midi_monitoring&&song_ui_arrange_midi_monitoring();
+ if((!direct&&!c)||current_program()!=synth_record_program||synth_record_stopping){synth_input_failed(-7);return 1;}
  if(synth_record_keys&bit)return 1;
- int source=FIELD(synth_record_program,0x12a8+15*4,int);struct step_event note;
+ if(synth_record_carrier>=128){synth_input_failed(-7);return 1;}
+ int source=FIELD(synth_record_program,0x12a8+synth_record_carrier*4,int);struct step_event note;
  if(source<0||source>=128||!am_pad_midi_note_make((unsigned)source,pitch,velocity,0,
    FN(0x27e54d0,am_pad_note_factory),FN(0x27e4400,am_pad_note_choice_set),
-   FN(0x27e4230,am_midi_choice_get),&note))return 1;
+   FN(0x27e4230,am_midi_choice_get),&note)){synth_input_failed(-7);return 1;}
  if(!++synth_record_serial)++synth_record_serial;
- if(batch_piano_synth_input(base,c,synth_record_program,&note,key,synth_record_serial)){
+ if(direct){
+  if(am_synth_owned_on(pitch,velocity,synth_arrange_handles+key)){synth_arrange_keys|=bit;synth_record_keys|=bit;synth_record_note(key,&note);}
+  else synth_input_failed(-7);
+ }else if(batch_piano_synth_input(base,c,synth_record_program,&note,key,synth_record_serial)){
+  synth_record_note(key,&note);
   synth_record_ids[key]=synth_record_serial;synth_record_keys|=bit;
- }
+ }else synth_input_failed(-7);
  fprintf(stderr,"SYNTH_PAD_RECORD key=%u pitch=%u velocity=%u id=%llu queued=%u\n",
    key,pitch,velocity,(unsigned long long)synth_record_serial,!!(synth_record_keys&bit));
  return 1;

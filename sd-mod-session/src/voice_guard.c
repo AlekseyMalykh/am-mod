@@ -16,6 +16,8 @@
 #ifdef MPC_REAR_ROUTING
 #include "rear_native.h"
 #endif
+#include "record_count_in.h"
+extern float workflow_main_output_gain(void) __attribute__((weak));
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -34,6 +36,8 @@ static void *audio_render(void *engine,void *a,void *b){
 #else
     void *r=((void*(*)(void*,void*,void*))(image+0x18d7630))(engine,a,b);
 #endif
+    if(record_count_in_render&&b){int channels=F(b,0,int),frames=F(b,4,int);float**pcm=F(b,0x10,float**);
+        if(channels>=2&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&pcm[1]&&record_count_in_render(pcm[0],pcm[1],(unsigned)frames,44100,workflow_main_output_gain?workflow_main_output_gain():1.f))F(b,0x128,unsigned char)&=(unsigned char)~1u;}
     pthread_mutex_unlock(&render_lock);
     return r;
 }

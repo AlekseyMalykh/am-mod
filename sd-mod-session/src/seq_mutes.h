@@ -5,6 +5,10 @@
  * They only block sequencer playback; events are never changed, manual pad play is never blocked.
  * Independent of the native (Global) pad mutes and of track mutes. */
 void seq_mutes_refresh(void *program,void *sequence); /* UI tick: current sequence + note->pad map -> gate snapshot */
+/* UI native clock: playing sequence, independently of the editor selection;
+ * -1 returns the stopped gate to the selected sequence; -2 means Arrange
+ * already applied each block's own mutes and bypasses this global gate. */
+void seq_mutes_playback_source(int sequence);
 int seq_mutes_event_muted(const void *event);          /* sequencer gate (audio path): lock-free, no I/O */
 int seq_mutes_variant(void);                           /* the Mute session works on sequence mutes */
 void seq_mutes_set_variant(int on);

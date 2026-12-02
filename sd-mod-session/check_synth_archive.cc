@@ -47,6 +47,15 @@ void codec(){
  std::string extra=bytes+"x";assert(am_synth_binding_decode(extra.data(),extra.size(),&result)!=0);
  puts("PASS Synth binding codec: exact key/carrier/36 parameters, bounded transactional decoding, invalid/truncated/future payloads");
 }
+void record_mode_probe(){
+ am_synth_archive_reset();assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI);
+ assert(am_synth_record_mode_set(AM_SYNTH_RECORD_AUDIO));assert(!am_synth_record_mode_set(2));unsigned before=writes;save();assert(writes==before+1&&written_key=="amSynthRecordV1"&&written=="Audio");
+ Input audio;audio.append("Audio","amSynthRecordV1",true);am_synth_archive_reset();read(audio);assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
+ Input legacy;success=false;read(legacy);success=true;assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
+ Input duplicate;duplicate.append("Audio","amSynthRecordV1",true);duplicate.append("MIDI","amSynthRecordV1",true);bool caught=false;try{read(duplicate);}catch(const std::runtime_error&){caught=true;}assert(caught&&am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
+ read(legacy);assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI);snapshot();assert(am_synth_archive_replace(&binding,revision)==0);assert(am_synth_record_mode_set(AM_SYNTH_RECORD_AUDIO));snapshot();assert(am_synth_archive_replace(&binding,revision)==0&&am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);am_synth_archive_reset();
+ puts("PASS Synth record type: default MIDI, Audio optional field without carrier binding, exact reload, legacy/reset default, rejected invalid/duplicate input, failed load preserves selection, preset updates preserve selection");
+}
 void archive(){
  am_synth_archive_init(reinterpret_cast<uintptr_t>(writer)-0x1d27d90);snapshot();assert(mode==AM_SYNTH_ARCHIVE_LEGACY);save();assert(!writes&&saves==1);
  assert(am_synth_archive_replace(&binding,revision)==0);uint64_t old=revision;assert(am_synth_archive_replace(&binding,old)==AM_SYNTH_EDIT_STALE);
@@ -72,4 +81,4 @@ extern "C" void test_synth_load_binding(const am_synth_binding*b){Input in;in.ap
 extern "C" void test_synth_load_opaque(){Input in;in.append("AMSY9 future");read(in);}
 extern "C" void am_synth_ui_binding_probe(void);
 extern "C" void am_synth_route_probe(void);
-int main(){codec();archive();am_synth_ui_binding_probe();am_synth_route_probe();}
+int main(){codec();archive();record_mode_probe();am_synth_ui_binding_probe();am_synth_route_probe();}

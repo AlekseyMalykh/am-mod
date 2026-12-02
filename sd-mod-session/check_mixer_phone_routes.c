@@ -9,6 +9,7 @@ struct mixer_session { struct mixer_control *control; };
 struct mixer_control *mixer_session_control(struct mixer_session *s) { return s ? s->control : NULL; }
 int mixer_session_status(const struct mixer_session *s) { return s ? 1 : -2; }
 void mixer_session_flush_fx(struct mixer_session *s) { (void)s; }
+unsigned step_native_transport_state(void){return 0;}
 static unsigned fixture_fx_mode;
 unsigned music_fx_mode_active(void){return fixture_fx_mode;}
 unsigned music_text_input(void) { return 0; }
@@ -85,9 +86,11 @@ static void receive_bank_light(void *sender,unsigned value,unsigned code)
     assert(sender==(void*)0x4000&&code<128);
     bank_led[code]=value;
 }
+static unsigned continue_play_checked;
 static void receive_button(void *e)
 {
     unsigned code=FIELD(e,8,unsigned char);
+    if(continue_play_checked&&code==0x52&&FIELD(e,9,unsigned char))assert(atomic_load(&native_buttons_down[0x31]));
     if (FIELD(e,9,unsigned char)) ++stock_down[code];
     else ++stock_up[code];
 }
@@ -147,6 +150,12 @@ int main(void)
     stub(0xddfed0,midi_down);
     stub(0xddff20,midi_up);
     __builtin___clear_cache(image,(char*)image+0x7500000);
+    for(unsigned physical=0;physical<2;++physical){
+        atomic_store(&native_buttons_down[0x31],physical);atomic_store(&native_shift_requested,physical);
+        unsigned before=stock_down[0x52];continue_play_checked=1;phone_native_play_continue();continue_play_checked=0;
+        assert(stock_down[0x52]==before+1&&atomic_load(&native_buttons_down[0x31])==physical&&atomic_load(&native_shift_requested)==physical);
+    }
+    atomic_store(&native_buttons_down[0x31],0);atomic_store(&native_shift_requested,0);
 
     /* Exercise the real button producer, including an undrained UI FIFO:
      * Stop release must immediately end the tuner chord. */

@@ -6,6 +6,8 @@
 extern "C" {
 #endif
 void sample_record_ui_tick(int visible);
+int sample_record_ui_sample_open(void); /* Native Sample/Seq entry; a running Arrange take retains ownership. */
+int sample_record_ui_keys_mode(void);
 void sample_record_ui_arrange_visible(int visible); /* UI owner: hidden Arrange keeps capture, releases controls. */
 void sample_record_ui_arrange(int enabled,unsigned first_track,unsigned track_count);
 int sample_record_ui_arranging(void);
@@ -24,8 +26,16 @@ void sample_record_ui_arrange_track_count(unsigned);
 void sample_record_ui_arrange_committed(const unsigned tracks[3],unsigned count);
 int sample_record_ui_active(void);
 int sample_record_ui_pad_owns(void);
+int sample_record_ui_reserved(uint64_t mask[2]); /* UI-only: planned/active WAV destinations */
 unsigned sample_record_ui_to_seq(void);
 unsigned sample_record_ui_synth_enabled(void);
+int sample_record_ui_midi_requested(void);
+int sample_record_ui_midi_only(void);
+int sample_record_ui_audio_requested(void);
+int sample_record_ui_joint_routes(void);
+int sample_record_ui_start_joint(void);
+unsigned sample_record_ui_midi_lane(void);
+int64_t sample_record_ui_midi_grid(void); /* UI owner: Off = 0; captured at take start. */
 void sample_record_ui_paint(const struct resample_painter*);
 int sample_record_ui_owns(unsigned kind,unsigned code);
 int sample_record_ui_button(unsigned code,int down);

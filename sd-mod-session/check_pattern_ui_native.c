@@ -1,6 +1,28 @@
+/* QEMU user-mode has no process_vm_readv. Emulate only fixture-owned reads;
+ * invalid/native Events pointers remain unreadable. Production uses the syscall. */
+#define _GNU_SOURCE
+#include <sys/uio.h>
+#include <unistd.h>
+#include <errno.h>
+static ssize_t pattern_fixture_readv(pid_t,const struct iovec*,unsigned long,const struct iovec*,unsigned long,unsigned long);
+#define process_vm_readv pattern_fixture_readv
 #define PIANO_ROLL_PROOF_MAIN pattern_legacy_roll_main
 #include "check_piano_roll_native.c"
 #undef PIANO_ROLL_PROOF_MAIN
+#undef process_vm_readv
+static ssize_t pattern_fixture_readv(pid_t pid,const struct iovec*local,unsigned long lc,const struct iovec*remote,unsigned long rc,unsigned long flags){
+ if(pid!=getpid()||lc!=1||rc!=1||flags||local[0].iov_len!=8||remote[0].iov_len!=8){errno=EFAULT;return -1;}
+ uintptr_t address=(uintptr_t)remote[0].iov_base;
+ const struct {const void*p;size_t n;} areas[]={{control,sizeof control},{things,sizeof things},{program,sizeof program},{seq,sizeof seq},{(void*)(base+0x71e3dc8),8}};
+ for(unsigned i=0;i<sizeof areas/sizeof areas[0];++i)if(address>=(uintptr_t)areas[i].p&&address-(uintptr_t)areas[i].p<=areas[i].n-8){memcpy(local[0].iov_base,(const void*)address,8);return 8;}
+ errno=EFAULT;return -1;
+}
+
+static int synth_view_bound;
+int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){
+ if(!synth_view_bound)return 0;
+ memset(out,0,sizeof *out);strcpy(out->program_key,"synth-ui");out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;
+}
 int mixer_phone_pad_output(unsigned pad){return pad<16?1:2;}
 static char*saved_patterns;static size_t saved_size;
 static _Alignas(8) char saved_wrapper[4][16],saved_archive[0x158],saved_frame[0x38],saved_members[48];
@@ -68,6 +90,17 @@ int main(int argc,char**argv){
  int host_sound=roll.notes[0].sound;assert(browse_bank==roll.rows[roll.cursor_row]/16);
  while(browse_bank!=host_sound/16)host_press(0x23,0);
  assert(step_pattern_pad((unsigned)host_sound%16,0)&&roll.rows[roll.cursor_row]==host_sound&&!roll_input_held&&roll_audition<0);
+ /* The host resolves only a validated instrument controller, never its poisoned Events owner. */
+ void*previous_fallback=fallback_controller;fallback_controller=control;
+ unsigned heard=audition_starts,stopped=audition_stops;unsigned before_audition_count=roll.count;
+ assert(step_pattern_pad_velocity((unsigned)host_sound%16,0,83)&&audition_starts==heard+1&&roll_input_held);
+ assert(fabsf(FIELD(&audition_event,0x10,float)-83.f/127.f)<.0001f&&roll.count==before_audition_count);
+ assert(step_pattern_pad_release((unsigned)host_sound%16)&&audition_stops==stopped+1&&!roll_input_held);
+ uint64_t muted_rows[2];uint64_t before_row_mute=pt_serial();host_press(BUTTON_MUTE,0);
+ assert(pt_serial()>before_row_mute&&roll_sequence_mutes(muted_rows)&&((muted_rows[host_sound/64]>>(host_sound%64))&1));
+ assert(roll.count==before_audition_count);host_press(BUTTON_MUTE,0);assert(!roll_sequence_mutes(muted_rows));
+ assert(step_pattern_pad((unsigned)host_sound%16,0)&&roll_input_held);step_pattern_close();assert(!roll_input_held);
+ assert(step_pattern_open(host_entry.id,240,host_redraw));fallback_controller=previous_fallback;
  host_press(0x6f,0);assert(!roll_data_held); /* both physical DATA edges reach the host */
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=0;
  assert(!step_native_tick()&&step_pattern_active());assert(step_pattern_paint((void*)1,0));
@@ -157,6 +190,41 @@ int main(int argc,char**argv){
  puts("PASS pattern pad layout: published numeric RGB without native Events ticket, Pad banks A-H and reverse wrap, selection across banks and away from cursor, physical pad identities preserved on Separate, Tune pages and reset/close restore previous bank");
  puts("PASS row extraction host: hold B2 + Pads toggles full Pad/Tune rows, no audition, existing range tap, invalid row ignored, Separate/Copy actions close only after safe external repaint and return numeric clip ID, other references unchanged, stale rebind/reset rejected with invalid native Events pointers");
  assert(browse_bank==5);browse_bank=old_bank;
+ /* Recorded Synth routes open their pitch layer directly, even with no native
+  * Events/program surface. H16 alone and display names must not classify a drum. */
+ pt_reset();pt_expect_epoch(pt_epoch());struct step_event melody[2];
+ for(unsigned i=0;i<2;++i){melody[i]=make_note(35,(int64_t)i*960,.8f);FIELD(&melody[i],0x28,int64_t)=480;event_choice_set(melody+i,0,i?19:-12);}
+ struct pt_arrangement synth_song;assert(pt_arr_info(&synth_song));uint64_t synth_clip=0;
+ assert(pt_arr_record_synth(0,0,3840,melody,2,"synth-ui",127,pt_epoch(),synth_song.revision,&synth_clip));
+ struct pt_entry synth_entry;assert(pt_info(0,&synth_entry));
+ assert(pt_pattern_synth_pad(0,"synth-ui",127)==127&&pt_pattern_synth_pad(0,"other-ui",127)<0&&pt_pattern_synth_pad(0,"synth-ui",9)<0);
+ synth_view_bound=1;assert(step_pattern_open_clip(synth_clip,960,host_redraw,host_separated));
+ assert(roll_pattern_melodic&&roll.layer==PR_TUNE&&roll.sound==127&&roll.cursor_tick==960&&roll.rows[roll.cursor_row]==139);
+ int64_t yellow_song=-1;assert(step_pattern_play_cursor(&yellow_song)&&yellow_song==960);
+ pr_cursor(&roll,1920,roll.cursor_row);assert(step_pattern_play_cursor(&yellow_song)&&yellow_song==1920);pr_cursor(&roll,960,roll.cursor_row);
+ assert(roll.cursor_row>=roll.top&&roll.cursor_row<roll.top+roll.rows_visible&&roll_pad_page==1);
+ assert(step_pattern_paint((void*)1,0));
+ for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=i==0;
+ roll_edit_start();roll_delta_row=2;roll_delta_time=240;roll_delta_length=-120;roll_edit_preview();host_press(0x0e,0);
+ struct pr_note edited_synth[2];assert(pt_notes(0,edited_synth,2,NULL)==2);
+ assert(edited_synth[0].sound==127&&edited_synth[0].tune==-10&&edited_synth[0].event.time==240&&FIELD(&edited_synth[0].event,0x28,int64_t)==360);
+ assert(edited_synth[0].event.data[32]==35);host_press(BUTTON_MINUS,1);assert(roll.layer==PR_TUNE&&roll.notes[0].event.time==0);
+ host_press(0x0c,0);assert(!step_pattern_active()&&!pattern_host); /* Back goes straight to Arrange. */
+ synth_view_bound=0;assert(step_pattern_open_clip(synth_clip,0,host_redraw,host_separated)&&roll.layer==PR_PADS&&!roll_pattern_melodic);step_pattern_close();
+ synth_view_bound=1;uint64_t empty_synth=0;assert(pt_arr_new_pattern(0,synth_entry.id,3840,960,&empty_synth));
+ assert(step_pattern_open_clip(empty_synth,0,host_redraw,host_separated)&&roll.layer==PR_TUNE&&!roll.count);step_pattern_close();
+ pt_reset();pt_expect_epoch(pt_epoch());assert(pt_arr_info(&synth_song));
+ assert(pt_arr_record_synth(0,0,3840,melody,2,"other-ui",127,pt_epoch(),synth_song.revision,&synth_clip));
+ assert(step_pattern_open_clip(synth_clip,0,host_redraw,host_separated)&&roll.layer==PR_PADS&&!roll_pattern_melodic);step_pattern_close();
+ synth_view_bound=0;pt_reset();
+ puts("PASS Synth MIDI entry: exact persisted binding selects pitch view, closest note/page visible, time/pitch/length edits and Undo preserve carrier/source, one Back to Arrange, empty Synth route supported, unknown binding and unrelated H16 stay Pads");
+ pt_reset();pt_expect_epoch(pt_epoch());int seq_map[128];for(unsigned i=0;i<128;++i)seq_map[i]=(int)i;
+ uint64_t seq_clip=0;assert(pt_arr_add_link(0,0,5,source,count,7680,"pattern-ui-program",seq_map,&seq_clip));
+ assert(step_pattern_open_clip(seq_clip,0,host_redraw,host_separated));int seq_pad=roll.rows[roll.cursor_row];
+ unsigned seq_note_count=roll.count;host_press(BUTTON_MUTE,0);assert(music_sequence_pad_muted(5,(unsigned)seq_pad)&&roll.count==seq_note_count);
+ assert(roll_sequence_mutes(muted_rows)&&((muted_rows[seq_pad/64]>>(seq_pad%64))&1));
+ host_press(BUTTON_MUTE,0);assert(!music_sequence_pad_muted(5,(unsigned)seq_pad));step_pattern_close();pt_reset();
+ puts("PASS Arrange rows: paired velocity audition via validated instrument, release/close cleanup, standalone Pattern row mute and linked Seq source mute preserve notes");
  root=old_root;controller=old_controller;sequence=old_sequence;event_list=old_list;
  unsigned native_ordinal=0;for(void*n=tree()->left;n!=&tree()->colour;n=FN(0xb51738,void*(*)(void*))(n))assert(!memcmp((char*)n+0x20,source+native_ordinal++,sizeof(struct step_event)));assert(native_ordinal==count);
  free(saved_patterns);saved_patterns=NULL;fclose(draw_file);draw_file=NULL;

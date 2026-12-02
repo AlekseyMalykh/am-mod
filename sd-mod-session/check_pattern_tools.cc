@@ -8,6 +8,10 @@
 #include <new>
 #include <stdexcept>
 using namespace am_pattern;
+static uint64_t sequence_mutes[128][2];
+extern "C" int music_sequence_mutes_get(unsigned sequence,uint64_t out[2]){
+    assert(sequence<128);out[0]=sequence_mutes[sequence][0];out[1]=sequence_mutes[sequence][1];return (out[0]|out[1])!=0;
+}
 static int fail_after=-1;
 void*operator new(std::size_t size){if(fail_after==0){fail_after=-1;throw std::bad_alloc();}if(fail_after>0)--fail_after;void*p=std::malloc(size?size:1);if(!p)throw std::bad_alloc();return p;}
 void operator delete(void*p)noexcept{std::free(p);}
@@ -180,6 +184,100 @@ int main(){
         pt_reset();pt_expect_epoch(0);
         std::cout<<"PASS seq link reuse: one entry per sequence, live refresh, full-library message, unused Seq entries pruned, Undo\n";
     }
+    { /* Source sequence mutes are per linked sequence, never a global pad filter. */
+        pt_reset();pt_expect_epoch(0);step_event ev[4];for(unsigned i=0;i<3;++i)ev[i]=notes[i].event;
+        ev[3]=notes[0].event;ev[3].data[32]=(unsigned char)map[127];ev[3].time=240;
+        const auto original_events=std::string(reinterpret_cast<const char*>(ev),sizeof ev);
+        sequence_mutes[0][0]=1;sequence_mutes[1][1]=UINT64_C(1)<<63;
+        uint64_t lane=0,first=0,second=0,repeat=0;assert(pt_arr_add_track("Seq mutes",&lane));
+        assert(pt_arr_add_link(lane,0,0,ev,4,7680,"program",map,&first));
+        assert(pt_arr_add_link(lane,7680,1,ev,4,7680,"program",map,&second));
+        assert(pt_arr_add_link(lane,15360,0,ev,4,7680,"program",map,&repeat)&&pt_count()==2);
+        pr_note shown[4];assert(pt_notes(0,shown,4,nullptr)==4);
+        assert(pt_notes(1,shown,4,nullptr)==4);
+        PreparedArrangement prepared;assert(pt_prepare_song(prepared)&&prepared.notes.size()==7);
+        auto receipt=pt_serial();assert(pt_link_sync(0,ev,4,7680,"program",map)==2&&pt_serial()==receipt);
+        sequence_mutes[0][0]=0;assert(pt_link_sync(0,ev,4,7680,"program",map)==1&&pt_serial()>receipt);
+        assert(pt_notes(0,shown,4,nullptr)==4&&pt_notes(1,shown,4,nullptr)==4);
+        assert(pt_prepare_song(prepared)&&prepared.notes.size()==11); /* both Seq 1 occurrences restore */
+        sequence_mutes[0][0]=UINT64_MAX;sequence_mutes[0][1]=UINT64_MAX;
+        assert(pt_link_sync(0,ev,4,7680,"program",map)==1&&pt_notes(0,shown,4,nullptr)==4);
+        assert(pt_prepare_song(prepared)&&prepared.notes.size()==3); /* Seq 2 remains audible */
+        sequence_mutes[0][0]=sequence_mutes[0][1]=sequence_mutes[1][1]=0;
+        assert(pt_link_sync(0,ev,4,7680,"program",map)==1&&pt_notes(0,shown,4,nullptr)==4);
+        assert(original_events==std::string(reinterpret_cast<const char*>(ev),sizeof ev));
+        pt_reset();pt_expect_epoch(0);
+        std::cout<<"PASS Seq source mutes: independent linked sequences, both mask words, repeated blocks, mute/unmute sync, empty sequence, source events preserved\n";
+    }
+    {
+        pt_reset();pt_expect_epoch(0);assert(pt_capture(notes,3,7680,1,"program",map,outputs,0));
+        pt_entry entry;assert(pt_info(0,&entry));uint64_t row=0,clip=0;assert(pt_arr_add_track("Rows",&row)&&pt_arr_add_clip(row,0,0,7680,&clip));
+        int muted=-1;uint64_t mask[2];assert(pt_pattern_row_toggle(0,0,entry.revision,&muted)&&muted==1&&pt_pattern_mutes_get(0,mask)&&mask[0]==1);
+        assert(pt_pattern_pad_matches(0,0,"program")&&!pt_pattern_pad_matches(0,0,"other")&&!pt_pattern_pad_matches(0,128,"program"));
+        assert(pt_info(0,&entry)&&entry.count==2);PreparedArrangement prepared;assert(pt_prepare_song(prepared)&&prepared.notes.empty());
+        step_event added=notes[0].event;added.time=480;pr_plan plan{};plan.revision=entry.revision;plan.added=&added;plan.added_count=1;assert(pt_commit(0,&plan));
+        assert(pt_info(0,&entry)&&entry.count==3&&pt_prepare_song(prepared)&&prepared.notes.empty());
+        assert(pt_variation(0)&&pt_pattern_mutes_get(pt_count()-1,mask)&&mask[0]==1);
+        pt_archive_save(nullptr,nullptr,original);Input roundtrip(written);roundtrip.song(arrangement_written);pt_reset();read(roundtrip);
+        assert(pt_pattern_mutes_get(0,mask)&&mask[0]==1&&pt_prepare_song(prepared)&&prepared.notes.empty());
+        assert(pt_info(0,&entry)&&pt_pattern_row_toggle(0,0,entry.revision,&muted)&&muted==0&&pt_prepare_song(prepared)&&prepared.notes.size()==3);
+        assert(pt_history(-1)&&pt_pattern_mutes_get(0,mask)&&mask[0]==1);
+        assert(pt_info(0,&entry)&&pt_pattern_row_toggle(0,127,entry.revision,&muted)&&muted==1&&pt_pattern_mutes_get(0,mask)&&(mask[1]>>63));
+        pt_reset();pt_expect_epoch(0);
+        std::cout<<"PASS Pattern row mutes: notes and later insertions preserved, empty rows, audition route identity, variation, archive roundtrip and Undo\n";
+    }
+    {
+        pt_reset();pt_expect_epoch(0);step_event ev[3];for(unsigned i=0;i<3;++i)ev[i]=notes[i].event;
+        sequence_mutes[2][0]=1;uint64_t first=0,second=0,copy=0;
+        assert(pt_arr_add_sequence_copy(0,0,2,ev,3,7680,"program",map,&first));pt_arr_clip a,b,c;assert(pt_arr_clip_by_id(first,&a));
+        assert(pt_arr_add_sequence_copy(a.track,7680,2,ev,3,7680,"program",map,&second)&&pt_arr_clip_by_id(second,&b)&&a.pattern!=b.pattern);
+        assert(pt_link_seq(0)==-1&&pt_link_seq(1)==-1);uint64_t mask[2];assert(pt_pattern_mutes_get(0,mask)&&mask[0]==1);
+        sequence_mutes[2][0]=0;ev[0].time=960;PreparedArrangement prepared;assert(pt_prepare_song(prepared)&&prepared.notes.size()==2); /* source changes do not leak */
+        pr_note shown[4];assert(pt_notes(0,shown,4,nullptr)==3&&shown[0].event.time==notes[0].event.time);
+        assert(pt_arr_copy_independent(first,a.track,15360,&copy)&&pt_arr_clip_by_id(copy,&c)&&c.pattern!=a.pattern&&c.pattern!=b.pattern);
+        int index=pt_pattern_index(c.pattern);pt_entry e;assert(index>=0&&pt_info((unsigned)index,&e));int muted=-1;
+        assert(pt_pattern_row_toggle((unsigned)index,0,e.revision,&muted)&&muted==0&&pt_pattern_mutes_get(0,mask)&&mask[0]==1);
+        assert(pt_prepare_song(prepared)&&prepared.notes.size()==5);
+        uint64_t ids[2]={first,second};assert(pt_arr_multi(ids,2,23040,0,3)&&pt_count()==5);
+        assert(pt_arr_info(&info)&&info.clips==5);assert(pt_history(-1)&&pt_count()==3&&pt_arr_info(&info)&&info.clips==3);
+        auto receipt=pt_serial();uint64_t duplicate=0;
+        assert(pt_arr_duplicate(&first,1,&duplicate)&&pt_serial()==receipt+1&&pt_arr_info(&info)&&info.tracks==2&&info.clips==4);
+        pt_arr_clip below;assert(pt_arr_clip_by_id(duplicate,&below)&&below.track!=a.track&&below.start==a.start);
+        assert(pt_history(-1)&&pt_count()==3&&pt_arr_info(&info)&&info.tracks==1&&info.clips==3);
+        assert(pt_arr_duplicate(ids,2,&duplicate)&&pt_arr_info(&info)&&info.tracks==2&&info.clips==5&&pt_count()==5);
+        assert(pt_history(-1)&&pt_arr_info(&info)&&info.tracks==1&&info.clips==3&&pt_count()==3);
+        assert(pt_arr_duplicate(&copy,1,&duplicate)&&pt_arr_clip_by_id(duplicate,&below)&&below.track==c.track&&below.start==c.start+c.length);
+        assert(pt_history(-1)&&pt_count()==3);
+        assert(pt_arr_colours(ids,2,0x4080ff)&&pt_pattern_colour(0)==0x4080ff&&pt_pattern_colour(1)==0x4080ff&&!pt_pattern_colour(2));
+        assert(pt_history(-1)&&!pt_pattern_colour(0)&&pt_history(1)&&pt_pattern_colour(0)==0x4080ff);
+        pt_archive_save(nullptr,nullptr,original);Input independent(written);independent.song(arrangement_written);pt_reset();read(independent);
+        assert(pt_arr_clip_by_id(first,&a)&&pt_arr_clip_by_id(copy,&c)&&a.pattern!=c.pattern&&pt_link_seq(0)==-1);
+        assert(pt_pattern_colour(0)==0x4080ff&&pt_pattern_colour(1)==0x4080ff&&!pt_pattern_colour(2));
+        pt_reset();pt_expect_epoch(0);
+        std::cout<<"PASS independent Arrange copies: source notes/mutes snapshotted, repeated insertion and single/group duplication own separate patterns, edits isolated, one Undo and archive roundtrip\n";
+    }
+    // One joint take survives native archive Save/Reset/Load and one Undo.
+    pt_reset();pt_expect_epoch(0);pt_arrangement joint;assert(pt_arr_info(&joint));
+    step_event melody[2]={notes[0].event,notes[0].event};melody[0].time=0;melody[1].time=480;
+    pt_arr_audio_take audio{};audio.track=1;audio.pad=1;audio.sources=2;audio.rate=44100;audio.frames=44100;audio.length=1920;std::strcpy(audio.asset,"RecordInputs/joint.wav");
+    unsigned resolved[3];uint64_t first_joint;auto serial_before=pt_serial();
+    assert(pt_arr_record_bundle(0,0,1920,melody,2,"program",127,&audio,1,pt_epoch(),joint.revision,&first_joint,resolved));
+    assert(pt_serial()==serial_before+1&&pt_arr_info(&joint)&&joint.tracks==2&&joint.clips==2&&pt_count()==1&&resolved[0]==1);
+    pt_archive_save(nullptr,nullptr,original);Input joint_archive(written);joint_archive.song(arrangement_written);
+    assert(pt_history(-1)&&pt_arr_info(&joint)&&!joint.clips&&!pt_count());assert(pt_history(1)&&pt_arr_info(&joint)&&joint.clips==2);
+    pt_reset();pt_expect_epoch(0);read(joint_archive);assert(pt_arr_info(&joint)&&joint.clips==2&&joint.tracks==2&&pt_count()==1);
+    pt_entry joint_pattern;pr_note joint_notes[2];assert(pt_info(0,&joint_pattern)&&pt_notes(0,joint_notes,2,nullptr)==2&&joint_notes[1].event.time==480);
+    int row_muted=-1;assert(pt_pattern_row_toggle(0,1,joint_pattern.revision,&row_muted)&&row_muted==1);
+    PreparedArrangement joint_prepared;assert(pt_prepare_song(joint_prepared)&&joint_prepared.notes.size()==3); /* audio clip/pattern IDs may coincide; WAV must remain audible */
+    auto joint_stable=pt_serial();auto stale_revision=joint.revision-1;
+    assert(!pt_arr_record_bundle(0,0,1920,melody,2,"program",127,&audio,1,pt_epoch(),stale_revision,&first_joint,resolved)&&pt_serial()==joint_stable);
+    for(int fail=0;fail<256;++fail){pt_reset();pt_expect_epoch(0);assert(pt_arr_info(&joint));auto unchanged_serial=pt_serial();
+        fail_after=fail;int ok=pt_arr_record_bundle(0,0,1920,melody,2,"program",127,&audio,1,pt_epoch(),joint.revision,&first_joint,resolved);fail_after=-1;
+        if(ok)break;
+        assert(pt_arr_info(&joint)&&!joint.tracks&&!joint.clips&&!pt_count()&&pt_serial()==unchanged_serial);
+    }
+    pt_reset();pt_expect_epoch(0);
+    std::cout<<"PASS joint record Store: audio and MIDI one atomic Undo/Redo, archive roundtrip, stale refusal and allocation failures without orphan blocks.\n";
     std::cout<<"PASS direct creation Store: atomic track/pattern/clip and song extension, route-only inheritance, unassigned drafts, archive roundtrip, unique variation per reference, staged clip edit/overlap/stale refusal and "<<new_failures<<" allocation failures without orphan data.\n";
     std::cout<<"PASS arrangement store: shared history, protected references, cut/join, value readers, prepared epoch guard, order-independent archive fields, failed/corrupt/dangling/future loads, reset. Native archive fixtures only.\n";
     std::cout<<"PASS pattern tools: copied source/pads/mixer/manual duplicate split, independent variation, existing Piano Roll edit/copy/paste/delete/history, empty pattern, retained tails, versioned archive roundtrip, legacy/failed/corrupt/duplicate/future fields; "<<failures<<" allocation failures and library limit preserve prior state; source unchanged. Host native archive frame/writer fixtures; hardware not tested.\n";

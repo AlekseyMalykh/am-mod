@@ -11,6 +11,10 @@ static unsigned source_id(unsigned page){return source_channel_page(page,rear_se
 #endif
 #endif
 extern unsigned am_synth_param_get(unsigned) __attribute__((weak));
+extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
+extern unsigned song_ui_arrange_midi_status(unsigned*) __attribute__((weak));
+extern int am_synth_record_mode_set(unsigned) __attribute__((weak));
+extern unsigned step_native_transport_state(void) __attribute__((weak));
 extern void music_global_sync(int) __attribute__((weak));
 extern void am_synth_param_set(unsigned,unsigned) __attribute__((weak));
 extern void am_synth_note(unsigned,unsigned,int) __attribute__((weak));
@@ -18,6 +22,7 @@ extern void am_synth_hold_set(int) __attribute__((weak));
 extern int am_synth_hold_get(void) __attribute__((weak));
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 extern int workflow_synth_record_toggle(void);
+extern int workflow_synth_record_ensure(void) __attribute__((weak));
 extern int workflow_synth_pad(unsigned,unsigned,unsigned,int);
 extern void workflow_synth_record_stop(void);
 #endif
@@ -111,6 +116,9 @@ extern void phone_native_open_midi_in(void) __attribute__((weak));
 #define INPUT_PAGE(c) ((c)->view.master==2&&(c)->view.page==MIXER_KNOB_FX&&!(c)->catalog&&!(c)->view.fx_parameters&&!(c)->view.fx_delete)
 static void pickup(struct mixer_control*c){c->pickup=0;c->last_fader_valid=0;}
 static void changed(struct mixer_control*c){c->dirty=1;c->message="";}
+#ifdef MPC_MULTI_INPUT_STAGE2
+static void source_monitor_set(struct mixer_control*,unsigned,unsigned);
+#endif
 static int one(const struct mixer_control*c){return c->view.source_page||c->view.master||count(c->view.selected)==1;}
 static const struct mixer_comp_ops*comp_ops;
 void mixer_control_set_comp_ops(const struct mixer_comp_ops*ops){comp_ops=ops;}
@@ -205,7 +213,7 @@ static void synth_set_slot(struct mixer_control*c,int id,unsigned value){
 /* Pad Bank + knob on the synth page: default of the parameter under that knob. */
 static void synth_reset(struct mixer_control*c,unsigned cc,int shift){
     if(cc<0x10||cc>0x12)return;
-    int id=mixer_view_synth_slot(c->view.synth_cursor,cc-0x10,shift?1:0);
+    int id=mixer_view_synth_slot(c->view.synth_keys?MIXER_SYNTH_KEYS_PAGE:c->view.synth_cursor,cc-0x10,shift?1:0);
     if(id<0)return;
     if(id<10){static const unsigned char def[10]={0,100,2,40,90,40,100,15,0,0};if(am_synth_param_set)am_synth_param_set((unsigned)id,def[id]);return;}
     if(id>=17){static const unsigned char def[25]={0,0,0,40,0,0,0,30,64,0,127,0,0,64,0,0,0,64,21,2,40,90,40,0,0};if(am_synth_param_set&&id<=41)am_synth_param_set((unsigned)id-6u,def[id-17]);return;}
@@ -227,7 +235,7 @@ static void synth_goto_module(struct mixer_control*c,unsigned module){
 }
 static void synth_control(struct mixer_control*c,unsigned cc,unsigned value){
     if(cc==0x14){if(am_synth_fader)am_synth_fader(value);return;}
-    if(cc>=0x10&&cc<=0x12)synth_set_slot(c,mixer_view_synth_slot(c->view.synth_cursor,cc-0x10,c->shift?1:0),value);
+    if(cc>=0x10&&cc<=0x12)synth_set_slot(c,mixer_view_synth_slot(c->view.synth_keys?MIXER_SYNTH_KEYS_PAGE:c->view.synth_cursor,cc-0x10,c->shift?1:0),value);
     else if(cc==0x64){int d=value>64?(int)value-128:value==64?0:(int)value;if(d){
         { /* encoder turns the pages of the open module (Keys has one; +/- change the module) */
             unsigned cur=c->view.synth_cursor,first=mixer_view_synth_first_page(mixer_view_synth_module(cur));
@@ -498,10 +506,18 @@ static int source_button(struct mixer_control*c,enum mixer_action action){
     else if(action==MIXER_SELECT&&tab==2){
         if(c->view.cursor==0)c->view.input_edit^=1;
         else if(c->view.source_page!=1&&c->view.cursor==1)source_mode(c,!c->desired.source_split);
-        else if(c->view.cursor==2||c->view.source_page==1){c->desired.source_monitor[id]^=1;changed(c);}
+        else if(c->view.cursor==2||c->view.source_page==1)source_monitor_set(c,id,!c->desired.source_monitor[id]);
         else c->view.input_edit^=1;
     }
     return 1;
+}
+static void source_monitor_set(struct mixer_control*c,unsigned id,unsigned enabled){
+    if(id==SOURCE_SYNTH)c->desired.source_monitor[id]=(unsigned char)enabled;
+    else{
+        if(rear_native_monitor_set&&!rear_native_monitor_set(enabled?2:0)){c->message="Monitor unavailable";return;}
+        for(unsigned i=SOURCE_REAR_STEREO;i<MIXER_SOURCES;++i)c->desired.source_monitor[i]=(unsigned char)enabled;
+    }
+    changed(c);
 }
 static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset){
     if(!c->view.source_page||c->view.source_tab==1)return 0;
@@ -511,7 +527,7 @@ static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset
     else if(cc==0x11){c->desired.source_output[id]=(unsigned char)(reset?0:value*9/128);changed(c);}
     else if(cc==0x12){
         if(c->view.source_tab==2&&c->shift&&c->view.source_page!=1)source_mode(c,reset?0:value>=64);
-        else{c->desired.source_monitor[id]=(unsigned char)(reset?1:value>=64);changed(c);}
+        else source_monitor_set(c,id,reset?1:value>=64);
     }else if(cc==0x64&&!reset){int delta=value>64?(int)value-128:value==64?0:(int)value;
         if(c->view.source_tab==2){if(c->view.input_edit){
             if(c->view.cursor==3){int source=rear_native_source?rear_native_source():-1;int next=(int)source_input_choice(source)+delta;next=next<0?0:next>2?2:next;
@@ -539,10 +555,19 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(action==MIXER_RECORD){
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
     if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
+        if(down&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming&&am_synth_record_mode_get&&am_synth_record_mode_get()){
+            c->message="Audio: press Sample Record";c->owned_buttons|=bit;return 1;
+        }
         if(down&&c->shift&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming){
+            if(am_synth_record_mode_get&&am_synth_record_mode_get()){c->message="Audio: use Sample Record";c->owned_buttons|=bit;return 1;}
             synth_release_all(c);int state=workflow_synth_record_toggle();
-            c->message=state>0?"MIDI trial: empty A16":state==0?"MIDI trial off":state==-2?"Synth data read-only":state==-3?"Synth binding unavailable":"A16 must be empty";
+            c->message=state>0?"MIDI notes: ready":state==0?"MIDI trial off":state==-2?"Synth data read-only":state==-3?"Synth binding unavailable":"No free Synth note slot";
             c->owned_buttons|=bit;return 1;
+        }
+        if(down&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming&&am_synth_record_mode_get&&!am_synth_record_mode_get()&&workflow_synth_record_ensure){
+            int state=workflow_synth_record_ensure();
+            if(state<=0){c->message=state==-1?"MIDI: No free Synth note slot":"MIDI binding unavailable";c->owned_buttons|=bit;return 1;}
+            c->message="MIDI notes: Seq Rec + Play";
         }
 #endif
         return 0;
@@ -604,6 +629,11 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
             c->view.source_page=1;c->view.source_tab=0;c->view.page=MIXER_OVERVIEW;c->view.master=0;
 #endif
             if(music_global_sync)music_global_sync(1);}
+        else if(action==MIXER_B2&&c->shift&&am_synth_record_mode_set){
+            if((rear_native_busy&&rear_native_busy())||(song_ui_arrange_midi_status&&song_ui_arrange_midi_status(NULL))||(step_native_transport_state&&(step_native_transport_state()&4u))){c->message="Finish recording before changing type";return 1;}
+            synth_release_all(c);unsigned mode=am_synth_record_mode_get?am_synth_record_mode_get():0;
+            c->message=am_synth_record_mode_set(!mode)?(mode?"Record MIDI: Seq Rec + Play":"Record Audio: use Sample Record"):"Synth record setting unavailable";
+        }
         else if(action==MIXER_B3&&am_synth_note){
             /* Hold the last 16 Levels note played (C4 if none yet); with Hold on, B3 moves it to a newer note, otherwise releases. */
             unsigned want=c->synth_last?c->synth_last:60u;
@@ -1404,7 +1434,7 @@ static float takeover_target(struct mixer_control*c,unsigned cc){
 #elif defined(MPC_MULTI_INPUT_STAGE1)
  if(c->view.source_page){unsigned id=source_id(c->view.source_page);return cc==0x10||cc==0x14?source_channel_get(id,SOURCE_LEVEL)*127.f/720.f:cc==0x11?source_channel_get(id,SOURCE_PAN)*127.f/200.f:cc==0x12?source_channel_get(id,SOURCE_MONITOR)*127.f:-1.f;}
 #endif
- if(c->view.synth_page){int id=cc>=0x10&&cc<=0x12?mixer_view_synth_slot(c->view.synth_cursor,cc-0x10,c->shift?1:0):-1;return id<0||!mixer_view_synth_frac?-1.f:mixer_view_synth_frac(&c->view,id)*127.f;} /* synth K knobs follow the MIDI config takeover too */
+ if(c->view.synth_page){int id=cc>=0x10&&cc<=0x12?mixer_view_synth_slot(c->view.synth_keys?MIXER_SYNTH_KEYS_PAGE:c->view.synth_cursor,cc-0x10,c->shift?1:0):-1;return id<0||!mixer_view_synth_frac?-1.f:mixer_view_synth_frac(&c->view,id)*127.f;} /* synth K knobs follow the MIDI config takeover too */
  if(c->naming||c->view.fx_delete||c->view.page==MIXER_INSPECT||c->view.input_tuner)return -1;
  struct mixer_channel*ch=selected(c);unsigned k=cc-0x10;
  if(cc==0x14){float db=ch->mix.level_db;return !isfinite(db)?0:db<=0?1+(db+60)*102/60:103+db*4;}
@@ -1453,7 +1483,7 @@ int mixer_control_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t 
 #elif defined(MPC_MULTI_INPUT_STAGE1)
  if(source_context)source_context=1+source_id(source_context);
 #endif
- const unsigned context[]={c->view.master,c->view.primary,c->view.selected,c->view.page,c->shift,c->view.fx_slot,c->parameter_page,c->catalog,c->view.fx_parameters,c->view.catalog_filter,c->view.synth_page?c->view.synth_cursor+1:0,source_context};
+ const unsigned context[]={c->view.master,c->view.primary,c->view.selected,c->view.page,c->shift,c->view.fx_slot,c->parameter_page,c->catalog,c->view.fx_parameters,c->view.catalog_filter,c->view.synth_page?c->view.synth_cursor+1:0,c->view.synth_keys,source_context};
  for(unsigned i=0;i<sizeof(context)/sizeof(context[0]);++i)key=key*257+context[i]+1;
  // Keep independent histories per physical control and parameter binding.
  unsigned fresh=!c->takeover[slot].valid||c->takeover[slot].key!=key||c->takeover[slot].mode!=mode||fabsf(c->takeover[slot].expected-target)>.01f;
@@ -1487,6 +1517,13 @@ int mixer_control_exit_requested(struct mixer_control*c)
 void mixer_control_tick(struct mixer_control*c)
 {
     if(!c||c->submitted)return;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(rear_native_monitor){int mode=rear_native_monitor();if(mode>=0&&mode<=2){
+        for(unsigned i=SOURCE_REAR_STEREO;i<MIXER_SOURCES;++i)if(c->desired.source_monitor[i]!=(mode!=0)){
+            c->desired.source_monitor[i]=(unsigned char)(mode!=0);changed(c);
+        }
+    }}
+#endif
     if(c->synth_hold&&am_synth_hold_get&&am_synth_hold_get()<0)c->synth_hold=0;
     if(!c->dirty&&c->history_request){
         int next=(int)c->history_pos+c->history_request;

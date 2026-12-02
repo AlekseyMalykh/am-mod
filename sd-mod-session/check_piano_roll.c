@@ -29,7 +29,25 @@ static struct pr_note note(int pad,int64_t tick,int64_t duration,int tune,int sl
  n.event.data[22]=0x5a;n.event.data[34]=37;n.event.data[36]=3;encode(NULL,&n,&n.event);return n;
 }
 static int64_t dur(const struct step_event*e){int64_t d;memcpy(&d,e->data+24,8);return d;}
+static void check_gate_groups(void){
+ struct piano_roll p;assert(pr_init(&p,(struct pr_ops){NULL,encode,commit}));
+ struct pr_note n[2]={note(0,120,50,-12,2),note(0,360,300,7,4)};unsigned char loaded[128]={1};
+ assert(pr_load(&p,n,2,3840,1,loaded));
+ for(int layer=PR_PADS;layer<=PR_CHOP;++layer){
+  pr_view_layer(&p,layer,0);pr_select_all(&p);
+  assert(pr_edit(&p,0,0,120,0)&&p.plan.added_count==2);
+  assert(dur(p.plan.added)==170&&dur(p.plan.added+1)==420);
+  for(unsigned i=0;i<2;++i){struct step_event e=p.plan.added[i];int64_t original=dur(&n[i].event);memcpy(e.data+24,&original,8);assert(!memcmp(&e,&n[i].event,sizeof e));}
+  assert(pr_edit(&p,0,0,-9999,0)&&p.edit_length_delta==-49);
+  assert(dur(p.plan.added)==1&&dur(p.plan.added+1)==251);
+  assert(pr_edit(&p,0,0,p.edit_length_delta+1,0)&&dur(p.plan.added)==2&&dur(p.plan.added+1)==252);
+  p.notes[1].selected=0;assert(pr_edit(&p,0,0,1,0)&&p.plan.added_count==1&&dur(p.plan.added)==51);
+  assert(!memcmp(&p.notes[0].event,&n[0].event,sizeof n[0].event));
+ }
+ pr_destroy(&p);puts("PASS single/group Pad/Tune/Chop length: unequal gates retain differences, exact bounds/reversal and unchanged packed event fields");
+}
 int main(void){
+ check_gate_groups();
  struct piano_roll p;assert(pr_init(&p,(struct pr_ops){NULL,encode,commit}));
  sequence[0]=note(0,119,50,0,0);sequence[1]=note(1,360,300,7,3);sequence[2]=sequence[1];count=3;reload(&p);
  assert(p.row_count==3&&p.rows[0]==0&&p.rows[1]==1&&p.rows[2]==127); /* Ascending numeric rows, rendered bottom-up. */

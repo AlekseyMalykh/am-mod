@@ -13,6 +13,11 @@ int am_synth_archive_snapshot(struct am_synth_binding*,uint64_t*revision,unsigne
 enum am_synth_archive_edit am_synth_archive_replace(const struct am_synth_binding*,uint64_t revision);
 uint64_t am_synth_archive_generation(void);
 int am_synth_archive_loading(void);
+/* MIDI is the default for new/legacy projects. Getter is lock-free for input routing;
+ * setter is UI-only and participates in the project archive transaction. */
+enum am_synth_record_mode {AM_SYNTH_RECORD_MIDI,AM_SYNTH_RECORD_AUDIO};
+unsigned am_synth_record_mode_get(void);
+int am_synth_record_mode_set(unsigned mode);
 /* Native named optional field `amSynthV1`; stage at load, commit only on a
  * successful outer read. Native compression/file commit remain unchanged. */
 void am_synth_archive_save(void*data,void*archive,void(*original)(void*,void*));

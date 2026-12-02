@@ -224,6 +224,8 @@ int pr_edit(struct piano_roll*p,int64_t time_delta,int row_delta,int64_t length_
  }
  time_delta=bounded64(time_delta,lo,hi);if(length_delta)length_delta=bounded64(length_delta,lenlo,lenhi);
  row_delta=bounded(row_delta,rowlo,rowhi);if(velocity_delta)velocity_delta=bounded(velocity_delta,vlo,vhi);
+ p->edit_time_delta=time_delta;p->edit_length_delta=length_delta;
+ p->edit_row_delta=row_delta;p->edit_velocity_delta=velocity_delta;
  for(unsigned i=0;i<p->count;++i)if(p->notes[i].selected){struct pr_note n=p->notes[i];struct step_event result;
   n.event.time+=time_delta;set_duration(&n.event,duration(&n.event)+length_delta);
   if(p->layer==PR_PADS)n.sound+=row_delta;else if(p->layer==PR_TUNE)n.tune+=row_delta;else n.slice+=row_delta;

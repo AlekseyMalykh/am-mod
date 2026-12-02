@@ -12,6 +12,10 @@ tracked+=['src/ui_list_geometry.h']
 tracked+=['src/arrangement_native_material.h']
 tracked+=['check_pattern_rgb.c','check_pad_colour_rgb.c','src/phone_input.c','src/mixer_leds.h','src/mixer_control.h']
 tracked+=['check_roll_gestures.inc']
+tracked+=['src/piano_roll_transport.inc']
+tracked+=['src/synth_archive.h','src/synth_binding.h','src/synth.h']
+tracked+=['src/pattern_library.h']
+
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
 before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')

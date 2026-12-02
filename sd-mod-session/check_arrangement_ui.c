@@ -6,6 +6,10 @@
 #undef SONG_UI_PROOF_MAIN
 static unsigned transport_state=2;
 unsigned step_native_transport_state(void){return transport_state;}
+static int transport_sequence=127;
+void step_native_transport_view(struct step_transport_view*out){*out=(struct step_transport_view){transport_state,1,transport_sequence,0,0,960};}
+static int64_t transport_ticks;
+int64_t step_native_clock_ticks(uint64_t*serial,unsigned*running){if(serial)*serial=1;if(running)*running=(transport_state&3u)==3u;return transport_ticks;}
 /* Song handoff fixture. The real reused editor is tested with poisoned
  * Events pointers in check_pattern_ui_native.c, not duplicated here. */
 static void transition_insert(void**ctx,void*song,long step,int seq,int rep){
@@ -29,9 +33,10 @@ static FILE*draw_trace;
 static uint32_t trace_ink;static float trace_size;
 static int drawn_menu_rows,thumb_y,thumb_h,grid_probe,grid_lines_seen;
 static unsigned char grid_positions[320];
-static int grid_value_seen;
+static int grid_value_seen,swatch_probe,swatches_drawn;
+static unsigned preview_note_probe,preview_note_count;static int preview_note_y[16],preview_note_w[16];
 static void ink(void*g,uint32_t c){(void)g;trace_ink=c;}
-static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
+static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
 static void font_make(uint64_t*f,int face,float size){(void)face;*f=0;trace_size=size;}
 static void label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
     (void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
@@ -58,6 +63,8 @@ static void action(unsigned id){
     assert(pick>=0);turn(DATA_ENCODER,(unsigned)(pick-arrange_pick)&127,0);press(B3,0);
 }
 static void shot(void){paint(screen_obj,(void*)0x10);}
+#include "check_arrange_pitch_preview.inc"
+#include "check_arrange_track_focus.inc"
 int main(int argc,char**argv){
     assert(argc==3);assert(!sequential_main(2,argv));
     screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);
@@ -97,7 +104,7 @@ int main(int argc,char**argv){
     press(MINUS,1);assert(pt_arr_info(&a)&&a.clips==1);press(PLUS,1);assert(pt_arr_info(&a)&&a.clips==2);
     press(0x6f,0);turn(DATA_ENCODER,125,0);assert(arrange_cursor==0);press(0x6f,0);action(7);assert(pt_arr_info(&a)&&a.clips==1);shot();
     phase="Copy reference to second track and non-destructive rejected overlap";
-    action(2);action(0);assert(arrange_row==1);turn(DATA_ENCODER,8,0);action(3);assert(pt_arr_info(&a)&&a.clips==2&&pt_count()==1);shot();
+    action(2);action(0);assert(arrange_row==1);turn(DATA_ENCODER,8,0);action(3);assert(pt_arr_info(&a)&&a.clips==2&&pt_count()==2);shot();
     uint64_t revision=a.revision;action(3);assert(pt_arr_info(&a)&&a.revision==revision&&a.clips==2);press(B1,0);
     action(8);struct pt_arr_track t;assert(pt_arr_track_at(1,&t)&&t.muted);action(9);assert(pt_arr_track_at(1,&t)&&t.solo);
     phase="Zoom/scroll, boundary Chop refused, delete requires confirmation";
@@ -135,6 +142,17 @@ int main(int argc,char**argv){
     turn(K1,0,0);assert(arrange_pick==0);turn(K1,127,0);assert(arrange_pick==arrange_action_count()-1);
     press(B1,0);action(1);assert(arrange_menu==2);shot();press(B1,0);
     fclose(draw_trace);draw_trace=timeline_trace;
+    phase="Range selected by Shift B2 survives DATA confirmation and repeated clicks";
+    struct pt_arr_clip range_a,range_b;assert(pt_arr_clip_at(0,&range_a)&&pt_arr_clip_at(1,&range_b));
+    int64_t keep_cursor=arrange_cursor;int keep_row=arrange_row;
+    arrange_cursor=0;arrange_row=0;arrange_selected=0;arrange_multi_count=0;arrange_range=0;
+    press(B2,1);assert(arrange_range&&arrange_anchor==0&&arrange_anchor_row==0);
+    arrange_cursor=range_a.start+range_a.length>range_b.start+range_b.length?range_a.start+range_a.length:range_b.start+range_b.length;
+    arrange_row=1;press(0x6f,0);assert(!arrange_range&&arrange_multi_count==2&&arrange_is_multi(range_a.id)&&arrange_is_multi(range_b.id));
+    press(0x6f,0);assert(!arrange_multi_count&&!arrange_selected);
+    assert(!arrange_multi_count);arrange_cursor=keep_cursor;arrange_row=keep_row;
+    puts("PASS Arrange selection: Shift B2 rectangle confirms all overlapping blocks on DATA; next DATA on empty space clears group");
+    arrange_selected=range_a.id;action(21);assert(arrange_menu==8);swatch_probe=1;swatches_drawn=0;shot();swatch_probe=0;assert(swatches_drawn==6);press(B1,0);arrange_selected=0;
     puts("PASS screen navigation: fader up selects top, down selects bottom; zoom up increases row size; full menu viewport and scrollbar ends, knobs retain direction");
     phase="Play/Record held locally; Stop stays native; Shift B1 toggles Arrange";
     press(0x52,0);press(0x50,0);assert(!song_ui_owns(PHONE_BUTTON,0x51,0,1));
@@ -166,8 +184,8 @@ int main(int argc,char**argv){
     press(0x6f,0);turn(DATA_ENCODER,6,0);press(B2,1);turn(DATA_ENCODER,1,0);assert(arrange_range);shot();
     press(B3,1);assert(atomic_load(&arrangement_editor)&&pt_count()==2);press(B1,0);
     assert(pt_arr_clip_at(1,&fresh)&&fresh.start==7680&&fresh.length==1920);shot();
-    action(2);turn(DATA_ENCODER,4,0);action(3);assert(pt_arr_info(&a)&&a.clips==3);struct pt_arr_clip copied;assert(arrange_clip(arrange_selected,&copied)&&copied.pattern==fresh.pattern);
-    action(15);assert(pt_count()==3&&arrange_clip(copied.id,&copied)&&copied.pattern!=fresh.pattern);press(MINUS,1);assert(pt_count()==2&&arrange_clip(copied.id,&copied)&&copied.pattern==fresh.pattern);
+    action(2);turn(DATA_ENCODER,4,0);action(3);assert(pt_arr_info(&a)&&a.clips==3);struct pt_arr_clip copied;assert(arrange_clip(arrange_selected,&copied)&&copied.pattern!=fresh.pattern);
+    uint64_t copied_pattern=copied.pattern;action(15);assert(pt_count()==4&&arrange_clip(copied.id,&copied)&&copied.pattern!=copied_pattern);press(MINUS,1);assert(pt_count()==3&&arrange_clip(copied.id,&copied)&&copied.pattern==copied_pattern);
     assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
     FILE*direct_trace=draw_trace;char separate_path[4096];snprintf(separate_path,sizeof separate_path,"%s-separate.txt",argv[2]);draw_trace=fopen(separate_path,"w");assert(draw_trace);
     press(B1,0);arrange_cursor=7680;shot();action(13);assert(atomic_load(&arrangement_editor)&&bridge_clip==fresh.id&&bridge_separated);
@@ -200,6 +218,39 @@ int main(int argc,char**argv){
     arrange_play_commit(&saved_ref,"fixture");atomic_store(&shown,0);
     FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,service_sequence);
     assert(atomic_load(&arrange_service_busy));
+    /* Native Song playback remains [128 x1], independently of the real
+     * editor property. No transport command is issued on exit or return. */
+    arrange_play_state=2;int play_ops=ops;
+    /* A queued service selection is not evidence that the audio player has
+     * switched yet. Restoring here raced native preparation in the full VM. */
+    transport_sequence=3;song_ui_prepare_editor();assert(FIELD(sequencer_obj,0x1c8,void*)==service_sequence&&ops==play_ops);
+    /* Sample handoff can temporarily remove NowPosition's source model.
+     * Before actual playback this must wait; afterwards restore the editor. */
+    transport_sequence=-1;arrange_was_running=0;song_ui_prepare_editor();
+    assert(FIELD(sequencer_obj,0x1c8,void*)==service_sequence&&ops==play_ops);
+    arrange_was_running=1;song_ui_prepare_editor();
+    assert(FIELD(sequencer_obj,0x1c8,void*)==sequences[3]&&ops==play_ops);
+    FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,service_sequence);
+    transport_sequence=127;
+    int bar,beat;arrange_play_from=15360;transport_ticks=960;
+    int64_t progress,duration;arrange_play_end=23040;
+    assert(song_ui_arrange_progress(&progress,&duration)&&progress==16320&&duration==23040);
+    assert(song_ui_arrange_position(&bar,&beat)&&bar==4&&beat==1);
+    arrange_play_to=23040;transport_ticks=8640;
+    assert(song_ui_arrange_progress(&progress,&duration)&&progress==960&&duration==7680);
+    assert(song_ui_arrange_position(&bar,&beat)&&bar==4&&beat==1);
+    arrange_play_from=arrange_play_to=transport_ticks=arrange_play_end=0;
+    song_ui_prepare_editor();assert(FIELD(sequencer_obj,0x1c8,void*)==sequences[3]&&ops==play_ops);
+    assert(step_count==1&&steps[0][0]==ARRANGE_SLOT&&song_ui_arrange_playback());
+    FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,sequences[2]);
+    song_ui_prepare_editor();assert(arrange_saved_selection==2);
+    /* A loop's native selection notification cannot reclaim the editor. */
+    FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,service_sequence);
+    song_ui_prepare_editor();assert(FIELD(sequencer_obj,0x1c8,void*)==sequences[2]&&ops==play_ops);
+    atomic_store(&shown,1);arrange_open();assert(arrange_cursor==5760&&transport_state==3&&ops==play_ops);
+    atomic_store(&shown,0);
+    /* Keep the pre-existing stopped restoration proof below as well. */
+    arrange_saved_selection=3;FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,service_sequence);
     unsigned char rec[16]={0};rec[8]=0x50;rec[9]=1;
     assert(song_ui_owns(PHONE_BUTTON,0x50,0,1)&&song_ui_button(rec,0));
     rec[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x50,0,0)&&song_ui_button(rec,0));
@@ -211,6 +262,13 @@ int main(int argc,char**argv){
     assert(song_ref_any(&saved_ref));arrange_play_commit(&saved_ref,"fixture");
     FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,sequences[2]);
     arrange_song_restore();arrange_sequence_restore_tick();assert(FIELD(sequencer_obj,0x1c8,void*)==sequences[2]);
+    /* Stop can restore Song steps while the editor is already ordinary;
+     * a queued native step notification must still be repaired afterwards. */
+    assert(song_ref_any(&saved_ref));arrange_play_commit(&saved_ref,"fixture");
+    FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,sequences[2]);
+    arrange_song_restore();assert(arrange_restore_selection==2);
+    FN(0x13cf750,void(*)(void*,void*))((char*)sequencer_obj+0x178,service_sequence);
+    pending_row=-1;arrange_sequence_restore_tick();assert(FIELD(sequencer_obj,0x1c8,void*)==sequences[2]);
     arrange_play_state=0;arrange_epoch=pt_epoch();atomic_store(&arrangement_active,1);
     forget(screen_obj);assert(!screen&&atomic_load(&arrangement_active)&&arrange_detached);
     pt_reset();song_ui_tick();assert(!atomic_load(&arrangement_active)&&!atomic_load(&arrange_return_available));
@@ -219,6 +277,8 @@ int main(int argc,char**argv){
     arrange_sequence_restore_tick();assert(arrange_restore_selection<0&&!atomic_load(&arrange_service_busy));
     puts("PASS Arrange transitions: retained screen/session, running return, paired native Record protection, real ARM native sequence property restored after Stop, user selection preserved, stale project discarded");
     puts("PASS Arrange direct workflow: B3 New/Open/Edit/Apply, DATA selection, B2 range length, preview/cancel without Store writes, one-step Undo, atomic variation of one reference, unassigned fresh project, stale held DATA release and original native Song untouched");
+    check_track_focus();
+    check_pitch_preview();
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

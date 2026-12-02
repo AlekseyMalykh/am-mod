@@ -24,11 +24,16 @@ int pt_history(int direction);
 int pt_notes(unsigned,struct pr_note*,unsigned,unsigned char[128]);
 int pt_note_number(unsigned,int pad);
 int pt_pad_number(unsigned,int note);
+/* Return the single Synth carrier only when every stored route matches its binding. */
+int pt_pattern_synth_pad(unsigned,const char*program,unsigned carrier);
 int pt_encode(unsigned,const struct pr_note*,struct step_event*);
 int pt_commit(unsigned,const struct pr_plan*);
 struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,read_only;};
 struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;};
 struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;};
+int pt_arr_duplicate(const uint64_t*,unsigned,uint64_t*); /* One transaction, with new tracks on overlap. */
+uint32_t pt_pattern_colour(unsigned); /* Zero: automatic colour. */
+int pt_arr_colours(const uint64_t*,unsigned,uint32_t);
 struct pt_arr_audio_take {unsigned track,pad,sources,tap,rate;uint64_t frames;int64_t start,length;char asset[128];};
 int pt_arr_audio_reserved(uint64_t mask[2]);
 int pt_arr_add_audio(const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first_clip,unsigned resolved_tracks[3]);
@@ -41,6 +46,8 @@ int pt_arr_clips_mute(const uint64_t*ids,unsigned n,int muted);
 int pt_pattern_index(uint64_t);
 int pt_arr_add_track(const char*,uint64_t*);
 int pt_arr_add_clip(uint64_t,unsigned,int64_t,int64_t,uint64_t*);
+int pt_arr_copy_independent(uint64_t source,uint64_t track,int64_t start,uint64_t *clip);
+int pt_arr_paste_independent(const struct pt_arr_clip*,uint64_t track,int64_t start,uint64_t *clip);
 int pt_arr_copy(uint64_t,uint64_t,int64_t,uint64_t*);
 int pt_arr_paste(const struct pt_arr_clip*,uint64_t,int64_t,uint64_t*);
 int pt_arr_move(uint64_t,uint64_t,int64_t);
@@ -59,9 +66,20 @@ int pt_arr_length(int64_t);
 /* One Store/history transaction. track=0 creates a track; template=0 makes
  * an explicitly unassigned draft. Other templates copy only owned routes. */
 int pt_arr_new_pattern(uint64_t track,uint64_t route_template,int64_t start,int64_t length,uint64_t*clip);
+/* One MIDI take, one history transaction; no native sequence or WAV is created. */
+int pt_arr_record_synth(uint64_t track,int64_t start,int64_t length,const struct step_event*,unsigned,
+                      const char*program,unsigned carrier,uint64_t epoch,uint64_t revision,uint64_t*clip);
+/* Joint audio/MIDI take; copied values, one atomic Store publication. */
+int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const struct step_event*,unsigned,
+ const char*program,unsigned carrier,const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first,unsigned resolved[3]);
 int pt_arr_variation(uint64_t clip);
 int pt_arr_edit_clip(uint64_t clip,uint64_t track,int64_t start,int64_t length,uint64_t expected_revision);
 int pt_pattern_assigned(unsigned index);
+int pt_pattern_pad_matches(unsigned index,unsigned pad,const char *program);
+int pt_pattern_mutes_get(unsigned index,uint64_t out[2]);
+int pt_pattern_row_toggle(unsigned index,unsigned pad,uint64_t revision,int *muted);
+/* Refresh derived source-sequence masks; 1 changed, 2 unchanged, 0 refused. */
+int pt_sequence_mutes_refresh(void);
 /* Snapshot must match the displayed complete Pattern, including duplicates.
  * copy=0 removes selected events from only this clip's new remainder.
  * copy=1 leaves the original clip intact. One history transaction. */
@@ -69,6 +87,7 @@ int pt_arr_separate(uint64_t clip,uint64_t pattern,uint64_t serial,
     const struct pr_note*,unsigned count,int copy,uint64_t*result_clip);
 /* Live Seq blocks (Arrange v2 stage 2). UI owner. Events are copied stock notes. */
 int pt_link_seq(unsigned index);
+int pt_arr_add_sequence_copy(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],uint64_t*clip);
 int pt_arr_add_link(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],uint64_t*clip);
 int pt_link_sync(unsigned index,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128]);
 const char*pt_error(void);

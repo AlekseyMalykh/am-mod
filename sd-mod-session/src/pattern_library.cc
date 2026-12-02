@@ -44,7 +44,8 @@ Result Library::split(std::shared_ptr<const Snapshot>source,const std::vector<Id
     if(result!=Result::ok)return result;
     Library pending=*this;
     for(const auto&part:parts.parts()){
-        LibraryEntry entry;ExtractionInfo info;entry.part=true;
+        LibraryEntry entry;
+    ExtractionInfo info;entry.part=true;
         result=extract(parts,part.id,0,source->length(),BoundaryPolicy::onsets_only,pending.next,entry.pattern,info);
         if(result!=Result::ok)return result;
         Pattern full;result=expanded(entry.pattern,source->routes(),get,full);if(result!=Result::ok)return result;entry.pattern=std::move(full);
@@ -66,7 +67,11 @@ Result Library::window(unsigned index,std::int64_t begin,std::int64_t end,am_mid
     if(result!=Result::ok)return result;
     Part part;part.id=1;for(const auto&e:source->events())part.events.push_back(e.id);
     Parts parts;result=Parts::manual(source,{part},parts);if(result!=Result::ok)return result;
-    LibraryEntry value;value.name=entry.name+" extract";ExtractionInfo info;
+    LibraryEntry value;value.name=entry.name+" extract";
+    value.colour=entry.colour;
+    if(entry.link<0)value.mask=entry.mask;
+    else for(unsigned pad=0;pad<128;++pad)if((entry.source_mutes[pad/64]>>(pad%64))&1)value.mask[pad>>3]|=(unsigned char)(1u<<(pad&7));
+    ExtractionInfo info;
     result=extract(parts,1,begin,end,BoundaryPolicy::onsets_only,next,value.pattern,info);if(result!=Result::ok)return result;
     Pattern full;result=expanded(value.pattern,entry.pattern.routes(),get,full);if(result!=Result::ok)return result;value.pattern=std::move(full);
     return append(*this,std::move(value));
@@ -74,6 +79,9 @@ Result Library::window(unsigned index,std::int64_t begin,std::int64_t end,am_mid
 Result Library::variation(unsigned index){
     if(index>=entries.size())return Result::invalid;
     LibraryEntry value;value.name=entries[index].name+" var";
+    value.colour=entries[index].colour;
+    if(entries[index].link<0)value.mask=entries[index].mask;
+    else for(unsigned pad=0;pad<128;++pad)if((entries[index].source_mutes[pad/64]>>(pad%64))&1)value.mask[pad>>3]|=(unsigned char)(1u<<(pad&7));
     Result result=Pattern::variation(entries[index].pattern,next,value.pattern);return result==Result::ok?append(*this,std::move(value)):result;
 }
 Result Library::empty(std::int64_t length,const std::vector<Route>&routes,am_midi_choice_get get){
@@ -93,6 +101,9 @@ Result Library::subset(unsigned index,const std::vector<unsigned char>&selection
     for(unsigned i=0;i<selection.size();++i){if(selection[i]>1)return Result::invalid;if(bool(selection[i])!=remainder)events.push_back(p.events()[i]);}
     if(events.empty())return Result::invalid;
     LibraryEntry value;value.name=source.name+(remainder?" rest":" rows");
+    value.colour=source.colour;
+    if(source.link<0)value.mask=source.mask;
+    else for(unsigned pad=0;pad<128;++pad)if((source.source_mutes[pad/64]>>(pad%64))&1)value.mask[pad>>3]|=(unsigned char)(1u<<(pad&7));
     Id id=next;Result result=Pattern::restore(id,p.id(),1,p.length(),p.routes(),events,get,value.pattern);
     if(result!=Result::ok)return result;
     result=append(*this,std::move(value));if(result==Result::ok)out=id;return result;

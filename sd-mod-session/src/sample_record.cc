@@ -45,6 +45,7 @@ float finite(float x){return std::isfinite(x)?x:0;}
 void put(unsigned char*p,uint32_t value,unsigned bytes){for(unsigned i=0;i<bytes;++i)p[i]=(unsigned char)(value>>(i*8));}
 bool write_all(int fd,const void*data,size_t size){auto*p=static_cast<const unsigned char*>(data);while(size){ssize_t n=write(fd,p,size);if(n<0&&errno==EINTR)continue;if(n<=0)return false;p+=n;size-=(size_t)n;}return true;}
 bool header(int fd,uint64_t frames,unsigned rate){unsigned char h[44]{};uint32_t size=(uint32_t)(frames*6);std::memcpy(h,"RIFF",4);put(h+4,size+36,4);std::memcpy(h+8,"WAVEfmt ",8);put(h+16,16,4);put(h+20,1,2);put(h+22,2,2);put(h+24,rate,4);put(h+28,rate*6,4);put(h+32,6,2);put(h+34,24,2);std::memcpy(h+36,"data",4);put(h+40,size,4);return lseek(fd,0,SEEK_SET)==0&&write_all(fd,h,sizeof h)&&fsync(fd)==0;}
+bool sync_directory(const char*path){int fd=open(path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return false;bool good=fsync(fd)==0;if(close(fd))good=false;return good;}
 void writer(unsigned index){
  context=index;
  int fd[3]={-1,-1,-1};unsigned char empty[44]{};
@@ -66,6 +67,12 @@ void writer(unsigned index){
  while(rec.users.load(std::memory_order_acquire))usleep(1000);
  if(!saved&&!rec.cancel.load()&&!rec.failure.load())rec.failure.store(EMPTY);
  for(unsigned g=0;g<rec.count;++g)if(fd[g]>=0){if(!rec.cancel.load()&&!rec.failure.load()&&!header(fd[g],saved,rec.config.rate))rec.failure.store(FILE_ERROR);if(close(fd[g]))rec.failure.store(FILE_ERROR);}
+ /* Publish READY only after both file contents and their directory entries are durable. */
+ if(!rec.cancel.load()&&!rec.failure.load()){
+  char parent[sizeof rec.directory];std::memcpy(parent,rec.directory,sizeof parent);char*slash=std::strrchr(parent,'/');
+  if(!slash)rec.failure.store(FILE_ERROR);
+  else{if(slash==parent)slash[1]=0;else *slash=0;if(!sync_directory(rec.directory)||!sync_directory(parent))rec.failure.store(FILE_ERROR);}
+ }
  rec.state.store(rec.cancel.load()?SAMPLE_RECORD_IDLE:rec.failure.load()?SAMPLE_RECORD_ERROR:SAMPLE_RECORD_READY,std::memory_order_release);
 }
 void add(unsigned g,const float*l,const float*r,float gl,float gr){for(unsigned n=0;n<block_frames;++n){rec.mix[g][0][n]+=finite(l?l[n]:0)*gl;rec.mix[g][1][n]+=finite(r?r[n]:0)*gr;}}

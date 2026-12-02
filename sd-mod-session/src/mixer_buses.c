@@ -1,4 +1,5 @@
 #include "mixer_buses.h"
+#include "fx_own.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -222,6 +223,9 @@ int mixer_buses_take_monitor(struct mixer_buses*b,struct mixer_fx_monitor*out)
 static void monitor_stage(void*user,const float*pcm,size_t frames,int after,float minimum_gain)
 {
     struct mixer_buses*b=user;
+    if(!after)fx_own_meter_reset();
+    else {float bands[3];b->collecting.processor_id=fx_own_meter(bands);
+        for(unsigned i=0;i<3;++i)b->collecting.band_reduction_db[i]=fmaxf(b->collecting.band_reduction_db[i],bands[i]);}
     unsigned n=MIXER_FX_MONITOR_FRAMES-b->monitor_frames;
     if(frames<n)n=(unsigned)frames;
     float peak=0;
@@ -251,6 +255,7 @@ static void monitor_stage(void*user,const float*pcm,size_t frames,int after,floa
     b->monitor_frames=0;
     b->collecting.input_peak=b->collecting.output_peak=b->collecting.key_peak=0;
     b->collecting.gain_reduction_db=0;
+    memset(b->collecting.band_reduction_db,0,sizeof b->collecting.band_reduction_db);
 }
 static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
 {
@@ -266,6 +271,7 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
             unsigned slot=(key-1)%FX_CHAIN_MAX;
             if(key!=b->monitor_key){
                 b->monitor_key=key;b->monitor_frames=0;
+                b->collecting.processor_id=0;memset(b->collecting.band_reduction_db,0,sizeof b->collecting.band_reduction_db);
                 b->collecting.input_peak=b->collecting.output_peak=b->collecting.key_peak=0;
                 b->collecting.gain_reduction_db=0;
                 b->collecting.channel=fx;b->collecting.slot=slot;

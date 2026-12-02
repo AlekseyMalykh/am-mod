@@ -8,9 +8,12 @@ assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193
 core=['src/pattern_tools.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
 core+=['src/arrangement_native_material.cc']
 tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/pattern_tools.h','src/arrangement.h','src/arrangement_native_plan.h','src/pattern_model.h','src/pattern_library.h','src/piano_roll.h','src/step_native.h','src/midi_event.h','src/phone_events.h','src/music_settings.h','src/startup_project.h','src/mixer_stems.h','src/phone_native.c','build_mixer_r27r.py','build/phone_hooks.h','check_arrangement_ui.c','check_song_ui.c','check_fx_native.c','verify_arrangement_ui.py']
-tracked+=['src/ui_list_geometry.h']
+tracked+=['src/ui_list_geometry.h','src/arrange_preview.inc','src/synth_archive.h','src/synth_binding.h','check_arrange_pitch_preview.inc','check_arrange_track_focus.inc']
 tracked+=['src/song_repeats.inc']
 tracked+=['src/arrangement_native_material.h']
+tracked+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc']
+tracked+=['src/pattern_library.h']
+
 digest=lambda:{s:sha(R/s) for s in tracked};before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808');checks=[]
 def run(args):subprocess.run(args,cwd=R,check=True)

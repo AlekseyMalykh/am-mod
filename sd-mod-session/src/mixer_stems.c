@@ -8,6 +8,7 @@
 #endif
 
 #include "mixer_live.h"
+#include "arrange_audio_clock.h"
 #include "mixer_archive.h"
 #include "fx_native.h"
 #include <errno.h>
@@ -187,6 +188,10 @@ static int stem_position(void*user,void*out,uint64_t*block)
     *block=j->frames;
     return 1;
 }
+static void begin_resample(void*,void*,unsigned);
+#ifdef MPC_ARRANGE_PCM_TRIAL
+extern int step_native_arrange_audio_export(void);
+#endif
 static void begin(void *context,void *writer,const char *path,unsigned rate,int with_fx)
 {
     if(!mixer_stems_available()||atomic_load(&job_open))return;
@@ -271,7 +276,17 @@ void mixer_stems_song_frame(void *context,void *writer,const char *path,unsigned
     song_context=context;
     if(!writer)return;
     unsigned request=atomic_exchange(&armed,0);
-    if(!request)return;
+    if(!request){
+#ifdef MPC_ARRANGE_PCM_TRIAL
+        if(step_native_arrange_audio_export()&&!atomic_load(&job_open)){
+            begin_resample(context,writer,rate);pthread_mutex_lock(&mutex);
+            if(job&&job->context==context){job->seq=1;fprintf(stderr,"ARRANGE_AUDIO_EXPORT primary Mixer path\n");}
+            else {atomic_fetch_add(&failed_count,1);fprintf(stderr,"ARRANGE_AUDIO_EXPORT preparation failed\n");}
+            pthread_mutex_unlock(&mutex);
+        }
+#endif
+        return;
+    }
     begin(context,writer,path,rate,request==2);
     if(!atomic_load(&job_open))atomic_fetch_add(&failed_count,1);
 }
@@ -363,7 +378,15 @@ int mixer_stems_offline_block(void*engine,void*clock,unsigned frames,uintptr_t p
     memcpy(&remaining,(char*)song_context+0x9f8,sizeof(remaining));
     unsigned count=remaining<frames?(unsigned)remaining:frames;
     mixer_live_rebind(j->live,engine,NULL);
-    int applied=mixer_live_render_offline(j->live,engine,clock,frames,program_vptr);
+    int applied;
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    if(step_native_arrange_audio_export()){
+        _Alignas(8) unsigned char position[88];
+        applied=am_arrange_audio_export_position(position,(char*)j->context+8,j->rate,j->frames)?mixer_live_render_offline_at(j->live,engine,clock,frames,program_vptr,position):0;
+    }
+    else
+#endif
+    applied=mixer_live_render_offline(j->live,engine,clock,frames,program_vptr);
     int valid=applied;
     if(j->resample&&!j->seq&&applied&&mixer_live_out_frames==frames){
         struct stem_writer*w=j->writer+8;

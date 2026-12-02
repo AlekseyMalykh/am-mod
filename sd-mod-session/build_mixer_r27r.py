@@ -14,7 +14,7 @@ O.mkdir(parents=True, exist_ok=True)
 subprocess.run(['python3', 'build_pad_lighting_menu.py'], cwd=R, check=True)
 frozen = json.loads((R / 'build/r23a/build-info.json').read_text())
 sources = frozen['compile_verification']['linked_sources'] + [
-    'src/chords.c', 'src/chords_ui.c', 'src/voice_guard.c', 'src/values_bipolar.c',
+    'src/chords.c', 'src/chords_ui.c', 'src/record_count_in.c', 'src/voice_guard.c', 'src/values_bipolar.c',
     'src/filter_spectrum.cc', 'src/takeover_native.c',
     'src/compressor_dsp.c', 'src/compressor_native.c', 'src/compressor_ui.c',
     'src/compressor_animation.c', 'src/compressor_image.cc',
@@ -38,12 +38,15 @@ multi_input_stage2 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE2') == '1'
 multi_input_stage3 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE3') == '1'
 multi_input_stage4 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE4') == '1'
 multi_input_stage5 = os.environ.get('AM_MOD_MULTI_INPUT_STAGE5') == '1'
+arrange_pcm_trial = os.environ.get('AM_MOD_ARRANGE_PCM_TRIAL') == '1'
+assert not arrange_pcm_trial or multi_input_stage5, 'Arrange PCM trial requires Stage 5'
 assert not multi_input_stage3 or multi_input_stage2,'Stage 3 requires source FX/routing'
 assert not multi_input_stage2 or multi_input_trial,'Stage 2 requires the independent input hook'
 if multi_input_trial:sources += ['src/source_channel.c']
 if multi_input_stage2:sources += ['src/source_mixer.c']
 if multi_input_stage3:sources += ['src/sample_record.cc','src/sample_record_ui.c']
 if multi_input_stage5:sources += ['src/arrange_audio_cache.cc']
+if arrange_pcm_trial:sources += ['src/arrange_audio_player.cc']
 pad_midi_trial = os.environ.get('AM_MOD_PAD_MIDI_RECORDING_TRIAL') == '1'
 pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
@@ -58,7 +61,13 @@ if pattern_tools_trial:sources += ['src/pattern_model.cc','src/pattern_library.c
 if pgm_probe:sources += ['src/program_native_probe.cc']
 sha = lambda b: hashlib.sha256(b).hexdigest()
 hashes = {s: sha((R / s).read_bytes()) for s in sources + ['build_mixer_r27r.py', 'build/phone_hooks.h', 'src/shift_badge.h', 'src/mod_build.h', 'src/spectrum_plot.h', 'src/screen_mirror_frame.h', 'src/usb_audio.h', 'src/fx_layout.inc', 'src/fx_visual.inc', 'src/fx_catalog.h', 'src/fx_amp_models.inc', 'src/piano_roll.h', 'src/piano_input.inc', 'src/poly_record.h', 'src/batch_copy.h', 'src/piano_roll_native.inc', 'src/midi_event.h', 'src/midi_context.h', 'src/midi_native.h', 'src/sample_live_tuner.h']}
+hashes['src/native_meter.h']=sha((R/'src/native_meter.h').read_bytes())
+hashes['src/record_count_in.h']=sha((R/'src/record_count_in.h').read_bytes())
+hashes['src/spectrum_trace.h']=sha((R/'src/spectrum_trace.h').read_bytes())
+for name in ('src/fx_advanced.h','src/fx_advanced.inc','src/fx_advanced_visual.inc','src/fx_own.h','src/mixer_buses.h'):
+    hashes[name]=sha((R/name).read_bytes())
 hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.h')})
+hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.inc')})
 for name in ('src/midi_file.h','src/midi_file_native.h','src/piano_roll_midi.inc'):hashes[name]=sha((R/name).read_bytes())
 hashes['src/usb_drive_lights.h']=sha((R/'src/usb_drive_lights.h').read_bytes())
 hashes['src/internal_storage.h']=sha((R/'src/internal_storage.h').read_bytes())
@@ -76,6 +85,7 @@ common = ['-O2', '-g', '-fPIC', '-Wall', '-Wextra', '-Werror', '-Ibuild',
           '-DMPC_SAMPLE_LIVE_TUNER=1', '-DMPC_MIDI_TOOLS=1', '-DMPC_USB_AUDIO=1', '-DMPC_MIXER_ARCHIVE=1', '-DMPC_MIXER_LIVE=1', '-DMPC_MIXER_AUTOBIND=1', '-DMPC_SONG_UI=1',
           '-mbranch-protection=standard']
 if os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0':common.append('-DMPC_MIDI_EVENTS=1')
+if arrange_pcm_trial:common.append('-DMPC_ARRANGE_PCM_TRIAL=1')
 if multi_input_trial:
     common.append('-DMPC_MULTI_INPUT_STAGE1=1')
     hashes['src/source_channel.h']=sha((R/'src/source_channel.h').read_bytes())

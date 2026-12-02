@@ -1,0 +1,158 @@
+/* Included in Arrange's UI owner. The audio worker still monitors the Synth;
+ * only copied native note values enter this take and the Pattern Store. */
+extern uint64_t workflow_synth_record_fault_serial(void) __attribute__((weak));
+static uint64_t arrange_midi_input_serial;
+static struct step_event arrange_midi_early[16];static unsigned arrange_midi_early_keys;
+static unsigned arrange_midi_punch,arrange_midi_early_gates;static uint64_t arrange_midi_start_ms,arrange_midi_gate_ms[16];
+struct arrange_midi_early_event{unsigned key,down;uint64_t at;struct step_event note;};
+static struct arrange_midi_early_event arrange_midi_buffer[64];static unsigned arrange_midi_buffer_count;
+
+int song_ui_arrange_midi_monitoring(void){return atomic_load(&arrangement_active)&&sample_record_ui_arranging()&&(!am_synth_record_mode_get||am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI);}
+static void arrange_midi_tick(void);
+static void arrange_midi_check_input(void){
+ if(workflow_synth_record_fault_serial&&workflow_synth_record_fault_serial()!=arrange_midi_input_serial)arrange_midi.fault=1;
+}
+static void arrange_midi_check_clock(int64_t tick){
+ /* A normal transport Stop may clear its clock. A running transport may not
+  * lose time or move backwards during this non-looping take. */
+ if((step_native_transport_state()&1u)&&(tick<0||tick<arrange_midi.last))arrange_midi.fault=1;
+}
+unsigned song_ui_arrange_midi_status(unsigned*notes){
+ if(notes)*notes=arrange_midi.count;
+ return atomic_load(&arrange_midi_phase);
+}
+static int64_t arrange_midi_clock(void){
+ unsigned running=0;int64_t tick=step_native_clock_ticks?step_native_clock_ticks(NULL,&running):-1;
+ return running&&tick>=0?arrange_song_tick(tick):-1;
+}
+static int arrange_midi_start(int64_t from){
+ struct pt_arrangement a;unsigned mode;uint64_t revision;
+ if(arrange_midi_audio||arrange_midi_pending||rear_native_busy()){say("Wait for the current take to save");return 0;}
+ if(arrange_loop||arrange_play_looping){say("Turn Loop off for a MIDI take");return 0;}
+ if(!pt_arr_info(&a)||a.read_only||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0||
+    !am_synth_archive_snapshot||!am_synth_archive_snapshot(&arrange_midi_binding,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN){say("Synth MIDI binding unavailable");return 0;}
+ if(from<0)from=arrange_midi_clock();
+ if(from<0||from>=a.length){say("MIDI clock unavailable or past song end");return 0;}
+ arrange_record_retarget(from); /* Repeated takes must not overlap a committed block. */
+ unsigned joint=sample_record_ui_audio_requested();if(joint&&!sample_record_ui_joint_routes()){say(sample_record_ui_notice());return 0;}
+ unsigned lane=sample_record_ui_midi_lane();arrange_midi_lane=lane;struct pt_arr_track track;
+ arrange_midi_track=pt_arr_track_at(lane,&track)?track.id:0;
+ if(pt_count()>=32||a.clips>=512||(!arrange_midi_track&&a.tracks>=32)){say("Free a Pattern / block / track before MIDI recording");return 0;}
+ am_arrange_midi_begin(&arrange_midi,from,pt_epoch());arrange_midi.active=0;
+ arrange_midi.grid=sample_record_ui_midi_grid();arrange_midi_early_keys=arrange_midi_buffer_count=arrange_midi_early_gates=0;arrange_midi_punch=!joint&&arrange_play_state==2;arrange_midi_audio=joint;arrange_midi_pending=0;
+ arrange_midi_low=127;arrange_midi_high=0;
+ arrange_midi_input_serial=workflow_synth_record_fault_serial?workflow_synth_record_fault_serial():0;
+ arrange_midi_revision=a.revision;atomic_store(&arrange_midi_phase,1);sample_record_ui_arm(0);
+ if(joint){
+  arrange_record_start_at=from;int ok=sample_record_ui_start_joint();arrange_record_start_at=-1;
+  if(!ok){atomic_store(&arrange_midi_phase,0);arrange_midi_audio=0;say(sample_record_ui_notice()[0]?sample_record_ui_notice():"Audio recorder unavailable");return 0;}
+ }else if(!arrange_play_state)arrange_play_start(from);
+ if(!arrange_play_state&&!joint){atomic_store(&arrange_midi_phase,0);say("Could not start MIDI transport");return 0;}
+ say("MIDI take: 16 Levels keys / Stop saves notes");return 1;
+}
+static void arrange_midi_publish(void){
+ if(!arrange_midi_pending)return;
+ arrange_midi_pending=0;uint64_t clip=0;pt_expect_epoch(arrange_midi.epoch);
+ int64_t length=arrange_midi.last-arrange_midi.from;if(length<1)length=1;
+ if(pt_arr_record_synth(arrange_midi_track,arrange_midi.from,length,arrange_midi.events,arrange_midi.count,
+      arrange_midi_binding.program_key,arrange_midi_binding.carrier,arrange_midi.epoch,arrange_midi_revision,&clip)){
+  arrange_selected=clip;struct pt_arrangement a;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);
+  say("Synth MIDI block saved; save project");
+ }else say(pt_error()[0]?pt_error():"MIDI take not added; retry");
+}
+static void arrange_midi_finish(void){
+ unsigned phase=atomic_exchange(&arrange_midi_phase,0);if(!phase)return;
+ arrange_midi_early_keys=arrange_midi_buffer_count=0;
+ if(record_count_in_active&&record_count_in_active())record_count_in_cancel();
+ if(phase==1){arrange_midi.active=0;arrange_midi_pending=0;
+  if(arrange_midi_audio){sample_record_native_cancel();arrange_record_take=0;arrange_midi_audio=0;}
+  if(arrange_play_state==1||arrange_play_state==4)arrange_play_stop(0);
+  say("MIDI take cancelled before Play");return;
+ }
+ arrange_midi_check_input();int64_t end=arrange_midi_clock();arrange_midi_check_clock(end);if(end<arrange_midi.last)end=arrange_midi.last;
+ am_arrange_midi_finish(&arrange_midi,end);
+ struct pt_arrangement limits;int valid=arrange_midi.epoch==pt_epoch()&&!arrange_midi.fault&&pt_arr_info(&limits);
+ arrange_midi_pending=valid&&arrange_midi.count;
+ if(arrange_midi_pending)am_arrange_midi_quantize(&arrange_midi,limits.length);
+ if(arrange_midi_audio){if(rear_native_busy())rear_native_stop();say("Saving audio + MIDI take");return;}
+ if(!valid){say("MIDI input / project / clock error: take not saved");return;}
+ if(!arrange_midi_pending){say("No MIDI notes played; no block created");return;}
+ arrange_midi_publish();
+}
+static int arrange_joint_complete(const struct sample_record_take_info*info,const unsigned*tracks){
+ if(atomic_load(&arrange_midi_phase))arrange_midi_finish();
+ arrange_midi_audio=0;arrange_record_take=0;
+ if(pt_epoch()!=arrange_record_epoch||!info->count||info->count>3||info->start<0||info->end<=info->start){arrange_midi_pending=0;return 0;}
+ struct pt_arr_audio_take takes[3]={0};
+ for(unsigned i=0;i<info->count;++i){takes[i].track=tracks[i];takes[i].pad=info->pads[i];takes[i].sources=info->sources[i];takes[i].tap=info->tap;takes[i].rate=info->rate;takes[i].frames=info->frames;takes[i].start=arrange_record_from+info->start;takes[i].length=info->end-info->start;snprintf(takes[i].asset,sizeof takes[i].asset,"%s",info->assets[i]);}
+ unsigned notes=arrange_midi_pending?arrange_midi.count:0;arrange_midi_pending=0;uint64_t first=0;unsigned resolved[3];
+ int64_t length=arrange_midi.last-arrange_midi.from;if(length<1)length=1;pt_expect_epoch(arrange_record_epoch);
+ int ok=pt_arr_record_bundle(arrange_midi_lane,arrange_midi.from,length,arrange_midi.events,notes,arrange_midi_binding.program_key,arrange_midi_binding.carrier,
+  takes,info->count,arrange_record_epoch,arrange_midi_revision,&first,resolved);
+ if(ok){struct pt_arrangement a;sample_record_ui_arrange_committed(resolved,info->count);arrange_selected=first;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);say(notes?"Audio + MIDI saved; save project":"Audio saved; no valid MIDI notes");}
+ else{say(pt_error()[0]?pt_error():"Take not added; WAV pads retained");report("ARRANGE_JOINT commit refused; WAV pads retained");}
+ repaint(screen);return ok;
+}
+static void arrange_joint_audio_missing(void){
+ if(atomic_load(&arrange_midi_phase))arrange_midi_finish();
+ arrange_midi_audio=0;arrange_midi_publish();
+}
+static void arrange_midi_tick(void){
+ unsigned phase=atomic_load(&arrange_midi_phase);if(!phase)return;
+ if(arrange_midi.epoch!=pt_epoch()){arrange_midi.active=0;atomic_store(&arrange_midi_phase,0);arrange_midi_audio=arrange_midi_pending=0;return;}
+ int64_t tick=arrange_midi_clock();
+ arrange_midi_check_input();if(phase==2)arrange_midi_check_clock(tick);
+ if(phase==1){
+  if(arrange_midi_audio&&!arrange_record_take)return;
+  if(arrange_play_state==2&&tick>=arrange_midi.from){
+   if(arrange_midi_punch&&record_count_in_wait){float bpm=record_count_in_tempo?record_count_in_tempo():120.f;int wait=record_count_in_wait(RCI_MIDI_PUNCH,bpm);if(wait<0){arrange_midi_finish();say("Count-in: choose tempo / meter");return;}if(wait)return;
+    if(record_count_in_active&&record_count_in_active()==RCI_MIDI_PUNCH){arrange_midi.from=arrange_midi.last=tick;record_count_in_finish(RCI_MIDI_PUNCH);}}
+
+   struct pt_arrangement a;if(!pt_arr_info(&a)){arrange_midi_finish();return;}
+   arrange_midi_revision=a.revision;if(arrange_midi_audio)arrange_record_revision=a.revision;arrange_midi.active=1;atomic_store(&arrange_midi_phase,2);
+   arrange_midi_start_ms=now_ms();
+   sample_record_ui_minimize(1);arrange_row=(int)arrange_midi_lane;
+   if(record_count_in_finish)record_count_in_finish(RCI_ARRANGE);
+   uint64_t held_at[16]={0};unsigned buffered=arrange_midi_buffer_count;arrange_midi_buffer_count=0;
+   float bpm=record_count_in_tempo?record_count_in_tempo():120.f;if(bpm<20||bpm>999)bpm=120;
+   for(unsigned i=0;i<buffered;++i){const struct arrange_midi_early_event*e=arrange_midi_buffer+i;unsigned key=e->key;
+    if(arrange_midi.held[key]){unsigned n=arrange_midi.held[key]-1;int64_t duration=(int64_t)((e->at-held_at[key])*bpm*960./60000.);if(duration<1)duration=1;memcpy(arrange_midi.events[n].data+24,&duration,8);arrange_midi.held[key]=0;arrange_midi_early_gates&=~(1u<<key);}
+    if(e->down){unsigned index=arrange_midi.count;song_ui_arrange_midi_input(key,&e->note);if(arrange_midi.count>index)arrange_midi.events[index].time=0;held_at[key]=e->at;arrange_midi_gate_ms[key]=e->at;arrange_midi_early_gates|=1u<<key;}
+   }
+   unsigned early=arrange_midi_early_keys;arrange_midi_early_keys=0;
+   for(unsigned key=0;key<16;++key)if(early&(1u<<key)){unsigned index=arrange_midi.count;song_ui_arrange_midi_input(key,arrange_midi_early+key);if(arrange_midi.count>index)arrange_midi.events[index].time=0;}
+
+  }else if(!arrange_play_state)arrange_midi_finish();
+ }else if(tick>=arrange_midi.last)arrange_midi.last=tick;
+ else if(!arrange_play_state||(step_native_transport_state()&3u)!=3u)arrange_midi_finish();
+}
+int song_ui_arrange_midi_input_at(unsigned key,const struct step_event*on,uint64_t at){
+ int timestamped=at!=0;if(!at)at=now_ms();
+ unsigned phase=atomic_load(&arrange_midi_phase);
+ if(phase==1){arrange_midi_tick();phase=atomic_load(&arrange_midi_phase);
+  if(phase==1&&key<16&&(!record_count_in_get||!record_count_in_get())){
+   if(arrange_midi_buffer_count>=64){arrange_midi.fault=1;return 0;}
+   struct arrange_midi_early_event*e=arrange_midi_buffer+arrange_midi_buffer_count++;e->key=key;e->down=on!=NULL;e->at=at;if(on)e->note=*on;return 1;
+  }
+  if(phase==1&&key<16){if(on){arrange_midi_early[key]=*on;arrange_midi_early_keys|=1u<<key;}else arrange_midi_early_keys&=~(1u<<key);return 1;}}
+ if(phase!=2||arrange_midi.epoch!=pt_epoch())return 0;
+ arrange_midi_check_input();
+ int64_t tick=arrange_midi_clock();if(tick<0){arrange_midi.fault=1;return 0;}
+ unsigned previous=key<16?arrange_midi.held[key]:0;
+ unsigned before=arrange_midi.count;int result=am_arrange_midi_input(&arrange_midi,key,on,tick);
+ if(result&&!on&&key<16&&(arrange_midi_early_gates&(1u<<key))&&previous){float bpm=record_count_in_tempo?record_count_in_tempo():120.f;if(bpm<20||bpm>999)bpm=120;
+  int64_t duration=(int64_t)((at-arrange_midi_gate_ms[key])*bpm*960./60000.);if(duration<1)duration=1;memcpy(arrange_midi.events[previous-1].data+24,&duration,8);arrange_midi_early_gates&=~(1u<<key);}
+ if(result&&on&&arrange_midi.count>before){
+  if(timestamped&&key<16&&at<arrange_midi_start_ms&&(!record_count_in_get||!record_count_in_get())){arrange_midi.events[before].time=0;arrange_midi_gate_ms[key]=at;arrange_midi_early_gates|=1u<<key;}
+
+  uint16_t mask;memcpy(&mask,on->data+4,2);int pitch=60+((mask&1)?FN(0x27e4230,int(*)(const void*,int,int))(on->data+4,0,0):0);
+  if(pitch<0)pitch=0;
+  if(pitch>127)pitch=127;
+  arrange_midi_pitch[before]=(unsigned char)pitch;if((unsigned)pitch<arrange_midi_low)arrange_midi_low=(unsigned)pitch;if((unsigned)pitch>arrange_midi_high)arrange_midi_high=(unsigned)pitch;
+ }
+ return result;
+}
+
+int song_ui_arrange_midi_input(unsigned key,const struct step_event*on){return song_ui_arrange_midi_input_at(key,on,0);}
+
+int song_ui_arrange_joint_audio(void){return arrange_midi_audio!=0;}

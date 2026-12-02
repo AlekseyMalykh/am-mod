@@ -6,6 +6,13 @@
 #include "source_channel.h"
 #endif
 #include <stdatomic.h>
+#include <math.h>
+#ifdef MPC_ARRANGE_PCM_TRIAL
+#include "arrange_audio_player.h"
+static _Thread_local const void*arrange_offline_position;
+extern int mixer_live_native_input_position(void*) __attribute__((weak));
+static int arrange_emit(void*bus,unsigned pad,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate(bus,pad,l,r,2,0)==MIXER_BUS_OK;}
+#endif
 #include <stdlib.h>
 #include <string.h>
 #if ATOMIC_POINTER_LOCK_FREE != 2
@@ -94,7 +101,15 @@ static void commit(void*user)
 static _Thread_local uintptr_t offline_kit_vptr;
 static int render_sources(void*user,struct mixer_buses*destination,unsigned frames){
     struct mixer_live*s=user;
-    s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);return (int)s->source_rendered;
+    s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    {_Alignas(8) unsigned char position[88];int have=0;
+        if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
+        else if(!offline_kit_vptr&&mixer_live_native_input_position)have=mixer_live_native_input_position(position)&&position[56];
+        if(have){double bpm,ppq;memcpy(&bpm,position,8);memcpy(&ppq,position+40,8);
+            if(isfinite(bpm)&&bpm>0&&isfinite(ppq)&&ppq>=0&&arrange_audio_player_render(ppq*960.,bpm*960./(60.*s->rate),frames,arrange_emit,destination)<0)return 0;}}
+#endif
+    return (int)s->source_rendered;
 }
 #endif
 struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,double rate,unsigned capacity,uint64_t epoch,
@@ -284,12 +299,22 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     mixer_meters_push_returns(s->meters,s->epoch,frames,taps,return_mask,returns);return success;
 }
 
-int mixer_live_render_offline(struct mixer_live *live,void *engine,void *clock,
-                              unsigned frames,uintptr_t program_vptr)
+int mixer_live_render_offline_at(struct mixer_live *live,void *engine,void *clock,
+                              unsigned frames,uintptr_t program_vptr,const void*position)
 {
     uintptr_t previous=offline_kit_vptr;
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    const void*previous_position=arrange_offline_position;arrange_offline_position=position;
+#else
+    (void)position;
+#endif
     offline_kit_vptr=program_vptr;
     int applied=mixer_live_render(live,engine,clock,frames);
     offline_kit_vptr=previous;
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    arrange_offline_position=previous_position;
+#endif
     return applied;
 }
+
+int mixer_live_render_offline(struct mixer_live*live,void*engine,void*clock,unsigned frames,uintptr_t program_vptr){return mixer_live_render_offline_at(live,engine,clock,frames,program_vptr,NULL);}

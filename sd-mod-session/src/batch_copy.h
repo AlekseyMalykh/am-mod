@@ -9,6 +9,7 @@ struct batch_copy_progress {unsigned phase,done,total;};
 extern "C" {
 #endif
 void batch_copy_init(uintptr_t base);
+int batch_arrange_reconcile(uintptr_t base,void*context,void*program,const void*events,unsigned count);
 int batch_copy_submit(uintptr_t base,void *context,const unsigned *sources,const unsigned *destinations,unsigned count);
 /* One owned job on the same native ThreadQueues worker used by stock Copy.
  * UI reads only atomic progress; acknowledge completion before another job. */

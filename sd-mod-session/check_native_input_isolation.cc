@@ -49,7 +49,10 @@ int main(int argc,char**argv){
   sample_record_config c{};c.rate=44100;c.tap=SAMPLE_RECORD_SOURCE_FX;c.limit=128;c.row[0]={1,0,0,0};c.row[1]={1,1,0,1};c.row[2]={0,3,0,2};assert(sample_record_begin(argv[1],&c));wait_state(SAMPLE_RECORD_WAITING);
   assert(rear_native_process(nullptr,nullptr,buffer,stock_monitor)==buffer);wait_state(SAMPLE_RECORD_READY);
   float expected=.125f+((source!=0&&monitor)?.25f*(source==5?3:1):0);assert(std::fabs(pcm[0][511]-expected)<1e-6f);assert(std::fabs(wav(sample_record_file(0),127,0)-.125f)<2e-7f);assert(std::fabs(wav(sample_record_file(1),127,0)-.25f*(source==5?3:1))<2e-7f);sample_record_release(0);
-  if(source==0&&monitor){mic_muted=0;fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.375f)<1e-6f);}
+  if(source==0&&monitor){mic_muted=0;fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.375f)<1e-6f);
+   external_monitor_audible.store(0);fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.125f)<1e-6f);
+   external_monitor_audible.store(1);fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.375f)<1e-6f);
+  }
   mixer_buses_destroy(destination);source_mixer_destroy(rack);
  }
  assert(source_monitor_begin(512));fill(buffer,4);assert(rear_native_process(nullptr,nullptr,buffer,dry_only)==buffer);assert(!source_monitor_end());

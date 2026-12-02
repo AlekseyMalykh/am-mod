@@ -1,3 +1,17 @@
+# r32c documentation
+
+[Release notes](RELEASE_NOTES-r32c.md) · [Полный список изменений](RELEASE_NOTES-r32c.ru.md) · [Español](RELEASE_NOTES-r32c.es.md)
+
+| Topic | English | Русский |
+|---|---|---|
+| Arrange | [Guide](ARRANGE_GUIDE.md) | [Руководство](ARRANGE_GUIDE.ru.md) |
+| Recording | [Arrange recording](ARRANGE_GUIDE.md#record-synth-midi-and-audio) | [Sample/Seq Auto/Button](SAMPLE_RECORD_START.ru.md) |
+| Piano Roll | [Arrange notes](ARRANGE_GUIDE.md#piano-roll-and-audio) | [Управления](PIANO_ROLL_CONTROLS.ru.md) |
+| FX | [Release overview](RELEASE_NOTES-r32c.md#effects-and-interface) | [Henry Skillz](HENRY_SKILLZ_BUNDLE.ru.md), [новые DSP](ADVANCED_FX.ru.md) |
+| Plans | [Roadmap](ROADMAP.md) | [Планы](REMAINING_PLANS.ru.md) |
+
+Older release/test reports below retain their version-specific status. Use the current guides above for r32c controls.
+
 # Documentation
 
 | Topic | English | Русский |

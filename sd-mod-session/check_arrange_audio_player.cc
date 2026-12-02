@@ -1,0 +1,48 @@
+#include "src/arrange_audio_player.h"
+#include "src/mixer_buses.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <thread>
+#include <chrono>
+#include <string>
+static uint64_t current_epoch=1;
+extern "C" uint64_t pt_epoch(void){return current_epoch;}
+static void le(std::ofstream&f,unsigned v,unsigned n){for(unsigned i=0;i<n;++i)f.put((char)(v>>(i*8)));}
+static void wav(const std::string&file,int sign=1){std::ofstream f(file,std::ios::binary);f.write("RIFF",4);le(f,52,4);f.write("WAVEfmt ",8);le(f,16,4);le(f,1,2);le(f,1,2);le(f,44100,4);le(f,88200,4);le(f,2,2);le(f,16,2);f.write("data",4);le(f,16,4);for(int i=0;i<8;++i)le(f,(unsigned)(sign*i*4096)&65535,2);}
+static void stereo24(const std::string&file){std::ofstream f(file,std::ios::binary);f.write("RIFF",4);le(f,84,4);f.write("WAVEfmt ",8);le(f,16,4);le(f,1,2);le(f,2,2);le(f,44100,4);le(f,264600,4);le(f,6,2);le(f,24,2);f.write("data",4);le(f,48,4);for(int i=0;i<8;++i){le(f,i*1048576,3);le(f,(unsigned)(-i*524288)&0xffffff,3);}}
+static int prepare(arrange_audio_window*w,const char assets[][128],unsigned count,const char*dir,uint64_t epoch,uint64_t receipt){int result;for(unsigned i=0;i<1000;++i){result=arrange_audio_player_prepare(w,assets,count,dir,epoch,receipt,8,1);if(result){if(result==1){assert(arrange_audio_player_commit(epoch,receipt));current_epoch=epoch;}return result;}std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(false);return -1;}
+struct Output {float l[16]{},r[16]{};unsigned calls=0;};
+static int emit(void*p,unsigned pad,const float*l,const float*r,unsigned n){assert(pad==5&&n<=16);auto&o=*(Output*)p;++o.calls;for(unsigned i=0;i<n;++i){o.l[i]+=l[i];o.r[i]+=r[i];}return 1;}
+static int bus_emit(void*p,unsigned pad,const float*l,const float*r,unsigned n){(void)n;return mixer_buses_accumulate((mixer_buses*)p,pad,l,r,2,0)==MIXER_BUS_OK;}
+static void routing(){mixer_project project;mixer_defaults(&project);assert(mixer_set_output(&project,5,2)==MIXER_OK);project.track[1].mix.level_db=-6.0206f;
+ for(unsigned mute=0;mute<2;++mute){project.track[1].mix.mute=mute;mixer_bus_result error;auto*b=mixer_buses_prepare(&project,0,44100,16,nullptr,&error);assert(b&&error==MIXER_BUS_OK);
+  assert(mixer_buses_begin(b,2)==MIXER_BUS_OK);assert(arrange_audio_player_render(3,1,2,bus_emit,b)==1);assert(mixer_buses_finish(b,nullptr,0)==MIXER_BUS_OK);mixer_pcm_view view;assert(mixer_buses_view(b,MIXER_METER_MASTER,&view));assert(std::fabs(view.channel[0][0]-(mute?0:-.25f))<.00001f);mixer_buses_destroy(b);}
+}
+static Output render(double tick,unsigned n){Output o;assert(arrange_audio_player_render(tick,1,n,emit,&o)>=0);return o;}
+int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[1])+"/take.wav";wav(file);char assets[1][128]={"take.wav"};arrange_audio_window w{};w.clip=1;w.frames=8;w.first=2;w.end=6;w.start=1;w.length=4;w.source=w.pad=5;
+ assert(prepare(&w,assets,1,argv[1],1,1)==1);arrange_audio_player_collect(1,1);arrange_audio_player_enable(1);auto o=render(0,8);assert(o.calls==1);for(unsigned i=0;i<8;++i){float expect=i>=1&&i<5?float(i+1)/8:0;assert(o.l[i]==expect&&o.r[i]==expect);}
+ o=render(3,2);assert(o.l[0]==.5f&&o.l[1]==.625f);o=render(7,3);assert(o.l[0]==0&&o.l[1]==0&&o.l[2]==.25f); // loop across a block
+ // Live mute is an empty graph: a long clip ends at the next publication, without a new On or transport restart.
+ assert(prepare(nullptr,nullptr,0,argv[1],1,2)==1);o=render(3,2);assert(!o.calls&&o.l[0]==0);
+ w.start=3;assert(prepare(&w,assets,1,argv[1],1,3)==1);o=render(2,4);assert(o.l[0]==0&&o.l[1]==.25f&&o.l[3]==.5f);
+ // Same Store receipt, different seek/window: do not reuse the previous graph.
+ w.first=4;w.end=8;assert(prepare(&w,assets,1,argv[1],1,3)==1);o=render(3,2);assert(o.l[0]==.5f&&o.l[1]==.625f);
+ char bad[1][128]={"missing.wav"};assert(prepare(&w,bad,1,argv[1],1,4)==-1);assert(strstr(arrange_audio_player_error(),"missing"));o=render(3,2);assert(o.l[0]==.5f); // failure preserves audible old graph
+ // Same asset name in a new project must load new PCM.
+ wav(file,-1);assert(prepare(&w,assets,1,argv[1],2,5)==1);o=render(3,2);assert(o.l[0]==-.5f);
+ routing();
+ // Actual recorder format: signed stereo 24-bit; preparation must not change playback before commit.
+ stereo24(file);int ready=0;for(unsigned i=0;i<1000&&!ready;++i){ready=arrange_audio_player_prepare(&w,assets,1,argv[1],3,6,8,1);assert(ready>=0);if(!ready)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+ assert(ready==1);o=render(3,2);assert(o.l[0]==-.5f);assert(arrange_audio_player_commit(3,6));current_epoch=3;o=render(3,2);assert(o.l[0]==.5f&&o.r[0]==-.25f);
+ // Two overlapping regions of the same take add independently through the same source route.
+ arrange_audio_window regions[2]={w,w};regions[0].first=regions[1].first=2;regions[0].end=regions[1].end=6;regions[0].start=1;regions[1].start=3;
+ char names[2][128]={"take.wav","take.wav"};assert(prepare(regions,names,2,argv[1],3,7)==1);o=render(3,2);assert(o.calls==2&&o.l[0]==.75f&&o.r[0]==-.375f);
+ int ready_no_loop=0;for(unsigned i=0;i<1000&&!ready_no_loop;++i){ready_no_loop=arrange_audio_player_prepare(regions,names,2,argv[1],3,8,8,0);assert(ready_no_loop>=0);if(!ready_no_loop)std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(ready_no_loop==1&&arrange_audio_player_commit(3,8));o=render(7,3);assert(!o.calls);
+ current_epoch=99;o=render(3,2);assert(!o.calls);current_epoch=3;
+ arrange_audio_player_enable(0);o=render(3,2);assert(!o.calls);arrange_audio_player_collect(current_epoch,0);arrange_audio_player_enable(1);o=render(3,2);assert(!o.calls);
+ assert(arrange_audio_player_render(0,1,8193,emit,nullptr)==0);assert(arrange_audio_player_render(NAN,1,8,emit,nullptr)==0);
+ puts("PASS Arrange PCM: exact trim/seek, mono and signed stereo24, commit boundary, overlapping regions, block-boundary loop, live mute/move/window changes, failure preserves old graph, project epoch reload, stop, real mixer output/level/mute, bounded callback; no Extract or pad APIs linked");
+}

@@ -19,6 +19,44 @@ static void gesture_pad(unsigned pad,int shifted,int external){
  uint64_t t=step_native_ticket();if(shifted)t|=T_SHIFT;
  step_native_pad_velocity(pad,t,83);step_native_pad_release(pad,t);
 }
+static void check_roll_length_controls(int external){
+ /* Two real selected notes, including duplicate onsets, stay a group. Preview
+  * must preserve every packed field except duration and never touch history. */
+ assert(pr_selected(&roll)==2);int64_t unit=pr_grid_ticks(roll.grid);
+ void *old_app=FIELD((void*)base,0x71e3dc8,void*);
+ static unsigned char app[0xe0],audio[0x150],core[0x5a8],props[0x60];
+ FIELD(app,0,uintptr_t)=base+0x6e07288;FIELD(app,0xd8,void*)=audio;
+ FIELD(audio,0,uintptr_t)=base+0x6e0c430;FIELD(audio,0x148,void*)=core;
+ FIELD(core,0,uintptr_t)=base+0x6e0cf38;FIELD(core,0x5a0,void*)=props;
+ FIELD((void*)base,0x71e3dc8,void*)=app;
+ for(int layer=PR_PADS;layer<=PR_TUNE;++layer){
+  pr_view_layer(&roll,layer,0);
+  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].sound==0&&roll.notes[i].event.time==1234;
+  assert(pr_selected(&roll)==2);
+  for(int mode=0;mode<3;++mode){
+   FIELD(props,0x1c,unsigned)=(unsigned)mode;FIELD(props,0x5c,unsigned)=(unsigned)mode;
+   roll_edit_start();assert(roll_editing&&!roll_delta_length);
+   gesture_tap(0x6f,0,external);gesture_tap(0x6f,0,external);assert(roll_parameter_focus==2);
+   if(mode==0){assert(roll_control(0x12,0,0)&&!roll.plan.added_count);assert(roll_control(0x12,30,0)&&!roll.plan.added_count);}
+   if(mode==1){assert(roll_control(0x12,100,0)&&!roll.plan.added_count);assert(roll_control(0x12,101,0)&&roll_delta_length>0);}
+   else {assert(roll_control(0x12,65,0)&&roll_delta_length==unit);}
+   assert(roll.plan.added_count==2);
+   for(unsigned j=0;j<2;++j)assert(FIELD(roll.plan.added+j,0x28,int64_t)==unit+roll_delta_length);
+   /* Relative edits rearm takeover. Fine length must not zoom or move notes. */
+   int zoom=roll.zoom;assert(roll_control(0x64,1,1)&&roll_delta_length>unit&&roll.zoom==zoom);
+   assert(roll_delta_time==0&&roll_delta_row==0);int64_t previous=roll_delta_length;
+   assert(roll_control(0x64,64,1)&&roll_delta_length==previous);
+   /* Saturating at the shortest note must not accumulate hidden debt. */
+   for(int j=0;j<4;++j)assert(roll_control(0x64,65,0));
+   assert(roll_delta_length==1-unit);
+   assert(roll_control(0x64,1,0)&&roll_delta_length==1);
+   gesture_tap(0x0c,0,external);assert(!roll_editing);
+  }
+ }
+ FIELD((void*)base,0x71e3dc8,void*)=old_app;roll_knobs_reset();pr_view_layer(&roll,PR_PADS,0);
+ for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].sound==0&&roll.notes[i].event.time==1234;
+ puts("PASS Piano Roll K controls: grouped Pad/Tune duration, DATA focus/fine/neutral, Pickup crossing, Scaled anchoring, Jump and immediate reversal after saturation");
+}
 static void check_roll_gestures(int external){
  static struct step_event original[PR_MAX_EVENTS];unsigned original_count=roll.count;
  for(unsigned i=0;i<original_count;++i)original[i]=roll.notes[i].event;
@@ -38,6 +76,7 @@ static void check_roll_gestures(int external){
  unsigned count=roll.count;gesture_pad(0,1,external);assert(roll.count==count); /* Shift selects, never writes */
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].event.time==at&&roll.notes[i].sound==0;
  assert(pr_selected(&roll)==2);
+ check_roll_length_controls(external);
  gesture_edge(0x0b,1,0,external);assert(roll_editing&&roll_move_held);
  assert(roll_control(0x64,1,0)&&roll.plan.added_count==2);
  assert(roll.count==count);gesture_edge(0x0b,0,0,external);assert(!roll_editing&&!roll_move_held&&roll.count==count);
@@ -55,11 +94,22 @@ static void check_roll_gestures(int external){
  int pitch=roll_pad_rows[0]-120;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected)assert(roll.notes[i].tune==pitch&&roll.notes[i].event.time==960);
  gesture_tap(BUTTON_CHOP,0,external);assert(roll.layer==PR_CHOP);gesture_pad(0,0,external);assert(roll.count==count+2);
  for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected)assert(roll.notes[i].slice==roll_pad_rows[0]+1);
+ roll_edit_start();assert(roll_editing&&pr_selected(&roll)==1);
+ gesture_tap(0x6f,0,external);gesture_tap(0x6f,0,external);
+ assert(roll_parameter_focus==2&&roll_control(0x64,1,1)&&roll.plan.added_count==1);
+ assert(FIELD(roll.plan.added,0x28,int64_t)==gate+1&&roll_delta_time==0&&roll_delta_row==0);
+ gesture_tap(0x0c,0,external);assert(!roll_editing&&roll.layer==PR_CHOP);
  gesture_tap(0x0c,0,external);assert(roll.layer==PR_PADS&&atomic_load(&roll_write_armed));
  gesture_tap(BUTTON_RECORD,0,external);assert(!atomic_load(&roll_write_armed)&&step_native_record_light(&led)&&led==0);
  pr_cursor(&roll,0,pr_row_index(&roll,0));gesture_edge(0x6f,1,0,external);
  assert(roll_control(0x64,8,0)&&roll_control(0x14,127,0));gesture_edge(0x6f,0,0,external);
  assert(!roll_data_held&&!roll.range&&pr_selected(&roll)>=2);
+ gesture_tap(0x6f,0,external);assert(pr_selected(&roll)<=1);
+ /* Tap B2 opens a rectangle; plain DATA confirms it without selecting one note. */
+ pr_cursor(&roll,0,pr_row_index(&roll,0));gesture_tap(0x0d,0,external);assert(roll.range);
+ assert(roll_control(0x64,8,0));gesture_tap(0x6f,0,external);
+ assert(!roll.range&&pr_selected(&roll)>=2);
+ gesture_tap(0x6f,0,external);assert(pr_selected(&roll)<=1);
  unsigned before_zoom=roll.count;roll_control(0x10,127,1);assert(roll.row_height==38);
  roll_control(0x12,127,1);assert(roll.span==roll.length&&roll.count==before_zoom);
  roll_control(0x11,127,0);assert(roll.grid==10);

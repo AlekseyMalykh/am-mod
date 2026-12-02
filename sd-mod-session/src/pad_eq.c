@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
 #include "spectrum_plot.h"
+#include "spectrum_trace.h"
 #include "pad_eq.h"
 #include "sample_mute.h"
 #include "music_settings.h"
@@ -120,10 +121,10 @@ void pad_eq_spectrum_paint(unsigned pad,int muted,int left,int top,int width,int
         }
     }else for(int x=0;x<width;++x)shown[x]-=1.5f;
     spec_visible_bars=0;
+    int previous_y=-1;
     for(int x=0;x<width;++x){
-        float db=shown[x];if(db< -72)continue;if(db>0)db=0;spec_visible_bars=1;
-        int h=(int)((db+72)*height/72);if(h<1)continue;
-        p->rect(p->user,left+x,top+height-h,1,h,tint);
+        spectrum_trace_column(p,left+x,top,height,shown[x],&previous_y,tint);
+        if(previous_y>=0)spec_visible_bars=1;
     }
 }
 void pad_eq_paint(uint64_t v,unsigned pad,int muted,int shift,int focus,const struct resample_painter*p){

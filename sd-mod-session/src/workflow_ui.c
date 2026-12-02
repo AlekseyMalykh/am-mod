@@ -1234,6 +1234,7 @@ int workflow_event_preview(void*program,const void*event,unsigned key,unsigned m
 }
 void workflow_event_preview_stop(int cancel){batch_event_preview_stop(base,(void*)atomic_load(&copy_context),cancel);}
 unsigned workflow_event_preview_pending(void){return batch_event_preview_pending();}
+int workflow_arrange_reconcile(void*program,const void*events,unsigned count){return batch_arrange_reconcile(base,(void*)atomic_load(&copy_context),program,events,count);}
 int workflow_piano_input(void*program,const void*event,unsigned key){
  void*c=(void*)atomic_load(&copy_context);
  if(!c||(event&&current_program()!=program))return 0;

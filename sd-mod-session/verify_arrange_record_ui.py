@@ -4,8 +4,11 @@ R=Path(__file__).resolve().parent;O=R/'build/arrange-record-ui';O.mkdir(parents=
 stock=Path(os.environ['MPC_STOCK_APP']);assert hashlib.sha256(stock.read_bytes()).hexdigest()=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 core=['src/pattern_tools.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
 core+=['src/arrangement_native_material.cc']
-core+=['src/sample_record_ui.c','src/sample_record.cc','src/mixer_model.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c','check_arrange_record_ui.c','check_arrange_record_colours.c']
+core+=['src/record_count_in.c','src/sample_record_ui.c','src/sample_record.cc','src/mixer_model.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c','check_arrange_record_ui.c','check_arrange_record_colours.c']
 tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/arrangement.h','src/pattern_tools.h','src/sample_record.h','src/sample_record_ui.h','src/sample_record_native.h','check_song_ui.c','check_fx_native.c',Path(__file__).name]
+tracked+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc','src/synth_archive.h']
+tracked+=['src/record_count_in.h','check_joint_record.inc','check_recorder_track_delete.inc','src/arrange_preview.inc','src/phone_input.h']
+tracked+=['src/record_count_in.h','src/native_meter.h']
 before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
 for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  objects=[]

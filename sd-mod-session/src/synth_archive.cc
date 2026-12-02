@@ -8,11 +8,14 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+extern "C" void workflow_synth_pad_queue_cancel(void) __attribute__((weak));
 namespace {
 const char key[]="amSynthV1";
-struct State {am_synth_binding binding{};unsigned mode=AM_SYNTH_ARCHIVE_LEGACY;uint64_t revision=0;std::string opaque;};
+const char record_key[]="amSynthRecordV1";
+struct State {am_synth_binding binding{};unsigned mode=AM_SYNTH_ARCHIVE_LEGACY,record_mode=AM_SYNTH_RECORD_MIDI;uint64_t revision=0;std::string opaque;};
 std::mutex mutex;std::shared_ptr<const State>current;uintptr_t image;
 std::atomic<uint64_t>generation{1};std::atomic<unsigned>loading{0};
+std::atomic<unsigned>record_mode{AM_SYNTH_RECORD_MIDI};
 struct Change {Change(){loading.fetch_add(1);generation.fetch_add(1);}~Change(){generation.fetch_add(1);loading.fetch_sub(1);}};
 template<class T>T field(const void*p,size_t at){T v;std::memcpy(&v,static_cast<const char*>(p)+at,sizeof v);return v;}
 struct Bytes{const char*data;size_t size;};
@@ -29,8 +32,15 @@ std::shared_ptr<State>capture(void*wrapper){
  const void*f=reinterpret_cast<const void*>(cursor-0x38);if(field<unsigned>(f,0x30)!=1)throw std::runtime_error("Synth extension outside object");
  uintptr_t begin=field<uintptr_t>(f,0),end=field<uintptr_t>(f,8);
  if(end<begin||(end-begin)%48||(!begin&&end))throw std::runtime_error("Invalid Synth input members");
- bool found=false;
+ bool found=false,record_found=false;
  for(uintptr_t at=begin;at<end;at+=48){Bytes name=string_value(reinterpret_cast<void*>(at));
+  if(name.size==sizeof(record_key)-1&&!std::memcmp(name.data,record_key,name.size)){
+   if(record_found)throw std::runtime_error("Duplicate Synth record mode");
+   record_found=true;Bytes value=string_value(reinterpret_cast<void*>(at+24));
+   if(value.size==5&&!std::memcmp(value.data,"Audio",5))next->record_mode=AM_SYNTH_RECORD_AUDIO;
+   else if(value.size!=4||std::memcmp(value.data,"MIDI",4))throw std::runtime_error("Invalid Synth record mode");
+   continue;
+  }
   if(name.size!=sizeof(key)-1||std::memcmp(name.data,key,name.size))continue;
   if(found)throw std::runtime_error("Duplicate Synth extension");
   found=true;
@@ -42,7 +52,7 @@ std::shared_ptr<State>capture(void*wrapper){
 }
 void publish(std::shared_ptr<State>next){std::lock_guard<std::mutex>lock(mutex);
  if(current&&current->revision==UINT64_MAX)throw std::overflow_error("Synth revision exhausted");
- next->revision=current?current->revision+1:1;current=std::move(next);
+ next->revision=current?current->revision+1:1;current=std::move(next);record_mode.store(current->record_mode,std::memory_order_release);
 }
 std::shared_ptr<const State>snapshot(){std::lock_guard<std::mutex>lock(mutex);if(!current)throw std::runtime_error("Synth archive not initialized");return current;}
 struct Transaction{std::shared_ptr<State>pending;std::exception_ptr failure;bool captured=false;};
@@ -58,6 +68,14 @@ extern "C" void am_synth_archive_init(uintptr_t base){
 extern "C" void am_synth_archive_reset(){Change change;publish(std::make_shared<State>());}
 extern "C" uint64_t am_synth_archive_generation(){return generation.load(std::memory_order_acquire);}
 extern "C" int am_synth_archive_loading(){return loading.load(std::memory_order_acquire)!=0;}
+extern "C" unsigned am_synth_record_mode_get(){return record_mode.load(std::memory_order_acquire);}
+extern "C" int am_synth_record_mode_set(unsigned mode) try{
+ if(mode>AM_SYNTH_RECORD_AUDIO||loading.load(std::memory_order_acquire))return 0;
+ std::lock_guard<std::mutex>lock(mutex);
+ if(!current||current->revision==UINT64_MAX||loading.load(std::memory_order_acquire))return 0;
+ if(current->record_mode==mode)return 1;
+ auto next=std::make_shared<State>(*current);next->record_mode=mode;++next->revision;current=std::move(next);record_mode.store(mode,std::memory_order_release);if(workflow_synth_pad_queue_cancel)workflow_synth_pad_queue_cancel();return 1;
+}catch(...){return 0;}
 extern "C" int am_synth_archive_snapshot(am_synth_binding*out,uint64_t*revision,unsigned*mode){
  if(!out||!revision||!mode)return 0;
  auto s=snapshot();*out=s->binding;*revision=s->revision;*mode=s->mode;return 1;
@@ -69,7 +87,7 @@ extern "C" am_synth_archive_edit am_synth_archive_replace(const am_synth_binding
  if(!current||current->revision!=revision)return AM_SYNTH_EDIT_STALE;
  if(current->mode==AM_SYNTH_ARCHIVE_OPAQUE)return AM_SYNTH_EDIT_READONLY;
  if(revision==UINT64_MAX||loading.load(std::memory_order_acquire))return AM_SYNTH_EDIT_INVALID;
- next->revision=revision+1;current=std::move(next);return AM_SYNTH_EDIT_OK;
+ next->record_mode=current->record_mode;next->revision=revision+1;current=std::move(next);return AM_SYNTH_EDIT_OK;
 }
 extern "C" void am_synth_archive_load(void*data,void*a,void(*original)(void*,void*)){
  Change change;original(data,a);if(!transaction)return;
@@ -90,6 +108,9 @@ extern "C" void am_synth_archive_save(void*data,void*a,void(*original)(void*,voi
   payload.resize(size+1);if(am_synth_binding_encode(&s->binding,&payload[0],payload.size(),nullptr)!=AM_SYNTH_BINDING_OK)throw std::runtime_error("Synth encoding failed");payload.resize(size);
  }
  original(data,a);
+ if(s->record_mode==AM_SYNTH_RECORD_AUDIO){const char audio[]="Audio";struct{const char*data;size_t size,capacity,unused;}text={audio,5,5,0};
+  reinterpret_cast<void(*)(void*,const char*,const void*)>(image+0x1d27d90)(a,record_key,&text);
+ }
  if(s->mode!=AM_SYNTH_ARCHIVE_LEGACY){struct{const char*data;size_t size,capacity,unused;}text={payload.data(),payload.size(),payload.size(),0};
   reinterpret_cast<void(*)(void*,const char*,const void*)>(image+0x1d27d90)(a,key,&text);
  }
