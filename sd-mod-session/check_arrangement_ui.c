@@ -4,6 +4,11 @@
 #define SONG_UI_PROOF_MAIN sequential_main
 #include "check_song_ui.c"
 #undef SONG_UI_PROOF_MAIN
+static int empty_sequence_fixture;
+int step_native_read_seq(void*sequencer,int slot,struct step_event*out,unsigned cap,unsigned*count,int64_t*length,const char**key,int map[128]){
+ (void)sequencer;(void)out;(void)cap;if(!empty_sequence_fixture)return -1;
+ *count=0;*length=7680;*key="program";for(unsigned i=0;i<128;++i)map[i]=(int)i;return slot;
+}
 static unsigned transport_state=2;
 unsigned step_native_transport_state(void){return transport_state;}
 static int transport_sequence=127;
@@ -299,6 +304,13 @@ int main(int argc,char**argv){
     check_track_focus();
     check_pitch_preview();
     check_track_instrument();
+    /* Device snapshot: stray lane Pad16 copied an empty Seq16 onto a new row. */
+    pt_reset();pt_expect_epoch(0);uint64_t regression_block;assert(pt_arr_new_pattern(0,0,0,3840,&regression_block));
+    screen=screen_obj;atomic_store(&shown,1);atomic_store(&arrangement_active,1);atomic_store(&arrangement_editor,0);arrange_epoch=pt_epoch();arrange_row=0;arrange_cursor=0;arrange_menu=0;empty_sequence_fixture=1;
+    struct pt_arrangement before_empty,after_empty;assert(pt_arr_info(&before_empty));uint64_t empty_receipt=pt_serial();
+    song_ui_pattern_pad_velocity(15,0,100,song_ui_ticket());assert(pt_arr_info(&after_empty)&&pt_serial()==empty_receipt&&after_empty.tracks==before_empty.tracks&&after_empty.clips==before_empty.clips);
+    arrange_add_seq_slot(15);assert(pt_serial()==empty_receipt);arrange_add_seq_slot(127);assert(pt_serial()==empty_receipt);empty_sequence_fixture=0;
+    puts("PASS empty sequence insertion: lane Pad16 and Add Seq reject empty native sequences without copied patterns, extra tracks or Undo writes; service Seq128 remains protected");
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

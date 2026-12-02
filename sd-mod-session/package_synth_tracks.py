@@ -3,16 +3,17 @@ from pathlib import Path
 import hashlib,json,subprocess,sys,zipfile
 R=Path(__file__).resolve().parent
 ROOT=Path('/mnt/c/Users/Алексей/Desktop/akai mpc sample')
-O=ROOT/'releases/r32d-synth1'
-VERSION='r32d-synth1'
-TITLE='Am MOD Synth Tracks 1'
+O=ROOT/'releases/r32d-synth2'
+VERSION='r32d-synth2'
+TITLE='Am MOD Synth Tracks 2'
+# Keep the existing prototype directory so a card update replaces it in place.
 MODULE='AM-Mod-Synth-Tracks1'
 sha=lambda b:hashlib.sha256(b).hexdigest()
 sys.path.insert(0,str(R.parent/'installer'))
 from mpc_mod_installer import Package,AUTORUN_CHECK_SALT
 sys.path.insert(0,str(R))
 from package_piano_controls import write_zip,GIT
-proof=json.loads((R/'build/r32d-synth1/compile-verification.json').read_text())
+proof=json.loads((R/'build/r32d-synth2/compile-verification.json').read_text())
 assert proof['passed'] and '-DAM_MOD_VERSION="'+VERSION+'"' in proof['compiler_flags']
 checks={'compile':proof}
 names='arrangement arrangement-native-plan pattern-tools arrangement-ui arrange-record-ui synth-tracks synth-queue synth-live-native synth-hold synth-archive mixer-step1 source-control2 native-input-isolation rear-mix-input-fx'.split()
@@ -27,10 +28,10 @@ with zipfile.ZipFile(base) as z:
  assert z.testzip() is None
  files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
 old=dict(files)
-lib=(R/'build/r32d-synth1/phone-input.so').read_bytes()
+lib=(R/'build/r32d-synth2/phone-input.so').read_bytes()
 assert sha(lib)==proof['library_sha256'] and VERSION.encode() in lib
 O.mkdir(parents=True,exist_ok=True)
-splash=R/'build/r32d-synth1/boot-splash'
+splash=R/'build/r32d-synth2/boot-splash'
 subprocess.run(['aarch64-linux-gnu-gcc','-std=c11','-O2','-static','-Wall','-Wextra','-Werror','-DAM_MOD_VERSION="'+VERSION+'"','src/early_drm_splash.c','-o',str(splash)],cwd=R,check=True)
 launcher=files['autorun/mod-launcher.sh']
 for name,data in [('phone-input.so',lib),('boot-splash',splash.read_bytes())]:
@@ -70,7 +71,7 @@ files['README_RU.md']=files['README.ru.md']
 files['CHANGES.ru.txt']=(R.parent/'docs/ARRANGE_INSTRUMENT_ROUTING.ru.md').read_bytes()
 for name in ('README_RU.md','README.ru.md'):
  files[name]=files['CHANGES.ru.txt']
-files['README.md']=b'# Am MOD Synth Tracks 1\n\nLocal r32d-synth1 prototype, based on r32c. Not a public release. Up to eight independent Arrange-track Synths with Mixer outputs. See docs/ARRANGE_INSTRUMENT_ROUTING.ru.md. Use a project copy; MPC performance and complete Mixdown/Stems testing are pending.\n'
+files['README.md']=b'# Am MOD Synth Tracks 2\n\nLocal r32d-synth2 prototype, based on r32c. Not a public release. Up to eight independent Arrange-track Synths with Mixer outputs. See docs/ARRANGE_INSTRUMENT_ROUTING.ru.md. Use a project copy; MPC performance and complete Mixdown/Stems testing are pending.\n'
 files.pop('README.es.md',None)
 files['autorun/PIANO-TEST-README.ru.txt']=files['CHANGES.ru.txt']
 tracked=subprocess.check_output([GIT,'ls-files','-z'],cwd=R.parent).decode().split('\0')
@@ -79,8 +80,8 @@ for name in tracked:
  p=R.parent/name
  if p.is_file():files['SOURCE/'+name]=p.read_bytes()
 for name,p in checks.items():files['SOURCE/verification/'+name+'.json']=(json.dumps(p,indent=2)+'\n').encode()
-files['SOURCE/verification/bootstrap.log']=(R/'build/r32d-synth1/bootstrap.log').read_bytes()
-files['SOURCE/verification/phone-routes.log']=(R/'build/r32d-synth1/phone-routes.log').read_bytes()
+files['SOURCE/verification/bootstrap.log']=(R/'build/r32d-synth2/bootstrap.log').read_bytes()
+files['SOURCE/verification/phone-routes.log']=(R/'build/r32d-synth2/phone-routes.log').read_bytes()
 commit=subprocess.check_output([GIT,'rev-parse','HEAD'],cwd=R.parent).decode().strip()
 assert not subprocess.check_output([GIT,'status','--porcelain'],cwd=R.parent).strip(),'Commit the release snapshot before packaging'
 files['SOURCE/verification/source-commit.txt']=(commit+'\n').encode()

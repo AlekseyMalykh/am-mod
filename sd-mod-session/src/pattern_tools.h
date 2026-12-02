@@ -22,6 +22,8 @@ int pt_variation(unsigned);
 int pt_remove(unsigned);
 int pt_history(int direction);
 int pt_notes(unsigned,struct pr_note*,unsigned,unsigned char[128]);
+/* Pads used by actual library events; unused route-catalog entries stay free. */
+int pt_pattern_source_pads(uint64_t mask[2]);
 int pt_note_number(unsigned,int pad);
 int pt_pad_number(unsigned,int note);
 /* Return the single Synth carrier only when every stored route matches its binding. */

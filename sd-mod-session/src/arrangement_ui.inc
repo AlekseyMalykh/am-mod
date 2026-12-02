@@ -237,6 +237,7 @@ static void arrange_add_seq_slot(int slot){
     if(seq==-2){say("Sequence has too many notes");return;}
     if(seq<0||len<=0){say("No current sequence");return;}
     if(seq==ARRANGE_SLOT){say("Seq 128 is used by Arrange playback");return;}
+    if(!count){say("Sequence is empty: use New block");return;}
     uint64_t track=pt_arr_track_at((unsigned)arrange_row,&t)?t.id:0;
     int ok=pt_arr_add_sequence_copy(track,arrange_cursor,seq,arrange_seq_notes,count,len,key,map,&id);
     if(!ok&&track)ok=pt_arr_add_sequence_copy(0,arrange_cursor,seq,arrange_seq_notes,count,len,key,map,&id);
@@ -261,7 +262,7 @@ static void arrange_pad(unsigned pad,int shifted){
     if(seq>=ARRANGE_SLOT){say("Seq 128 is used by Arrange playback");repaint(screen);return;}
     struct song_ref r;unsigned count=0;int64_t len=0;const char*key=NULL;int map[128];
     int got=step_native_read_seq&&song_ref_any(&r)?step_native_read_seq(r.sequencer,seq,arrange_seq_notes,8192,&count,&len,&key,map):-1;
-    if(got!=seq&&got!=-2){char m[48];snprintf(m,sizeof m,"Seq %02d is empty",seq+1);say(m);repaint(screen);return;}
+    if((got!=seq&&got!=-2)||(got==seq&&!count)){char m[48];snprintf(m,sizeof m,"Seq %02d is empty",seq+1);say(m);repaint(screen);return;}
     (void)arrange_pending_notes;arrange_pending_seq=-1;arrange_menu=0;arrange_add_seq_slot(seq); /* 5i: no confirmation */
 }
 /* B3 New on an empty place: menu 4 lists sequences that have notes, then Empty pattern. */

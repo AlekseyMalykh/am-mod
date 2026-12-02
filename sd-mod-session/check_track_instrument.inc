@@ -1,6 +1,13 @@
 /* Track assignment changes playback, never the recorded pattern payload. */
 {
+ pt_reset();pt_expect_epoch(0);
+ /* Device regression: an empty editable pattern has 128 routes, no occupied pads. */
+ assert(pt_capture(nullptr,0,7680,1,"program",map,outputs,3));
+ uint64_t used[2]={~UINT64_C(0),~UINT64_C(0)};assert(pt_pattern_source_pads(used)&&!used[0]&&!used[1]);
+ assert(pt_note_number(0,127)>=0); /* Mapping availability must not mean occupancy. */
  pt_reset();pt_expect_epoch(0);assert(pt_capture(notes,3,7680,1,"program",map,outputs,0));
+ uint64_t expected[2]={0};for(unsigned i=0;i<3;++i)expected[notes[i].sound/64]|=UINT64_C(1)<<(notes[i].sound%64);
+ assert(pt_pattern_source_pads(used)&&used[0]==expected[0]&&used[1]==expected[1]);
  uint64_t row1=0,row2=0,clip1=0,clip2=0;assert(pt_arr_add_track("Piano",&row1)&&pt_arr_add_track("Bass",&row2));
  assert(pt_arr_add_clip(row1,0,0,7680,&clip1)&&pt_arr_add_clip(row2,0,0,7680,&clip2));
  pt_archive_save(nullptr,nullptr,original);auto source_bytes=written;

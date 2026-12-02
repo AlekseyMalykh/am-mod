@@ -1717,7 +1717,7 @@ int step_native_arrange_synth_prepare(void){
  if(receipt==track_synth_receipt&&epoch==track_synth_epoch&&generation==track_synth_generation&&program==track_synth_program)return 1;
  uint64_t reserved[2]={0};if(!pt_arr_audio_reserved(reserved))return 0;
  for(int i=0;i<count;++i){unsigned old;if(am_synth_track_binding&&am_synth_track_binding(instruments[i].id,epoch,&old))reserved[old/64]&=~(UINT64_C(1)<<(old%64));}
- for(unsigned index=0;index<pt_count();++index)for(unsigned pad=0;pad<128;++pad)if(pt_note_number(index,pad)>=0)reserved[pad/64]|=UINT64_C(1)<<(pad%64);
+ uint64_t source_pads[2];if(!pt_pattern_source_pads(source_pads))return 0;reserved[0]|=source_pads[0];reserved[1]|=source_pads[1];
  struct pt_arrangement song;if(!pt_arr_info(&song))return 0;
  for(unsigned i=0;i<song.tracks;++i){struct pt_arr_track t;struct pt_track_instrument v;if(pt_arr_track_at(i,&t)&&pt_arr_instrument(t.id,&v)&&!v.synth&&v.program[0])reserved[v.pad/64]|=UINT64_C(1)<<(v.pad%64);}
  struct am_synth_binding legacy;uint64_t revision;unsigned mode;if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&legacy,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)reserved[legacy.carrier/64]|=UINT64_C(1)<<(legacy.carrier%64);

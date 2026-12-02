@@ -114,6 +114,12 @@ extern "C" int pt_notes(unsigned index,pr_note*out,unsigned capacity,unsigned ch
     if(loaded)for(const auto&e:p.events())loaded[p.routes()[e.route].pad]=1;
     return int(i);
 }catch(...){return -1;}}
+extern "C" int pt_pattern_source_pads(uint64_t mask[2]){if(!mask)return 0;mask[0]=mask[1]=0;try{
+ auto s=snapshot();for(const auto&e:s->library.entries)for(const auto&note:e.pattern.events()){
+  if(note.route>=e.pattern.routes().size())return 0;
+  unsigned pad=e.pattern.routes()[note.route].pad;if(pad>=128)return 0;
+  mask[pad/64]|=UINT64_C(1)<<(pad%64);
+ }return 1;}catch(...){return 0;}}
 extern "C" int pt_note_number(unsigned index,int pad){try{auto s=snapshot();if(index>=s->library.entries.size())return -1;for(const auto&r:s->library.entries[index].pattern.routes())if(int(r.pad)==pad)return r.source_note;}catch(...){}return -1;}
 extern "C" int pt_pad_number(unsigned index,int note){try{auto s=snapshot();if(index>=s->library.entries.size())return -1;int pad=-1;for(const auto&r:s->library.entries[index].pattern.routes())if(int(r.source_note)==note){if(pad>=0&&pad!=int(r.pad))return -1;pad=r.pad;}return pad;}catch(...){return -1;}}
 extern "C" int pt_pattern_synth_pad(unsigned index,const char*key,unsigned carrier){try{
