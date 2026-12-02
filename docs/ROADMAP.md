@@ -1,9 +1,11 @@
 # After r32c
 
+Updated 3 December 2026. [Consolidated status and action plan (Russian)](ARRANGE_SYNTH_ACTION_PLAN.ru.txt).
+
 Priorities, without promised dates. Joint MIDI/audio recording, independent new MIDI copies, direct WAV playback and live mute are already implemented.
 
 1. Hardware validation: recorder mode transitions, cursor playback/Loop, long takes, monitoring/source isolation, save/reload/export, FX sound and CPU load.
-2. Arrange: existing-clip overdub/replacement, independent instruments/Synth instances, instrument-to-mixer routing, streaming beyond the 256 MiB decoded-audio budget, longer songs, named sections and automation lanes.
+2. Arrange: live pad MIDI recording over playback, existing-clip overdub/replacement and loop recording, then a visual Synth editor and pad audio recording. Independent track Synths and Mixer outputs exist in the r32d-synth3 prototype; only basic Synth sound has user confirmation so far. Streaming beyond the 256 MiB decoded-audio budget, longer songs, named sections and automation lanes remain planned.
 3. MIDI: extend existing Router/Learn and SMF import/export, multitrack mapping and tempo handling. Instrument architecture precedes any compatible Linux/ARM64 VST2/VSTi host; VST3 is separate. Arbitrary Windows VST compatibility is not promised.
 4. Connectivity: shared PC/iPhone Remote model, reconnect/presets, USB charging controls only after confirming hardware access. Further native sampler Gate/note-off work remains separate from Synth Hold fixes.
 
