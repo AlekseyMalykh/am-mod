@@ -71,11 +71,12 @@ static _Atomic unsigned consumed_rear;
 #include "music_ui.h"
 static void synth_keys_button_refresh(void);
 extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
+extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
 extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    if(sample_record_ui_pads_requested())return 0;
+    if(sample_record_ui_pads_source())return 0;
     if(sample_record_ui_active())return (int)sample_record_ui_synth_enabled()||(am_synth_record_mode_get&&!am_synth_record_mode_get());
 #endif
 #ifdef MPC_MIXER_LIVE
@@ -1379,6 +1380,10 @@ static void levels_state_tick(void)
     unsigned current=enabled|(mode<<8)|(origin<<16)|((unsigned)found<<24);
     if(current!=previous){previous=current;if(reports++<32)
         fprintf(stderr,"LEVELS_STATE live=%d enabled=%u mode=%u origin=%u\n",found,enabled,mode,origin);}
+#ifdef MPC_MULTI_INPUT_STAGE4
+    {static unsigned old=~0u;unsigned state=(sample_record_ui_arranging()?1u:0u)|(sample_record_ui_minimized()?2u:0u)|(sample_record_ui_pads_source()?4u:0u)|(sample_record_ui_midi_requested()?8u:0u)|((am_synth_keys_get&&am_synth_keys_get())?16u:0u)|(sample_record_ui_keys_mode()?32u:0u)|(sample_record_ui_pad_keys_mode()?64u:0u);
+     if(state!=old){old=state;fprintf(stderr,"PERFORMANCE_KEYS recorder=%s source=%s midi_enabled=%u synth_keys=%u panel=%s native_levels=%u/%u\n",state&1?(state&2?"minimized":"open"):"closed",state&4?"Pads":"Synth",!!(state&8),!!(state&16),state&64?"Sample":state&32?"Synth":"Arrange",enabled,mode);}}
+#endif
 }
 #ifdef MPC_SONG_UI
 static void activate(void *p,size_t editor_offset);
@@ -2852,6 +2857,13 @@ extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
 /* Arrange keeps its recorder alive when hidden behind Sample/Mixer. That
  * lifetime does not grant the hidden recorder the Sample pad surface. */
+static int sample_pads_surface(void){
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
+    return sample_record_ui_pads_source()&&song_ui_active();
+#else
+    return 0;
+#endif
+}
 static int sample_synth_surface(void){
     int visible=rear_mic_screen_visible&&rear_mic_screen_visible();
 #if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
@@ -2882,6 +2894,10 @@ static int synth_keys_light(unsigned pad,uint64_t*out){
     *out=am_synth_pad_info(pad,0);return 1;
 }
 static void synth_keys_button_refresh(void);
+static void synth_keys_toggle_on_screen(void){
+    /* Entry cleanup precedes the explicit press, never the first LED refresh. */
+    (void)synth_keys_on_screen();am_synth_keys_set(!am_synth_keys_get());synth_keys_button_refresh();
+}
 extern void am_synth_pad(unsigned,int) __attribute__((weak));
 static unsigned char button_template[16];static _Atomic int button_template_ready;
 static void buttons(void *event)
@@ -2923,8 +2939,8 @@ static void buttons(void *event)
     if(mixer_sample_button(native_code,native_down))return;
 #endif
     /* 16 Levels on the Sample Record screen toggles the synth pad keyboard (no MIDI keyboard needed). */
-    if(native_code==0x28&&am_synth_keys_set&&am_synth_keys_get&&sample_synth_surface()){
-        if(native_down&&sample_synth_input()){am_synth_keys_set(!am_synth_keys_get());synth_keys_button_refresh();}
+    if(native_code==0x28&&am_synth_keys_set&&am_synth_keys_get&&sample_synth_surface()&&!sample_pads_surface()){
+        if(native_down&&sample_synth_input())synth_keys_toggle_on_screen();
         return; /* without Synth as the source the button does nothing on Sample Record */
     }
     if(tuner_button(native_code,native_down))return;
@@ -4271,7 +4287,7 @@ static void synth_keys_button_refresh(void)
     uintptr_t s=atomic_load(&button_sender);
     if(!s)return;
     unsigned v=atomic_load(&native_button_lights[0x28]);
-    if(sample_synth_surface())v=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
+    if(sample_synth_surface()&&!sample_pads_surface())v=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
     ORIG(H_BUTTON_LIGHT,void(*)(void*,unsigned,unsigned))((void*)s,v,0x28);
 }
 static void button_light(void *s,unsigned value,unsigned code)
@@ -4292,7 +4308,7 @@ static void button_light(void *s,unsigned value,unsigned code)
             if(code!=TAP_TEMPO_BUTTON&&logged<200){++logged;fprintf(stderr,"MIXER_BUTTON_LIGHT code=%02x native=%u sent=%u\n",code,before,value);}
         }
     }
-    if(code==0x28&&sample_synth_surface()) /* Sample Record: lit only with Synth as the source (bright while its keyboard is on) */
+    if(code==0x28&&sample_synth_surface()&&!sample_pads_surface()) /* Pads preserve the native 16 Levels LED. */
         value=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
     ORIG(H_BUTTON_LIGHT,void(*)(void*,unsigned,unsigned))(s,value,code);
 }

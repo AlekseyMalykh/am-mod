@@ -29,6 +29,13 @@ extern float workflow_main_output_gain(void) __attribute__((weak));
 static uintptr_t image,release_original;
 static pthread_mutex_t render_lock;
 static _Atomic unsigned guard_stats[3];
+extern int song_ui_arrange_recording(void) __attribute__((weak));
+/* Preserve the native metronome's Off/Record/Play/Both, sound, rate, output,
+ * volume and count-in. Only its record gate knows about the custom recorder. */
+static void metronome_render(void*m,unsigned offset,void*transport,void*bar,unsigned recording){
+ if(song_ui_arrange_recording&&song_ui_arrange_recording())recording=1;
+ ((void(*)(void*,unsigned,void*,void*,unsigned))(image+0x21012f0))(m,offset,transport,bar,recording);
+}
 static void *audio_render(void *engine,void *a,void *b){
     pthread_mutex_lock(&render_lock);
 #ifdef MPC_REAR_ROUTING
@@ -74,6 +81,10 @@ int voice_guard_install(uintptr_t base){
     if(memcmp(entry,expected,sizeof(expected)))return 0;
     const uintptr_t site=0x14e9cfc;
     if(F((void*)base,site,uint32_t)!=(0x94000000u|((uint32_t)((0x18d7630-site)/4)&0x3ffffffu)))return 0;
+    const uintptr_t metro_site=0x21259c0;
+    if(F((void*)base,metro_site,uint32_t)!=(0x94000000u|((uint32_t)((0x21012f0-metro_site)/4)&0x3ffffffu)))return 0;
+    const uint32_t metro_expected[]={0xd503233f,0xd10143ff,0xf0028305,0xf941cca5};
+    if(memcmp((void*)(base+0x21012f0),metro_expected,sizeof metro_expected))return 0;
     pthread_mutexattr_t attr;pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr,PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&render_lock,&attr);pthread_mutexattr_destroy(&attr);
@@ -90,10 +101,12 @@ int voice_guard_install(uintptr_t base){
     memcpy(relay,jump,sizeof(jump));F(relay,16,uintptr_t)=(uintptr_t)audio_render;
     uint32_t original[]={0xd503245f,expected[0],expected[1],expected[2],expected[3],0x58000070,0xd61f0200,0xd503201f};
     memcpy((char*)relay+32,original,sizeof(original));F(relay,64,uintptr_t)=base+0x2868ec0;
-    __builtin___clear_cache(relay,(char*)relay+80);
+    memcpy((char*)relay+96,jump,sizeof jump);F(relay,112,uintptr_t)=(uintptr_t)metronome_render;
+    __builtin___clear_cache(relay,(char*)relay+128);
     if(mprotect(relay,4096,PROT_READ|PROT_EXEC)){munmap(relay,4096);return 0;}
     image=base;release_original=(uintptr_t)relay+32;
     if(!patch_bl(base+site,base+0x18d7630,(uintptr_t)relay))_exit(121);
+    if(!patch_bl(base+metro_site,base+0x21012f0,(uintptr_t)relay+96))_exit(121);
     void *page=(void*)((uintptr_t)entry&~(uintptr_t)4095);
     if(mprotect(page,4096,PROT_READ|PROT_WRITE))_exit(121);
     const uint32_t hook[]={0x58000050,0xd61f0200};memcpy(entry,hook,8);F(entry,8,uintptr_t)=(uintptr_t)release_all;

@@ -6,6 +6,11 @@
 #endif
 #include "music_settings.h"
 #include "music_ui.h"
+#include "music_lighting.h"
+#include "note_native.h"
+#pragma weak music_lighting_levels_state
+#pragma weak note_native_current
+#pragma weak note_native_tick
 #include "pad_workflow_colour.h"
 #include "step_native.h"
 #include "resample_view.h"
@@ -177,17 +182,51 @@ static void meter(void *g,unsigned ch,int y){
     rect(g,x,y,144,4,0xff242424u);if(width)rect(g,x,y,width,4,level>=-.1f?REAR_RED:0xff1fd8a0u);
 }
 static void pan_name(char *s,unsigned ch){int p=(int)rear_setting(ch,REAR_PAN)-50;if(!p)snprintf(s,24,"C");else snprintf(s,24,"%c%d",p<0?'L':'R',p<0?-p:p);}
-void rear_ui_keys_paint(const struct resample_painter*p){
+static void synth_keys_paint(const struct resample_painter*p,unsigned compact){
     if(!p||!synth_keys_knobs()||!mixer_view_synth_cfg_text)return;
     unsigned l,r,sc,o,t,shifted=music_ui_shift_active()!=0;unsigned char cols[16]={0};char lab[24],val[24];
     am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);rec_role%=synth_role_count(l);
     for(unsigned k=0;k<3;++k){static const unsigned normal[]={14,11,12},shift[]={10,16,15};
         int x=(int)k*106,w=k==2?108:106;
         mixer_view_synth_cfg_text(shifted?shift[k]:normal[k],l,r,sc,t,rec_role,cols,lab,sizeof lab,val,sizeof val);
-        p->rect(p->user,x+2,198,w-4,40,0xff153e48u);
-        p->text(p->user,lab,x+4,200,w-8,12,11,0xffaaaaaau,1);
-        p->text(p->user,val,x+4,214,w-8,20,16,0xffffffffu,1);
+        p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,0xff153e48u);
+        p->text(p->user,lab,x+4,compact?210:200,w-8,compact?11:12,compact?10:11,0xffaaaaaau,1);
+        p->text(p->user,val,x+4,compact?222:214,w-8,compact?16:20,compact?13:16,0xffffffffu,1);
     }
+}
+void rear_ui_keys_paint(const struct resample_painter*p){synth_keys_paint(p,0);}
+void rear_ui_keys_paint_compact(const struct resample_painter*p){synth_keys_paint(p,1);}
+int rear_ui_pad_keys_active(void){
+ unsigned enabled=0,mode=0,origin=0;
+ return music_lighting_levels_state&&music_lighting_levels_state(&enabled,&mode,&origin)&&enabled&&mode==1;
+}
+static int pad_keys_settings(char*name,struct music_sample*s){
+ if(!rear_ui_pad_keys_active()||!note_native_current||!note_native_current(name,MUSIC_NAME_BYTES))return 0;
+ music_get_sample(name,s);return 1;
+}
+int rear_ui_pad_keys_control(unsigned cc,unsigned value,unsigned shift){
+ if(cc<0x10||cc>0x12||value>127)return 0;
+ char name[MUSIC_NAME_BYTES];struct music_sample s;if(!pad_keys_settings(name,&s))return 0;
+ int field,next;
+ if(shift){if(cc!=0x10)return 1;field=MUSIC_MODE;next=music_mode_from_ui_index((int)(value*MUSIC_LAYOUT_CHOICES/128));}
+ else if(cc==0x10){field=MUSIC_TRANSPOSE;next=(int)(value*49/128)-24;}
+ else if(cc==0x11){field=MUSIC_LOCAL_TONIC;next=(int)(value*13/128)-1;}
+ else{field=MUSIC_LOCAL_SCALE;next=(int)(value*9/128)-1;}
+ music_set_sample(name,field,next);if(note_native_tick)note_native_tick();return 1;
+}
+void rear_ui_pad_keys_paint(const struct resample_painter*p,unsigned compact){
+ char name[MUSIC_NAME_BYTES];struct music_sample s;if(!p||!pad_keys_settings(name,&s))return;
+ unsigned shift=music_ui_shift_active()!=0;
+ for(unsigned k=0;k<3;++k){char value[32];const char*label;
+  if(shift){static const char*const layouts[]={"Monochrome","Piano","Scale","Degrees"};label=k?"":"Layout";snprintf(value,sizeof value,"%s",k?"--":layouts[music_mode_ui_index(s.mode)]);}
+  else if(!k){label="Transpose";snprintf(value,sizeof value,"%+d st",s.transpose);}
+  else if(k==1){label="Key";snprintf(value,sizeof value,"%s",s.tonic<0?"Project":music_note_names[s.tonic%12]);}
+  else{label="Scale";snprintf(value,sizeof value,"%s",s.scale<0?"Project":music_scale_names[s.scale%8]);}
+  int x=(int)k*106,w=k==2?108:106;
+  p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,0xff153e48u);
+  p->text(p->user,label,x+4,compact?210:200,w-8,compact?11:12,compact?10:11,0xffaaaaaau,1);
+  p->text(p->user,value,x+4,compact?222:214,w-8,compact?16:20,compact?13:16,0xffffffffu,1);
+ }
 }
 int rear_ui_keys_control(unsigned cc,unsigned value,unsigned shift){
     if(cc<0x10||cc>0x12||!synth_keys_knobs())return 0;

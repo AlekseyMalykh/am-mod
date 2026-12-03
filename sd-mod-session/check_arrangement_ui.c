@@ -40,8 +40,9 @@ static int drawn_menu_rows,thumb_y,thumb_h,grid_probe,grid_lines_seen;
 static unsigned char grid_positions[320];
 static int grid_value_seen,swatch_probe,swatches_drawn;
 static unsigned preview_note_probe,preview_note_count;static int preview_note_y[16],preview_note_w[16];
+static unsigned loop_probe,loop_fills;static unsigned char loop_boundaries[320];
 static void ink(void*g,uint32_t c){(void)g;trace_ink=c;}
-static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
+static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(loop_probe){if(trace_ink==0xff70c8dfu&&w==2&&y==47&&h==150)loop_boundaries[x]=1;if(trace_ink==0xff172c36u||trace_ink==0xff293c46u)++loop_fills;}if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
 static void font_make(uint64_t*f,int face,float size){(void)face;*f=0;trace_size=size;}
 static void label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
     (void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
@@ -312,6 +313,19 @@ int main(int argc,char**argv){
     song_ui_pattern_pad_velocity(15,0,100,song_ui_ticket());assert(pt_arr_info(&after_empty)&&pt_serial()==empty_receipt&&after_empty.tracks==before_empty.tracks&&after_empty.clips==before_empty.clips);
     arrange_add_seq_slot(15);assert(pt_serial()==empty_receipt);arrange_add_seq_slot(127);assert(pt_serial()==empty_receipt);empty_sequence_fixture=0;
     puts("PASS empty sequence insertion: lane Pad16 and Add Seq reject empty native sequences without copied patterns, extra tracks or Undo writes; service Seq128 remains protected");
+    arrange_play_state=arrange_range=arrange_multi_count=arrange_track_focus=0;arrange_loop=1;arrange_selected=regression_block;arrange_left=0;arrange_span=7680;
+    int64_t loop_from,loop_to;assert(arrange_visible_loop(&loop_from,&loop_to)&&loop_from==0&&loop_to==3840);
+    loop_probe=1;loop_fills=0;memset(loop_boundaries,0,sizeof loop_boundaries);
+    char loop_path[4096];snprintf(loop_path,sizeof loop_path,"%s-loop.txt",argv[2]);draw_trace=fopen(loop_path,"w");assert(draw_trace);shot();fclose(draw_trace);draw_trace=NULL;
+    assert(loop_fills>=2&&loop_boundaries[72]&&loop_boundaries[192]);
+    arrange_left=1920;memset(loop_boundaries,0,sizeof loop_boundaries);shot();assert(!loop_boundaries[72]&&loop_boundaries[132]);
+    arrange_range=1;arrange_anchor=4500;arrange_cursor=5500;arrange_grid=240;assert(arrange_visible_loop(&loop_from,&loop_to)&&loop_from==3840&&loop_to==7680);
+    arrange_play_state=2;arrange_play_looping=1;arrange_play_from=480;arrange_play_to=2400;
+    assert(arrange_visible_loop(&loop_from,&loop_to)&&loop_from==480&&loop_to==2400); /* exact recorded loop, selection cannot move it */
+    arrange_loop=0;assert(arrange_visible_loop(&loop_from,&loop_to)); /* toggle applies on next Play */
+    arrange_play_state=arrange_play_looping=0;assert(!arrange_visible_loop(&loop_from,&loop_to));
+    loop_fills=0;memset(loop_boundaries,0,sizeof loop_boundaries);shot();assert(!loop_fills);loop_probe=0;
+    puts("PASS Loop visuals: shaded window, ruler-spanning boundary lines, offscreen edge clipping, bar-snapped stopped range, frozen exact playback/recording range and Loop Off");
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

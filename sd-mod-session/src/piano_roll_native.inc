@@ -372,6 +372,19 @@ static void roll_edit_start(void){
  roll_editing=1;roll_delta_time=roll_delta_length=0;roll_delta_row=roll_delta_velocity=0;pr_cancel(&roll);
  roll_parameter_focus=0;roll_knobs_reset();
 }
+static void roll_velocity_label(char*out,unsigned capacity){
+ int low=127,high=0;unsigned count=0;
+ for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){
+  float velocity;memcpy(&velocity,roll.notes[i].event.data,4);
+  int value=clamp((int)lroundf(velocity*127.f)+roll_delta_velocity,0,127);
+  if(value<low)low=value;
+  if(value>high)high=value;
+  ++count;
+ }
+ if(!count)snprintf(out,capacity,"--");
+ else if(low==high)snprintf(out,capacity,"%d",low);
+ else snprintf(out,capacity,"%d-%d",low,high);
+}
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "pattern_roll.inc"
 #endif
@@ -584,7 +597,7 @@ static int roll_control(unsigned cc,unsigned v,int event_shift){
  int k=(int)cc-0x10;
  if(roll_editing){
   if(k==0){roll.follow=0;roll_delta_time=((int64_t)v-64)*(event_shift?1:pr_grid_ticks(roll.grid));}
-  if(k==1){if(event_shift){for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){float velocity;memcpy(&velocity,roll.notes[i].event.data,4);roll_delta_velocity=clamp((int)v,1,127)-(int)lroundf(velocity*127.f);break;}}
+  if(k==1){if(event_shift){for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){float velocity;memcpy(&velocity,roll.notes[i].event.data,4);roll_delta_velocity=clamp((int)v,0,127)-(int)lroundf(velocity*127.f);break;}}
    else roll_delta_row=(int)v-64;}
   if(k==2)roll_delta_length=((int64_t)v-64)*(event_shift?1:pr_grid_ticks(roll.grid));
   roll_edit_preview();
@@ -924,7 +937,7 @@ static void roll_paint(void*g){
   else if(!roll_editing&&k==2){if(shift){int64_t b=roll.span/960;if(b>=4&&b%4==0)snprintf(value,sizeof(value),"%lld bars",(long long)(b/4));else snprintf(value,sizeof(value),"%lld beats",(long long)(b>0?b:1));}
    else snprintf(value,sizeof(value),"%lld.%lld",(long long)(roll.left/3840+1),(long long)(roll.left%3840/960+1));}
   else if(roll_editing){int64_t t=k==0?roll_delta_time:k==2?roll_delta_length:0;
-   if(k==1)snprintf(value,sizeof(value),shift?"%+d":"%+d rows",shift?roll_delta_velocity:roll_delta_row);
+   if(k==1){if(shift)roll_velocity_label(value,sizeof value);else snprintf(value,sizeof(value),"%+d rows",roll_delta_row);}
    else if(t%960==0)snprintf(value,sizeof(value),"%+lld beat",(long long)(t/960));else snprintf(value,sizeof(value),"%+lld tick",(long long)t);}
   if(value[0]){text(g,labels[k],k*106,210,105,11,10);colour(g,AMBER);text(g,value,k*106,222,105,16,13);}
   else text(g,labels[k],k*106,212,105,20,12);}

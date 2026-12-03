@@ -53,6 +53,21 @@ static void check_roll_length_controls(int external){
    gesture_tap(0x0c,0,external);assert(!roll_editing);
   }
  }
+ /* Velocity uses the absolute MIDI scale, including zero, in both hosts. */
+ pr_view_layer(&roll,PR_PADS,0);FIELD(props,0x1c,unsigned)=2;FIELD(props,0x5c,unsigned)=2;
+ for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].sound==0&&roll.notes[i].event.time==1234;
+ roll_edit_start();char velocity_label[40];roll_velocity_label(velocity_label,sizeof velocity_label);assert(!strcmp(velocity_label,"83"));
+ assert(roll_control(0x11,0,1)&&roll.plan.added_count==2);
+ roll_velocity_label(velocity_label,sizeof velocity_label);assert(!strcmp(velocity_label,"0"));
+ for(unsigned i=0;i<roll.plan.added_count;++i)assert(FIELD(roll.plan.added+i,0x10,float)==0.f);
+ assert(roll_control(0x64,1,1));roll_velocity_label(velocity_label,sizeof velocity_label);assert(!strcmp(velocity_label,"1"));
+ assert(roll_control(0x11,127,1));roll_velocity_label(velocity_label,sizeof velocity_label);assert(!strcmp(velocity_label,"127"));
+ gesture_tap(0x0c,0,external);assert(!roll_editing);
+ unsigned second=0;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected)second=i;
+ float saved_velocity=FIELD(&roll.notes[second].event,0x10,float);FIELD(&roll.notes[second].event,0x10,float)=93.f/127.f;
+ roll_edit_start();roll_velocity_label(velocity_label,sizeof velocity_label);assert(!strcmp(velocity_label,"83-93"));
+ roll_delta_velocity=-83;roll_velocity_label(velocity_label,sizeof velocity_label);assert(!strcmp(velocity_label,"0-10"));
+ gesture_tap(0x0c,0,external);FIELD(&roll.notes[second].event,0x10,float)=saved_velocity;
  FIELD((void*)base,0x71e3dc8,void*)=old_app;roll_knobs_reset();pr_view_layer(&roll,PR_PADS,0);
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].sound==0&&roll.notes[i].event.time==1234;
  puts("PASS Piano Roll K controls: grouped Pad/Tune duration, DATA focus/fine/neutral, Pickup crossing, Scaled anchoring, Jump and immediate reversal after saturation");

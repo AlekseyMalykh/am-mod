@@ -24,11 +24,21 @@ const char*rear_native_message(void){return "fixture";}
 unsigned rear_native_status(void){return 0;}
 static unsigned keys_enabled,key_cfg[5]={2,0,0,3,24},keys_panels,keys_ids[3],keys_texts;
 static unsigned char key_colours[16];
+static unsigned compact_probe,levels_on;static struct music_sample pad_keys_sample;
+const char *const music_note_names[12]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+const char *const music_scale_names[8]={"Major","Minor","Dorian","Phrygian","Lydian","Mixolydian","Locrian","Other"};
+int music_lighting_levels_state(unsigned*enabled,unsigned*mode,unsigned*origin){*enabled=levels_on;*mode=1;*origin=0;return 1;}
+int note_native_current(char*name,size_t capacity){snprintf(name,capacity,"sample-keys");return 1;}
+int note_native_tick(void){return 1;}
+int music_get_sample(const char*name,struct music_sample*out){(void)name;*out=pad_keys_sample;return 1;}
+int music_set_sample(const char*name,int field,int value){(void)name;if(field==MUSIC_MODE)pad_keys_sample.mode=value;else if(field==MUSIC_TRANSPOSE)pad_keys_sample.transpose=value;else if(field==MUSIC_LOCAL_TONIC)pad_keys_sample.tonic=value;else if(field==MUSIC_LOCAL_SCALE)pad_keys_sample.scale=value;else assert(0);return 1;}
+int music_mode_ui_index(int mode){return mode==MUSIC_DEGREES?3:mode==MUSIC_SCALE||mode==MUSIC_TONIC?2:mode==MUSIC_PIANO?1:0;}
+int music_mode_from_ui_index(int index){static const int layouts[]={MUSIC_MONO,MUSIC_PIANO,MUSIC_SCALE,MUSIC_DEGREES};return layouts[index%4];}
 int am_synth_keys_get(void){return (int)keys_enabled;}
 void am_synth_keys_get_cfg(unsigned*l,unsigned*r,unsigned*s,unsigned*o,unsigned*t,unsigned char*c){*l=key_cfg[0];*r=key_cfg[1];*s=key_cfg[2];*o=key_cfg[3];*t=key_cfg[4];if(c)memcpy(c,key_colours,16);}
 void am_synth_keys_cfg(unsigned l,unsigned r,unsigned s,unsigned o,unsigned t,const unsigned char*c){key_cfg[0]=l;key_cfg[1]=r;key_cfg[2]=s;key_cfg[3]=o;key_cfg[4]=t;if(c)memcpy(key_colours,c,16);}
 void mixer_view_synth_cfg_text(unsigned id,unsigned l,unsigned r,unsigned s,unsigned t,unsigned role,const unsigned char*c,char*lab,unsigned ln,char*val,unsigned vn){(void)l;(void)r;(void)s;(void)t;(void)role;(void)c;keys_ids[keys_texts++%3]=id;snprintf(lab,ln,"Key %u",id);snprintf(val,vn,"value");}
-static void keys_rect(void*u,int x,int y,int w,int h,uint32_t c){(void)u;assert(x>=0&&y>=0&&x+w<=320&&y+h<=240);keys_panels+=c==0xff153e48u;}
+static void keys_rect(void*u,int x,int y,int w,int h,uint32_t c){(void)u;assert(x>=0&&y>=0&&x+w<=320&&y+h<=240);if(compact_probe)assert(y>=209);keys_panels+=c==0xff153e48u;}
 static void keys_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){(void)u;(void)s;(void)x;(void)y;(void)w;(void)h;(void)size;(void)c;(void)centre;}
 static void button(unsigned c){unsigned expected=c!=0x51||busy;unsigned char e[16]={0};e[8]=c;e[9]=1;assert(rear_ui_button(e)==(int)expected);e[9]=0;assert(rear_ui_button(e)==(int)expected);}
 static void cc(unsigned c,unsigned v){unsigned char e[16]={0};e[8]=c;e[9]=v;assert(rear_ui_control(e));}
@@ -81,6 +91,15 @@ int main(void){
  struct resample_painter painter={NULL,keys_rect,keys_text};rear_ui_keys_paint(&painter);
  assert(keys_panels==3&&keys_ids[0]==14&&keys_ids[1]==11&&keys_ids[2]==12);
  shifted=1;rear_ui_keys_paint(&painter);assert(keys_panels==6&&keys_ids[0]==10&&keys_ids[1]==16&&keys_ids[2]==15);
+ compact_probe=1;rear_ui_keys_paint_compact(&painter);assert(keys_panels==9);compact_probe=0;
+ levels_on=1;assert(rear_ui_pad_keys_active());
+ assert(rear_ui_pad_keys_control(0x10,0,0)&&pad_keys_sample.transpose==-24);
+ assert(rear_ui_pad_keys_control(0x10,127,0)&&pad_keys_sample.transpose==24);
+ assert(rear_ui_pad_keys_control(0x10,127,1)&&pad_keys_sample.mode==MUSIC_DEGREES);
+ assert(rear_ui_pad_keys_control(0x11,0,0)&&pad_keys_sample.tonic==-1);
+ assert(rear_ui_pad_keys_control(0x12,127,0)&&pad_keys_sample.scale==7);
+ compact_probe=1;rear_ui_pad_keys_paint(&painter,1);shifted=0;rear_ui_pad_keys_paint(&painter,1);compact_probe=0;
+ levels_on=0;assert(!rear_ui_pad_keys_active()&&!rear_ui_pad_keys_control(0x10,0,0));
  assert(rear_ui_keys_reset(0,0)&&key_cfg[4]==24);assert(rear_ui_keys_reset(0,1)&&key_cfg[0]==2);
  assert(rear_ui_keys_reset(1,0)&&key_cfg[1]==0);assert(rear_ui_keys_reset(2,0)&&key_cfg[2]==0);
  puts("PASS Rear recording Stop owns down/up through completion; idle Stop passes; mono/dual selection, occupied confirmation, monitor and FX/Repeat priority");return 0;

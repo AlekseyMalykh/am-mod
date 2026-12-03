@@ -11,6 +11,8 @@
 #include "src/phone_native.c"
 #include <assert.h>
 static int record_visible,arranging,song_visible,keys,minimized,record_type=1,source_synth=1;
+static int pads_source;
+int sample_record_ui_pads_source(void){return pads_source;}
 int rear_mic_screen_visible(void){return record_visible;}
 int sample_record_ui_minimized(void){return minimized;}
 unsigned am_synth_record_mode_get(void){return (unsigned)record_type;}
@@ -40,6 +42,10 @@ int main(void){
  record_type=1;assert(!sample_synth_surface()&&!synth_keys_on_screen()&&!keys);record_type=0;minimized=0;
  song_visible=0;assert(!synth_keys_on_screen()&&!keys);
  record_visible=0;arranging=0;song_visible=1;assert(!sample_synth_surface()&&!mixer_song_playing());
+ assert(!synth_keys_on_screen());arranging=1;record_type=0;minimized=0;
+ synth_keys_toggle_on_screen();assert(keys&&synth_keys_on_screen()); /* First press after entry survives the LED refresh. */
+ synth_keys_toggle_on_screen();assert(!keys&&!synth_keys_on_screen());
+ pads_source=1;assert(sample_pads_surface()&&!sample_synth_input());pads_source=0;arranging=0;
  atomic_store(&song_enter_hooked,0);assert(mixer_song_playing());
  base=(uintptr_t)stock_entry-0x1523ec0;
  atomic_store(&song_enter_until,0);stock_entry_allowed=0;arranging=0;

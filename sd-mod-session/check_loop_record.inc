@@ -3,7 +3,9 @@ static void check_loop_record(void){
  struct pt_arrangement a;assert(pt_arr_info(&a));struct step_event base_note={0};base_note.type=3;base_note.data[32]=36;base_note.data[34]=100;float velocity=.72f;memcpy(base_note.data,&velocity,4);int64_t gate=120;memcpy(base_note.data+24,&gate,8);
  int map[128];char key[128];assert(workflow_pads_record_prepare(key,sizeof key,map));uint64_t id=0;assert(pt_arr_record_pads(0,0,1920,&base_note,1,key,map,pt_epoch(),a.revision,&id));
  arrange_selected=id;arrange_row=0;sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);select_pads_source(1);select_midi_mode(3);assert(record_count_in_set(0));arrange_play_forward_until=0;
- unsigned starts=native_starts,plays=play_injections;uint64_t receipt=pt_serial();press_record(0x50,0);press_record(0x52,0);
+ unsigned starts=native_starts,plays=play_injections;uint64_t receipt=pt_serial();press_record(0x50,0);
+ int64_t visible_from,visible_to;assert(arrange_visible_loop(&visible_from,&visible_to)&&visible_from==0&&visible_to==1920);
+ press_record(0x52,0);
  assert(arrange_play_looping&&requested_render_from==0&&requested_render_to==1920&&arrange_midi_mode==3);
  arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();assert(song_ui_arrange_midi_status(NULL)==2);
  struct step_event note=base_note;note.data[32]=42;tick_record=240;assert(song_ui_arrange_midi_input(1,&note));tick_record=480;assert(song_ui_arrange_midi_input(1,NULL));

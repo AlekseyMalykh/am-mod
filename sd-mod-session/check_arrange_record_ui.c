@@ -9,6 +9,11 @@ static unsigned tr=2,busy_record,occupied,complete_record;static int64_t tick_re
 static const char*take_directory;static struct sample_record_config captured;static struct sample_record_take_info finished;
 static struct mixer_project record_mix;
 static unsigned native_starts,synth_mode;
+static unsigned keys_enabled,pad_keys_enabled,pad_keys_value;
+int am_synth_keys_get(void){return keys_enabled!=0;}
+void am_synth_keys_set(int enabled){keys_enabled=enabled!=0;}
+int rear_ui_pad_keys_active(void){return pad_keys_enabled!=0;}
+int rear_ui_pad_keys_control(unsigned cc,unsigned value,unsigned shift){(void)shift;if(!pad_keys_enabled||cc!=0x12)return 0;pad_keys_value=value;return 1;}
 static unsigned cursor_editor_active;static int64_t cursor_editor_song;
 int step_pattern_active(void){return cursor_editor_active!=0;}
 int step_pattern_play_cursor(int64_t*out){if(!cursor_editor_active)return 0;*out=cursor_editor_song;return 1;}
@@ -195,5 +200,12 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
   cursor_editor_active=editor_input_probe=0;atomic_store(&arrangement_editor,0);sample_record_arrange_close();
  }
  puts("PASS Piano Roll priority over retained Recorder: Note Repeat Down/Up, vertical fader and pad input reach the editor with open or minimized recorder; no accidental route changes");
+ sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);select_pads_source(1);keys_enabled=pad_keys_enabled=1;
+ assert(sample_record_ui_pads_source()&&sample_record_ui_pad_keys_mode()&&!sample_record_ui_keys_mode());
+ press_record(0x6f,1);assert(!sample_record_ui_pads_requested()&&sample_record_ui_pads_source()&&sample_record_ui_pad_keys_mode()&&!sample_record_ui_keys_mode());
+ assert(arrange_control(0x12,83,0)&&pad_keys_value==83);sample_record_ui_minimize(1);
+ assert(arrange_control(0x12,91,0)&&pad_keys_value==91);sample_record_arrange_close();
+ assert(arrange_control(0x12,99,0)&&pad_keys_value==99);keys_enabled=pad_keys_enabled=0;
+ puts("PASS Sample 16 Levels K routing: open/minimized/closed Recorder, disabled MIDI row retains Pads source, stale Synth keyboard cannot steal sample controls");
  assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Stop ends take while playback continues; transport Stop restores Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

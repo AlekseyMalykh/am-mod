@@ -63,8 +63,13 @@ int main(void){
  pr_select(&p,0);assert(!p.notes[1].selected&&p.notes[2].selected);pr_select(&p,1);assert(pr_selected(&p)==2);
  reload(&p);assert(pr_selected(&p)==2); /* Exact duplicates survive snapshot selection reconciliation. */
  pr_select_all(&p);assert(pr_selected(&p)==3);
+ unsigned velocity_commits=commits;assert(pr_edit(&p,0,0,0,-127));
+ for(unsigned i=0;i<p.plan.added_count;++i){float v;memcpy(&v,p.plan.added[i].data,4);assert(v==0.f);}
+ assert(pr_apply(&p)&&commits==velocity_commits+1);reload(&p);
+ for(unsigned i=0;i<count;++i){float v;memcpy(&v,sequence[i].event.data,4);assert(v==0.f);}
+ undo(&p);redo(&p);undo(&p);pr_select_all(&p);assert(pr_selected(&p)==3);
  struct step_event first=sequence[0].event;unsigned before=commits;
- assert(pr_edit(&p,-9999,0,-9999,0));assert(!commits&&!memcmp(&first,&sequence[0].event,sizeof(first)));
+ assert(pr_edit(&p,-9999,0,-9999,0));assert(commits==before&&!memcmp(&first,&sequence[0].event,sizeof(first)));
  assert(p.plan.removed_count==3&&p.plan.added[0].time==0&&p.plan.added[1].time==241);
  assert(dur(p.plan.added)==1&&dur(p.plan.added+1)==251);
  assert(pr_apply(&p)&&commits==before+1);reload(&p);assert(pr_selected(&p)==3);

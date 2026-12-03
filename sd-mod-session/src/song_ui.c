@@ -328,6 +328,13 @@ int song_ui_arrange_pads_monitoring(void){
  return 0;
 #endif
 }
+int song_ui_arrange_recording(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ return song_ui_arrange_midi_status(NULL)==2||(sample_record_ui_arranging()&&sample_record_state()==SAMPLE_RECORD_RUNNING);
+#else
+ return 0;
+#endif
+}
 /* Arrange lane: the pad still selects the sequence natively; Arrange also asks to add it. */
 /* Loop LED while Arrange is on screen: lane and block editor have separate loops. */
 static int arrange_loop_lit(void);

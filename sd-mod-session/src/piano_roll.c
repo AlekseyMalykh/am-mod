@@ -219,7 +219,7 @@ int pr_edit(struct piano_roll*p,int64_t time_delta,int row_delta,int64_t length_
   if(-row>rowlo)rowlo=-row;
   if(max-row<rowhi)rowhi=max-row;
   float v;memcpy(&v,n->event.data,4);int vel=(int)lroundf(v*127.f);
-  if(1-vel>vlo)vlo=1-vel;
+  if(-vel>vlo)vlo=-vel;
   if(127-vel<vhi)vhi=127-vel;
  }
  time_delta=bounded64(time_delta,lo,hi);if(length_delta)length_delta=bounded64(length_delta,lenlo,lenhi);
@@ -229,7 +229,7 @@ int pr_edit(struct piano_roll*p,int64_t time_delta,int row_delta,int64_t length_
  for(unsigned i=0;i<p->count;++i)if(p->notes[i].selected){struct pr_note n=p->notes[i];struct step_event result;
   n.event.time+=time_delta;set_duration(&n.event,duration(&n.event)+length_delta);
   if(p->layer==PR_PADS)n.sound+=row_delta;else if(p->layer==PR_TUNE)n.tune+=row_delta;else n.slice+=row_delta;
-  if(velocity_delta){float v;memcpy(&v,n.event.data,4);v=bounded((int)lroundf(v*127.f)+velocity_delta,1,127)/127.f;memcpy(n.event.data,&v,4);}
+  if(velocity_delta){float v;memcpy(&v,n.event.data,4);v=bounded((int)lroundf(v*127.f)+velocity_delta,0,127)/127.f;memcpy(n.event.data,&v,4);}
   if(!p->ops.encode||!p->ops.encode(p->ops.user,&n,&result))return fail(p,"Destination incompatible with Chop");
   int value=pr_note_row(p,&n);int64_t event_length=duration(&n.event);int64_t end=bounded64(n.event.time+(event_length>0?event_length:1),0,p->length);
   if(!p->preview_valid){p->preview_low=p->preview_high=p->preview_anchor_row=value;p->preview_start=p->preview_anchor_tick=n.event.time;p->preview_end=end;p->preview_valid=1;}

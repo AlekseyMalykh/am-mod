@@ -14,6 +14,7 @@ unsigned am_synth_record_mode_get(void){return synth_record_mode;}
 int am_synth_record_mode_set(unsigned mode){if(mode>1)return 0;synth_record_mode=mode;return 1;}
 static struct sample_record_config started;
 static unsigned starts,overwrite,occupied,native_busy,cancelled,done,notes,source=1,keys,waiting,pending,unready,generation=1;
+static unsigned bank_probe,bank_used[8];
 static unsigned blue,replace_text,meters,solo_text,to_seq_text,recording_text;
 static unsigned keyboard_controls,keyboard_paints;
 int rear_ui_keys_control(unsigned cc,unsigned v,unsigned s){(void)v;(void)s;if(cc<0x10||cc>0x12)return 0;++keyboard_controls;return 1;}
@@ -27,7 +28,7 @@ int rear_native_source(void){return (int)source;}
 int rear_native_source_set(int value){if(native_busy)return 0;source=(unsigned)value;return 1;}
 int rear_native_busy(void){return native_busy!=0;}
 void rear_native_stop(void){native_busy=0;}
-unsigned rear_native_bank_occupied(unsigned bank){(void)bank;return occupied;}
+unsigned rear_native_bank_occupied(unsigned bank){return bank_probe?bank_used[bank]:occupied;}
 uintptr_t rear_native_current_sequence(void){return 0x1234;}
 unsigned rear_native_status(void){return 0;}
 const char*rear_native_message(void){return "test";}
@@ -98,5 +99,23 @@ int main(int argc,char**argv){
  for(unsigned arrange=0;arrange<2;++arrange){sample_record_ui_arrange((int)arrange,0,2);sample_record_ui_tick(1);keys=1;unsigned controls=keyboard_controls,paints=keyboard_paints;struct mixer_project unchanged=model;
   assert(sample_record_ui_control(0x10,127,0)&&sample_record_ui_control(0x11,64,1)&&sample_record_ui_control(0x12,12,0));
   sample_record_ui_paint(&painter);assert(keyboard_controls==controls+3&&keyboard_paints==paints+1&&!memcmp(&model,&unchanged,sizeof model));assert(sample_record_ui_reset(0,0));keys=0;}
+ /* The real Settings selector controls actual audio allocation, not only the preview. */
+ native_busy=0;synth_record_mode=1;model.source_split=1;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);
+ for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ sample_record_ui_control(0x64,1,0);shifted(0x6f);sample_record_ui_control(0x64,1,0);shifted(0x6f);
+ bank_probe=1;bank_used[0]=65535;bank_used[2]=32767;bank_used[3]=65531;reserved_pads[0]=reserved_pads[1]=0;
+ button(0x0d);for(unsigned i=0;i<12;++i)sample_record_ui_control(0x64,1,0);button(0x6f);
+ for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,1,0);
+ button(0x6f);sample_record_ui_paint(&painter);button(0x0d);
+ assert(sample_record_ui_start_take()&&started.row[0].enabled&&started.row[1].enabled&&started.row[2].enabled);
+ assert(started.row[0].pad==47&&started.row[1].pad==50&&started.row[2].pad==64&&!overwrite);
+ for(unsigned i=0;i<3;++i)bank_used[started.row[i].pad/16]|=1u<<(started.row[i].pad%16);
+ native_busy=0;assert(sample_record_ui_start_take()&&started.row[0].pad==65&&started.row[1].pad==66&&started.row[2].pad==67);
+ native_busy=0;shifted(0x0d);for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ sample_record_ui_control(0x12,21,1);assert(sample_record_ui_start_take()&&started.row[0].pad==21);
+ native_busy=0;assert(sample_record_ui_reset(2,1));
+ for(unsigned i=0;i<8;++i)bank_used[i]=65535;
+ bank_used[1]&=~(7u<<7);before=starts;assert(!sample_record_ui_start_take()&&starts==before&&strstr(sample_record_ui_notice(),"free"));
+ puts("PASS Arrange Record bank: actual Settings C onward -> C16/D03/E01, occupied/reserved pads skipped, subsequent takes advance, explicit B06 wins, lower banks untouched and no free onward pads refuses without overwrite");
  puts("PASS Sample/Arrange routing: shared Mixer outputs, Dry/Source FX/Track FX, per-source Auto/manual pads, occupied and Arrange-reference exclusion, manual reservations before Auto, shared-pad sum, cross-lane conflict refusal, frozen routes during capture, deliberate Auto arm; bounded painter");return 0;
 }
