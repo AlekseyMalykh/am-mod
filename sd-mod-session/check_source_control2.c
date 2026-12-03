@@ -7,6 +7,8 @@
 #include "src/rear_audio.h"
 int rear_native_source_set(int value){if(rear_busy)return 0;rear_source=(unsigned)value;return 1;}
 static unsigned external_monitor=2;
+static struct mixer_control*input_owner;
+int sample_record_mix_set(unsigned source,unsigned field,float value){return mixer_control_source_set(input_owner,source,field,value);}
 int rear_native_monitor(void){return (int)external_monitor;}
 int rear_native_monitor_set(unsigned mode){if(mode>2)return 0;external_monitor=mode;return 1;}
 int main(void){
@@ -52,7 +54,14 @@ int main(void){
  assert(mixer_control_open(c,1,0));pad(c,9,1);pad(c,9,0);cc(c,0x12,0);ack(c);assert(external_monitor==0&&!accepted.source_monitor[1]&&!accepted.source_monitor[2]&&!accepted.source_monitor[3]);
  external_monitor=1;ack(c);assert(accepted.source_monitor[1]&&accepted.source_monitor[2]&&accepted.source_monitor[3]);
  cc(c,0x12,127);ack(c);assert(external_monitor==2);
- mixer_control_destroy(c);
+ input_owner=c;rear_source=1;
+ assert(!mixer_input_row_apply(6,0,1,127));assert(view(c).project->source_split&&rear_values[0][REAR_MODE]==REAR_MIX);ack(c);
+ assert(accepted.source_split&&rear_values[0][REAR_MODE]==REAR_MIX);
+ assert(mixer_control_source_set(c,2,1,0)&&mixer_control_source_set(c,3,1,0));ack(c);
+ assert(rear_values[0][REAR_MODE]==REAR_MIX&&accepted.source[2].mix.pan==0&&accepted.source[3].mix.pan==0);
+ assert(!mixer_input_row_apply(6,0,2,0));ack(c);assert(!accepted.source_split&&rear_values[0][REAR_MODE]==REAR_STEREO);
+ input_owner=NULL;mixer_control_destroy(c);
+ puts("PASS Input Config L+R Mix: independent Mixer L/R sources, centered pan retained, Mix survives unrelated Mixer acknowledgements, Stereo restores shared source");
  /* All four physical top pads target their own FX slot while Erase is held. */
  mixer_defaults(&accepted);struct fx_stage stage={0};stage.kind=FX_STAGE_EQ;stage.eq.count=1;stage.eq.band[0]=(struct fx_eq_band){1000,0,1,FX_EQ_BELL,1};
  accepted.track[0].fx.count=4;for(unsigned i=0;i<4;++i)accepted.track[0].fx.stage[i]=stage;

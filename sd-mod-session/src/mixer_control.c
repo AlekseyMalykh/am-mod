@@ -38,6 +38,7 @@ extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
 extern unsigned rear_setting(unsigned,unsigned) __attribute__((weak));
 extern int rear_set_setting(unsigned,unsigned,unsigned) __attribute__((weak));
+extern int sample_record_mix_set(unsigned,unsigned,float) __attribute__((weak));
 extern int rear_native_source(void) __attribute__((weak));
 extern unsigned input_fx_mode(void) __attribute__((weak));
 extern void input_fx_set_mode(unsigned) __attribute__((weak));
@@ -158,7 +159,10 @@ int mixer_control_confirm(struct mixer_control*c,const struct mixer_project*p,ui
     c->model=*p;c->revision=revision;c->submitted=0;
     if(!own_ack||!c->dirty)c->desired=*p;
 #ifdef MPC_MULTI_INPUT_STAGE2
-    if(rear_set_setting)rear_set_setting(0,REAR_MODE,p->source_split?REAR_DUAL:REAR_STEREO);
+    /* A Mixer acknowledgement must preserve the selected Rear recording mode.
+     * Mix still processes physical L and R as two independent Mixer sources. */
+    if(rear_set_setting&&(!rear_setting||((rear_setting(0,REAR_MODE)!=REAR_STEREO)!=(p->source_split!=0))))
+        rear_set_setting(0,REAR_MODE,p->source_split?REAR_DUAL:REAR_STEREO);
 #endif
     if(!own_ack){c->dirty=0;c->view.colour_edit=0;pickup(c);if(c->view.page==MIXER_KNOB_FX)open_fx(c);}
     return 1;
@@ -1138,8 +1142,11 @@ const char*mixer_input_row_apply(unsigned row,int delta,int mode,unsigned value)
         int m=mode==2?0:mode==1?(int)(value*5/128):cur+delta;m=m<0?0:m>4?4:m;
         if(m!=cur){
             if(rear_native_busy&&rear_native_busy())return "Stop recording to change mode";
+#ifdef MPC_MULTI_INPUT_STAGE2
+            if(sample_record_mix_set&&!sample_record_mix_set(0,3,m!=REAR_STEREO))return "Mixer input mode unavailable";
+#endif
             if(rear_native_clear)rear_native_clear();
-            rear_set_setting(0,REAR_MODE,(unsigned)m);
+            if(!rear_set_setting(0,REAR_MODE,(unsigned)m))return "Stop recording to change mode";
             if(rear_native_monitor&&rear_native_monitor()>0)rear_custom_monitor_on();
         }
     }
@@ -1595,7 +1602,7 @@ int mixer_control_source_set(struct mixer_control*c,unsigned source,unsigned fie
     if(field==0){if(value<MIXER_LEVEL_MIN_DB||value>MIXER_LEVEL_MAX_DB)return 0;m->level_db=value;}
     else if(field==1){if(value<-1||value>1)return 0;m->pan=value;}
     else if(field==2){if(value<0||value>8||value!=floorf(value))return 0;c->desired.source_output[source]=(unsigned char)value;}
-    else if(field==3){if(value!=0&&value!=1)return 0;source_mode(c,(unsigned)value);return 1;}
+    else if(field==3){if((value!=0&&value!=1)||(rear_native_busy&&rear_native_busy()))return 0;source_mode(c,(unsigned)value);return 1;}
     else return 0;
     changed(c);return 1;
 #else

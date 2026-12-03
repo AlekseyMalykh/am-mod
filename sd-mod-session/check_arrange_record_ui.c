@@ -93,7 +93,12 @@ static void begin_fault_take(void){
 #include "check_loop_record.inc"
 #include "check_song_loop_range.inc"
 int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
+ unsigned led=99;assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
+ atomic_store(&arrangement_editor,1);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&arrangement_editor,0);
+ atomic_store(&shown,0);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&shown,1);
  sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);assert(sample_record_ui_owns(2,B3));
+ assert(song_ui_button_light(0x49,&led)&&led==2&&song_ui_button_light(0x50,&led)&&!led);
+ sample_record_ui_minimize(1);assert(song_ui_button_light(0x49,&led)&&led==2);sample_record_ui_minimize(0);
  sample_record_ui_arrange_visible(0);assert(!sample_record_ui_owns(2,B3)&&!sample_record_ui_owns(1,0x10)&&!sample_record_ui_pad_owns()&&!sample_record_ui_reset(0,0));
  sample_record_ui_arrange_visible(1);assert(sample_record_ui_owns(2,B3));sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);
  press_record(0x50,0);assert(sample_record_ui_arranging()&&sample_record_ui_active()&&!song_ui_arrange_lane());
@@ -103,6 +108,8 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  press_record(B3,0);assert(sample_record_ui_minimized()&&sample_record_state()==SAMPLE_RECORD_RUNNING);struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.frames==30720&&preview.start==0&&preview.end==1337&&preview.group[0].sources==2&&fabsf(preview.group[0].peak[0]-.1f)<.00001f);uint64_t unchanged=pt_serial();arrange_tick();assert(song_ui_pattern_pads());song_ui_pattern_pad(5,0,song_ui_ticket());assert(pt_serial()==unchanged);char preview_path[4096];snprintf(preview_path,sizeof preview_path,"%s/minimized.trace",argv[2]);preview_trace=fopen(preview_path,"w");assert(preview_trace);stub(0x102d5e0,preview_colour);stub(0x102e000,preview_rect);stub(0x1082810,preview_make_font);stub(0x10817b0,preview_label);paint(screen_obj,(void*)0x10);fclose(preview_trace);preview_trace=NULL;assert(preview_meters==2&&preview_clips==1);assert(sample_record_state()==SAMPLE_RECORD_RUNNING);
  press_record(B2,0);assert(!arrange_follow);press_record(B3,0);assert(!sample_record_ui_minimized()&&sample_record_state()==SAMPLE_RECORD_RUNNING);press_record(B1,1);assert(sample_record_ui_minimized());press_record(0x51,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();struct pt_arrangement a;assert(pt_arr_info(&a)&&a.clips==2&&a.tracks==2);struct pt_arr_clip c;assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.audio&&c.start==2880&&c.length==1337);assert(!arrange_record_take&&arrange_play_state==2&&tr==3);tr=2;arrange_play_tick();assert(!arrange_play_state);
  press_record(B1,0);assert(!sample_record_ui_arranging()&&!sample_record_ui_active());
+ assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
+ puts("PASS Arrange record LEDs: idle Sample/Seq Rec off, open/minimized recorder indicator, closed recorder clears LEDs, Piano Roll and other screens retain ownership");
  arrange_selected=c.id;arrange_row=1;arrange_cursor=c.start;arrange_edit_pattern();assert(arrange_editing&&arrange_draft.audio);arrange_control(0x11,64,0);assert(arrange_draft.offset>0);press_record(B3,0);assert(!arrange_editing&&pt_arr_clip_by_id(c.id,&c)&&c.offset>0&&c.length<c.audio_ticks);assert(pt_history(-1));
  prepare_pending=1;arrange_play_start(0);assert(arrange_play_state==4&&atomic_load(&arrange_audio_preparing));press_record(0x51,0);assert(!arrange_play_state&&!atomic_load(&arrange_audio_preparing));
  arrange_play_start(0);assert(arrange_play_state==4);prepare_pending=0;arrange_play_tick();assert(arrange_play_state==1&&atomic_load(&arrange_audio_preparing));press_record(0x51,0);assert(!arrange_play_state&&!atomic_load(&arrange_audio_preparing));

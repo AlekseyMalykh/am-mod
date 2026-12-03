@@ -343,8 +343,10 @@ static int arrange_record_lit(void);
 #endif
 int song_ui_button_light(unsigned code,unsigned*value){
 #ifdef MPC_MULTI_INPUT_STAGE4
-    /* Seq Rec LED in Arrange Record: blinks while armed (waiting for Play), lit while a take runs. */
-    if(code==0x50&&value&&atomic_load(&shown)&&atomic_load(&arrangement_active)&&sample_record_ui_arranging()){*value=(unsigned)arrange_record_lit();return 1;}
+    /* Own idle LEDs too: stock Song hints must not look like active recording.
+     * Piano Roll keeps its own write-arm indicator. */
+    if((code==0x49||code==0x50)&&value&&atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)){
+        *value=code==0x49?(sample_record_ui_arranging()?2u:0u):sample_record_ui_arranging()?(unsigned)arrange_record_lit():0u;return 1;}
 #endif
     if(code!=0x4a||!value||!atomic_load(&shown)||!atomic_load(&arrangement_active))return 0;
     *value=arrange_loop_lit()?2u:0u;return 1;}

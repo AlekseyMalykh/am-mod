@@ -117,5 +117,15 @@ int main(int argc,char**argv){
  for(unsigned i=0;i<8;++i)bank_used[i]=65535;
  bank_used[1]&=~(7u<<7);before=starts;assert(!sample_record_ui_start_take()&&starts==before&&strstr(sample_record_ui_notice(),"free"));
  puts("PASS Arrange Record bank: actual Settings C onward -> C16/D03/E01, occupied/reserved pads skipped, subsequent takes advance, explicit B06 wins, lower banks untouched and no free onward pads refuses without overwrite");
+ native_busy=0;bank_probe=0;occupied=0;reserved_pads[0]=reserved_pads[1]=0;button(0x0c); /* leave Routes */
+ button(0x0d);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,1,0);button(0x6f);
+ for(unsigned i=0;i<5;++i){sample_record_ui_control(0x64,1,0);}button(0x6f);sample_record_ui_tick(1);button(0x0d);
+ for(unsigned i=0;i<5;++i){sample_record_ui_control(0x64,127,0);}shifted(0x6f); /* disable Synth Audio */
+ sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,64,0);
+ assert(sample_record_ui_start_take()&&started.row[1].enabled&&started.row[2].enabled&&!started.row[0].enabled&&started.row[1].source==2&&started.row[2].source==3&&started.row[1].pad==started.row[2].pad);
+ native_busy=0;shifted(0x0d);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,51,1);assert(sample_record_ui_start_take()&&started.row[1].pad==51&&started.row[2].pad==51);
+ native_busy=0;button(0x0c);button(0x0d);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,127,0);button(0x6f);sample_record_ui_tick(1);button(0x0d);
+ assert(sample_record_ui_start_take()&&started.row[1].pad!=started.row[2].pad);
+ puts("PASS Arrange L+R Mix selector: two physical sources share one WAV destination; K3 track and manual pad changes from either row stay linked; Split restores separate targets");
  puts("PASS Sample/Arrange routing: shared Mixer outputs, Dry/Source FX/Track FX, per-source Auto/manual pads, occupied and Arrange-reference exclusion, manual reservations before Auto, shared-pad sum, cross-lane conflict refusal, frozen routes during capture, deliberate Auto arm; bounded painter");return 0;
 }
