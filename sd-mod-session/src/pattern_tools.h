@@ -80,6 +80,11 @@ int pt_arr_record_synth(uint64_t track,int64_t start,int64_t length,const struct
                       const char*program,unsigned carrier,uint64_t epoch,uint64_t revision,uint64_t*clip);
 int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,const struct step_event*,unsigned,
  const char*program,const int source_notes[128],uint64_t epoch,uint64_t revision,uint64_t*clip);
+/* Existing clip, song-time half-open punch range. replace=0 appends;
+ * replace=1 removes old onsets in that range, including a silent take.
+ * Receipt protects both library and arrangement. Other clip references stay unchanged. */
+int pt_arr_record_into(uint64_t clip,int64_t start,int64_t end,const struct step_event*,unsigned,
+ const char*program,const int source_notes[128],unsigned replace,uint64_t epoch,uint64_t receipt);
 /* Joint audio/MIDI take; copied values, one atomic Store publication. */
 int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const struct step_event*,unsigned,
  const char*program,unsigned carrier,const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first,unsigned resolved[3]);

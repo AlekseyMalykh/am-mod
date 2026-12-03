@@ -13,6 +13,7 @@ tracked+=['src/song_repeats.inc']
 tracked+=['src/arrangement_native_material.h']
 tracked+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc']
 tracked+=['src/pattern_library.h']
+tracked+=['src/arrange_record_into.inc']
 
 tracked+=['src/synth_values.h','src/synth_tracks.h']
 

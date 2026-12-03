@@ -50,12 +50,17 @@ static unsigned setting_edit,setting_value;
 static unsigned count_pending,count_overwrite;
 static const char*const count_names[]={"Off","1 bar","2 bars"};
 static unsigned midi_quantize;
+static unsigned midi_record_mode;
+static const char*const midi_modes[]={"New block","Overdub","Replace"};
+unsigned sample_record_ui_midi_mode(void){return config.row[0].enabled&&(!am_synth_record_mode_get||am_synth_record_mode_get()==0)?midi_record_mode:0;}
+extern unsigned song_ui_arrange_midi_focus(void) __attribute__((weak));
+extern int song_ui_arrange_midi_range(char*,unsigned) __attribute__((weak));
 static _Atomic unsigned midi_pads;
 int sample_record_ui_pads_requested(void){return sample_record_ui_midi_requested()&&atomic_load(&midi_pads);}
 static const int64_t midi_grids[]={0,960,480,320,240,160,120,80};
 static const char*const midi_grid_names[]={"Off","1/4","1/8","1/8T","1/16","1/16T","1/32","1/32T"};
 int64_t sample_record_ui_midi_grid(void){return midi_grids[midi_quantize];}
-static unsigned setting_count(void){return sample_record_ui_arranging()&&(!am_synth_record_mode_get||am_synth_record_mode_get()==0)?9:7;}
+static unsigned setting_count(void){return sample_record_ui_arranging()&&(!am_synth_record_mode_get||am_synth_record_mode_get()==0)?10:7;}
 static const char*const count_meter_names[]={"Auto (sequence)","2/4","3/4","4/4","5/4","6/8","7/8","9/8","12/8"};
 static unsigned last_busy;
 /* Sample Record defaults to automatic arming once per window entry. Arrange owns its own arm/play flow. */
@@ -183,6 +188,7 @@ static void suggest_targets(void){
 static void set_target(unsigned pad){unsigned i=slot(row);config.row[i].pad=pad;valid_targets|=1u<<i;manual_targets|=1u<<i;suggestions_needed=1;notice[0]=0;}
 static void toggle_synth(void){synth_enabled^=1;if(synth_enabled){config.row[0].enabled=1;if(sample_record_ui_arranging()&&(arrange_tracks[0]==arrange_tracks[1]||(mix.source_split&&arrange_tracks[0]==arrange_tracks[2]))){for(unsigned t=arrange_track_count;t<32;++t)if(t!=arrange_tracks[1]&&(!mix.source_split||t!=arrange_tracks[2])){arrange_tracks[0]=t;break;}}}else if(am_synth_keys_set)am_synth_keys_set(0);if(row>=rows())row=rows()-1;suggestions_needed=1;notice[0]=0;}
 static unsigned setting_current(void){
+ if(setting_row==9)return midi_record_mode;
  if(setting_row==5)return record_count_in_get?record_count_in_get():0;
  if(setting_row==6)return record_count_in_meter_get?record_count_in_meter_get():0;
  if(setting_row==8)return atomic_load(&midi_pads);
@@ -204,6 +210,7 @@ static void setting_save(void){
  else if(setting_row==5){if(record_count_in_set&&!record_count_in_set(setting_value)){hint("Finish count-in first");return;}}
  else if(setting_row==6){if(record_count_in_meter_set&&!record_count_in_meter_set(setting_value)){hint("Finish count-in first");return;}}
  else if(setting_row==8){if(workflow_synth_pad_queue_cancel)workflow_synth_pad_queue_cancel();if(workflow_synth_record_stop)workflow_synth_record_stop();atomic_store(&midi_pads,setting_value);if(setting_value&&am_synth_keys_set)am_synth_keys_set(0);}
+ else if(setting_row==9){midi_record_mode=setting_value;sample_record_ui_arm(0);if(setting_value&&song_ui_arrange_midi_focus){unsigned lane=song_ui_arrange_midi_focus();if(lane<32)arrange_tracks[0]=lane;}}
  else if(setting_row==7)midi_quantize=setting_value;
  else config.threshold=setting_value?powf(10.f,((float)setting_value-61)/20.f):0;
  setting_edit=0;notice[0]=0;
@@ -426,7 +433,7 @@ int sample_record_ui_control(unsigned cc,unsigned value,unsigned shift){
  }
  if(cc==0x12&&!sample_record_ui_arranging()){set_start_button(value>=64);return 1;}
  if(cc==0x64){int delta=value>64?(int)value-128:value==64?0:(int)value;
-  if(settings&&setting_edit){if(!busy()){int maximum=setting_row==0||setting_row==3?2:setting_row==4?61:setting_row==5?2:setting_row==6?8:setting_row==7?7:1;int next=(int)setting_value+delta;setting_value=(unsigned)(next<0?0:next>maximum?maximum:next);}return 1;}
+  if(settings&&setting_edit){if(!busy()){int maximum=setting_row==0||setting_row==3||setting_row==9?2:setting_row==4?61:setting_row==5?2:setting_row==6?8:setting_row==7?7:1;int next=(int)setting_value+delta;setting_value=(unsigned)(next<0?0:next>maximum?maximum:next);}return 1;}
   if(delta){int current=(int)(settings?setting_row:row)+(delta>0?1:-1),last=settings?(int)setting_count()-1:(int)rows()-1;unsigned next=(unsigned)(current<0?0:current>last?last:current);if(settings)setting_row=next;else row=next;}return 1;
  }
  if(settings){if(busy()||setting_edit)return 1;if(cc==0x10){if(!rear_native_source_set(source_input_id(value*3/128)))hint("Input source unavailable");}
@@ -531,9 +538,10 @@ void sample_record_ui_paint(const struct resample_painter*p){
  unsigned state=capture_state(),midi_notes=0,midi_state=song_ui_arrange_midi_status?song_ui_arrange_midi_status(&midi_notes):0;char value[64];
  if(sample_record_ui_arranging()){text(p,"Back",0,3,106,25,14,WHITE,1);text(p,settings?"Sources":"Settings",106,3,106,25,14,WHITE,1);text(p,"Minimize",212,3,108,25,14,AMBER,1);}
  else{text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,sample_record_ui_arranging()?"Minimize":"To Seq",106,3,106,25,14,sample_record_ui_arranging()||config.to_seq?AMBER:GREY,1);text(p,(start_button?busy():state==SAMPLE_RECORD_RUNNING)?"Stop":(start_button?"Start":"Arm"),212,3,108,25,14,(start_button?busy():state==SAMPLE_RECORD_RUNNING)?RED:WHITE,1);}rect(p,0,31,320,1,0xff36424du);
- text(p,sample_record_ui_arranging()&&sample_record_ui_midi_requested()?"Arrange MIDI Record":sample_record_ui_arranging()?"Arrange Audio Record":"Sample Record",10,35,177,22,15,WHITE,0);snprintf(value,sizeof value,"%s %.1fs",state==SAMPLE_RECORD_RUNNING?"REC":"",(double)capture_frames()/44100);if(midi_state)snprintf(value,sizeof value,"%s %u notes",midi_state==2?"REC":"",midi_notes);text(p,value,190,35,120,22,13,midi_state==2||state==SAMPLE_RECORD_RUNNING?RED:GREY,1);
- if(settings){const char*labels[]={"Input (L+R)","Input mode","Synth record","Record tap","Threshold","Count-in","Count-in meter","MIDI Quantize","MIDI source"};unsigned count=setting_count(),first=setting_row>5?setting_row-5:0;if(first>count-6)first=count-6;int height=19;for(unsigned i=first;i<count&&i<first+6;++i){int y=59+(int)(i-first)*height;rect(p,8,y,304,height-1,i==setting_row?0xff283440u:0xff141b21u);text(p,labels[i],15,y,140,height,12,WHITE,0);
-   if(i==8)snprintf(value,sizeof value,"%s",(setting_edit&&i==setting_row?setting_value:atomic_load(&midi_pads))?"Pads":"Synth");
+ text(p,sample_record_ui_arranging()&&sample_record_ui_midi_requested()?(midi_record_mode==1?"MIDI Overdub":midi_record_mode==2?"MIDI Replace":"Arrange MIDI Record"):sample_record_ui_arranging()?"Arrange Audio Record":"Sample Record",10,35,177,22,15,WHITE,0);snprintf(value,sizeof value,"%s %.1fs",state==SAMPLE_RECORD_RUNNING?"REC":"",(double)capture_frames()/44100);if(midi_state)snprintf(value,sizeof value,"%s %u notes",midi_state==2?"REC":"",midi_notes);text(p,value,190,35,120,22,13,midi_state==2||state==SAMPLE_RECORD_RUNNING?RED:GREY,1);
+ if(settings){const char*labels[]={"Input (L+R)","Input mode","Synth record","Record tap","Threshold","Count-in","Count-in meter","MIDI Quantize","MIDI source","MIDI mode"};unsigned count=setting_count(),first=setting_row>5?setting_row-5:0;if(first>count-6)first=count-6;int height=19;for(unsigned i=first;i<count&&i<first+6;++i){int y=59+(int)(i-first)*height;rect(p,8,y,304,height-1,i==setting_row?0xff283440u:0xff141b21u);text(p,labels[i],15,y,140,height,12,WHITE,0);
+   if(i==9)snprintf(value,sizeof value,"%s",midi_modes[setting_edit&&i==setting_row?setting_value:midi_record_mode]);
+   else if(i==8)snprintf(value,sizeof value,"%s",(setting_edit&&i==setting_row?setting_value:atomic_load(&midi_pads))?"Pads":"Synth");
    else if(i==5)snprintf(value,sizeof value,"%s",count_names[setting_edit&&i==setting_row?setting_value:record_count_in_get?record_count_in_get():0]);
    else if(i==6)snprintf(value,sizeof value,"%s",count_meter_names[setting_edit&&i==setting_row?setting_value:record_count_in_meter_get?record_count_in_meter_get():0]);
    else if(i==7)snprintf(value,sizeof value,"%s",midi_grid_names[setting_edit&&i==setting_row?setting_value:midi_quantize]);
@@ -557,6 +565,7 @@ void sample_record_ui_paint(const struct resample_painter*p){
   if(missing)snprintf(summary,sizeof summary,"%u Auto pads / B3: arm / Shift+B2: routes",missing);
   else snprintf(summary,sizeof summary,"%u inputs > %u pads  %s",inputs,groups,start_button?"B3: Start / Fader: Level":"Shift+B2: routes");}
  const char*status=notice;if(!*status&&settings)status=setting_edit?"Turn DATA to edit; press to save":"DATA: select; press to edit";if(!*status)status=!ready?"Mixer input is not ready":pending?"Applying mixer settings":state==SAMPLE_RECORD_WAITING?(config.to_seq&&!(step_native_transport_playing())?"Waiting for Play":"Waiting for signal"):state==SAMPLE_RECORD_FINISHING?"Saving WAV files":summary;
+ char target[96];if(!*notice&&sample_record_ui_arranging()&&sample_record_ui_midi_mode()&&song_ui_arrange_midi_range&&song_ui_arrange_midi_range(target,sizeof target))status=target;
  text(p,status,10,174,300,19,11,GREY,0);
  if(sample_record_ui_keys_mode()&&rear_ui_keys_paint)rear_ui_keys_paint(p);
 }

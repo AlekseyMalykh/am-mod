@@ -381,6 +381,7 @@ extern "C" int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,co
   result=s.song.add_clip(row,pattern,start,length,0,s.library,created);if(result==Result::ok)s.arr_mode=1;return result;
  });if(ok)*out=created;return ok;
 }
+#include "arrange_record_into.inc"
 /* One take, one publication and Undo entry. Allocate requested lanes in order
  * before either writer, so newly-created audio and MIDI lanes cannot alias. */
 extern "C" int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const step_event*notes,unsigned count,

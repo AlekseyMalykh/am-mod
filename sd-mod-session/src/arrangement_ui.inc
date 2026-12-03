@@ -449,8 +449,8 @@ int sample_record_arrange_complete(const struct sample_record_take_info*info,con
 static void arrange_record_open(void){
  struct pt_arrangement a;if(arrange_menu||arrange_editing||(arrange_play_state&&arrange_play_state!=2)||!pt_arr_info(&a)||a.read_only){say("Arrange busy: try again");return;}
  if(rear_native_busy()){say("Finish other recording first");return;}
- unsigned first=(unsigned)arrange_row;struct pt_arr_track track;if(pt_arr_track_at(first,&track)){for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.track==track.id&&c.start<=arrange_cursor&&c.start+c.length>arrange_cursor){first=a.tracks;break;}}}
- arrange_record_mini_was=0;sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);if(!arrange_play_state)sample_record_ui_arm(1);say(arrange_play_state?"Arrange Record: Seq Rec records now":"Arrange Record armed: Play / Shift+Play");repaint(screen);
+ unsigned first=(unsigned)arrange_row;struct pt_arr_track track;if(!sample_record_ui_midi_mode()&&pt_arr_track_at(first,&track)){for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.track==track.id&&c.start<=arrange_cursor&&c.start+c.length>arrange_cursor){first=a.tracks;break;}}}
+ arrange_record_mini_was=0;sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);if(!arrange_play_state)sample_record_ui_arm(!sample_record_ui_midi_mode());say(arrange_play_state?"Arrange Record: Seq Rec records now":(sample_record_ui_midi_mode()?"Choose mode and target; Seq Rec arms":"Arrange Record armed: Play / Shift+Play"));repaint(screen);
 }
 static unsigned arrange_lane_track_count(unsigned existing){
  if(atomic_load(&arrange_midi_phase)&&arrange_midi_lane>=existing)existing=arrange_midi_lane+1;
@@ -842,7 +842,7 @@ static int arrange_button(unsigned code,int shifted){
             if(code==0x50){
                 if(phase)arrange_midi_finish();
                 else if(arrange_play_state==2)arrange_midi_start(-1);
-                else if(!arrange_play_state){sample_record_ui_arm(!sample_record_ui_armed());say(sample_record_ui_armed()?"Synth MIDI armed: Play records notes":"MIDI recording disarmed");}
+                else if(!arrange_play_state){sample_record_ui_arm(!sample_record_ui_armed());say(sample_record_ui_armed()?"MIDI armed: Play records notes":"MIDI recording disarmed");}
                 repaint(screen);return 1;
             }
             if(code==0x51&&phase){arrange_midi_finish();sample_record_ui_arm(0);repaint(screen);return 1;}
@@ -1123,7 +1123,7 @@ static void arrange_draw_midi_take(void*g,unsigned lane,int y,int h,int64_t limi
    colour(g,0xffffc247u);rect(g,nx,py,ne-nx,1);++drawn_notes;
   }
  }
- if(bh>=24&&end-x>38){char label[40];snprintf(label,sizeof label,arrange_midi.fault?"REC error":"REC MIDI %u",arrange_midi.count);colour(g,0xffffffffu);text(g,label,x+2,y+3,end-x-4,12,10);}
+ if(bh>=24&&end-x>38){char label[40];snprintf(label,sizeof label,arrange_midi.fault?"REC error":arrange_midi_mode==1?"OVERDUB %u":arrange_midi_mode==2?"REPLACE %u":"REC MIDI %u",arrange_midi.count);colour(g,0xffffffffu);text(g,label,x+2,y+3,end-x-4,12,10);}
 }
 #endif
 static int arrange_bpm(float*bpm){

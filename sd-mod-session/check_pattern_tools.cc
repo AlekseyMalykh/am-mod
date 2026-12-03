@@ -283,5 +283,6 @@ int main(){
     std::cout<<"PASS pattern tools: copied source/pads/mixer/manual duplicate split, independent variation, existing Piano Roll edit/copy/paste/delete/history, empty pattern, retained tails, versioned archive roundtrip, legacy/failed/corrupt/duplicate/future fields; "<<failures<<" allocation failures and library limit preserve prior state; source unchanged. Host native archive frame/writer fixtures; hardware not tested.\n";
 #include "check_track_instrument.inc"
 #include "check_pads_store.inc"
+#include "check_overdub_store.inc"
 return 0;
 }
