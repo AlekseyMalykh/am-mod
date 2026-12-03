@@ -14,3 +14,5 @@ Local r32d-overdub1 adds existing-clip Overdub/Replace with explicit Arm, bounde
 4. Connectivity: shared PC/iPhone Remote model, reconnect/presets, USB charging controls only after confirming hardware access. Further native sampler Gate/note-off work remains separate from Synth Hold fixes.
 
 [Detailed roadmap (Russian)](REMAINING_PLANS.ru.md) · [r32c changes](RELEASE_NOTES-r32c.md)
+
+Separate future idea: a standalone audio Looper outside Arrange — record sounds onto pads, loop playback, and mute/start/stop individual loops. This is planned separately from Arrange Loop Record; no implementation is included.
