@@ -246,7 +246,7 @@ static void setting_save(void){
  if(!ready||pending){hint("Wait for mixer settings");return;}
  if(setting_row==0){if(!rear_native_source_set(source_input_id(setting_value))){hint("Input source unavailable");return;}}
  else if(setting_row==1){if(!sample_record_mix_set(0,3,setting_value?1.f:0.f)){hint("Mixer settings unavailable");return;}
-  if(rear_native_source()==1&&rear_set_setting&&!rear_set_setting(0,REAR_MODE,setting_value==2?REAR_MIX:setting_value?REAR_DUAL:REAR_STEREO)){hint("Stop recording to change input mode");return;}
+  if(source_input_external(rear_native_source())&&rear_set_setting&&!rear_set_setting(0,REAR_MODE,setting_value==2?REAR_MIX:setting_value?REAR_DUAL:REAR_STEREO)){hint("Stop recording to change input mode");return;}
   arrange_mix_mode(sample_record_ui_arranging()&&setting_value==2);
   suggestions_needed=1;}
  else if(setting_row==2){if(step_native_transport_state()&4u){hint("Stop MIDI recording before changing type");return;}if(sample_record_ui_arranging()){if(!arrange_source_set(setting_value))return;}else{if(am_synth_record_mode_set&&!am_synth_record_mode_set(setting_value)){hint("Synth record setting unavailable");return;}if(setting_value!=synth_enabled)toggle_synth();}}
@@ -356,7 +356,7 @@ void sample_record_ui_tick(int visible){
  if(!initialized){mixer_defaults(&mix);memset(&config,0,sizeof config);config.rate=44100;config.tap=SAMPLE_RECORD_SOURCE_FX;float db;if(rear_native_threshold&&rear_native_threshold(&db)&&isfinite(db)&&db>-96.f)config.threshold=powf(10.f,fminf(0,db)/20.f);for(unsigned i=0;i<3;++i)config.row[i].enabled=1;for(unsigned i=0;i<3;++i)config.row[i].pad=0;if(synth_midi())config.row[0].enabled=0;initialized=1;}
  if(am_synth_record_mode_get&&!busy()&&!independent_groups()&&synth_enabled!=am_synth_record_mode_get())toggle_synth();
  struct mixer_project snapshot;int wait=0;ready=sample_record_mix_snapshot(&snapshot,&wait);if(ready){if(mix.source_split!=snapshot.source_split)suggestions_needed=1;mix=snapshot;pending=wait;
- }if(ready&&!busy()&&sample_record_ui_arranging()&&rear_native_source()==1&&rear_setting)arrange_mix_mode(mix.source_split&&rear_setting(0,REAR_MODE)==REAR_MIX);
+ }if(ready&&!busy()&&sample_record_ui_arranging()&&source_input_external(rear_native_source())&&rear_setting)arrange_mix_mode(mix.source_split&&rear_setting(0,REAR_MODE)==REAR_MIX);
  if(row>=rows())row=rows()-1;
  if(settings&&setting_row>=setting_count()){setting_row=setting_count()-1;setting_edit=0;}
  int bank=step_native_browser_bank(-1);if(bank<0||bank>7)bank=0;unsigned occupied=rear_native_bank_occupied((unsigned)bank);

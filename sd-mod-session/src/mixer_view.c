@@ -1633,8 +1633,11 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
     if(s->source_tab==2){unsigned rows=s->source_page==1?2:4;
         for(unsigned row=0;row<rows;++row){int y=77+(int)row*23;rect(p,10,y,300,22,row==s->cursor?SELECTED:PANEL);
             const char*label=row==0?"Output":rows==4&&row==1?"Input mode":row==3?"Source (L+R)":"Monitor";
-            if(row==0){unsigned dest=s->project->source_output[id];if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");}
-            else if(rows==4&&row==1)snprintf(value,sizeof value,s->project->source_split?"L+R Split":"Stereo");else if(row==3)snprintf(value,sizeof value,"%s",source_input_name(rear_native_source?rear_native_source():-1));else snprintf(value,sizeof value,"%s",monitor_name);
+            unsigned editing=s->input_edit&&row==s->cursor;
+            if(row==0){unsigned dest=editing?s->input_value:s->project->source_output[id];if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");}
+            else if(rows==4&&row==1){static const char*const modes[]={"Stereo","L+R Split","L+R Mix"};unsigned mode=editing?s->input_value:!s->project->source_split?0:rear_setting(0,REAR_MODE)==REAR_MIX?2:1;snprintf(value,sizeof value,"%s",modes[mode<3?mode:0]);}
+            else if(row==3)snprintf(value,sizeof value,"%s",source_input_name(editing?source_input_id(s->input_value):rear_native_source?rear_native_source():-1));
+            else if(editing)snprintf(value,sizeof value,"%s",s->source_page==1?(s->input_value?"On":"Off"):s->input_value==2?"On":s->input_value?"Auto":"Off");else snprintf(value,sizeof value,"%s",monitor_name);
             text(p,label,17,y+2,135,21,14,WHITE,0);text(p,value,157,y+2,145,21,14,s->input_edit&&row==s->cursor?AMBER:WHITE,1);
         }
     }else {
@@ -1663,12 +1666,13 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
     text(p,mute?"Muted":!monitor?"Monitor off":!available?"Select Rear in Input settings":"Output: Master",12,168,296,20,13,mute?SEND:GREY,0);
 #endif
     if(s->message&&*s->message)text(p,s->message,s->source_tab==2?12:88,187,s->source_tab==2?296:220,15,10,AMBER,0);
+    else if(s->source_tab==2)text(p,s->input_edit?"DATA: choose / click: apply / B1: cancel":"DATA: select / click: edit",12,187,296,15,10,GREY,0);
 #ifdef MPC_MULTI_INPUT_STAGE2
     if(!pan)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%d",pan<0?'L':'R',pan<0?-pan:pan);
     knob_cell(p,0,id>=SOURCE_REAR_L?"Pan":"Balance",value,0,0);
     if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");
     knob_cell(p,1,"Output",value,0,0);
-    if(s->source_tab==2&&s->shifted&&s->source_page!=1)knob_cell(p,2,"Input mode",s->project->source_split?"Split":"Stereo",0,2);
+    if(s->source_tab==2&&s->shifted&&s->source_page!=1)knob_cell(p,2,"Input mode",!s->project->source_split?"Stereo":rear_setting(0,REAR_MODE)==REAR_MIX?"L+R Mix":"L+R Split",0,2);
     else knob_cell(p,2,"Monitor",monitor_name,0,0);
 #else
     level_text(value,sizeof value,level);knob_cell(p,0,"Level",value,0,0);

@@ -4,9 +4,21 @@ void loop_writer(){
  int files[SAMPLE_RECORD_LOOP_PASSES][3];for(auto&row:files)for(auto&fd:row)fd=-1;
  unsigned char empty[44]{};
  for(unsigned p=0;p<rec.config.loop_count;++p)for(unsigned g=0;g<rec.count;++g){int&fd=files[p][g];fd=open(rec.loop_paths[p][g],O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);if(fd<0||!write_all(fd,empty,44))rec.failure.store(FILE_ERROR);}
- rec.state.store(rec.failure.load()?SAMPLE_RECORD_FINISHING:SAMPLE_RECORD_WAITING,std::memory_order_release);
+ rec.state.store(rec.failure.load()||rec.stop.load()?SAMPLE_RECORD_FINISHING:SAMPLE_RECORD_WAITING,std::memory_order_release);
  uint64_t saved=0,pass_start=0;unsigned pass=0;
  while(!rec.cancel.load()&&!rec.failure.load()){
+  /* Stop blocks new capture immediately. Wait for the active audio owner
+   * before sealing a partial pass; never read its mutable phase on this worker. */
+  if(rec.stop.load(std::memory_order_acquire)&&!audio_owner.test_and_set(std::memory_order_acquire)){
+   unsigned completed=rec.loop_completed.load(std::memory_order_acquire);
+   uint64_t total=rec.written.load(std::memory_order_acquire),last=completed?rec.loop_boundaries[completed-1].load():0;
+   if(total>last&&completed<rec.config.loop_count){
+    int64_t ticks=rec.end_tick.load(std::memory_order_acquire);ticks=std::max<int64_t>(1,std::min<int64_t>(rec.config.loop_ticks,ticks));
+    rec.loop_lengths[completed].store(ticks,std::memory_order_release);rec.loop_boundaries[completed].store(total,std::memory_order_release);rec.loop_completed.store(completed+1,std::memory_order_release);
+   }
+   rec.loop_done.store(1,std::memory_order_release);
+   audio_owner.clear(std::memory_order_release);
+  }
   uint64_t from=rec.read.load(std::memory_order_relaxed),end=rec.written.load(std::memory_order_acquire);
   unsigned complete=rec.loop_completed.load(std::memory_order_acquire);
   uint64_t boundary=pass<complete?rec.loop_boundaries[pass].load(std::memory_order_acquire):UINT64_MAX;
@@ -36,7 +48,7 @@ void loop_audio_commit(int good,int playing){
  if(!playing&&!waiting)rec.loop_done.store(1);
  uint64_t write=rec.written.load(std::memory_order_relaxed),read=rec.read.load(std::memory_order_acquire);
  double stride=block_bpm*16/rec.config.rate;
- for(unsigned n=0;n<block_frames&&playing&&!rec.failure.load()&&!rec.cancel.load()&&!rec.loop_done.load();++n){
+ for(unsigned n=0;n<block_frames&&playing&&!rec.stop.load()&&!rec.failure.load()&&!rec.cancel.load()&&!rec.loop_done.load();++n){
   double phase=std::fmod(block_ppq*960+n*stride,(double)rec.config.loop_ticks);
   if(waiting){bool edge=rec.loop_phase>=0&&phase<rec.loop_phase;bool initial=!rec.config.loop_wait_wrap&&rec.loop_phase<0&&phase<stride*1.1;rec.loop_phase=phase;if(!edge&&!initial)continue;
    waiting=false;rec.tick.store(0);rec.state.store(SAMPLE_RECORD_RUNNING,std::memory_order_release);}

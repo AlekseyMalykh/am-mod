@@ -58,6 +58,7 @@ struct mixer_control {
     int history_request,history_step;
     struct phone_input name;
     unsigned naming;
+    unsigned source_original;
     char name_preview[80];
     struct mixer_view_state view,back;
     struct mixer_meter_snapshot meter;
@@ -161,7 +162,7 @@ int mixer_control_confirm(struct mixer_control*c,const struct mixer_project*p,ui
 #ifdef MPC_MULTI_INPUT_STAGE2
     /* A Mixer acknowledgement must preserve the selected Rear recording mode.
      * Mix still processes physical L and R as two independent Mixer sources. */
-    if(rear_set_setting&&(!rear_setting||((rear_setting(0,REAR_MODE)!=REAR_STEREO)!=(p->source_split!=0))))
+    if(rear_set_setting&&(!c->dirty||p->source_split==c->desired.source_split)&&(!rear_setting||((rear_setting(0,REAR_MODE)!=REAR_STEREO)!=(p->source_split!=0))))
         rear_set_setting(0,REAR_MODE,p->source_split?REAR_DUAL:REAR_STEREO);
 #endif
     if(!own_ack){c->dirty=0;c->view.colour_edit=0;pickup(c);if(c->view.page==MIXER_KNOB_FX)open_fx(c);}
@@ -489,6 +490,31 @@ static void source_mode(struct mixer_control*c,unsigned split){
     if(rear_native_busy&&rear_native_busy()){c->message="Stop Rear recording to change mode";return;}
     if(c->desired.source_split!=split){c->desired.source_split=split;changed(c);pickup(c);}
 }
+static unsigned source_mode_choice(const struct mixer_control*c){return !c->desired.source_split?0:rear_setting&&rear_setting(0,REAR_MODE)==REAR_MIX?2:1;}
+static int source_mode_apply(struct mixer_control*c,unsigned mode){
+ if(mode>2)return 0;
+ if(rear_native_busy&&rear_native_busy()){c->message="Stop recording to change input mode";return 0;}
+ if(rear_set_setting&&!rear_set_setting(0,REAR_MODE,mode==2?REAR_MIX:mode?REAR_DUAL:REAR_STEREO)){c->message="Input mode unavailable";return 0;}
+ source_mode(c,mode!=0);return 1;
+}
+static unsigned source_route_value(const struct mixer_control*c,unsigned id){
+ unsigned row=c->view.cursor;
+ if(!row)return c->desired.source_output[id];
+ if(c->view.source_page!=1&&row==1)return source_mode_choice(c);
+ if(row==3)return source_input_choice(rear_native_source?rear_native_source():-1);
+ int monitor=rear_native_monitor?rear_native_monitor():-1;
+ return id==SOURCE_SYNTH?c->desired.source_monitor[id]!=0:monitor>=0?(unsigned)monitor:c->desired.source_monitor[id]?2u:0u;
+}
+static int source_route_apply(struct mixer_control*c,unsigned id){
+ unsigned row=c->view.cursor,value=c->view.input_value;
+ if(value==c->source_original)return 1;
+ if(!row){c->desired.source_output[id]=(unsigned char)value;changed(c);}
+ else if(c->view.source_page!=1&&row==1)return source_mode_apply(c,value);
+ else if(row==3){if(!rear_native_source_set||!rear_native_source_set(source_input_id(value))){c->message="Stop recording to change input";return 0;}if(input_fx_set_mode)input_fx_set_mode(1);}
+ else if(id==SOURCE_SYNTH){c->desired.source_monitor[id]=(unsigned char)value;changed(c);}
+ else{if(!rear_native_monitor_set||!rear_native_monitor_set(value)){c->message="Monitor unavailable";return 0;}for(unsigned i=SOURCE_REAR_STEREO;i<MIXER_SOURCES;++i)c->desired.source_monitor[i]=(unsigned char)(value!=0);changed(c);}
+ return 1;
+}
 static int source_button(struct mixer_control*c,enum mixer_action action){
     unsigned id=source_index(c),tab=c->view.source_tab;
     if(action==MIXER_PAD_FX)return 1;
@@ -508,10 +534,8 @@ static int source_button(struct mixer_control*c,enum mixer_action action){
     else if(action==MIXER_B2){c->view.source_tab=2;c->view.cursor=0;c->view.input_edit=0;pickup(c);}
     else if(action==MIXER_B3){if(c->shift)clear_solos(c);else{selected(c)->mix.solo^=1;changed(c);}}
     else if(action==MIXER_SELECT&&tab==2){
-        if(c->view.cursor==0)c->view.input_edit^=1;
-        else if(c->view.source_page!=1&&c->view.cursor==1)source_mode(c,!c->desired.source_split);
-        else if(c->view.cursor==2||c->view.source_page==1)source_monitor_set(c,id,!c->desired.source_monitor[id]);
-        else c->view.input_edit^=1;
+        if(c->view.input_edit){if(source_route_apply(c,id)){c->view.input_edit=0;c->message="";}}
+        else{c->source_original=c->view.input_value=source_route_value(c,id);c->view.input_edit=1;c->message="";}
     }
     return 1;
 }
@@ -530,14 +554,12 @@ static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset
     else if(cc==0x10){m->pan=reset||value==64?0:((float)value-64)/(value<64?64:63);if(c->view.source_tab!=2)c->view.cursor=PARAM_PAN;changed(c);}
     else if(cc==0x11){c->desired.source_output[id]=(unsigned char)(reset?0:value*9/128);changed(c);}
     else if(cc==0x12){
-        if(c->view.source_tab==2&&c->shift&&c->view.source_page!=1)source_mode(c,reset?0:value>=64);
+        if(c->view.source_tab==2&&c->shift&&c->view.source_page!=1)source_mode_apply(c,reset?0:value*3/128);
         else source_monitor_set(c,id,reset?1:value>=64);
     }else if(cc==0x64&&!reset){int delta=value>64?(int)value-128:value==64?0:(int)value;
         if(c->view.source_tab==2){if(c->view.input_edit){
-            if(c->view.cursor==3){int source=rear_native_source?rear_native_source():-1;int next=(int)source_input_choice(source)+delta;next=next<0?0:next>2?2:next;
-                if(!rear_native_source_set||!rear_native_source_set(source_input_id((unsigned)next)))c->message="Stop recording to change input";
-                else if(input_fx_set_mode)input_fx_set_mode(1);
-            }else{int next=(int)c->desired.source_output[id]+delta;c->desired.source_output[id]=(unsigned char)(next<0?0:next>8?8:next);changed(c);}
+            unsigned maximum=!c->view.cursor?8:c->view.source_page==1?1:2;
+            int next=(int)c->view.input_value+delta;c->view.input_value=(unsigned)(next<0?0:next>(int)maximum?(int)maximum:next);
         }else{int row=(int)c->view.cursor+(delta>0?1:delta<0?-1:0),last=c->view.source_page==1?1:3;c->view.cursor=(unsigned)(row<0?0:row>last?last:row);}}
         else if(c->view.cursor==PARAM_PAN){m->pan=fmaxf(-1,fminf(1,m->pan+delta*.02f));changed(c);}
         else {m->level_db=step_level(m->level_db,delta);changed(c);}
@@ -1435,7 +1457,7 @@ static float takeover_target(struct mixer_control*c,unsigned cc){
   if(cc==0x14)return !isfinite(m->level_db)?0:m->level_db<=0?1+(m->level_db+60)*102/60:103+m->level_db*4;
   if(cc==0x10)return 64+m->pan*(m->pan<0?64:63);
   if(cc==0x11)return (c->desired.source_output[id]+.5f)*128/9;
-  if(cc==0x12)return c->view.source_tab==2&&c->shift&&c->view.source_page!=1?c->desired.source_split*127.f:c->desired.source_monitor[id]*127.f;
+  if(cc==0x12)return c->view.source_tab==2&&c->shift&&c->view.source_page!=1?source_mode_choice(c)*63.5f:c->desired.source_monitor[id]*127.f;
   return -1.f;
  }
 #elif defined(MPC_MULTI_INPUT_STAGE1)

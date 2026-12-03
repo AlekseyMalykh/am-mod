@@ -25,10 +25,10 @@ static void loop_audio_feed(unsigned first,unsigned count){
  }
 }
 static void loop_wait_clips(unsigned clips){for(unsigned n=0;n<2000;++n){sample_record_ui_tick(1);arrange_tick();struct pt_arrangement a;if(pt_arr_info(&a)&&a.clips==clips)return;usleep(1000);}assert(0);}
-static void check_song_audio_loop(void){
- tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
+static void check_song_audio_loop_stop(unsigned stop_code){
+ tr=2;arrange_play_stop(0);sample_record_arrange_close();arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
  for(unsigned n=0;n<29;++n){uint64_t id;assert(pt_arr_add_track("Backing",&id));}
- record_mix.source_split=1;synth_mode=1;sample_record_ui_arrange(1,29,29);sample_record_ui_tick(1);
+ record_mix.source_split=1;synth_mode=0;sample_record_ui_arrange(1,29,29);sample_record_ui_tick(1);select_pads_source(1);synth_mode=1;sample_record_ui_tick(1);
  for(unsigned n=0;n<3;++n)sample_record_ui_control(0x64,127,0);
  /* Source selection from the previous test was Pads; returning to Audio enables Synth. Turn it off. */
  press_record(0x6f,1);sample_record_ui_control(0x64,1,0);press_record(0x6f,1);sample_record_ui_control(0x64,1,0);press_record(0x6f,1);
@@ -41,10 +41,12 @@ static void check_song_audio_loop(void){
  loop_audio_feed(0,22050);loop_wait_clips(1);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==30&&busy_record&&arrange_audio_loop);
  struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==30);
  unsigned live=live_render_calls;arrange_live_retry_after=0;arrange_live_update();assert(live_render_calls==live+1&&play_injections==plays+1&&native_starts==starts+1);
- loop_audio_feed(22050,11025);press_record(0x51,0);assert(busy_record&&arrange_play_state==2);loop_audio_feed(33075,11025);wait_state(SAMPLE_RECORD_READY);loop_wait_clips(2);
+ loop_audio_feed(22050,11025);press_record(stop_code,0);assert(busy_record&&arrange_play_state==2);assert(!sample_record_audio_begin(256,44100));wait_state(SAMPLE_RECORD_READY);loop_wait_clips(2);
  sample_record_ui_tick(1);arrange_tick();assert(pt_arr_info(&a)&&a.tracks==31&&!busy_record&&!arrange_audio_loop&&arrange_play_state==2);
- struct pt_arr_clip first,second;assert(pt_arr_clip_at(0,&first)&&pt_arr_clip_at(1,&second)&&first.audio&&second.audio&&first.track!=second.track&&first.start==3840&&second.start==3840&&first.length==960&&second.length==960&&first.audio_frames==22050&&second.audio_frames==22050);char asset1[128],asset2[128];assert(pt_arr_clip_asset(first.id,asset1,sizeof asset1)&&pt_arr_clip_asset(second.id,asset2,sizeof asset2)&&strcmp(asset1,asset2));
+ struct pt_arr_clip first,second;assert(pt_arr_clip_at(0,&first)&&pt_arr_clip_at(1,&second)&&first.audio&&second.audio&&first.track!=second.track&&first.start==3840&&second.start==3840&&first.length==960&&second.length==480&&first.audio_frames==22050&&second.audio_frames==11025);char asset1[128],asset2[128];assert(pt_arr_clip_asset(first.id,asset1,sizeof asset1)&&pt_arr_clip_asset(second.id,asset2,sizeof asset2)&&strcmp(asset1,asset2));
  assert(pt_history(-1)&&pt_arr_info(&a)&&a.tracks==30&&a.clips==1);assert(pt_history(1));tr=2;arrange_play_stop(0);arrange_loop=arrange_loop_explicit=0;captured.loop_count=0;synth_mode=0;
  sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);select_pads_source(0);select_midi_mode(0);sample_record_arrange_close();
- puts("PASS Arrange audio loop: split L/R summed into one WAV per lap, new free pads/new tracks, exact range/frame lengths, one backend start, live refresh without Play restart, Stop waits for boundary, prior tracks retained and one Undo per full pass");
+ puts("PASS Arrange audio loop: split L/R summed into one WAV per lap, new free pads/new tracks, exact range/frame lengths, one backend start, live refresh without Play restart, all three physical stop buttons immediately finish partial take, prior tracks retained and one Undo per full pass");
 }
+
+static void check_song_audio_loop(void){for(unsigned key=0;key<3;++key)check_song_audio_loop_stop(key==0?0x50:key==1?0x49:0x51);}

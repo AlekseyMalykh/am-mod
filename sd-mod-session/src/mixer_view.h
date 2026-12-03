@@ -47,6 +47,7 @@ struct mixer_view_state {
     unsigned fx_illustrated; /* 0 Classic; set by the host from the card setting */
     unsigned input_tab; /* Input page: 1 FX, 2 ROUTE (B1 is Back) */
     unsigned input_edit; /* ROUTE: the selected row is being edited with the encoder */
+    unsigned input_value; /* Source ROUTE draft, applied by the second DATA click. */
     unsigned input_tuner; /* Input: the full-screen tuner window is open */
     unsigned synth_pick,synth_prev,synth_transpose,synth_colour,synth_role; unsigned char synth_cols[6]; /* project colour slots: tonic, scale, other, original, V, IV */ /* transpose 0..24 = -12..+12; colour index; prev: page before the 16 Levels settings (B2) */
      /* Loop held: pads 1-3 jump between synth pages */

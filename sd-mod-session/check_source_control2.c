@@ -25,12 +25,14 @@ int main(void){
  button(c,MIXER_B3);ack(c);assert(accepted.source[0].mix.solo);button(c,MIXER_B3);ack(c);assert(!accepted.source[0].mix.solo);
  button(c,MIXER_B1);button(c,MIXER_B1);assert(view(c).source_tab==0);button(c,MIXER_B2);assert(view(c).source_tab==2);
  cc(c,0x11,127);ack(c);assert(accepted.source_output[0]==8);
- button(c,MIXER_SELECT);cc(c,0x64,127);ack(c);assert(accepted.source_output[0]==7);button(c,MIXER_SELECT);
- cc(c,0x64,1);button(c,MIXER_SELECT);ack(c);assert(!accepted.source_monitor[0]);button(c,MIXER_MUTE);ack(c);assert(accepted.source[0].mix.mute);
+ button(c,MIXER_SELECT);cc(c,0x64,127);assert(accepted.source_output[0]==8&&view(c).input_value==7);button(c,MIXER_SELECT);ack(c);assert(accepted.source_output[0]==7);
+ cc(c,0x64,1);button(c,MIXER_SELECT);assert(accepted.source_monitor[0]);cc(c,0x64,127);assert(accepted.source_monitor[0]);button(c,MIXER_SELECT);ack(c);assert(!accepted.source_monitor[0]);button(c,MIXER_MUTE);ack(c);assert(accepted.source[0].mix.mute);
  pad(c,9,1);pad(c,9,0);assert(view(c).source_page==2&&rear_source==5);button(c,MIXER_B2);cc(c,0x64,1);assert(view(c).cursor==1);
- rear_busy=1;button(c,MIXER_SELECT);assert(!view(c).project->source_split);rear_busy=0;button(c,MIXER_SELECT);ack(c);assert(accepted.source_split&&rear_values[0][REAR_MODE]==REAR_DUAL);
+ rear_busy=1;button(c,MIXER_SELECT);cc(c,0x64,1);button(c,MIXER_SELECT);assert(view(c).input_edit&&!view(c).project->source_split);rear_busy=0;button(c,MIXER_SELECT);ack(c);assert(accepted.source_split&&rear_values[0][REAR_MODE]==REAR_DUAL);
+ button(c,MIXER_SELECT);cc(c,0x64,1);assert(rear_values[0][REAR_MODE]==REAR_DUAL);button(c,MIXER_SELECT);ack(c);assert(rear_values[0][REAR_MODE]==REAR_MIX);
+ button(c,MIXER_SELECT);cc(c,0x64,127);button(c,MIXER_SELECT);ack(c);assert(rear_values[0][REAR_MODE]==REAR_DUAL);
  cc(c,0x64,1);cc(c,0x64,1);assert(view(c).cursor==3);button(c,MIXER_SELECT);
- rear_busy=1;cc(c,0x64,127);assert(rear_source==5);rear_busy=0;cc(c,0x64,127);assert(rear_source==1);cc(c,0x64,127);assert(rear_source==0);button(c,MIXER_SELECT);
+ rear_busy=1;cc(c,0x64,127);button(c,MIXER_SELECT);assert(rear_source==5&&view(c).input_edit);rear_busy=0;button(c,MIXER_SELECT);assert(rear_source==1);button(c,MIXER_SELECT);cc(c,0x64,127);assert(rear_source==1);button(c,MIXER_SELECT);assert(rear_source==0);
  button(c,MIXER_KNOB);button(c,MIXER_SELECT);button(c,MIXER_SELECT);ack(c);assert(accepted.source[2].fx.count==1);button(c,MIXER_SELECT);
  mixer_control_fx_monitor(c,&packet,1000);mixer_control_view(c,1001,&s);assert(!s.fx_signal);
  packet.channel=12;mixer_control_fx_monitor(c,&packet,1000);mixer_control_view(c,1001,&s);assert(s.fx_signal);

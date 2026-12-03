@@ -435,9 +435,15 @@ static void arrange_record_retarget(int64_t start){
 }
 static int arrange_record_lit(void){
  if(atomic_load(&arrange_midi_phase)==2)return 2;
- if(arrange_record_take&&rear_native_busy())return 2;
+ if(arrange_record_take&&rear_native_busy()){unsigned state=sample_record_state();return state==SAMPLE_RECORD_RUNNING?2:state==SAMPLE_RECORD_WAITING||state==SAMPLE_RECORD_PREPARING?((now_ms()/250)&1u?2:0):0;}
  if(sample_record_ui_armed())return (now_ms()/250)&1u?2:0;
  return 0;
+}
+static void arrange_record_stop_capture(void){
+ rear_native_stop();sample_record_ui_arm(0);
+ if(record_count_in_cancel)record_count_in_cancel();
+ if(arrange_play_state==1||arrange_play_state==4)arrange_play_stop(0);
+ say("Capture stopped; saving take");
 }
 static void sample_record_arrange_close_keep(void){
  if(atomic_load(&arrange_midi_phase))arrange_midi_finish();
@@ -474,7 +480,7 @@ int sample_record_arrange_begin(void){
   arrange_record_take=1;arrange_record_epoch=pt_epoch();arrange_record_revision=a.revision;arrange_record_from=arrange_audio_loop_from;
   if(!arrange_play_state)arrange_play_start(arrange_audio_loop_from);
   if(!arrange_play_state){arrange_audio_loop=arrange_record_take=0;return 0;}
-  sample_record_ui_minimize(1);say("REC audio loop: next lap -> new track / Stop ends at edge");return 1;
+  sample_record_ui_minimize(1);say("REC audio loop: new track per lap / Stop saves now");return 1;
  }
  if(arrange_play_state==2){ /* punch-in: playback goes on, the take starts at the current position */
   if(arrange_play_looping)return 0;
@@ -491,10 +497,10 @@ int sample_record_arrange_complete(const struct sample_record_take_info*info,con
  if(!info||!tracks||!arrange_record_take)return 0;
  if(arrange_midi_audio)return arrange_joint_complete(info,tracks);
  if(arrange_audio_loop&&info->loop_pass){
-  struct pt_arrangement a;if(pt_epoch()!=arrange_record_epoch||pt_serial()!=arrange_audio_loop_receipt||!pt_arr_info(&a)||info->count!=1||info->end-info->start!=arrange_audio_loop_to-arrange_audio_loop_from){sample_record_native_cancel();say("Loop project changed; WAV retained");return 0;}
-  struct pt_arr_audio_take take={0};take.track=a.tracks;take.pad=info->pads[0];take.sources=info->sources[0];take.tap=info->tap;take.rate=info->rate;take.frames=info->frames;take.start=arrange_audio_loop_from;take.length=arrange_audio_loop_to-arrange_audio_loop_from;snprintf(take.asset,sizeof take.asset,"%s",info->assets[0]);
+  struct pt_arrangement a;if(pt_epoch()!=arrange_record_epoch||pt_serial()!=arrange_audio_loop_receipt||!pt_arr_info(&a)||info->count!=1||info->end<=info->start||info->end-info->start>arrange_audio_loop_to-arrange_audio_loop_from){sample_record_native_cancel();say("Loop project changed; WAV retained");return 0;}
+  struct pt_arr_audio_take take={0};take.track=a.tracks;take.pad=info->pads[0];take.sources=info->sources[0];take.tap=info->tap;take.rate=info->rate;take.frames=info->frames;take.start=arrange_audio_loop_from;take.length=info->end-info->start;snprintf(take.asset,sizeof take.asset,"%s",info->assets[0]);
   pt_expect_epoch(arrange_record_epoch);uint64_t first=0;unsigned resolved[3];int ok=pt_arr_add_audio(&take,1,arrange_record_epoch,a.revision,&first,resolved);
-  if(ok){arrange_audio_loop_receipt=pt_serial();if(arrange_audio_loop_commits<4)++arrange_audio_loop_commits;arrange_selected=first;sample_record_ui_arrange_track_count(a.tracks+1);arrange_live_retry_after=arrange_live_failed_serial=0;say("Loop pass added on a new track; recording continues");}
+  if(ok){arrange_audio_loop_receipt=pt_serial();if(arrange_audio_loop_commits<4)++arrange_audio_loop_commits;arrange_selected=first;sample_record_ui_arrange_track_count(a.tracks+1);arrange_live_retry_after=arrange_live_failed_serial=0;say(sample_record_state()==SAMPLE_RECORD_RUNNING?"Loop pass added on a new track; recording continues":"Loop take saved on a new track");}
   else{sample_record_native_cancel();say("Loop block not added; WAV retained");}repaint(screen);return ok;
  }
  arrange_record_take=0;
@@ -921,6 +927,8 @@ static int arrange_button(unsigned code,int shifted){
     /* 5i (device report): Sample Record in Arrange opened the Sample Record screen and Stop there
      * went on to Sample. In Arrange it opens (or unfolds) the Arrange recorder instead, unarmed. */
     if(code==0x49){
+        if(atomic_load(&arrange_midi_phase)){arrange_midi_finish();sample_record_ui_arm(0);repaint(screen);return 1;}
+        if(rear_native_busy()&&arrange_record_take){arrange_record_stop_capture();repaint(screen);return 1;}
         if(sample_record_ui_arranging()){if(sample_record_ui_minimized()){sample_record_ui_minimize(0);repaint(screen);}}
         else{arrange_record_open();if(sample_record_ui_arranging()){sample_record_ui_arm(0);say("Arrange Record: Seq Rec arms");}}
         return 1;}
@@ -955,14 +963,14 @@ static int arrange_button(unsigned code,int shifted){
         }
         /* Seq Rec: end the take / punch in while playing / arm-disarm. Stop: end the take or disarm. */
         if(code==0x50){
-            if(busy_rec&&arrange_record_take){rear_native_stop();say(arrange_audio_loop?"Recording ends at next Loop edge":"Take finished; Seq Rec records again");}
+            if(busy_rec&&arrange_record_take){arrange_record_stop_capture();}
             else if(busy_rec)say("Finish other recording first");
             else if(arrange_play_state==2){{arrange_record_start_at=-1;
                 {int64_t now_at=arrange_play_from;if(step_native_clock_ticks){unsigned run=0;now_at+=step_native_clock_ticks(NULL,&run);}arrange_record_retarget(now_at);}
                 if(sample_record_ui_start_take())say("Recording");else say(sample_record_ui_notice()[0]?sample_record_ui_notice():"Recorder not ready");}}
             else if(!arrange_play_state){sample_record_ui_arm(!sample_record_ui_armed());say(sample_record_ui_armed()?"Armed: Play / Shift+Play records":"Recording disarmed");}
             repaint(screen);return 1;}
-        if(code==0x51&&busy_rec&&arrange_record_take){rear_native_stop();say(arrange_audio_loop?"Recording ends at next Loop edge":"Take finished; playback continues");repaint(screen);return 1;}
+        if(code==0x51&&busy_rec&&arrange_record_take){arrange_record_stop_capture();repaint(screen);return 1;}
         if(code==0x51&&!arrange_play_state&&sample_record_ui_armed()){sample_record_ui_arm(0);say("Recording disarmed");repaint(screen);return 1;}
         if(code==0x52&&!(now_ms()<arrange_play_forward_until)&&!arrange_play_state&&sample_record_ui_armed()&&!busy_rec){
             struct pt_arrangement a;arrange_record_start_at=shifted?arrange_cursor:0;
@@ -1419,7 +1427,7 @@ static void arrange_paint(void*g){
 #endif
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(atomic_load(&arrange_midi_phase)==2){if(arrange_midi_mode==3)snprintf(status,sizeof status,"Loop pass %u/64 / %u notes / Shift-minus: Undo",arrange_loop_clock.pass+1,arrange_midi.count);else snprintf(status,sizeof status,"REC MIDI %u notes / Quantize %s / B3: Recorder",arrange_midi.count,arrange_midi.grid?"On":"Off");}
-    if(arrange_audio_loop){unsigned state=sample_record_state();snprintf(status,sizeof status,state==SAMPLE_RECORD_RUNNING?"REC Audio Loop %u / Stop: edge / Shift-minus: Undo":state==SAMPLE_RECORD_WAITING?"ARM Audio Loop / waiting for next loop edge":"Saving Loop WAV / playback continues",sample_record_loop_pass());}
+    if(arrange_audio_loop){unsigned state=sample_record_state();snprintf(status,sizeof status,state==SAMPLE_RECORD_RUNNING?"REC Audio Loop %u / Stop: save now":state==SAMPLE_RECORD_WAITING?"ARM Audio Loop / waiting for next loop edge":"Saving Loop WAV / playback continues",sample_record_loop_pass());}
 #endif
     if(arrange_audio_cache_missing&&arrange_audio_cache_missing())snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_audio_cache_missing());
     if(arrange_play_state==4)snprintf(status,sizeof status,"Preparing audio ranges / Stop cancels");
