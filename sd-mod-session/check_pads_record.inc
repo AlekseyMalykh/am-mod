@@ -8,17 +8,22 @@ int workflow_pads_record_valid(void){return (int)pads_program_valid;}
 static void select_pads_source(unsigned enabled){
  press_record(B2,0); /* Settings */
  for(unsigned i=0;i<9;++i)sample_record_ui_control(0x64,127,0);
- for(unsigned i=0;i<8;++i)sample_record_ui_control(0x64,1,0);
- press_record(0x6f,0);sample_record_ui_control(0x64,enabled?1:127,0);press_record(0x6f,0);
+ for(unsigned i=0;i<2;++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);if(!enabled)sample_record_ui_control(0x64,1,0);press_record(0x6f,0);
  press_record(B2,0);assert(sample_record_ui_pads_requested()==(int)enabled);
 }
 static void check_pads_record(void){
  tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
  sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested());
- select_pads_source(1);assert(song_ui_arrange_pads_monitoring());
+ synth_mode=1;select_pads_source(1);assert(!synth_mode&&sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested()&&song_ui_arrange_pads_monitoring());
+ unsigned old_occupied=occupied;occupied=0x8001;sample_record_ui_tick(1);uint64_t pad_colour=0,empty_colour=1;
+ atomic_store(&pads_shown,1);assert(!song_ui_pads_active()&&!song_ui_pattern_pads());
+ assert(sample_record_ui_light(0,&pad_colour)&&pad_colour&&sample_record_ui_light(1,&empty_colour)&&!empty_colour);
+ sample_record_ui_minimize(1);assert(sample_record_ui_light(15,&pad_colour)&&pad_colour&&!song_ui_pattern_pads());sample_record_ui_minimize(0);
+ occupied=old_occupied;
  atomic_store(&arrange_naming,1);assert(!song_ui_arrange_pads_monitoring());atomic_store(&arrange_naming,0);
  atomic_store(&arrangement_editor,1);assert(!song_ui_arrange_pads_monitoring());atomic_store(&arrangement_editor,0);
- atomic_store(&shown,0);assert(!song_ui_arrange_pads_monitoring());atomic_store(&shown,1);
+ atomic_store(&shown,0);assert(!song_ui_arrange_pads_monitoring()&&!sample_record_ui_light(0,&pad_colour));atomic_store(&shown,1);
  assert(record_count_in_set(0));arrange_play_forward_until=0;
  unsigned starts=native_starts;uint64_t before=pt_serial();press_record(0x50,0);assert(sample_record_ui_armed());press_record(0x52,0);
  arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();assert(arrange_midi_pads&&song_ui_arrange_midi_status(NULL)==2);

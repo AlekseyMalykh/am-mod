@@ -16,6 +16,7 @@ int step_pattern_button(unsigned code,int down,int shifted){(void)code;(void)dow
 static uint64_t midi_input_faults;
 uint64_t workflow_synth_record_fault_serial(void){return midi_input_faults;}
 unsigned am_synth_record_mode_get(void){return synth_mode;}
+int am_synth_record_mode_set(unsigned mode){if(mode>1)return 0;synth_mode=mode;return 1;}
 int workflow_synth_record_ensure(void){return 1;}
 int am_synth_archive_snapshot(struct am_synth_binding*b,uint64_t*r,unsigned*m){memset(b,0,sizeof *b);strcpy(b->program_key,"program");b->carrier=15;*r=1;*m=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
 unsigned step_native_transport_state(void){return tr;}

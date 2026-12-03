@@ -307,6 +307,9 @@ int song_ui_selected_sequence(void){ return atomic_load(&selected_sequence); }
 int song_ui_pads_active(void){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)&&atomic_load(&arrangement_editor))return 0;
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(song_ui_arrange_pads_monitoring())return 0;
+#endif
 #endif
     return atomic_load(&pads_shown)!=0;
 }
@@ -314,6 +317,7 @@ int song_ui_pads_active(void){
 /* Arrange owns the pads: in the block editor they play/choose rows, on the lane they choose a sequence. */
 int song_ui_pattern_pads(void){
 #ifdef MPC_MULTI_INPUT_STAGE4
+ if(song_ui_arrange_pads_monitoring())return 0;
  if(atomic_load(&shown)&&sample_record_ui_arranging()&&sample_record_ui_minimized())return !song_ui_arrange_midi_status(NULL);
 #endif
  return atomic_load(&shown)&&atomic_load(&arrangement_active)&&(atomic_load(&arrangement_editor)||atomic_load(&arrange_naming));}
