@@ -28,7 +28,7 @@ with zipfile.ZipFile(base) as z:
  assert z.testzip() is None
  files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
 old=dict(files)
-lib=(R/'build/r32d-synth3/phone-input.so').read_bytes()
+lib=(R/'build/r32d-pads1/phone-input.so').read_bytes()
 assert sha(lib)==proof['library_sha256'] and VERSION.encode() in lib
 O.mkdir(parents=True,exist_ok=True)
 splash=R/'build/r32d-pads1/boot-splash'
