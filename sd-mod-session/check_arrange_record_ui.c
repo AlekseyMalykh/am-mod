@@ -73,6 +73,7 @@ static void begin_fault_take(void){
 }
 #include "check_joint_record.inc"
 #include "check_recorder_track_delete.inc"
+#include "check_pads_record.inc"
 int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);assert(sample_record_ui_owns(2,B3));
  sample_record_ui_arrange_visible(0);assert(!sample_record_ui_owns(2,B3)&&!sample_record_ui_owns(1,0x10)&&!sample_record_ui_pad_owns()&&!sample_record_ui_reset(0,0));
@@ -147,6 +148,7 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  /* The native clock is allowed to clear on an ordinary transport Stop. */
  begin_fault_take();tr=2;tick_record=0;arrange_midi_tick();assert(!arrange_midi.fault&&pt_count()==1&&!song_ui_arrange_midi_status(NULL));arrange_play_state=0;
  puts("PASS Arrange MIDI failure lifecycle: running-clock rollback/loss rejected on tick and direct Stop, sticky input loss rejects partial take, fresh take recovers, normal native Stop still saves");
+ check_pads_record();
  check_joint_record();
  check_recorder_track_delete();
  /* Pending PCM work must retry; a terminal failure is surfaced once; a later edit may recover. */

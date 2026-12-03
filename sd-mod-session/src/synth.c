@@ -58,7 +58,9 @@ struct synth_instance {
 #define INSTANCE_INIT {INSTANCE_QUEUE .noise_state=22222u,.hold_note=-1,.parameters={0,100,2,40,90,40,100,15,0,0,1,0,0,0,40,0,0,0,30,64,0,127,0,0,64,0,0,0,64,21,2,40,90,40,0,0},.cfg_transpose=24,.cfg_layout=2,.cfg_octave=3,.cfg_cols={5,1,10,4,8,3}}
 static struct synth_instance instances[AM_SYNTH_INSTANCES]={INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT};
 static _Thread_local struct synth_instance*instance_scope;
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 static _Thread_local unsigned preview_command;
+#endif
 static struct synth_instance*state(void){return instance_scope?instance_scope:instances;}
 static int legacy_instance(void){return state()==instances;}
 #undef INSTANCE_INIT

@@ -30,6 +30,7 @@ int sample_record_ui_reserved(uint64_t mask[2]); /* UI-only: planned/active WAV 
 unsigned sample_record_ui_to_seq(void);
 unsigned sample_record_ui_synth_enabled(void);
 int sample_record_ui_midi_requested(void);
+int sample_record_ui_pads_requested(void);
 int sample_record_ui_midi_only(void);
 int sample_record_ui_audio_requested(void);
 int sample_record_ui_joint_routes(void);

@@ -31,6 +31,11 @@ int batch_piano_synth_input(uintptr_t b,void*c,void*p,const void*e,unsigned key,
  assert(allow_input&&b==base&&c==context&&key<16&&occurrence);if(reject_input)return 0;if(e){assert(p==program);const struct step_event*note=e;float velocity;memcpy(&velocity,note->data,4);last_velocity=(unsigned)(velocity*127.f+.5f);++input_ons;}else ++input_offs;return 1;
 }
 void workflow_synth_record_stop(void);
+static unsigned pads_ons,pads_offs,pads_source,pads_velocity;
+int batch_piano_input(uintptr_t b,void*c,void*p,const void*event,unsigned key){
+ assert(b==base&&c==context&&key<16);if(reject_input)return 0;
+ if(event){assert(p==program);const struct step_event*n=event;assert(n->data[34]==100);pads_source=n->data[32];float v;memcpy(&v,n->data,4);pads_velocity=(unsigned)(v*127+.5f);++pads_ons;}else ++pads_offs;return 1;
+}
 #include "src/synth_pad_record.inc"
 unsigned batch_piano_synth_faults(void){return native_input_faults;}
 int song_ui_arrange_midi_monitoring(void){return arrange_monitor;}
@@ -90,6 +95,18 @@ void am_synth_ui_binding_probe(void){
  for(unsigned i=0;i<50;++i){float l[256]={0},rr[256]={0};am_synth_instance_render(1,l,rr,256);memset(l,0,sizeof l);memset(rr,0,sizeof rr);am_synth_instance_render(2,l,rr,256);}assert(!am_synth_instance_active(1)&&am_synth_instance_active(2));workflow_synth_record_disarm();
  puts("PASS selected Synth record monitoring: captured instance per physical key survives later selection changes, distinct voice queues and matched release without native preview calls");
  arrange_monitor=0;puts("PASS Arrange Synth monitoring: owned DSP handles, zero native preview/record input calls, matched Off and panic cleanup");
+ char name[128];int map[128];assert(workflow_pads_record_prepare(name,sizeof name,map)&&map[0]==0&&map[17]==17&&map[127]==127);
+ unsigned synth_ons=input_ons;uint64_t binding_before;assert(am_synth_archive_snapshot(&b,&binding_before,&mode));
+ assert(workflow_pads_record_queue(0,0,71,1));assert(workflow_pads_record_queue(1,17,93,1));workflow_synth_record_tick();
+ assert(pads_ons==2&&pads_source==17&&pads_velocity==93&&input_ons==synth_ons&&pads_record_keys==3);
+ assert(workflow_pads_record_queue(0,127,0,0));workflow_synth_record_tick();assert(pads_offs==1&&pads_record_keys==2);
+ assert(workflow_pads_record_queue(1,17,0,0));workflow_synth_record_tick();assert(pads_offs==2&&!pads_record_keys);
+ assert(am_synth_archive_snapshot(&b,&revision,&mode)&&revision==binding_before); /* Pads never allocates/rebinds a Synth carrier. */
+ FIELD(program,0x12a8,int)=5;assert(!workflow_pads_record_valid());FIELD(program,0x12a8,int)=0;assert(workflow_pads_record_valid());
+ before_fault=workflow_synth_record_fault_serial();reject_input=1;assert(workflow_pads_record_queue(0,127,91,1));workflow_synth_record_tick();assert(workflow_synth_record_fault_serial()!=before_fault&&pads_ons==2);reject_input=0;
+ assert(workflow_pads_record_queue(0,127,91,1));workflow_synth_pad_queue_cancel();workflow_synth_record_tick();assert(pads_ons==2);
+ assert(workflow_pads_record_queue(0,127,91,1));am_synth_archive_reset();workflow_synth_record_tick();assert(pads_ons==2);
+ puts("PASS Pads monitor queue: A/B/H source mapping and velocity, paired bank-independent release, no Synth binding changes, stale map/project/queue rejection and sticky failure serial");
 
  puts("PASS automatic carrier beyond A16; Synth MIDI default: normal record ensure, queued On/Off with exact velocity, Audio excludes note recording, Stop/project epochs discard pending input, overflow panic, occupied carrier rejected");
  test_synth_load_opaque();workflow_synth_record_tick();assert(workflow_synth_record_toggle()==-2);

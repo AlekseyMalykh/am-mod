@@ -22,17 +22,32 @@ extern int song_ui_arrange_midi_monitoring(void) __attribute__((weak));
 static uint64_t synth_record_generation,synth_applied_generation,synth_applied_revision;
 extern int pt_arr_audio_reserved(uint64_t[2]) __attribute__((weak));
 extern int sample_record_ui_reserved(uint64_t[2]) __attribute__((weak));
-struct synth_input_event{unsigned key,pitch,velocity,down,epoch;uint64_t generation,at;};
+struct synth_input_event{unsigned key,pitch,velocity,down,epoch,pads;uint64_t generation,at;};
 static struct synth_input_event synth_inputs[64];
 static _Atomic unsigned synth_input_write,synth_input_read,synth_input_fault;
 static _Atomic unsigned synth_input_epoch;
 static _Atomic int synth_input_error;
 static _Atomic unsigned synth_input_fault_serial;
 extern unsigned batch_piano_synth_faults(void) __attribute__((weak));
+extern unsigned batch_piano_input_faults(void) __attribute__((weak));
 static void synth_input_failed(int error){atomic_store(&synth_input_error,error);atomic_fetch_add(&synth_input_fault_serial,1);}
 static void synth_input_drain(void);
 extern int song_ui_arrange_midi_input(unsigned,const struct step_event*) __attribute__((weak));
 extern int song_ui_arrange_midi_input_at(unsigned,const struct step_event*,uint64_t) __attribute__((weak));
+static void *pads_record_program;static uint64_t pads_record_generation;static int pads_record_map[128];
+static unsigned pads_record_keys;
+int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]){
+ void *program=current_program();if(!program||!key||capacity<128||!notes)return 0;
+ const char *name=FIELD(program,0xdc8,const char*);if(!name||strnlen(name,128)>=128)return 0;
+ for(unsigned i=0;i<128;++i){int n=FIELD(program,0x12a8+i*4,int);notes[i]=n>=0&&n<128&&FIELD(program,0x14a8+(unsigned)n*4,int)==(int)i?n:-1;}
+ memcpy(pads_record_map,notes,sizeof pads_record_map);
+ snprintf(key,capacity,"%s",name);pads_record_program=program;pads_record_generation=am_synth_archive_generation();return 1;
+}
+int workflow_pads_record_valid(void){
+ if(!pads_record_program||current_program()!=pads_record_program||am_synth_archive_loading()||pads_record_generation!=am_synth_archive_generation())return 0;
+ for(unsigned i=0;i<128;++i){int n=FIELD(pads_record_program,0x12a8+i*4,int);int value=n>=0&&n<128&&FIELD(pads_record_program,0x14a8+(unsigned)n*4,int)==(int)i?n:-1;if(value!=pads_record_map[i])return 0;}
+ return 1;
+}
 static uint64_t synth_input_at;
 static uint64_t synth_input_now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static void synth_record_note(unsigned key,const struct step_event*note){if(song_ui_arrange_midi_input_at)song_ui_arrange_midi_input_at(key,note,synth_input_at?synth_input_at:synth_input_now());else if(song_ui_arrange_midi_input)song_ui_arrange_midi_input(key,note);}
@@ -43,13 +58,20 @@ int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int d
  if(key>=16||pitch>=128||velocity>=128)return 0;
  unsigned write=atomic_load_explicit(&synth_input_write,memory_order_relaxed),read=atomic_load_explicit(&synth_input_read,memory_order_acquire);
  if(write-read>=64){atomic_store(&synth_input_fault,1);synth_input_failed(-5);return 1;}
- synth_inputs[write%64]=(struct synth_input_event){key,pitch,velocity,down!=0,atomic_load(&synth_input_epoch),am_synth_archive_generation(),synth_input_now()};
+ synth_inputs[write%64]=(struct synth_input_event){key,pitch,velocity,down!=0,atomic_load(&synth_input_epoch),0,am_synth_archive_generation(),synth_input_now()};
+ atomic_store_explicit(&synth_input_write,write+1,memory_order_release);return 1;
+}
+int workflow_pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down){
+ if(key>=16||pad>=128||velocity>=128)return 0;
+ unsigned write=atomic_load_explicit(&synth_input_write,memory_order_relaxed),read=atomic_load_explicit(&synth_input_read,memory_order_acquire);
+ if(write-read>=64){atomic_store(&synth_input_fault,1);synth_input_failed(-5);return 1;}
+ synth_inputs[write%64]=(struct synth_input_event){key,pad,velocity,down!=0,atomic_load(&synth_input_epoch),1,am_synth_archive_generation(),synth_input_now()};
  atomic_store_explicit(&synth_input_write,write+1,memory_order_release);return 1;
 }
 int workflow_synth_record_error(void){return atomic_load(&synth_input_error);}
 /* A later successful On may clear the displayed error, but cannot repair a lost
  * event in an active take. Include music-worker rejections before UI polling. */
-uint64_t workflow_synth_record_fault_serial(void){return ((uint64_t)atomic_load(&synth_input_fault_serial)<<32)|(batch_piano_synth_faults?batch_piano_synth_faults():0);}
+uint64_t workflow_synth_record_fault_serial(void){return ((uint64_t)atomic_load(&synth_input_fault_serial)<<32)|((batch_piano_synth_faults?batch_piano_synth_faults():0)+(batch_piano_input_faults?batch_piano_input_faults():0));}
 void workflow_synth_pad_queue_cancel(void){atomic_fetch_add(&synth_input_epoch,1);}
 /* UI owner only. Native readers/writers publish one coherent metadata state;
  * no archive mutex is acquired by the audio render or event receiver. */
@@ -84,7 +106,7 @@ static void synth_binding_tick(void){
 void workflow_synth_record_stop(void){
  for(unsigned key=0;key<16;++key)if(synth_arrange_keys&(1u<<key)){if(!synth_arrange_off(key))synth_input_failed(-7);}
  synth_arrange_keys=0;
- synth_record_keys=0;synth_record_stopping=1;
+ synth_record_keys=0;pads_record_keys=0;synth_record_stopping=1;
  void*c=(void*)atomic_load(&copy_context);
  if(c)batch_piano_input_stop(base,c);
 }
@@ -92,6 +114,7 @@ void workflow_synth_record_disarm(void){
  workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;
 }
 void workflow_synth_record_tick(void){
+ if(pads_record_keys&&!workflow_pads_record_valid())workflow_synth_record_stop();
  if(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO&&synth_record_enabled)workflow_synth_record_disarm();
  if(synth_record_enabled&&(current_program()!=synth_record_program||am_synth_archive_loading()||synth_record_generation!=am_synth_archive_generation())){
   workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;
@@ -143,6 +166,27 @@ static void synth_input_drain(void){
  if(atomic_exchange(&synth_input_fault,0)){workflow_synth_record_disarm();atomic_store(&synth_input_error,-5);atomic_store_explicit(&synth_input_read,write,memory_order_release);return;}
  for(unsigned n=0;n<64&&read!=write;++n,++read){struct synth_input_event e=synth_inputs[read%64];
   if(e.generation!=am_synth_archive_generation()||e.epoch!=atomic_load(&synth_input_epoch)){workflow_synth_record_disarm();continue;}
+  if(e.pads){
+   void *c=(void*)atomic_load(&copy_context);unsigned bit=1u<<e.key;
+   if(!workflow_pads_record_valid()){
+    extern unsigned song_ui_arrange_midi_status(unsigned*) __attribute__((weak));
+    char name[128];int notes[128];
+    if((song_ui_arrange_midi_status&&song_ui_arrange_midi_status(NULL))||!workflow_pads_record_prepare(name,sizeof name,notes)){synth_input_failed(-7);continue;}
+   }
+   if(!c){synth_input_failed(-7);continue;}
+   if(e.down){
+    if(pads_record_keys&bit)continue;
+    int source=FIELD(pads_record_program,0x12a8+e.pitch*4,int);
+    if(source<0||source>=128||FIELD(pads_record_program,0x14a8+(unsigned)source*4,int)!=(int)e.pitch){synth_input_failed(-7);continue;}
+    struct step_event note=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)source,0,0,100,0,(float)e.velocity/127.f);
+    if(!batch_piano_input(base,c,pads_record_program,&note,e.key)){synth_input_failed(-7);continue;}
+    pads_record_keys|=bit;synth_input_at=e.at;synth_record_note(e.key,&note);synth_input_at=0;
+   }else if(pads_record_keys&bit){
+    if(!batch_piano_input(base,c,NULL,NULL,e.key)){synth_input_failed(-7);continue;}
+    pads_record_keys&=~bit;synth_input_at=e.at;synth_record_note(e.key,NULL);synth_input_at=0;
+   }
+   continue;
+  }
   if(e.down&&workflow_synth_record_ensure()<=0)continue;
   synth_input_at=e.at;workflow_synth_pad(e.key,e.pitch,e.velocity,(int)e.down);synth_input_at=0;
  }

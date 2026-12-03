@@ -31,6 +31,7 @@ int song_ui_button_ticket(void *event,int shift,uint64_t ticket);
 struct step_event;
 int song_ui_arrange_service_active(void); /* atomic playback ownership snapshot */
 unsigned song_ui_arrange_midi_status(unsigned*notes);
+int song_ui_arrange_pads_monitoring(void);
 int song_ui_arrange_midi_input_at(unsigned,const struct step_event*,uint64_t);
 int song_ui_arrange_midi_input(unsigned key,const struct step_event*on);
 int song_ui_pattern_pads(void);

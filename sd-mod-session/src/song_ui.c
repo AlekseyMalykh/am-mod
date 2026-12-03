@@ -317,6 +317,13 @@ int song_ui_pattern_pads(void){
  if(atomic_load(&shown)&&sample_record_ui_arranging()&&sample_record_ui_minimized())return !song_ui_arrange_midi_status(NULL);
 #endif
  return atomic_load(&shown)&&atomic_load(&arrangement_active)&&(atomic_load(&arrangement_editor)||atomic_load(&arrange_naming));}
+int song_ui_arrange_pads_monitoring(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ return atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)&&!atomic_load(&arrange_naming)&&sample_record_ui_pads_requested();
+#else
+ return 0;
+#endif
+}
 /* Arrange lane: the pad still selects the sequence natively; Arrange also asks to add it. */
 /* Loop LED while Arrange is on screen: lane and block editor have separate loops. */
 static int arrange_loop_lit(void);

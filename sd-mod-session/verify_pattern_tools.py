@@ -19,6 +19,7 @@ tracked+=['src/pattern_library.h','check_track_instrument.inc']
 tracked+=['src/synth_values.h','src/synth_tracks.h']
 
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
+tracked+=['check_pads_store.inc','src/arrange_pad_capture.h']
 before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')
 def run(args,**kw):return subprocess.run(args,cwd=R,check=True,**kw)

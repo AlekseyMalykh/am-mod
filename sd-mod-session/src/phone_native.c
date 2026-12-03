@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "record_count_in.h"
+#include "arrange_pad_capture.h"
 #include "phone_input.h"
 #include "phone_events.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -74,6 +75,7 @@ extern void am_synth_keys_set(int) __attribute__((weak));
 extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
+    if(sample_record_ui_pads_requested())return 0;
     if(sample_record_ui_active())return (int)sample_record_ui_synth_enabled()||(am_synth_record_mode_get&&!am_synth_record_mode_get());
 #endif
 #ifdef MPC_MIXER_LIVE
@@ -3101,6 +3103,14 @@ static void pad_event(void *event)
     }
 #endif
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+    /* Only this physical producer records Pads; sequencer events never enter it. */
+    {static struct am_arrange_pad_capture capture;
+     int active=song_ui_arrange_pads_monitoring()&&!atomic_load(&naming_active)&&sample_synth_surface();
+     if((capture.owned&bit)||active)
+      if(am_arrange_pad_capture(&capture,pad,step_native_browser_bank(-1),down,up,active,FIELD(msg,2,unsigned char)&127u,workflow_pads_record_queue))return;
+    }
+#endif
     /* Capture paired releases even after leaving the keyboard or changing record type. */
     if((sample_synth_midi_pads&bit)||(synth_keys_on_screen()&&am_synth_record_mode_get&&!am_synth_record_mode_get())){
         unsigned pitch=60;if(am_synth_pad_info)am_synth_pad_info(pad,&pitch);

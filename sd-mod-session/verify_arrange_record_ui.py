@@ -9,6 +9,7 @@ tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/arra
 tracked+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc','src/synth_archive.h']
 tracked+=['src/record_count_in.h','check_joint_record.inc','check_recorder_track_delete.inc','src/arrange_preview.inc','src/phone_input.h']
 tracked+=['src/record_count_in.h','src/native_meter.h']
+tracked+=['check_pads_record.inc']
 before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
 for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  objects=[]

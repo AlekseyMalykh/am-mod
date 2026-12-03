@@ -25,6 +25,8 @@ struct PianoInputVoice {void *context,*program,*engine,*track;unsigned source,ch
 static PianoInputSlot piano_input_slots[64];
 static PianoInputVoice piano_input_voices[16]{}; /* Native worker only. */
 static std::atomic<uint64_t> piano_input_epoch{1};
+static std::atomic<unsigned> piano_input_faults{0};
+extern "C" unsigned batch_piano_input_faults(void){return piano_input_faults.load(std::memory_order_acquire);}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 /* Music worker only. The existing Synth API releases all voices of a pitch;
  * shared pitch gates therefore sound once and release on the final owner.
@@ -135,11 +137,16 @@ static void run_piano_input(void *data)noexcept{
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
    else if(s->synth)piano_synth_faults.fetch_add(1,std::memory_order_release);
 #endif
+   if(!piano_input_voices[s->key].context)piano_input_faults.fetch_add(1,std::memory_order_release);
   }
+  else if(s->epoch==piano_input_epoch.load(std::memory_order_acquire)){
+   piano_input_faults.fetch_add(1,std::memory_order_release);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-  else if(s->synth&&s->epoch==piano_input_epoch.load(std::memory_order_acquire))piano_synth_faults.fetch_add(1,std::memory_order_release);
+   if(s->synth)piano_synth_faults.fetch_add(1,std::memory_order_release);
 #endif
+  }
  }catch(...){
+  piano_input_faults.fetch_add(1,std::memory_order_release);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
   if(s->synth)piano_synth_faults.fetch_add(1,std::memory_order_release);
 #endif

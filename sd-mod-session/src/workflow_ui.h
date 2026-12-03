@@ -33,6 +33,9 @@ int workflow_arrange_reconcile(void*program,const void*events,unsigned count);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 int workflow_synth_record_toggle(void); /* legacy explicit arm; stable automatic empty carrier */
 int workflow_synth_record_ensure(void); /* MIDI mode: validate binding before native Seq Rec. */
+int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]);
+int workflow_pads_record_valid(void);
+int workflow_pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down);
 int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down);
 void workflow_synth_pad_queue_cancel(void); /* producer-safe Stop/context invalidation */
 int workflow_synth_record_error(void); /* atomic status; no native access on producer. */

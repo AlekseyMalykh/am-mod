@@ -355,6 +355,32 @@ extern "C" int pt_arr_record_synth(uint64_t track,int64_t start,int64_t length,c
   return record_synth(s,track,start,length,notes,count,key,carrier,created);
  });if(ok)*out=created;return ok;
 }
+extern "C" int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,const step_event*notes,unsigned count,
+ const char*key,const int source_notes[128],uint64_t generation,uint64_t revision,uint64_t*out){
+ if(!out||!notes||!count||count>PR_MAX_EVENTS||!key||!key[0]||::strnlen(key,128)>=128||!source_notes||generation!=pt_epoch())return 0;
+ Id created=0;int ok=edit_state([&](State&s){
+  if(generation!=pt_epoch()||s.song.revision!=revision)return Result::stale;
+  if(start<0||length<=0||start>library_tick_limit-length)return Result::invalid;
+  if(track){auto t=std::find_if(s.song.tracks.begin(),s.song.tracks.end(),[&](const ArrangementTrack&t){return t.id==track;});
+   if(t==s.song.tracks.end())return Result::stale;
+   if(t->instrument.synth||!t->instrument.program_key.empty())return Result::invalid;}
+  need_room(s,1);
+  if(s.library.next==UINT64_MAX||s.library.revision==UINT64_MAX)return Result::limit;
+  std::vector<Route>routes;std::vector<PatternEvent>events;events.reserve(count);
+  std::array<int,128>pad_for;pad_for.fill(-1);
+  for(unsigned pad=0;pad<128;++pad){int n=source_notes[pad];if(n<0)continue;if(n>=128||pad_for[n]>=0)return Result::invalid;pad_for[n]=(int)pad;}
+  std::array<bool,128>used{};std::array<unsigned,128>route_index{};
+  std::size_t total=count;for(const auto&e:s.library.entries)total+=e.pattern.events().size();if(total>max_events)return Result::limit;
+  for(unsigned i=0;i<count;++i){unsigned n=notes[i].data[32];if(n>=128||pad_for[n]<0)return Result::invalid;
+   if(!used[n]){Route r;r.program_key=key;r.pad=(unsigned)pad_for[n];r.source_note=n;route_index[n]=(unsigned)routes.size();routes.push_back(r);used[n]=true;}
+   PatternEvent e;e.id=i+1;e.native=notes[i];e.route=route_index[n];events.push_back(e);}
+  LibraryEntry entry;entry.name="Pads MIDI";auto result=Pattern::restore(s.library.next,0,1,length,routes,events,getter(),entry.pattern);if(result!=Result::ok)return result;
+  s.library.entries.push_back(std::move(entry));Id pattern=s.library.next++;++s.library.revision;
+  if(start+length>s.song.length){result=s.song.song_length(start+length,s.library);if(result!=Result::ok)return result;}
+  Id row=track;if(!row){result=s.song.add_track("Pads MIDI",s.library,row);if(result!=Result::ok)return result;}
+  result=s.song.add_clip(row,pattern,start,length,0,s.library,created);if(result==Result::ok)s.arr_mode=1;return result;
+ });if(ok)*out=created;return ok;
+}
 /* One take, one publication and Undo entry. Allocate requested lanes in order
  * before either writer, so newly-created audio and MIDI lanes cannot alias. */
 extern "C" int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const step_event*notes,unsigned count,

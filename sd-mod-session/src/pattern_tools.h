@@ -78,6 +78,8 @@ int pt_arr_new_pattern(uint64_t track,uint64_t route_template,int64_t start,int6
 /* One MIDI take, one history transaction; no native sequence or WAV is created. */
 int pt_arr_record_synth(uint64_t track,int64_t start,int64_t length,const struct step_event*,unsigned,
                       const char*program,unsigned carrier,uint64_t epoch,uint64_t revision,uint64_t*clip);
+int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,const struct step_event*,unsigned,
+ const char*program,const int source_notes[128],uint64_t epoch,uint64_t revision,uint64_t*clip);
 /* Joint audio/MIDI take; copied values, one atomic Store publication. */
 int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const struct step_event*,unsigned,
  const char*program,unsigned carrier,const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first,unsigned resolved[3]);
