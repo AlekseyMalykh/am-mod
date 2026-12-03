@@ -176,7 +176,7 @@ static struct am_synth_binding arrange_midi_binding;
 static void arrange_midi_finish(void);
 static unsigned arrange_record_take,arrange_record_mini_was;
 static int64_t arrange_record_loop_from,arrange_record_loop_to;
-static unsigned arrange_audio_loop_pending,arrange_audio_loop,arrange_audio_loop_commits;
+static unsigned arrange_audio_loop_pending,arrange_audio_loop,arrange_audio_loop_commits,arrange_audio_loop_running;
 static int64_t arrange_audio_loop_from,arrange_audio_loop_to;
 static uint64_t arrange_audio_loop_receipt;
 static int64_t arrange_record_start_at=-1;   /* Play: 0, Shift+Play: cursor; -1 = punch-in while playing */
@@ -469,6 +469,7 @@ int sample_record_arrange_begin(void){
  struct pt_arrangement a;if(!pt_arr_info(&a)||a.read_only)return 0;
  if(arrange_audio_loop_pending){
   arrange_audio_loop=1;arrange_audio_loop_pending=0;arrange_audio_loop_commits=0;arrange_audio_loop_receipt=pt_serial();
+  arrange_audio_loop_running=(step_native_transport_state()&1u)!=0;
   arrange_record_loop_from=arrange_audio_loop_from;arrange_record_loop_to=arrange_audio_loop_to;
   arrange_record_take=1;arrange_record_epoch=pt_epoch();arrange_record_revision=a.revision;arrange_record_from=arrange_audio_loop_from;
   if(!arrange_play_state)arrange_play_start(arrange_audio_loop_from);
@@ -686,7 +687,11 @@ static void arrange_tick(void){
     unsigned visible_tracks=a.tracks;
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(arrange_audio_loop){
-        if(pt_serial()!=arrange_audio_loop_receipt||(arrange_play_state==2&&!(step_native_transport_state()&1u)))sample_record_native_cancel();
+        /* Play injection and the native clock acknowledge on different ticks.
+         * A not-yet-started transport is not an unexpected Stop. */
+        unsigned running=(step_native_transport_state()&1u)!=0;
+        if(running)arrange_audio_loop_running=1;
+        if(pt_serial()!=arrange_audio_loop_receipt||(arrange_play_state==2&&arrange_audio_loop_running&&!running))sample_record_native_cancel();
         if(!rear_native_busy()){arrange_audio_loop=arrange_record_take=0;arrange_record_loop_to=0;say(rear_native_status()==3?rear_native_message():"Audio loop finished; saved tracks kept");}
     }
     if(sample_record_ui_arranging()&&!rear_native_busy())sample_record_ui_arrange_track_count(a.tracks);

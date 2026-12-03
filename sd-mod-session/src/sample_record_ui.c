@@ -189,7 +189,7 @@ void sample_record_ui_preview(struct sample_record_arrange_preview*out){
  out->state=capture_state();out->start=sample_record_start_tick();out->end=sample_record_end_tick();out->frames=capture_frames();
  int capturing=busy();struct sample_record_config take=capturing?arrange_capture:plan();
  unsigned targets[3];for(unsigned i=0;i<3;++i)if(take.row[i].enabled){unsigned target=capturing?take.row[i].pad:arrange_tracks[i],g=0;while(g<out->count&&targets[g]!=target)++g;
-  if(g==out->count){targets[g]=target;out->group[g].track=capturing?arrange_group_tracks[g]:arrange_tracks[i];++out->count;}
+  if(g==out->count){targets[g]=target;out->group[g].track=capturing?(take.loop_count?arrange_track_count:arrange_group_tracks[g]):arrange_tracks[i];++out->count;}
   out->group[g].sources|=1u<<take.row[i].source;
   if(!capturing){float peak[2];source_channel_peaks(take.row[i].source,peak);for(unsigned ch=0;ch<2;++ch)out->group[g].peak[ch]+=peak[ch];}
  }

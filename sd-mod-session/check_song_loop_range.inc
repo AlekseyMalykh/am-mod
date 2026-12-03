@@ -35,8 +35,11 @@ static void check_song_audio_loop(void){
  arrange_loop=arrange_loop_explicit=1;arrange_loop_start=3840;arrange_loop_end=4800;arrange_play_forward_until=0;assert(record_count_in_set(0));
  unsigned starts=native_starts,plays=play_injections;press_record(0x50,0);press_record(0x52,0);
  assert(busy_record&&arrange_audio_loop&&captured.loop_count==3&&captured.loop_ticks==960&&captured.row[1].pad==captured.row[2].pad&&!captured.row[0].enabled);
- wait_state(SAMPLE_RECORD_WAITING);arrange_play_ready_at=0;arrange_play_tick();assert(arrange_play_state==2&&tr==3);
+ wait_state(SAMPLE_RECORD_WAITING);arrange_play_ready_at=0;unsigned cancels=native_cancels;defer_play_clock=1;arrange_play_tick();defer_play_clock=0;assert(arrange_play_state==2&&tr==2);
+ arrange_tick();assert(busy_record&&arrange_audio_loop&&native_cancels==cancels);
+ tr=3;arrange_tick();assert(busy_record&&native_cancels==cancels);
  loop_audio_feed(0,22050);loop_wait_clips(1);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==30&&busy_record&&arrange_audio_loop);
+ struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==30);
  unsigned live=live_render_calls;arrange_live_retry_after=0;arrange_live_update();assert(live_render_calls==live+1&&play_injections==plays+1&&native_starts==starts+1);
  loop_audio_feed(22050,11025);press_record(0x51,0);assert(busy_record&&arrange_play_state==2);loop_audio_feed(33075,11025);wait_state(SAMPLE_RECORD_READY);loop_wait_clips(2);
  sample_record_ui_tick(1);arrange_tick();assert(pt_arr_info(&a)&&a.tracks==31&&!busy_record&&!arrange_audio_loop&&arrange_play_state==2);

@@ -65,7 +65,7 @@ static int arrange_midi_start(int64_t from){
  if(arrange_midi_audio||arrange_midi_pending||rear_native_busy()){say("Wait for the current take to save");return 0;}
  arrange_midi_mode=sample_record_ui_midi_mode();memset(&arrange_midi_target,0,sizeof arrange_midi_target);
  arrange_record_loop_to=0;
- if(arrange_midi_mode!=3&&(arrange_loop||arrange_play_looping)){say("Turn Loop off for a MIDI take");return 0;}
+ if(arrange_midi_mode!=3&&(arrange_loop||arrange_play_looping)){say("Loop on: Settings > MIDI mode > Loop Overdub");return 0;}
  if(arrange_midi_mode==3&&arrange_play_state){say("Stop playback, then arm Loop Overdub");return 0;}
  if(arrange_midi_mode&&sample_record_ui_audio_requested()){say("Overdub/Replace: disable audio input rows first");return 0;}
  arrange_midi_pads=sample_record_ui_pads_requested();
@@ -99,7 +99,7 @@ static int arrange_midi_start(int64_t from){
    if(!pt_arr_instrument(arrange_midi_track,&instrument)||(!instrument.synth&&(p<0||pt_pattern_synth_pad((unsigned)p,arrange_midi_binding.program_key,arrange_midi_binding.carrier)<0))){say("Synth take needs a Synth MIDI block");return 0;}}
  }
  if(arrange_midi_pads&&!arrange_midi_mode&&arrange_midi_track)for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip clip;if(!pt_arr_clip_at(i,&clip))return 0;if(clip.track==arrange_midi_track&&clip.start+clip.length>from){say("Pads MIDI: choose a free track or its free tail");return 0;}}
- if(arrange_midi_pads&&arrange_midi_track){struct pt_track_instrument instrument;if(!pt_arr_instrument(arrange_midi_track,&instrument)||instrument.synth||instrument.program[0]){say("Pads MIDI: choose an Original instruments track");return 0;}}
+ if(arrange_midi_pads&&arrange_midi_track){struct pt_track_instrument instrument;if(!pt_arr_instrument(arrange_midi_track,&instrument)||instrument.synth||instrument.program[0]){say("Pads: Track MIDI instrument > Original instruments");return 0;}}
  if(!arrange_midi_mode&&(pt_count()>=32||a.clips>=512||(!arrange_midi_track&&a.tracks>=32))){say("Free a Pattern / block / track before MIDI recording");return 0;}
  if(arrange_midi_mode==3){
   if(!range_loop){arrange_loop_from=arrange_midi_target.start;arrange_loop_to=arrange_loop_from+arrange_midi_target.length;}
@@ -230,7 +230,9 @@ int song_ui_arrange_midi_input_at(unsigned key,const struct step_event*on,uint64
  unsigned phase=atomic_load(&arrange_midi_phase);
  if(arrange_midi_mode&&phase==1){int64_t tick=arrange_midi_clock();if(tick>=0&&tick<arrange_midi.from)return 0;}
  if(phase==1){arrange_midi_tick();phase=atomic_load(&arrange_midi_phase);
-  if(phase==1&&key<16&&(!record_count_in_get||!record_count_in_get())){
+  /* Once Play was sent after the count-in, preserve a complete short tap
+   * while waiting for the native clock, even with Count-in still configured. */
+  if(phase==1&&key<16&&(!record_count_in_get||!record_count_in_get()||(arrange_play_state==2&&!arrange_midi_punch))){
    if(arrange_midi_buffer_count>=64){arrange_midi.fault=1;return 0;}
    struct arrange_midi_early_event*e=arrange_midi_buffer+arrange_midi_buffer_count++;e->key=key;e->down=on!=NULL;e->at=at;if(on)e->note=*on;return 1;
   }

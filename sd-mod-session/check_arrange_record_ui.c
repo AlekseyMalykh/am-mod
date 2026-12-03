@@ -8,7 +8,7 @@ uint64_t record_count_in_now_ms(void){return count_wall;}
 static unsigned tr=2,busy_record,occupied,complete_record;static int64_t tick_record;
 static const char*take_directory;static struct sample_record_config captured;static struct sample_record_take_info finished;
 static struct mixer_project record_mix;
-static unsigned native_starts,synth_mode;
+static unsigned native_starts,synth_mode,native_cancels,defer_play_clock;
 static unsigned keys_enabled,pad_keys_enabled,pad_keys_value;
 int am_synth_keys_get(void){return keys_enabled!=0;}
 void am_synth_keys_set(int enabled){keys_enabled=enabled!=0;}
@@ -38,7 +38,7 @@ static int live_render_result;static unsigned live_render_calls;
 int step_native_render_arrangement_live(void*q,int slot,char*msg,unsigned size){assert(q==sequencer_obj&&slot==127);++live_render_calls;snprintf(msg,size,"fixture live update");return live_render_result;}
 
 unsigned arrange_audio_cache_missing(void){return missing_record_audio;}
-void phone_native_inject_button(unsigned code,unsigned down){if(down&&code==0x52){++play_injections;tr=3;}if(down&&code==0x51)tr=2;}
+void phone_native_inject_button(unsigned code,unsigned down){if(down&&code==0x52){++play_injections;if(!defer_play_clock)tr=3;}if(down&&code==0x51)tr=2;}
 extern int am_arrange_render(const char*,const int*,int,struct step_event*,unsigned,unsigned*,int64_t*);
 int step_native_render_arrangement_slot(void*q,int slot,int confirm,char*msg,unsigned size){assert(q==sequencer_obj&&slot==127&&confirm);if(prepare_pending){snprintf(msg,size,"Preparing fixture ranges");return -3;}int map[128];for(int i=0;i<128;++i)map[i]=i;struct step_event out[32];unsigned count;int64_t length;assert(am_arrange_render("program",map,0,out,32,&count,&length)==1);++render_calls;snprintf(msg,size,"fixture native write");return (int)count;}
 int sample_record_mix_snapshot(struct mixer_project*p,int*wait){*p=record_mix;*wait=0;return 1;}
@@ -50,7 +50,7 @@ unsigned rear_native_bank_occupied(unsigned bank){return bank?0:occupied;}
 uintptr_t rear_native_current_sequence(void){return 0;}
 int step_native_browser_bank(int bank){(void)bank;return 0;}
 void rear_native_stop(void){sample_record_stop();}
-void sample_record_native_cancel(void){sample_record_cancel();busy_record=0;}
+void sample_record_native_cancel(void){++native_cancels;sample_record_cancel();busy_record=0;}
 int sample_record_native_start(const struct sample_record_config*c,unsigned mask){assert(!mask&&c->to_arrange&&c->to_seq&&!c->sequence);++native_starts;captured=*c;busy_record=sample_record_begin(take_directory,c);return busy_record;}
 int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uintptr_t*seq,unsigned*to_seq){
  if(captured.loop_count&&busy_record){struct sample_record_segment segment;
@@ -162,6 +162,16 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  assert(song_ui_arrange_midi_input(0,&midi));assert(song_ui_arrange_midi_input(0,NULL));assert(!arrange_midi.count);count_wall+=2000;arrange_play_tick();assert(arrange_play_state==2);tick_record=0;
  assert(song_ui_arrange_midi_input(0,&midi));assert(arrange_midi.count==1&&arrange_midi.events[0].time==0&&!record_count_in_active());tick_record=480;assert(song_ui_arrange_midi_input(0,NULL));press_record(0x51,0);assert(pt_count()==1);tr=2;arrange_play_stop(0);assert(record_count_in_set(0));
  puts("PASS real Arrange count-in: no Play before four beats, pre-count taps excluded, first downbeat captured before UI timer, Stop commits");
+ /* The native transport acknowledges Play asynchronously on hardware. A short
+  * first pad tap after the count-in must survive before that acknowledgement. */
+ pt_reset();arrange_epoch=pt_epoch();tr=2;arrange_play_state=0;arrange_play_forward_until=0;arrange_open();sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(record_count_in_set(1));
+ press_record(0x50,0);press_record(0x52,0);arrange_play_ready_at=0;arrange_play_tick();assert(record_count_in_active()==RCI_ARRANGE);count_wall+=2000;
+ defer_play_clock=1;arrange_play_tick();defer_play_clock=0;assert(arrange_play_state==2&&tr==2);
+ assert(song_ui_arrange_midi_input_at(0,&midi,2000));assert(song_ui_arrange_midi_input_at(0,NULL,2100));
+ tr=3;tick_record=0;arrange_midi_tick();assert(arrange_midi.count==1&&!arrange_midi.held[0]&&arrange_midi.events[0].time==0);
+ memcpy(&gate,arrange_midi.events[0].data+24,8);assert(gate==192);
+ tick_record=480;arrange_midi_finish();tr=2;arrange_play_stop(0);assert(record_count_in_set(0));
+ puts("PASS short first MIDI tap after count-in survives delayed native Play acknowledgement");
  begin_fault_take();tick_record=720;arrange_midi_tick();assert(arrange_midi.fault);arrange_midi_finish();assert(!pt_count()&&!song_ui_arrange_midi_status(NULL));
  begin_fault_take();tick_record=-1;arrange_midi_tick();assert(arrange_midi.fault);arrange_midi_finish();assert(!pt_count());
  /* Stop must also detect a clock failure before the next timer callback. */
