@@ -16,3 +16,5 @@ Local r32d-loop1 adds selected-clip Loop Overdub, per-pass Undo, direct Pads/Syn
 [Detailed roadmap (Russian)](REMAINING_PLANS.ru.md) · [r32c changes](RELEASE_NOTES-r32c.md)
 
 Separate future idea: a standalone audio Looper outside Arrange — record sounds onto pads, loop playback, and mute/start/stop individual loops. This is planned separately from Arrange Loop Record; no implementation is included.
+
+New user request: a guitar FX pedalboard, with a clear effect chain, individual bypass and whole-board presets. Amp/cab inclusion, effect order and implementation as one composite FX versus a Mixer chain view remain to be decided. Existing Amp Sim/Cab Model and modulation FX may be reusable; no pedalboard implementation has started. Validate latency, CPU, gain and dry/processed recording on MPC.
