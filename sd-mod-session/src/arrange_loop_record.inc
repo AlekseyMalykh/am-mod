@@ -1,7 +1,7 @@
 /* UI owner. Each nonempty lap is one Store/history transaction. The native
  * live renderer observes that receipt without stopping or seeking transport. */
 static void arrange_loop_new_pass(int64_t at){
- int64_t grid=arrange_midi.grid;am_arrange_midi_begin(&arrange_midi,arrange_midi_target.start,pt_epoch());
+ int64_t grid=arrange_midi.grid;am_arrange_midi_begin(&arrange_midi,arrange_loop_from,pt_epoch());
  arrange_midi.grid=grid;arrange_midi.last=at;arrange_midi_low=127;arrange_midi_high=0;
  arrange_midi_early_keys=arrange_midi_early_gates=arrange_midi_buffer_count=0;
 }
@@ -17,18 +17,18 @@ static int arrange_loop_sync(void){
  arrange_loop_ms=now;int edge=am_arrange_loop_poll(&arrange_loop_clock,raw);
  if(edge<0){arrange_midi.fault=1;return -1;}
  if(edge){
-  int64_t end=arrange_midi_target.start+arrange_midi_target.length;
+  int64_t end=arrange_loop_to;
   am_arrange_midi_finish(&arrange_midi,end);am_arrange_midi_quantize(&arrange_midi,end);
   if(arrange_midi.count){
    if(!arrange_midi_commit_target(end)){arrange_midi.fault=1;return -1;}
    arrange_midi_receipt=pt_serial();if(arrange_loop_commits<4)++arrange_loop_commits;
    arrange_live_retry_after=arrange_live_failed_serial=0;
   }
-  arrange_loop_new_pass(arrange_midi_target.start+arrange_loop_clock.phase);
+  arrange_loop_new_pass(arrange_loop_from+arrange_loop_clock.phase);
   if(arrange_loop_clock.pass>=64){arrange_loop_limit=1;return 2;}
   char text[80];snprintf(text,sizeof text,"Loop pass %u / Shift-minus: Undo pass",arrange_loop_clock.pass+1);say(text);
  }
- arrange_midi.last=arrange_midi_target.start+arrange_loop_clock.phase;return edge;
+ arrange_midi.last=arrange_loop_from+arrange_loop_clock.phase;return edge;
 }
 static void arrange_loop_undo(void){
  if(atomic_load(&arrange_midi_phase)!=2){say("Loop has not started yet");return;}
@@ -38,5 +38,6 @@ static void arrange_loop_undo(void){
  pt_expect_epoch(arrange_midi.epoch);
  if(!pt_history(-1)){arrange_midi.fault=1;arrange_midi_finish();return;}
  --arrange_loop_commits;arrange_midi_receipt=pt_serial();arrange_live_retry_after=arrange_live_failed_serial=0;
+ if(arrange_loop_created){struct pt_arr_clip c;if(!pt_arr_clip_by_id(arrange_midi_target.id,&c)){memset(&arrange_midi_target,0,sizeof arrange_midi_target);arrange_midi_target.start=arrange_loop_from;arrange_midi_target.length=arrange_loop_to-arrange_loop_from;arrange_midi_target.track=arrange_midi_track=arrange_loop_initial_track;arrange_selected=0;}}
  say("Last recorded loop pass undone; earlier passes kept");
 }

@@ -119,6 +119,7 @@ struct Session {
     int start_source=-1;
     sample_record_config record_config{};
     sample_record_take_info take_info{};
+    sample_record_segment loop_segment{};
     int64_t result_tick=-1;
     std::atomic<unsigned> record_complete{0};
     std::atomic<unsigned> cancel_requested{0};
@@ -241,7 +242,7 @@ bool assign(Session *s) {
         uint64_t file = 0; uintptr_t sample[2]{};
         const char*path=rear_record_file(ch);uint64_t expected_frames=rear_record_frames();int expected_channels=s->mode==REAR_MIX?2:1;
 #ifdef MPC_MULTI_INPUT_STAGE3
-        if(s->multirecord){path=sample_record_file(ch);expected_frames=sample_record_frames();expected_channels=2;}
+        if(s->multirecord){path=s->record_config.loop_count?s->loop_segment.paths[ch]:sample_record_file(ch);expected_frames=s->record_config.loop_count?s->loop_segment.frames:sample_record_frames();expected_channels=2;}
 #endif
         native<void(*)(void *,const char *)>(0xf535c0)(&file,path);
         try { rear_load_sample(s->loader,&file,sample,image+0x1df3db0,44100.f); }
@@ -335,6 +336,21 @@ int owner_tick(void *p) {
         s->phase.store(2,std::memory_order_release);
         if(s->stop_requested.load())rear_record_stop();
     } else if (command == 2) {
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(s->multirecord&&s->record_config.loop_count){
+            /* Each sealed WAV gets its own free pad; the ring keeps capturing. */
+            bool targets=model(s);s->destinations=s->loop_segment.count;
+            for(unsigned g=0;targets&&g<s->destinations;++g){s->targets[g]=s->loop_segment.pads[g];void*instrument=native<void*(*)(void*,int)>(0x286bbe0)(s->program,(int)s->targets[g]);
+                if(!instrument||FIELD(instrument,0x2310,void*)!=s->program){targets=false;break;}
+                for(unsigned layer=0;layer<8;++layer){uintptr_t sample[2]{};pad_source_layer_sample(instrument,(int)layer,sample,image+0x2803b90);s->before[g][layer]=sample[0];if(sample[0])targets=false;pad_assignment_release(image,sample);}
+            }
+            bool applied=false;if(targets)try{applied=assign(s);}catch(...){}
+            if(!applied){s->cancel_requested.store(1);sample_record_cancel();message(s,3,"Loop pad assignment failed; WAV files retained");sample_record_loop_ack();s->phase.store(2);return 0;}
+            auto&info=s->take_info;info={};info.count=s->destinations;info.frames=s->loop_segment.frames;info.rate=s->record_config.rate;info.tap=s->record_config.tap;info.start=0;info.end=s->loop_segment.ticks;info.loop_pass=s->loop_segment.pass+1;
+            for(unsigned g=0;g<info.count;++g){info.pads[g]=s->targets[g];for(const auto&r:s->record_config.row)if(r.enabled)info.sources[g]|=1u<<r.source;const char*path=s->loop_segment.paths[g];const char*asset=std::strstr(path,"RecordInputs-");std::snprintf(info.assets[g],128,"%s",asset?asset:path);}
+            s->result_tick=0;sample_record_loop_ack();s->record_complete.store(1,std::memory_order_release);s->phase.store(2);message(s,2,"Loop pass saved; capture continues");return 0;
+        }
+#endif
         bool applied = false;
         try { applied = assign(s); } catch (...) {}
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -366,6 +382,11 @@ int guarded_tick(void *p) {
 void sample_service_tick(Session*s,int source){
     if(s->phase.load(std::memory_order_acquire)==2){
         unsigned multi_state=sample_record_state();
+        if(s->record_config.loop_count){
+            if(source!=s->start_source||!model(s)||s->cancel_requested.load()){sample_record_cancel();if(multi_state==SAMPLE_RECORD_IDLE||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_READY){sample_record_release(1);s->phase.store(0);s->busy.store(false);message(s,3,"Loop input/project changed; completed WAV files retained");}return;}
+            if(!s->record_complete.load(std::memory_order_acquire)&&sample_record_loop_take(&s->loop_segment)){s->phase.store(3);s->command.store(2);if(!resample_queue_wake(s->queue)){s->command.store(0);s->phase.store(2);}return;}
+            if(!s->record_complete.load()&&(multi_state==SAMPLE_RECORD_READY||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_IDLE)){if(multi_state==SAMPLE_RECORD_ERROR)message(s,3,sample_record_error());else if(multi_state==SAMPLE_RECORD_READY)message(s,2,"Loop recording finished; playback continues");sample_record_release(1);s->phase.store(0);s->busy.store(false);}return;
+        }
         if(source!=s->start_source||!model(s)||s->cancel_requested.load()||(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(FIELD(s->copy,0x78,void*),0x1c8,uintptr_t)!=s->record_config.sequence)){
             if(s->parent)sample_record_stop();else sample_record_cancel();
             if(multi_state==SAMPLE_RECORD_READY||multi_state==SAMPLE_RECORD_ERROR||multi_state==SAMPLE_RECORD_IDLE){

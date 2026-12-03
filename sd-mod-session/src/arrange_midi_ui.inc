@@ -10,6 +10,8 @@ static uint64_t arrange_midi_receipt;
 #include "arrange_loop_clock.h"
 static struct am_arrange_loop_clock arrange_loop_clock;
 static unsigned arrange_loop_commits,arrange_loop_limit;
+static int64_t arrange_loop_from,arrange_loop_to;
+static unsigned arrange_loop_created;static uint64_t arrange_loop_initial_track;
 static uint64_t arrange_loop_ms;static double arrange_loop_half_ms;
 static int arrange_loop_sync(void);
 unsigned song_ui_arrange_midi_focus(void){
@@ -22,7 +24,7 @@ int song_ui_arrange_midi_range(char*out,unsigned capacity){
  struct pt_arr_clip c;unsigned phase=atomic_load(&arrange_midi_phase),lane=sample_record_ui_midi_lane();
  if(phase&&arrange_midi_mode){c=arrange_midi_target;lane=arrange_midi_lane;}
  else if(!arrange_selected||!pt_arr_clip_by_id(arrange_selected,&c)||c.audio||song_ui_arrange_midi_focus()!=lane){snprintf(out,capacity,"Select MIDI block / K3: its track");return 1;}
- char begin[24],end[24];arrange_bbt(phase?arrange_midi.from:c.start,begin,sizeof begin);arrange_bbt(c.start+c.length,end,sizeof end);
+ char begin[24],end[24];arrange_bbt(phase?arrange_midi.from:c.start,begin,sizeof begin);arrange_bbt(phase&&arrange_midi_mode==3?arrange_loop_to:c.start+c.length,end,sizeof end);
  snprintf(out,capacity,"T%02u %s to %s / %s",lane+1,begin,end,phase?"Stop: finish":sample_record_ui_armed()?"Armed":"Seq Rec: Arm");return 1;
 }
 static struct step_event arrange_midi_early[16];static unsigned arrange_midi_early_keys;
@@ -72,31 +74,41 @@ static int arrange_midi_start(int64_t from){
   if(!pt_arr_info(&a)||a.read_only||!workflow_pads_record_prepare||!workflow_pads_record_prepare(arrange_midi_binding.program_key,sizeof arrange_midi_binding.program_key,arrange_midi_pad_notes)){say("Pads program unavailable");return 0;}
  }else if(!pt_arr_info(&a)||a.read_only||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0||
     !am_synth_archive_snapshot||!am_synth_archive_snapshot(&arrange_midi_binding,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN){say("Synth MIDI binding unavailable");return 0;}
- if(arrange_midi_mode==3){struct pt_arr_clip selected;if(arrange_selected&&pt_arr_clip_by_id(arrange_selected,&selected))from=selected.start;}
+ unsigned range_loop=arrange_midi_mode==3&&(arrange_loop_explicit||arrange_range);
+ if(range_loop){arrange_loop_bounds(&arrange_loop_from,&arrange_loop_to);from=arrange_loop_from;if(from<0||arrange_loop_to<=from||arrange_loop_to>a.length){say("Loop range is outside the song");return 0;}}
+ else if(arrange_midi_mode==3){struct pt_arr_clip selected;if(arrange_selected&&pt_arr_clip_by_id(arrange_selected,&selected))from=selected.start;}
  if(from<0)from=arrange_midi_clock();
  if(from<0||from>=a.length){say("MIDI clock unavailable or past song end");return 0;}
  if(!arrange_midi_pads&&!arrange_midi_mode)arrange_record_retarget(from); /* Synth's existing repeated-take behavior. */
  unsigned joint=sample_record_ui_audio_requested();if(joint&&!sample_record_ui_joint_routes()){say(sample_record_ui_notice());return 0;}
  unsigned lane=sample_record_ui_midi_lane();arrange_midi_lane=lane;struct pt_arr_track track;
  arrange_midi_track=pt_arr_track_at(lane,&track)?track.id:0;
+ arrange_loop_initial_track=arrange_midi_track;arrange_loop_created=0;
  if(arrange_midi_mode){
-  if(!arrange_selected||!pt_arr_clip_by_id(arrange_selected,&arrange_midi_target)||arrange_midi_target.audio||arrange_midi_target.track!=arrange_midi_track){say("Select a MIDI block and its MIDI track");return 0;}
-  if(arrange_midi_mode==3||from<arrange_midi_target.start)from=arrange_midi_target.start;
+  if(range_loop){
+   for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(!pt_arr_clip_at(i,&c)||c.track!=arrange_midi_track||c.start>=arrange_loop_to||c.start+c.length<=from)continue;
+    if(c.audio||c.start>from||c.start+c.length<arrange_loop_to){say("Loop overlaps blocks: choose a free MIDI track");return 0;}
+    arrange_midi_target=c;
+   }
+   if(!arrange_midi_target.id){if(pt_count()>=32||a.clips>=512||(!arrange_midi_track&&a.tracks>=32)){say("Free a Pattern / block / track for Loop");return 0;}arrange_loop_created=1;arrange_midi_target.start=from;arrange_midi_target.length=arrange_loop_to-from;arrange_midi_target.track=arrange_midi_track;}
+  }else if(!arrange_selected||!pt_arr_clip_by_id(arrange_selected,&arrange_midi_target)||arrange_midi_target.audio||arrange_midi_target.track!=arrange_midi_track){say("Select a MIDI block and its MIDI track");return 0;}
+  if((arrange_midi_mode==3&&!range_loop)||from<arrange_midi_target.start)from=arrange_midi_target.start;
   if(from>=arrange_midi_target.start+arrange_midi_target.length){say("Start inside the selected MIDI block");return 0;}
-  if(pt_count()>=32){int shared=pt_link_seq((unsigned)pt_pattern_index(arrange_midi_target.pattern))>=0;for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.id!=arrange_midi_target.id&&!c.audio&&c.pattern==arrange_midi_target.pattern)shared=1;}if(shared){say("Free a Pattern slot for this shared block");return 0;}}
-  if(!arrange_midi_pads){struct pt_track_instrument instrument;int p=pt_pattern_index(arrange_midi_target.pattern);
+  if(arrange_midi_target.id&&pt_count()>=32){int shared=pt_link_seq((unsigned)pt_pattern_index(arrange_midi_target.pattern))>=0;for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.id!=arrange_midi_target.id&&!c.audio&&c.pattern==arrange_midi_target.pattern)shared=1;}if(shared){say("Free a Pattern slot for this shared block");return 0;}}
+  if(!arrange_midi_pads&&arrange_midi_target.id){struct pt_track_instrument instrument;int p=pt_pattern_index(arrange_midi_target.pattern);
    if(!pt_arr_instrument(arrange_midi_track,&instrument)||(!instrument.synth&&(p<0||pt_pattern_synth_pad((unsigned)p,arrange_midi_binding.program_key,arrange_midi_binding.carrier)<0))){say("Synth take needs a Synth MIDI block");return 0;}}
  }
  if(arrange_midi_pads&&!arrange_midi_mode&&arrange_midi_track)for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip clip;if(!pt_arr_clip_at(i,&clip))return 0;if(clip.track==arrange_midi_track&&clip.start+clip.length>from){say("Pads MIDI: choose a free track or its free tail");return 0;}}
  if(arrange_midi_pads&&arrange_midi_track){struct pt_track_instrument instrument;if(!pt_arr_instrument(arrange_midi_track,&instrument)||instrument.synth||instrument.program[0]){say("Pads MIDI: choose an Original instruments track");return 0;}}
  if(!arrange_midi_mode&&(pt_count()>=32||a.clips>=512||(!arrange_midi_track&&a.tracks>=32))){say("Free a Pattern / block / track before MIDI recording");return 0;}
  if(arrange_midi_mode==3){
+  if(!range_loop){arrange_loop_from=arrange_midi_target.start;arrange_loop_to=arrange_loop_from+arrange_midi_target.length;}
   float bpm=record_count_in_tempo?record_count_in_tempo():120.f;if(bpm<20||bpm>999)bpm=120;
-  double duration=arrange_midi_target.length*60000./(bpm*960.);
+  double duration=(arrange_loop_to-arrange_loop_from)*60000./(bpm*960.);
   if(duration<400){say("Loop block is too short at this tempo");return 0;}
-  from=arrange_midi_target.start;arrange_loop=1;
-  arrange_record_loop_from=from;arrange_record_loop_to=from+arrange_midi_target.length;
-  memset(&arrange_loop_clock,0,sizeof arrange_loop_clock);arrange_loop_clock.length=arrange_midi_target.length;
+  from=arrange_loop_from;arrange_loop=1;
+  arrange_record_loop_from=from;arrange_record_loop_to=arrange_loop_to;
+  memset(&arrange_loop_clock,0,sizeof arrange_loop_clock);arrange_loop_clock.length=arrange_loop_to-from;
   arrange_loop_commits=arrange_loop_limit=0;arrange_loop_ms=0;arrange_loop_half_ms=duration/2;
  }
  am_arrange_midi_begin(&arrange_midi,from,pt_epoch());arrange_midi.active=0;
@@ -113,6 +125,11 @@ static int arrange_midi_start(int64_t from){
 }
 static int arrange_midi_commit_target(int64_t end){
  int map[128];if(arrange_midi_pads)memcpy(map,arrange_midi_pad_notes,sizeof map);else{for(unsigned i=0;i<128;++i)map[i]=-1;map[arrange_midi_binding.carrier]=arrange_midi.count?arrange_midi.events[0].data[32]:0;}
+ if(arrange_midi_mode==3&&!arrange_midi_target.id){
+  struct pt_arrangement a;uint64_t id=0;if(!pt_arr_info(&a)||arrange_midi_receipt!=pt_serial())return 0;
+  int ok=arrange_midi_pads?pt_arr_record_pads(arrange_midi_track,arrange_loop_from,arrange_loop_to-arrange_loop_from,arrange_midi.events,arrange_midi.count,arrange_midi_binding.program_key,map,arrange_midi.epoch,a.revision,&id):pt_arr_record_synth(arrange_midi_track,arrange_loop_from,arrange_loop_to-arrange_loop_from,arrange_midi.events,arrange_midi.count,arrange_midi_binding.program_key,arrange_midi_binding.carrier,arrange_midi.epoch,a.revision,&id);
+  if(ok&&pt_arr_clip_by_id(id,&arrange_midi_target)){arrange_midi_track=arrange_midi_target.track;arrange_selected=id;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);return 1;}return 0;
+ }
  return pt_arr_record_into(arrange_midi_target.id,arrange_midi.from,end,arrange_midi.events,arrange_midi.count,
       arrange_midi_binding.program_key,map,arrange_midi_mode==2,arrange_midi.epoch,arrange_midi_receipt);
 }
@@ -221,7 +238,7 @@ int song_ui_arrange_midi_input_at(unsigned key,const struct step_event*on,uint64
  if(phase!=2||arrange_midi.epoch!=pt_epoch())return 0;
  arrange_midi_check_input();
  if(arrange_midi_mode==3){int r=arrange_loop_sync();if(r<0||r==2||(step_native_transport_state()&3u)!=3u){arrange_midi_finish();return 0;}}
- int64_t tick=arrange_midi_mode==3?arrange_midi_target.start+arrange_loop_clock.phase:arrange_midi_clock();if(tick<0){arrange_midi.fault=1;return 0;}
+ int64_t tick=arrange_midi_mode==3?arrange_loop_from+arrange_loop_clock.phase:arrange_midi_clock();if(tick<0){arrange_midi.fault=1;return 0;}
  if(arrange_midi_mode&&arrange_midi_mode!=3&&tick>=arrange_midi_target.start+arrange_midi_target.length){arrange_midi_finish();return 0;}
  unsigned previous=key<16?arrange_midi.held[key]:0;
  unsigned before=arrange_midi.count;int result=am_arrange_midi_input(&arrange_midi,key,on,tick);

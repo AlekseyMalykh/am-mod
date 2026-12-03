@@ -1,0 +1,47 @@
+static void check_song_loop_range(void){
+ tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
+ uint64_t backing=0;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_selected=backing;arrange_loop=0;
+ uint64_t receipt=pt_serial();press_record(0x4a,1);assert(arrange_loop_edit);arrange_control(0x64,4,0);press_record(0x6f,0);arrange_control(0x64,126,0);
+ assert(arrange_loop_draft_start==3840&&arrange_loop_draft_end==5760);press_record(B1,0);assert(!arrange_loop_edit&&!arrange_loop_explicit&&pt_serial()==receipt);
+ press_record(0x4a,1);arrange_control(0x64,4,0);press_record(0x6f,0);arrange_control(0x64,126,0);press_record(B3,0);
+ assert(arrange_loop_explicit&&arrange_loop_start==3840&&arrange_loop_end==5760&&pt_serial()==receipt);
+ arrange_selected=0;sample_record_ui_arrange(1,1,1);sample_record_ui_tick(1);select_pads_source(1);select_midi_mode(3);assert(record_count_in_set(0));arrange_play_forward_until=0;
+ press_record(0x50,0);press_record(0x52,0);assert(requested_render_from==3840&&requested_render_to==5760&&!arrange_midi_target.id&&pt_serial()==receipt);
+ arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();
+ struct step_event note={0};note.type=3;note.data[32]=36;note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);
+ tick_record=240;assert(song_ui_arrange_midi_input(0,&note));tick_record=480;assert(song_ui_arrange_midi_input(0,NULL));tick_record=1800;arrange_midi_tick();tick_record=1920;arrange_midi_tick();
+ struct pt_arrangement a;struct pt_arr_clip clip;struct pr_note notes[4];assert(pt_arr_info(&a)&&a.clips==2&&a.tracks==2&&arrange_midi_target.id);
+ assert(pt_arr_clip_by_id(arrange_midi_target.id,&clip)&&clip.start==3840&&clip.length==1920&&pt_notes((unsigned)pt_pattern_index(clip.pattern),notes,4,NULL)==1&&notes[0].event.time==240);
+ tick_record=2160;assert(song_ui_arrange_midi_input(0,&note));tick_record=2400;assert(song_ui_arrange_midi_input(0,NULL));tick_record=3700;arrange_midi_tick();tick_record=3840;arrange_midi_tick();
+ press_record(MINUS,1);press_record(MINUS,1);assert(pt_arr_info(&a)&&a.clips==1&&a.tracks==1&&!arrange_midi_target.id);
+ tick_record=4080;assert(song_ui_arrange_midi_input(0,&note));tick_record=4320;press_record(0x51,0);assert(pt_arr_info(&a)&&a.clips==2&&a.tracks==2);
+ tr=2;arrange_play_stop(0);sample_record_arrange_close();arrange_loop_explicit=arrange_loop=0;
+ puts("PASS explicit Loop bounds: Shift+Loop edit, DATA focus, Cancel/no Store writes, exact saved bounds independent of selection, lazy range MIDI clip, per-pass Undo through creation and fresh recording after Undo");
+}
+static void loop_audio_feed(unsigned first,unsigned count){
+ float l[256],r[256];for(unsigned n=0;n<256;++n){l[n]=.2f;r[n]=.1f;}
+ for(unsigned at=first;at<first+count;){unsigned frames=first+count-at;if(frames>256)frames=256;
+  assert(sample_record_audio_begin(frames,44100));sample_record_audio_source(2,captured.tap,l,l,1,1);sample_record_audio_source(3,captured.tap,r,r,1,1);sample_record_audio_timing(120,at/22050.);sample_record_audio_commit(1,1,(int64_t)(at*960./22050));at+=frames;tick_record=(int64_t)(at*960./22050);usleep(300);
+ }
+}
+static void loop_wait_clips(unsigned clips){for(unsigned n=0;n<2000;++n){sample_record_ui_tick(1);arrange_tick();struct pt_arrangement a;if(pt_arr_info(&a)&&a.clips==clips)return;usleep(1000);}assert(0);}
+static void check_song_audio_loop(void){
+ tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
+ for(unsigned n=0;n<29;++n){uint64_t id;assert(pt_arr_add_track("Backing",&id));}
+ record_mix.source_split=1;synth_mode=1;sample_record_ui_arrange(1,29,29);sample_record_ui_tick(1);
+ for(unsigned n=0;n<3;++n)sample_record_ui_control(0x64,127,0);
+ /* Source selection from the previous test was Pads; returning to Audio enables Synth. Turn it off. */
+ press_record(0x6f,1);sample_record_ui_control(0x64,1,0);press_record(0x6f,1);sample_record_ui_control(0x64,1,0);press_record(0x6f,1);
+ arrange_loop=arrange_loop_explicit=1;arrange_loop_start=3840;arrange_loop_end=4800;arrange_play_forward_until=0;assert(record_count_in_set(0));
+ unsigned starts=native_starts,plays=play_injections;press_record(0x50,0);press_record(0x52,0);
+ assert(busy_record&&arrange_audio_loop&&captured.loop_count==3&&captured.loop_ticks==960&&captured.row[1].pad==captured.row[2].pad&&!captured.row[0].enabled);
+ wait_state(SAMPLE_RECORD_WAITING);arrange_play_ready_at=0;arrange_play_tick();assert(arrange_play_state==2&&tr==3);
+ loop_audio_feed(0,22050);loop_wait_clips(1);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==30&&busy_record&&arrange_audio_loop);
+ unsigned live=live_render_calls;arrange_live_retry_after=0;arrange_live_update();assert(live_render_calls==live+1&&play_injections==plays+1&&native_starts==starts+1);
+ loop_audio_feed(22050,11025);press_record(0x51,0);assert(busy_record&&arrange_play_state==2);loop_audio_feed(33075,11025);wait_state(SAMPLE_RECORD_READY);loop_wait_clips(2);
+ sample_record_ui_tick(1);arrange_tick();assert(pt_arr_info(&a)&&a.tracks==31&&!busy_record&&!arrange_audio_loop&&arrange_play_state==2);
+ struct pt_arr_clip first,second;assert(pt_arr_clip_at(0,&first)&&pt_arr_clip_at(1,&second)&&first.audio&&second.audio&&first.track!=second.track&&first.start==3840&&second.start==3840&&first.length==960&&second.length==960&&first.audio_frames==22050&&second.audio_frames==22050);char asset1[128],asset2[128];assert(pt_arr_clip_asset(first.id,asset1,sizeof asset1)&&pt_arr_clip_asset(second.id,asset2,sizeof asset2)&&strcmp(asset1,asset2));
+ assert(pt_history(-1)&&pt_arr_info(&a)&&a.tracks==30&&a.clips==1);assert(pt_history(1));tr=2;arrange_play_stop(0);arrange_loop=arrange_loop_explicit=0;captured.loop_count=0;synth_mode=0;
+ sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);select_pads_source(0);select_midi_mode(0);sample_record_arrange_close();
+ puts("PASS Arrange audio loop: split L/R summed into one WAV per lap, new free pads/new tracks, exact range/frame lengths, one backend start, live refresh without Play restart, Stop waits for boundary, prior tracks retained and one Undo per full pass");
+}

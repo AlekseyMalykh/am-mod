@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 #define SAMPLE_RECORD_ROWS 3u
+#define SAMPLE_RECORD_LOOP_PASSES 16u
 enum {SAMPLE_RECORD_DRY,SAMPLE_RECORD_SOURCE_FX,SAMPLE_RECORD_TRACK_FX};
 enum {SAMPLE_RECORD_IDLE,SAMPLE_RECORD_PREPARING,SAMPLE_RECORD_WAITING,SAMPLE_RECORD_RUNNING,SAMPLE_RECORD_FINISHING,SAMPLE_RECORD_READY,SAMPLE_RECORD_ERROR};
 struct sample_record_row {unsigned enabled,source,output,pad;};
@@ -15,7 +16,15 @@ struct sample_record_config {
  uint64_t limit;
  uintptr_t sequence;
  unsigned to_arrange;
+ unsigned loop_count,loop_wait_wrap;
+ int64_t loop_ticks;double loop_bpm;
+ unsigned loop_pads[SAMPLE_RECORD_LOOP_PASSES][3];
 };
+struct sample_record_segment {unsigned pass,count,pads[3];uint64_t frames;int64_t ticks;char paths[3][1100];};
+/* UI/worker owner: immutable, closed and durable full-loop WAVs. */
+int sample_record_loop_take(struct sample_record_segment*);
+void sample_record_loop_ack(void);
+unsigned sample_record_loop_pass(void);
 /* Pure grouping: one stereo file per unique pad. Duplicate source rows are
  * invalid; shared destinations are valid. Inactive Stereo/Split siblings
  * must not be armed together. Return 0 for invalid/empty configurations. */

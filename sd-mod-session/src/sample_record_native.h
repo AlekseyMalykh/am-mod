@@ -15,7 +15,7 @@ int sample_record_native_resume_group(unsigned,unsigned pad,float threshold);
 unsigned sample_record_native_state(void);
 uint64_t sample_record_native_frames(void);
 int sample_record_native_start(const struct sample_record_config*,unsigned overwrite);
-struct sample_record_take_info {unsigned count,pads[3],sources[3],tap,rate;uint64_t frames;int64_t start,end;char assets[3][128];};
+struct sample_record_take_info {unsigned count,pads[3],sources[3],tap,rate;uint64_t frames;int64_t start,end;char assets[3][128];unsigned loop_pass;};
 /* UI owner, immediately after consuming a successful result, before next start. */
 int sample_record_native_take_info(struct sample_record_take_info*);
 void sample_record_native_cancel(void);

@@ -53,6 +53,12 @@ void rear_native_stop(void){sample_record_stop();}
 void sample_record_native_cancel(void){sample_record_cancel();busy_record=0;}
 int sample_record_native_start(const struct sample_record_config*c,unsigned mask){assert(!mask&&c->to_arrange&&c->to_seq&&!c->sequence);++native_starts;captured=*c;busy_record=sample_record_begin(take_directory,c);return busy_record;}
 int sample_record_native_result(unsigned pads[3],unsigned*count,int64_t*tick,uintptr_t*seq,unsigned*to_seq){
+ if(captured.loop_count&&busy_record){struct sample_record_segment segment;
+  if(sample_record_loop_take(&segment)){finished=(struct sample_record_take_info){0};finished.count=*count=segment.count;finished.frames=segment.frames;finished.rate=captured.rate;finished.tap=captured.tap;finished.end=segment.ticks;finished.loop_pass=segment.pass+1;
+   for(unsigned g=0;g<segment.count;++g){pads[g]=finished.pads[g]=segment.pads[g];for(unsigned i=0;i<3;++i)if(captured.row[i].enabled)finished.sources[g]|=1u<<captured.row[i].source;const char*asset=strstr(segment.paths[g],"RecordInputs-");snprintf(finished.assets[g],128,"%s",asset?asset:segment.paths[g]);if(pads[g]<32)occupied|=1u<<pads[g];}
+   *tick=0;*seq=0;*to_seq=0;sample_record_loop_ack();return 1;}
+  unsigned state=sample_record_state();if(state==SAMPLE_RECORD_READY||state==SAMPLE_RECORD_ERROR||state==SAMPLE_RECORD_IDLE){sample_record_release(1);busy_record=0;}
+ }
  if(!complete_record)return 0;
  complete_record=0;*count=sample_record_groups(&captured,pads);finished.count=*count;finished.start=sample_record_start_tick();finished.end=sample_record_end_tick();finished.frames=sample_record_frames();finished.rate=captured.rate;finished.tap=captured.tap;
  for(unsigned g=0;g<*count;++g){finished.pads[g]=pads[g];for(unsigned i=0;i<3;++i)if(captured.row[i].enabled&&captured.row[i].pad==pads[g])finished.sources[g]|=1u<<captured.row[i].source;snprintf(finished.assets[g],128,"RecordInputs-ui/Take-%u.wav",g);occupied|=1u<<pads[g];}
@@ -85,6 +91,7 @@ static void begin_fault_take(void){
 #include "check_pads_record.inc"
 #include "check_overdub_record.inc"
 #include "check_loop_record.inc"
+#include "check_song_loop_range.inc"
 int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);assert(sample_record_ui_owns(2,B3));
  sample_record_ui_arrange_visible(0);assert(!sample_record_ui_owns(2,B3)&&!sample_record_ui_owns(1,0x10)&&!sample_record_ui_pad_owns()&&!sample_record_ui_reset(0,0));
@@ -161,7 +168,7 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  puts("PASS Arrange MIDI failure lifecycle: running-clock rollback/loss rejected on tick and direct Stop, sticky input loss rejects partial take, fresh take recovers, normal native Stop still saves");
  check_pads_record();
  check_overdub_record();
- check_loop_record();
+ check_loop_record();check_song_loop_range();check_song_audio_loop();
  check_joint_record();
  check_recorder_track_delete();
  /* Pending PCM work must retry; a terminal failure is surfaced once; a later edit may recover. */

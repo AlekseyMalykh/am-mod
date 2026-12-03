@@ -13,6 +13,7 @@ tracked+=['check_pads_record.inc']
 tracked+=['src/arrange_record_into.inc']
 tracked+=['check_overdub_record.inc']
 tracked+=['check_loop_record.inc','src/arrange_loop_clock.h','src/arrange_loop_record.inc']
+tracked+=['check_song_loop_range.inc','src/sample_record_loop.inc']
 before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
 for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  objects=[]
