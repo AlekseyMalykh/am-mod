@@ -7,6 +7,8 @@
 #include <stdio.h>
 static unsigned char test_position[88];static unsigned calls,accumulated;static int last_live,fail_player;static double tick_seen,step_seen;
 int mixer_live_native_input_position(void*out){memcpy(out,test_position,88);return 1;}
+int mixer_live_native_position(uint64_t epoch,void*out,uint64_t*block){(void)epoch;*block=1;memcpy(out,test_position,88);return 1;}
+enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*b,unsigned output,const float*l,const float*r){(void)b;(void)output;(void)l;(void)r;assert(0);return MIXER_BUS_INVALID;}
 int source_mixer_render(struct source_mixer*s,struct mixer_buses*b,unsigned n,int live){assert(s==(void*)1&&b==(void*)2&&n==64);last_live=live;return 1;}
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*l,const float*r,unsigned channels,unsigned clear){assert(b==(void*)2&&pad==5&&l&&r&&channels==2&&!clear);++accumulated;return MIXER_BUS_OK;}
 int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){assert(frames==64);++calls;tick_seen=tick;step_seen=step;if(fail_player)return -1;float pcm[64]={0};return emit(user,5,pcm,pcm,frames);}

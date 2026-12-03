@@ -9,6 +9,7 @@
 #include <math.h>
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #include "arrange_audio_player.h"
+#include "arrange_pcm_clock.h"
 #include "synth_tracks.h"
 #pragma weak am_synth_tracks_render_at
 static int synth_emit(void*bus,unsigned output,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate_destination(bus,output,l,r)==MIXER_BUS_OK;}
@@ -34,6 +35,9 @@ struct mixer_live {
     struct source_mixer*source;
     struct fx_chain_config source_fx[9];
     unsigned source_rendered;
+#ifdef MPC_ARRANGE_PCM_TRIAL
+    struct am_arrange_pcm_clock arrange_clock;
+#endif
 #endif
     struct mixer_live_ops ops;
     struct fx_backend backend;
@@ -107,11 +111,14 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
 #ifdef MPC_ARRANGE_PCM_TRIAL
     if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
-    {_Alignas(8) unsigned char position[88];int have=0;
+    {_Alignas(8) unsigned char position[88];int have=0;uint64_t block=0;
         if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
-        else if(!offline_kit_vptr&&mixer_live_native_input_position)have=mixer_live_native_input_position(position)&&position[56];
+        else if(!offline_kit_vptr)have=mixer_live_native_position(s->epoch,position,&block)&&position[56];
         if(have){double bpm,ppq;memcpy(&bpm,position,8);memcpy(&ppq,position+40,8);
-            if(isfinite(bpm)&&bpm>0&&isfinite(ppq)&&ppq>=0&&arrange_audio_player_render(ppq*960.,bpm*960./(60.*s->rate),frames,arrange_emit,destination)<0)return 0;}}
+            if(isfinite(bpm)&&bpm>0&&isfinite(ppq)&&ppq>=0){double step=bpm*960./(60.*s->rate),tick=ppq*960.;
+                if(!offline_kit_vptr){int64_t frame;memcpy(&frame,position+16,8);tick=am_arrange_pcm_clock_tick(&s->arrange_clock,block,frame,tick,step,frames);}
+                if(tick>=0&&arrange_audio_player_render(tick,step,frames,arrange_emit,destination)<0)return 0;}}
+        else s->arrange_clock.valid=0;}
 #endif
     return (int)s->source_rendered;
 }

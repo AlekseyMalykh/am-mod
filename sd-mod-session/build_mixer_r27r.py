@@ -62,6 +62,7 @@ if pgm_probe:sources += ['src/program_native_probe.cc']
 sha = lambda b: hashlib.sha256(b).hexdigest()
 hashes = {s: sha((R / s).read_bytes()) for s in sources + ['build_mixer_r27r.py', 'build/phone_hooks.h', 'src/shift_badge.h', 'src/mod_build.h', 'src/spectrum_plot.h', 'src/screen_mirror_frame.h', 'src/usb_audio.h', 'src/fx_layout.inc', 'src/fx_visual.inc', 'src/fx_catalog.h', 'src/fx_amp_models.inc', 'src/piano_roll.h', 'src/piano_input.inc', 'src/poly_record.h', 'src/batch_copy.h', 'src/piano_roll_native.inc', 'src/midi_event.h', 'src/midi_context.h', 'src/midi_native.h', 'src/sample_live_tuner.h']}
 hashes['src/native_meter.h']=sha((R/'src/native_meter.h').read_bytes())
+hashes['src/arrange_pcm_clock.h']=sha((R/'src/arrange_pcm_clock.h').read_bytes())
 hashes['src/record_count_in.h']=sha((R/'src/record_count_in.h').read_bytes())
 hashes['src/spectrum_trace.h']=sha((R/'src/spectrum_trace.h').read_bytes())
 for name in ('src/fx_advanced.h','src/fx_advanced.inc','src/fx_advanced_visual.inc','src/fx_own.h','src/mixer_buses.h'):
