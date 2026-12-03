@@ -6,7 +6,14 @@ int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]){
 }
 int workflow_pads_record_valid(void){return (int)pads_program_valid;}
 static void select_pads_source(unsigned enabled){
- press_record(B2,0); /* Settings */
+ for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ press_record(0x6f,0); /* First source row: direct Record source selector. */
+ for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ if(!enabled)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);
+ press_record(B2,0);assert(sample_record_ui_pads_requested()==(int)enabled);
+ /* The full Settings path remains available, with the same selected value. */
+ press_record(B2,0);
  for(unsigned i=0;i<9;++i)sample_record_ui_control(0x64,127,0);
  for(unsigned i=0;i<2;++i)sample_record_ui_control(0x64,1,0);
  press_record(0x6f,0);for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);if(!enabled)sample_record_ui_control(0x64,1,0);press_record(0x6f,0);

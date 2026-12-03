@@ -31,7 +31,7 @@ unsigned sample_record_ui_to_seq(void);
 unsigned sample_record_ui_synth_enabled(void);
 int sample_record_ui_midi_requested(void);
 int sample_record_ui_pads_requested(void);
-unsigned sample_record_ui_midi_mode(void); /* 0 new block, 1 overdub, 2 replace */
+unsigned sample_record_ui_midi_mode(void); /* 0 new, 1 overdub, 2 replace, 3 loop overdub */
 int sample_record_ui_midi_only(void);
 int sample_record_ui_audio_requested(void);
 int sample_record_ui_joint_routes(void);

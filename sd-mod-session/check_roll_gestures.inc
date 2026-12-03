@@ -77,6 +77,15 @@ static void check_roll_gestures(int external){
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].event.time==at&&roll.notes[i].sound==0;
  assert(pr_selected(&roll)==2);
  check_roll_length_controls(external);
+ unsigned char pinned=roll.pinned[1];roll.pinned[1]=1;pr_rows(&roll); /* A02 is an explicit destination row. */
+ gesture_edge(0x0b,1,0,external);assert(roll_editing&&roll_move_held&&roll_fader_count>1);
+ int destination=roll_fader_rows[roll_fader_count-1];assert(destination>0);
+ assert(roll_control(0x14,127,0)&&roll.plan.added_count==2&&roll_delta_row==destination);
+ assert(roll.count==count); /* live preview only; source events stay immutable */
+ for(unsigned i=0;i<roll.plan.added_count;++i)assert(roll.plan.added[i].time==at);
+ assert(roll_control(0x14,0,0)&&roll_delta_row==0);
+ gesture_tap(0x0c,0,external);gesture_edge(0x0b,0,0,external);assert(!roll_editing&&!roll_move_held&&roll.count==count);
+ roll.pinned[1]=pinned;pr_rows(&roll);
  gesture_edge(0x0b,1,0,external);assert(roll_editing&&roll_move_held);
  assert(roll_control(0x64,1,0)&&roll.plan.added_count==2);
  assert(roll.count==count);gesture_edge(0x0b,0,0,external);assert(!roll_editing&&!roll_move_held&&roll.count==count);

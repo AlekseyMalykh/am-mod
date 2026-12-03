@@ -355,7 +355,7 @@ void song_ui_pattern_pad(unsigned pad,int shifted,uint64_t value){song_ui_patter
 void song_ui_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity,uint64_t value){
     if(value!=song_ui_ticket()||!atomic_load(&shown)||!atomic_load(&arrangement_active))return;
 #ifdef MPC_MULTI_INPUT_STAGE4
-    if(sample_record_ui_arranging()&&sample_record_ui_minimized())return;
+    if(sample_record_ui_arranging()&&sample_record_ui_minimized()&&!atomic_load(&arrangement_editor))return;
 #endif
     if(atomic_load(&arrangement_editor)){if(step_pattern_pad_velocity)step_pattern_pad_velocity(pad,shifted,velocity);else if(step_pattern_pad)step_pattern_pad(pad,shifted);}
     else arrange_pad(pad,shifted);
@@ -642,7 +642,7 @@ int song_ui_button(void *e,int shift)
 #ifdef MPC_PATTERN_TOOLS_TRIAL
         int release=arrange_forwarded_release(code);if(release)return release==2?1:0; /* matched owner: consume chord or forward stock transport */
 #ifdef MPC_MULTI_INPUT_STAGE4
-        if(sample_record_ui_arranging()&&sample_record_ui_button_at(code,0,(unsigned)shift))return 1;
+        if(sample_record_ui_arranging()&&sample_record_ui_button_at(code,0,(unsigned)shift)&&!atomic_load(&arrangement_editor))return 1;
 #endif
         if(atomic_load(&arrangement_editor)&&step_pattern_button&&code!=0x52&&code!=0x51)step_pattern_button(code,0,shift);
         else if(atomic_load(&arrangement_active))arrange_release(code);

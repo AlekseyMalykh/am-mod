@@ -12,7 +12,10 @@ static unsigned native_starts,synth_mode;
 static unsigned cursor_editor_active;static int64_t cursor_editor_song;
 int step_pattern_active(void){return cursor_editor_active!=0;}
 int step_pattern_play_cursor(int64_t*out){if(!cursor_editor_active)return 0;*out=cursor_editor_song;return 1;}
-int step_pattern_button(unsigned code,int down,int shifted){(void)code;(void)down;(void)shifted;assert(0);return 1;}
+static unsigned editor_input_probe,editor_button_down,editor_button_up,editor_fader,editor_pad;
+int step_pattern_button(unsigned code,int down,int shifted){(void)shifted;assert(editor_input_probe&&code==0x0b);if(down)++editor_button_down;else ++editor_button_up;return 1;}
+int step_pattern_control(unsigned cc,unsigned value,int shifted){(void)shifted;assert(editor_input_probe&&cc==0x14);editor_fader=value;return 1;}
+int step_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity){(void)shifted;assert(editor_input_probe&&pad==1&&velocity==83);++editor_pad;return 1;}
 static uint64_t midi_input_faults;
 uint64_t workflow_synth_record_fault_serial(void){return midi_input_faults;}
 unsigned am_synth_record_mode_get(void){return synth_mode;}
@@ -22,9 +25,9 @@ int am_synth_archive_snapshot(struct am_synth_binding*b,uint64_t*r,unsigned*m){m
 unsigned step_native_transport_state(void){return tr;}
 unsigned step_native_transport_playing(void){return tr==3;}
 int64_t step_native_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
-static int64_t requested_render_from;
+static int64_t requested_render_from,requested_render_to;
 void step_native_set_render_from(int64_t from){requested_render_from=from;}
-void step_native_set_render_range(int64_t from,int64_t to){assert(from>=0&&to==0);requested_render_from=from;}
+void step_native_set_render_range(int64_t from,int64_t to){assert(from>=0&&(to==0||to>from));requested_render_from=from;requested_render_to=to;}
 static unsigned play_injections,render_calls,prepare_pending,missing_record_audio;
 static int live_render_result;static unsigned live_render_calls;
 int step_native_render_arrangement_live(void*q,int slot,char*msg,unsigned size){assert(q==sequencer_obj&&slot==127);++live_render_calls;snprintf(msg,size,"fixture live update");return live_render_result;}
@@ -76,6 +79,7 @@ static void begin_fault_take(void){
 #include "check_recorder_track_delete.inc"
 #include "check_pads_record.inc"
 #include "check_overdub_record.inc"
+#include "check_loop_record.inc"
 int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);assert(sample_record_ui_owns(2,B3));
  sample_record_ui_arrange_visible(0);assert(!sample_record_ui_owns(2,B3)&&!sample_record_ui_owns(1,0x10)&&!sample_record_ui_pad_owns()&&!sample_record_ui_reset(0,0));
@@ -152,6 +156,7 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  puts("PASS Arrange MIDI failure lifecycle: running-clock rollback/loss rejected on tick and direct Stop, sticky input loss rejects partial take, fresh take recovers, normal native Stop still saves");
  check_pads_record();
  check_overdub_record();
+ check_loop_record();
  check_joint_record();
  check_recorder_track_delete();
  /* Pending PCM work must retry; a terminal failure is surfaced once; a later edit may recover. */
@@ -178,5 +183,17 @@ int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!seq
  press_record(0x52,1);assert(arrange_play_state==1&&arrange_play_from==5280&&requested_render_from==5280);
  arrange_play_stop(0);cursor_editor_active=0;atomic_store(&arrangement_editor,0);
  puts("PASS Arrange Continue: Shift+Play uses the selection cursor before and after Stop; moving the cursor overrides previous playback, plain Play starts at zero");
+ /* The retained Recorder must never own controls of the visible Piano Roll. */
+ for(unsigned mini=0;mini<2;++mini){
+  sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);sample_record_ui_minimize((int)mini);
+  cursor_editor_active=editor_input_probe=1;atomic_store(&arrangement_editor,1);arrange_editor_clip=cursor_block;
+  unsigned downs=editor_button_down,ups=editor_button_up,pads=editor_pad;uint64_t before=pt_serial();
+  unsigned char event[16]={0};event[8]=0x0b;event[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(event,0));
+  assert(arrange_control(0x14,127,0)&&editor_fader==127&&editor_button_down==downs+1);
+  song_ui_pattern_pad_velocity(1,0,83,song_ui_ticket());assert(editor_pad==pads+1);
+  event[9]=0;assert(song_ui_button(event,0)&&editor_button_up==ups+1&&pt_serial()==before);
+  cursor_editor_active=editor_input_probe=0;atomic_store(&arrangement_editor,0);sample_record_arrange_close();
+ }
+ puts("PASS Piano Roll priority over retained Recorder: Note Repeat Down/Up, vertical fader and pad input reach the editor with open or minimized recorder; no accidental route changes");
  assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Stop ends take while playback continues; transport Stop restores Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

@@ -6,7 +6,7 @@ Priorities, without promised dates. Joint MIDI/audio recording, independent new 
 
 Local r32d-pads1 adds linear physical-Pads MIDI recording during Arrange playback, with one Undo per take. Hardware validation is pending. [Prototype instructions](ARRANGE_PADS_RECORD.ru.md).
 
-Local r32d-overdub1 adds existing-clip Overdub/Replace with explicit Arm, bounded punch recording and one Undo per take. Shared clips stay isolated. Hardware validation is pending; Loop Record remains planned. [Prototype instructions](ARRANGE_OVERDUB_RECORD.ru.md).
+Local r32d-loop1 adds selected-clip Loop Overdub, per-pass Undo, direct Pads/Synth source access and Piano Roll input priority with a retained recorder. Basic Pads MIDI recording was user-confirmed in r32d-overdub2; Loop still needs device validation. [Prototype instructions](ARRANGE_LOOP_RECORD.ru.md).
 
 1. Hardware validation: recorder mode transitions, cursor playback/Loop, long takes, monitoring/source isolation, save/reload/export, FX sound and CPU load.
 2. Arrange: live pad MIDI recording over playback, existing-clip overdub/replacement and loop recording, then a visual Synth editor and pad audio recording. Independent track Synths and Mixer outputs exist in the r32d-synth3 prototype; only basic Synth sound has user confirmation so far. Streaming beyond the 256 MiB decoded-audio budget, longer songs, named sections and automation lanes remain planned.

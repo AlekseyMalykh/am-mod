@@ -14,6 +14,7 @@ tracked+=['src/arrangement_native_material.h']
 tracked+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc']
 tracked+=['src/pattern_library.h']
 tracked+=['src/arrange_record_into.inc']
+tracked+=['src/arrange_loop_clock.h','src/arrange_loop_record.inc']
 
 tracked+=['src/synth_values.h','src/synth_tracks.h']
 

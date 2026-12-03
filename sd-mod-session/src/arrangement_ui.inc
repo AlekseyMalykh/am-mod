@@ -173,6 +173,7 @@ static void arrange_joint_audio_missing(void);
 static struct am_synth_binding arrange_midi_binding;
 static void arrange_midi_finish(void);
 static unsigned arrange_record_take,arrange_record_mini_was;
+static int64_t arrange_record_loop_from,arrange_record_loop_to;
 static int64_t arrange_record_start_at=-1;   /* Play: 0, Shift+Play: cursor; -1 = punch-in while playing */
 static uint64_t arrange_record_epoch,arrange_record_revision;
 static int64_t arrange_record_from;
@@ -376,6 +377,10 @@ static void arrange_play_start(int64_t from){
     arrange_sync_links(r.sequencer);
     if(from>0&&!step_native_set_render_from){say("Play from cursor unavailable");return;}
     int64_t to=0;int looping=atomic_load(&arrangement_editor)?arrange_roll_loop:arrange_loop;
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(atomic_load(&arrange_midi_phase)&&arrange_record_loop_to>arrange_record_loop_from){from=arrange_record_loop_from;to=arrange_record_loop_to;}
+    else
+#endif
     if(looping){ /* Loop window snapped to bars: editor = its block, lane = range / selection / block / whole song */
         int64_t ls=-1,le=-1;struct pt_arr_clip c;struct pt_arrangement a;pt_arr_info(&a);
         if(atomic_load(&arrangement_editor)){if(arrange_clip(arrange_editor_clip,&c)){ls=c.start;le=c.start+c.length;}}
@@ -641,13 +646,17 @@ static void arrange_tick(void){
 static void arrange_live_update(void){
     if(arrange_play_state!=2||!step_native_render_arrangement_live||now_ms()<arrange_live_retry_after||arrange_live_failed_serial==pt_serial())return;
 #ifdef MPC_MULTI_INPUT_STAGE4
-    if(arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase)){arrange_live_retry_after=now_ms()+100;return;}
+    if(arrange_record_take||arrange_midi_audio||(atomic_load(&arrange_midi_phase)&&arrange_midi_mode!=3)){arrange_live_retry_after=now_ms()+100;return;}
 #endif
     struct song_ref r;if(!song_ref_any(&r))return;
     uint64_t receipt=pt_serial();char msg[96];int rr=step_native_render_arrangement_live(r.sequencer,ARRANGE_SLOT,msg,sizeof msg);
     /* Audio preparation is asynchronous; acknowledge only a completed render. */
     if(rr==-3){arrange_live_retry_after=now_ms()+50;return;}
-    if(rr<0){arrange_live_failed_serial=receipt;say(msg[0]?msg:"Live update failed; retry Play");report("ARRANGE_PLAY live update failed; previous playback retained");return;}
+    if(rr<0){arrange_live_failed_serial=receipt;say(msg[0]?msg:"Live update failed; retry Play");report("ARRANGE_PLAY live update failed; previous playback retained");
+#ifdef MPC_MULTI_INPUT_STAGE4
+     if(arrange_midi_mode==3&&atomic_load(&arrange_midi_phase)){arrange_midi.fault=1;arrange_midi_finish();say("Loop stopped: live update failed; saved passes kept");}
+#endif
+     return;}
     arrange_live_retry_after=arrange_live_failed_serial=0;arrange_live_serial=receipt;
     struct pt_arrangement a;arrange_play_end=0;if(pt_arr_info(&a))for(unsigned j=0;j<a.clips;++j){struct pt_arr_clip c;if(pt_arr_clip_at(j,&c)&&!c.muted&&c.start+c.length>arrange_play_end)arrange_play_end=c.start+c.length;}
     {char m[128];snprintf(m,sizeof m,"ARRANGE_PLAY live render r=%d %.80s",rr,msg);report(m);}
@@ -828,7 +837,8 @@ static int arrange_button(unsigned code,int shifted){
         if(sample_record_ui_arranging()){if(sample_record_ui_minimized()){sample_record_ui_minimize(0);repaint(screen);}}
         else{arrange_record_open();if(sample_record_ui_arranging()){sample_record_ui_arm(0);say("Arrange Record: Seq Rec arms");}}
         return 1;}
-    if(sample_record_ui_arranging()){
+    if(sample_record_ui_arranging()&&!atomic_load(&arrangement_editor)){
+        if(arrange_midi_mode==3&&atomic_load(&arrange_midi_phase)&&shifted&&(code==MINUS||code==PLUS)){if(code==MINUS)arrange_loop_undo();else say("Redo is available after finishing the loop take");repaint(screen);return 1;}
         int busy_rec=rear_native_busy()||atomic_load(&arrange_midi_phase)==2;
         if(code==0x51&&record_count_in_active&&record_count_in_active()){
             record_count_in_cancel();if(atomic_load(&arrange_midi_phase))arrange_midi_finish();
@@ -887,7 +897,11 @@ static int arrange_button(unsigned code,int shifted){
         if(arrange_clip(arrange_editor_clip,&c)&&(i=pt_pattern_index(c.pattern))>=0&&pt_link_seq((unsigned)i)>=0){
             arrange_undo_forward_until=now_ms()+400;phone_native_inject_button(code,1);phone_native_inject_button(code,0);
             say(code==MINUS?"Undo (sequence)":"Redo (sequence)");return 1;}}
-    if(code==0x4a&&!shifted){int*l=in_editor?&arrange_roll_loop:&arrange_loop;*l=!*l;
+    if(code==0x4a&&!shifted){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ if(arrange_midi_mode==3&&atomic_load(&arrange_midi_phase)){say("Finish Loop Overdub before changing Loop");return 1;}
+#endif
+ int*l=in_editor?&arrange_roll_loop:&arrange_loop;*l=!*l;
         say(*l?(in_editor?"Block loop on: Play loops this block":"Loop on: range / selection / block / song"):"Loop off");
         if(arrange_play_state)say(*l?"Loop applies from the next Play":"Loop off from the next Play");
         repaint(screen);return 1;}
@@ -1028,13 +1042,13 @@ static int arrange_button(unsigned code,int shifted){
 }
 static int arrange_control(unsigned cc,unsigned value,int shifted){
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
+    if(atomic_load(&arrangement_editor)){step_pattern_control(cc,value,shifted);arrange_tick();return 1;}
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(sample_record_ui_arranging()&&!sample_record_ui_minimized()){sample_record_ui_control(cc,value,(unsigned)shifted);repaint(screen);return 1;}
     extern int rear_ui_keys_control(unsigned,unsigned,unsigned) __attribute__((weak));
     if(sample_record_ui_arranging()&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_control&&rear_ui_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
 #endif
     struct pt_arrangement a;if(!pt_arr_info(&a))return 1;
-    if(atomic_load(&arrangement_editor)){step_pattern_control(cc,value,shifted);arrange_tick();return 1;}
     unsigned lane_tracks=a.tracks;
 #ifdef MPC_MULTI_INPUT_STAGE4
     lane_tracks=arrange_lane_track_count(lane_tracks);
@@ -1123,7 +1137,7 @@ static void arrange_draw_midi_take(void*g,unsigned lane,int y,int h,int64_t limi
    colour(g,0xffffc247u);rect(g,nx,py,ne-nx,1);++drawn_notes;
   }
  }
- if(bh>=24&&end-x>38){char label[40];snprintf(label,sizeof label,arrange_midi.fault?"REC error":arrange_midi_mode==1?"OVERDUB %u":arrange_midi_mode==2?"REPLACE %u":"REC MIDI %u",arrange_midi.count);colour(g,0xffffffffu);text(g,label,x+2,y+3,end-x-4,12,10);}
+ if(bh>=24&&end-x>38){char label[40];snprintf(label,sizeof label,arrange_midi.fault?"REC error":arrange_midi_mode==3?"LOOP %u":arrange_midi_mode==1?"OVERDUB %u":arrange_midi_mode==2?"REPLACE %u":"REC MIDI %u",arrange_midi.count);colour(g,0xffffffffu);text(g,label,x+2,y+3,end-x-4,12,10);}
 }
 #endif
 static int arrange_bpm(float*bpm){
@@ -1286,7 +1300,7 @@ static void arrange_paint(void*g){
     if(mini)snprintf(status,sizeof status,"%s %.1fs / %u tracks / B3: Recorder",arrange_record_take?"REC":sample_record_ui_armed()?"ARMED":"Seq Rec arms",(double)preview.frames/44100.,preview.count);
 #endif
 #ifdef MPC_MULTI_INPUT_STAGE4
-    if(atomic_load(&arrange_midi_phase)==2)snprintf(status,sizeof status,"REC MIDI %u notes / Quantize %s / B3: Recorder",arrange_midi.count,arrange_midi.grid?"On":"Off");
+    if(atomic_load(&arrange_midi_phase)==2){if(arrange_midi_mode==3)snprintf(status,sizeof status,"Loop pass %u/64 / %u notes / Shift-minus: Undo",arrange_loop_clock.pass+1,arrange_midi.count);else snprintf(status,sizeof status,"REC MIDI %u notes / Quantize %s / B3: Recorder",arrange_midi.count,arrange_midi.grid?"On":"Off");}
 #endif
     if(arrange_audio_cache_missing&&arrange_audio_cache_missing())snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_audio_cache_missing());
     if(arrange_play_state==4)snprintf(status,sizeof status,"Preparing audio ranges / Stop cancels");
