@@ -4,7 +4,7 @@ Updated 4 December 2026. [Consolidated status and action plan (Russian)](ARRANGE
 
 Priorities, without promised dates. Joint MIDI/audio recording, independent new MIDI copies, direct WAV playback and live mute are already implemented.
 
-First priority from the 4 December device report: synchronize L+R Mix across Input Config, Arrange Recorder and Mixer. Show independent Rear L/Rear R Mixer sources with separate FX/pan and one mixed recording destination; preserve Mix across Mixer acknowledgements. Turn inactive Arrange Sample/Seq Record LEDs off while preserving recorder, arm and Piano Roll indicators. Fix in progress; not installed or device-confirmed yet.
+First priority from the 4 December device report: synchronize L+R Mix across Input Config, Arrange Recorder and Mixer. Show independent Rear L/Rear R Mixer sources with separate FX/pan and one mixed recording destination; preserve Mix across Mixer acknowledgements. Turn inactive Arrange Sample/Seq Record LEDs off while preserving recorder, arm and Piano Roll indicators. Implemented, software-verified and installed as r32d-songloop2. Device validation remains pending. [Controls and checks](ARRANGE_INPUT_CONTROLS.ru.md).
 
 Local r32d-pads1 adds linear physical-Pads MIDI recording during Arrange playback, with one Undo per take. Hardware validation is pending. [Prototype instructions](ARRANGE_PADS_RECORD.ru.md).
 
