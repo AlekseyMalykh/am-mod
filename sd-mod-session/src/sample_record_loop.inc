@@ -44,7 +44,8 @@ void loop_writer(){
 }
 void loop_audio_commit(int good,int playing){
  bool waiting=rec.state.load()==SAMPLE_RECORD_WAITING;
- if(!good||!std::isfinite(block_bpm)||std::fabs(block_bpm-rec.config.loop_bpm)>.05)rec.failure.store(BLOCK_ERROR);
+ /* 4 Dec 2026: only blocks heard while the loop plays are written; before Play there may be no song position. */
+ if(playing){if(!good)block_fail(2);else if(!block_bpm)block_fail(3);else if(!std::isfinite(block_bpm)||std::fabs(block_bpm-rec.config.loop_bpm)>.05)block_fail(4);}
  if(!playing&&!waiting)rec.loop_done.store(1);
  uint64_t write=rec.written.load(std::memory_order_relaxed),read=rec.read.load(std::memory_order_acquire);
  double stride=block_bpm*16/rec.config.rate;

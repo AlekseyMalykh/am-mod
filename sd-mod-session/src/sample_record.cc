@@ -51,6 +51,9 @@ void put(unsigned char*p,uint32_t value,unsigned bytes){for(unsigned i=0;i<bytes
 bool write_all(int fd,const void*data,size_t size){auto*p=static_cast<const unsigned char*>(data);while(size){ssize_t n=write(fd,p,size);if(n<0&&errno==EINTR)continue;if(n<=0)return false;p+=n;size-=(size_t)n;}return true;}
 bool header(int fd,uint64_t frames,unsigned rate){unsigned char h[44]{};uint32_t size=(uint32_t)(frames*6);std::memcpy(h,"RIFF",4);put(h+4,size+36,4);std::memcpy(h+8,"WAVEfmt ",8);put(h+16,16,4);put(h+20,1,2);put(h+22,2,2);put(h+24,rate,4);put(h+28,rate*6,4);put(h+32,6,2);put(h+34,24,2);std::memcpy(h+36,"data",4);put(h+40,size,4);return lseek(fd,0,SEEK_SET)==0&&write_all(fd,h,sizeof h)&&fsync(fd)==0;}
 bool sync_directory(const char*path){int fd=open(path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return false;bool good=fsync(fd)==0;if(close(fd))good=false;return good;}
+/* 4 Dec 2026 (Rows 3 device log): why the last block failed: 1 size, 2 Mixer bus, 3 no song position, 4 tempo differs from the loop. */
+static std::atomic<unsigned> block_reason{0};
+static void block_fail(unsigned why){block_reason.store(why,std::memory_order_relaxed);rec.failure.store(BLOCK_ERROR);}
 #include "sample_record_loop.inc"
 void writer(unsigned index){
  context=index;
@@ -112,7 +115,7 @@ extern "C" int sample_record_begin(const char*directory,const sample_record_conf
  rec.loop_pass=0;rec.loop_phase=-1;rec.loop_duration=0;rec.loop_completed.store(0);rec.loop_ready.store(0);rec.loop_acknowledged.store(0);rec.loop_done.store(0);
  for(unsigned p=0;p<c->loop_count;++p){rec.loop_lengths[p].store(c->loop_ticks);for(unsigned g=0;g<count;++g){unsigned pad=c->loop_pads[p][g];std::snprintf(rec.loop_paths[p][g],1100,"%.1023s/Loop-%02u-%c%02u.wav",path_directory,p+1,'A'+pad/16,pad%16+1);}}
  for(unsigned i=0;i<3;++i){rec.group[i]=0;while(rec.group[i]<count&&pads[rec.group[i]]!=c->row[i].pad)++rec.group[i];}
- rec.written.store(0);rec.read.store(0);rec.frames.store(0);rec.musical_duration=0;rec.tick.store(-1);rec.end_tick.store(-1);rec.stop.store(0);rec.cancel.store(0);rec.failure.store(0);rec.state.store(SAMPLE_RECORD_PREPARING,std::memory_order_release);
+ rec.written.store(0);rec.read.store(0);rec.frames.store(0);rec.musical_duration=0;rec.tick.store(-1);rec.end_tick.store(-1);rec.stop.store(0);rec.cancel.store(0);rec.failure.store(0);block_reason.store(0);rec.state.store(SAMPLE_RECORD_PREPARING,std::memory_order_release);
  try{rec.worker=std::thread(writer,context);}catch(...){rec.state.store(SAMPLE_RECORD_ERROR);rec.failure.store(FILE_ERROR);sample_record_release(0);return 0;}return 1;
 }
 extern "C" void sample_record_stop(){rec.stop.store(1,std::memory_order_release);if(rec.config.loop_count){unsigned state=rec.state.load();while(state==SAMPLE_RECORD_WAITING||state==SAMPLE_RECORD_RUNNING||state==SAMPLE_RECORD_PREPARING){if(rec.state.compare_exchange_strong(state,SAMPLE_RECORD_FINISHING,std::memory_order_acq_rel))break;}}}
@@ -122,7 +125,9 @@ extern "C" uint64_t sample_record_frames(){return rec.frames.load(std::memory_or
 extern "C" int64_t sample_record_start_tick(){return rec.tick.load(std::memory_order_acquire);}
 extern "C" int64_t sample_record_end_tick(){return rec.end_tick.load(std::memory_order_acquire);}
 extern "C" void sample_record_peaks(unsigned group,float out[2]){if(!out)return;for(unsigned ch=0;ch<2;++ch){uint32_t bits=group<3?rec.peaks[group][ch].load(std::memory_order_relaxed):0;std::memcpy(out+ch,&bits,4);}}
-extern "C" const char*sample_record_error(){static const char*errors[]={"","Recording file error","Recording buffer overflow","Input sample rate changed","No audio recorded","Mixer audio block failed"};unsigned e=rec.failure.load();return e<6?errors[e]:"Recording failed";}
+extern "C" const char*sample_record_error(){static const char*errors[]={"","Recording file error","Recording buffer overflow","Input sample rate changed","No audio recorded","Mixer audio block failed"};unsigned e=rec.failure.load();
+ if(e==BLOCK_ERROR){static const char*why[]={"Mixer audio block failed","Mixer audio block size changed","Mixer audio bus failed","Song position unavailable","Tempo differs from the loop"};unsigned w=block_reason.load();return w<5?why[w]:why[0];}
+ return e<6?errors[e]:"Recording failed";}
 extern "C" const char*sample_record_file(unsigned group){return group<rec.count?rec.paths[group]:"";}
 extern "C" void sample_record_release(int keep){
  unsigned state=rec.state.load(std::memory_order_acquire);if(state!=SAMPLE_RECORD_IDLE&&state!=SAMPLE_RECORD_READY&&state!=SAMPLE_RECORD_ERROR)return;
@@ -144,7 +149,7 @@ static int context_audio_begin(unsigned frames,unsigned rate){
  if(block_frames||audio_owner.test_and_set(std::memory_order_acquire))return 0;
  rec.users.fetch_add(1,std::memory_order_acq_rel);unsigned state=rec.state.load(std::memory_order_acquire);
  if((state!=SAMPLE_RECORD_WAITING&&state!=SAMPLE_RECORD_RUNNING)||rec.stop.load()||(rec.config.loop_count&&rec.loop_done.load())||rec.cancel.load()){rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
- if(!frames||frames>max_block||rate!=rec.config.rate){rec.failure.store(rate!=rec.config.rate?RATE_CHANGED:BLOCK_ERROR);rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
+ if(!frames||frames>max_block||rate!=rec.config.rate){if(rate!=rec.config.rate)rec.failure.store(RATE_CHANGED);else block_fail(1);rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
  block_bpm=0;block_frames=frames;block_destination=nullptr;for(unsigned g=0;g<rec.count;++g){seen_tracks[g]=0;for(unsigned ch=0;ch<2;++ch)std::memset(rec.mix[g][ch],0,frames*sizeof(float));}return 1;
 }
 static void context_audio_bind(const void*destination){if(block_frames&&!block_destination)block_destination=destination;}
@@ -162,7 +167,11 @@ static void context_audio_commit(int good,int playing,int64_t tick){
  if(!block_frames)return;
  for(unsigned g=0;g<rec.count;++g)for(unsigned ch=0;ch<2;++ch){float peak=0;for(unsigned n=0;n<block_frames;++n)peak=std::max(peak,std::fabs(finite(rec.mix[g][ch][n])));uint32_t bits;std::memcpy(&bits,&peak,4);rec.peaks[g][ch].store(bits,std::memory_order_relaxed);}
  if(rec.config.to_seq&&tick<0)playing=0;
- if(!good||(rec.config.to_arrange&&!block_bpm))rec.failure.store(BLOCK_ERROR);
+ /* 4 Dec 2026: before Play (Arrange preparing, count-in) a block is not written, so a missing
+  * song position there is not an error; only blocks that become audio need it. */
+ bool writes=!rec.config.to_seq||(playing&&tick>=0);
+ if(!good&&writes)block_fail(2);
+ else if(rec.config.to_arrange&&!block_bpm&&writes&&!rec.config.loop_count)block_fail(3);
  if(rec.config.loop_count){loop_audio_commit(good,playing);block_frames=0;block_destination=nullptr;rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return;}
  bool waiting=rec.state.load()==SAMPLE_RECORD_WAITING;
  if(playing&&tick>=0&&tick>=rec.end_tick.load(std::memory_order_relaxed))rec.end_tick.store(tick,std::memory_order_release);

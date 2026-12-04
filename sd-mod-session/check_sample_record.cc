@@ -44,7 +44,11 @@ int main(int argc,char**argv){
  c.to_arrange=1;c.to_seq=1;c.sequence=0;c.limit=128;c.threshold=0;c.tap=SAMPLE_RECORD_DRY;
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_timing(120,3);sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_READY);assert(sample_record_start_tick()==2880&&sample_record_end_tick()==2885);sample_record_release(0);
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_ERROR);sample_record_release(0);
- puts("PASS Arrange timing uses audio playhead PPQ/BPM and frame duration, no selected-sequence dependency; missing audio clock rejected");
+ /* Rows 3 device log: before Play (Arrange preparing playback) blocks carry no song position and must not fail the take. */
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);for(unsigned k=0;k<4;++k){assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,0,-1);}assert(sample_record_state()==SAMPLE_RECORD_WAITING&&!*sample_record_error());
+ assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_timing(120,3);sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_READY);assert(sample_record_start_tick()==2880);sample_record_release(0);
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_ERROR);assert(!strcmp(sample_record_error(),"Song position unavailable"));sample_record_release(0);
+ puts("PASS Arrange timing uses audio playhead PPQ/BPM and frame duration, no selected-sequence dependency; missing audio clock rejected only for written blocks (none before Play)");
  /* Independent destinations keep their own writer, threshold and lifecycle. */
  c={};c.rate=48000;c.tap=SAMPLE_RECORD_SOURCE_FX;c.threshold=.1f;c.row[0]={1,0,0,4};c.row[1]={1,3,0,4};
  sample_record_context(1);assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);
