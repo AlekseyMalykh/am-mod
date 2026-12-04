@@ -7,7 +7,7 @@ O=ROOT/'releases/r32d-rows3'
 VERSION='r32d-rows3'
 TITLE='Am MOD Rows 3'
 # Keep the existing prototype directory so a card update replaces it in place.
-MODULE='AM-Mod-Synth-Tracks1'
+MODULE='AM-Mod-Rows3'
 sha=lambda b:hashlib.sha256(b).hexdigest()
 sys.path.insert(0,str(R.parent/'installer'))
 from mpc_mod_installer import Package,AUTORUN_CHECK_SALT
