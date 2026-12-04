@@ -54,5 +54,13 @@ int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[
   assert(arrange_audio_player_render(3,1,2,routed,&rt)==1&&rt.out==0&&std::fabs(rt.l[0]-.125f)<1e-4f&&std::fabs(rt.l[1])<1e-6f&&std::fabs(rt.r[0]+.125f)<1e-4f);
   arrange_audio_player_mix_begin();arrange_audio_player_mix(0,8,1,-100,0);arrange_audio_player_mix_end(1);
   assert(arrange_audio_player_render(3,1,2,routed,&rt)==1&&rt.out==255&&std::fabs(rt.l[1]-.625f)<1e-4f);} /* ramps back to unity */
+ // Overlapping audio blocks on one row (4 Dec 2026): equal-power crossfade across the overlap only.
+ {struct Calls{unsigned n=0;float l[2][6]{};}cl;
+  arrange_audio_emit grab=[](void*p,unsigned,unsigned,const float*l,const float*,unsigned n)->int{auto&o=*(Calls*)p;if(o.n<2){for(unsigned i=0;i<n&&i<6;++i)o.l[o.n][i]=l[i];}++o.n;return 1;};
+  arrange_audio_window ov[2]={w,w};for(auto&x:ov){x.frames=8;x.first=0;x.end=4;x.length=4;x.track=9;}ov[0].clip=21;ov[0].start=0;ov[1].clip=22;ov[1].start=2;
+  char two[2][128]={"take.wav","take.wav"};assert(prepare(ov,two,2,argv[1],3,10)==1);
+  assert(arrange_audio_player_render(0,1,6,grab,&cl)==1&&cl.n==2);
+  assert(std::fabs(cl.l[0][1]-.125f)<1e-5f&&std::fabs(cl.l[0][2]-.25f)<1e-5f&&std::fabs(cl.l[0][3]-.375f*0.70710678f)<1e-4f);
+  assert(std::fabs(cl.l[1][2])<1e-6f&&std::fabs(cl.l[1][3]-.125f*0.70710678f)<1e-4f&&std::fabs(cl.l[1][4]-.25f)<1e-5f&&std::fabs(cl.l[1][5]-.375f)<1e-5f);}
  puts("PASS Arrange PCM: exact trim/seek, mono and signed stereo24, commit boundary, overlapping regions, block-boundary loop, live mute/move/window changes, failure preserves old graph, project epoch reload, stop, real mixer output/level/mute, bounded callback; no Extract or pad APIs linked");
 }

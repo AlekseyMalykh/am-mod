@@ -15,7 +15,7 @@ namespace {
 constexpr unsigned capacity=8192;
 constexpr size_t budget=256u*1024u*1024u;
 struct Audio {std::string name;uint64_t epoch,frames;std::vector<float>pcm;};
-struct Clip {arrange_audio_window window;std::shared_ptr<const Audio> audio;};
+struct Clip {arrange_audio_window window;std::shared_ptr<const Audio> audio;int64_t fade_in_end,fade_out_start;}; /* equal-power crossfade of overlapping blocks on a row */
 struct Graph {uint64_t epoch,receipt;int64_t length;bool looping;std::string directory;std::vector<Clip>clips;std::vector<std::string>assets;};
 struct Job {std::atomic<bool>done{false};std::shared_ptr<Graph>graph;std::shared_ptr<const Graph>previous;char error[128]{};};
 /* Never destruct on RT or at static teardown while a detached IO job is running. */
@@ -113,7 +113,11 @@ extern "C" int arrange_audio_player_prepare(const arrange_audio_window*w,const c
  if(c.owner&&matches(*c.owner,w,assets,n,dir,epoch,receipt,length,looping)){c.ready.reset();return 1;}
  try{std::unique_ptr<Job>j(new Job);j->graph=std::make_shared<Graph>();j->graph->epoch=epoch;j->graph->receipt=receipt;j->graph->length=length;j->graph->looping=looping!=0;j->graph->directory=dir;j->previous=c.owner;
   for(unsigned i=0;i<n;++i){const auto&v=w[i];if(v.source>=128||!v.frames||v.first>=v.end||v.end>v.frames||v.start<0||v.length<=0||v.start>length-v.length||!std::memchr(assets[i],0,128))throw std::runtime_error("Invalid Arrange audio window");
-   j->graph->clips.push_back({v,{}});j->graph->assets.emplace_back(assets[i]);}
+   j->graph->clips.push_back({v,{},v.start,v.start+v.length});j->graph->assets.emplace_back(assets[i]);}
+  {auto&cs=j->graph->clips;for(size_t x=0;x<cs.size();++x)for(size_t y=0;y<cs.size();++y){if(x==y)continue;const auto&a=cs[x].window;const auto&b=cs[y].window;
+    if(!a.track||a.track!=b.track||!(b.start<a.start||(b.start==a.start&&b.clip<a.clip)))continue;
+    int64_t lo=a.start,hi=std::min(a.start+a.length,b.start+b.length);if(hi<=lo)continue;
+    cs[x].fade_in_end=std::max(cs[x].fade_in_end,hi);cs[y].fade_out_start=std::min(cs[y].fade_out_start,lo);}}
   pthread_t t;if(pthread_create(&t,nullptr,worker,j.get()))throw std::runtime_error("Cannot start Arrange audio loader");pthread_detach(t);c.job=j.release();return 0;
  }catch(const std::exception&e){std::snprintf(c.error,sizeof c.error,"%s",e.what());return -1;}
 }
@@ -134,6 +138,10 @@ extern "C" int arrange_audio_player_render(double tick,double step,unsigned fram
   for(unsigned i=0;i<frames;++i){double t=tick+double(i)*step;if(g->looping)t=std::fmod(t,double(g->length));left[i]=right[i]=0;if(t<w.start||t>=w.start+w.length)continue;
    double frame=double(w.first)+(t-double(w.start))*double(w.end-w.first)/double(w.length);uint64_t a=(uint64_t)frame,b=std::min(a+1,w.end-1);if(a>=w.end)continue;
    float f=float(frame-double(a));left[i]=c.audio->pcm[a*2]*(1-f)+c.audio->pcm[b*2]*f;right[i]=c.audio->pcm[a*2+1]*(1-f)+c.audio->pcm[b*2+1]*f;sound=true;
+   if(t<double(c.fade_in_end)||t>=double(c.fade_out_start)){double x=1;
+    if(t<double(c.fade_in_end))x*=std::sin((t-double(w.start))/double(c.fade_in_end-w.start)*1.5707963267948966);
+    if(t>=double(c.fade_out_start))x*=std::cos((t-double(c.fade_out_start))/double(w.start+w.length-c.fade_out_start)*1.5707963267948966);
+    left[i]*=float(x);right[i]*=float(x);}
   }
   if(!sound)continue;
   /* Row level/pan, ramped over the block from the gain applied last time; Out of the row. */

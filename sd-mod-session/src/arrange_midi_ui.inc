@@ -65,8 +65,12 @@ static int arrange_midi_start(int64_t from){
  if(arrange_midi_audio||arrange_midi_pending||rear_native_busy()){say("Wait for the current take to save");return 0;}
  arrange_midi_mode=sample_record_ui_midi_mode();memset(&arrange_midi_target,0,sizeof arrange_midi_target);
  arrange_record_loop_to=0;
+ /* 4 Dec 2026: with Loop on, Seq Rec records loop passes without choosing a MIDI mode,
+  * and can be switched on again while the loop keeps playing. */
+ int playing_loop=arrange_play_state==2&&arrange_play_looping&&arrange_play_to>arrange_play_from;
+ if(arrange_midi_mode!=3&&arrange_midi_mode!=2&&(arrange_loop||arrange_play_looping)&&!sample_record_ui_audio_requested())arrange_midi_mode=3;
  if(arrange_midi_mode!=3&&(arrange_loop||arrange_play_looping)){say("Loop on: Settings > MIDI mode > Loop Overdub");return 0;}
- if(arrange_midi_mode==3&&arrange_play_state){say("Stop playback, then arm Loop Overdub");return 0;}
+ if(arrange_midi_mode==3&&arrange_play_state&&!playing_loop){say("Turn Loop on, then Seq Rec records loop passes");return 0;}
  if(arrange_midi_mode&&sample_record_ui_audio_requested()){say("Overdub/Replace: disable audio input rows first");return 0;}
  arrange_midi_pads=sample_record_ui_pads_requested();
  if(arrange_midi_pads){
@@ -74,8 +78,8 @@ static int arrange_midi_start(int64_t from){
   if(!pt_arr_info(&a)||a.read_only||!workflow_pads_record_prepare||!workflow_pads_record_prepare(arrange_midi_binding.program_key,sizeof arrange_midi_binding.program_key,arrange_midi_pad_notes)){say("Pads program unavailable");return 0;}
  }else if(!pt_arr_info(&a)||a.read_only||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0||
     !am_synth_archive_snapshot||!am_synth_archive_snapshot(&arrange_midi_binding,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN){say("Synth MIDI binding unavailable");return 0;}
- unsigned range_loop=arrange_midi_mode==3&&(arrange_loop_explicit||arrange_range);
- if(range_loop){arrange_loop_bounds(&arrange_loop_from,&arrange_loop_to);from=arrange_loop_from;if(from<0||arrange_loop_to<=from||arrange_loop_to>a.length){say("Loop range is outside the song");return 0;}}
+ unsigned range_loop=arrange_midi_mode==3&&(arrange_loop_explicit||arrange_range||playing_loop);
+ if(range_loop){if(playing_loop){arrange_loop_from=arrange_play_from;arrange_loop_to=arrange_play_to;}else arrange_loop_bounds(&arrange_loop_from,&arrange_loop_to);from=arrange_loop_from;if(from<0||arrange_loop_to<=from||arrange_loop_to>a.length){say("Loop range is outside the song");return 0;}}
  else if(arrange_midi_mode==3){struct pt_arr_clip selected;if(arrange_selected&&pt_arr_clip_by_id(arrange_selected,&selected))from=selected.start;}
  if(from<0)from=arrange_midi_clock();
  if(from<0||from>=a.length){say("MIDI clock unavailable or past song end");return 0;}
@@ -207,7 +211,10 @@ static void arrange_midi_tick(void){
 
    if(arrange_midi_mode&&arrange_midi.from>=arrange_midi_target.start+arrange_midi_target.length){arrange_midi_finish();say("Count-in passed block end: take cancelled");return;}
    struct pt_arrangement a;if(!pt_arr_info(&a)){arrange_midi_finish();return;}
-   arrange_midi_revision=a.revision;if(arrange_midi_audio)arrange_record_revision=a.revision;arrange_midi.active=1;atomic_store(&arrange_midi_phase,2);
+   arrange_midi_revision=a.revision;if(arrange_midi_audio)arrange_record_revision=a.revision;
+   if(arrange_midi_mode==3&&arrange_loop_clock.length>0){unsigned run=0;int64_t raw=step_native_clock_ticks?step_native_clock_ticks(NULL,&run):-1;
+    if(run&&raw>=0){arrange_loop_clock.seen=1;arrange_loop_clock.raw=raw;arrange_loop_clock.phase=raw%arrange_loop_clock.length;}arrange_loop_ms=0;}
+   arrange_midi.active=1;atomic_store(&arrange_midi_phase,2);
    arrange_midi_start_ms=now_ms();
    sample_record_ui_minimize(1);arrange_row=(int)arrange_midi_lane;
    if(record_count_in_finish)record_count_in_finish(RCI_ARRANGE);

@@ -52,7 +52,15 @@ Result Arrangement::validate(const Library&library)const{
         ordered.push_back(&c);
     }
     std::sort(ordered.begin(),ordered.end(),[](const ArrangementClip*a,const ArrangementClip*b){return std::tie(a->track,a->start)<std::tie(b->track,b->start);});
-    for(unsigned i=1;i<ordered.size();++i)if(ordered[i-1]->track==ordered[i]->track&&ordered[i]->start<ordered[i-1]->start+ordered[i-1]->length)return Result::invalid;
+    /* 4 Dec 2026: audio blocks may overlap each other on a row (played with a crossfade);
+     * a MIDI block never overlaps any block of its row. */
+    Id row=0;std::int64_t all_end=0,midi_end=0;bool first=true;
+    for(const auto*c:ordered){
+        if(first||c->track!=row){row=c->track;all_end=midi_end=0;first=false;}
+        bool audio=!c->audio_asset.empty();
+        if(c->start<(audio?midi_end:all_end))return Result::invalid;
+        std::int64_t end=c->start+c->length;if(end>all_end)all_end=end;if(!audio&&end>midi_end)midi_end=end;
+    }
     return Result::ok;
 }
 Result Arrangement::add_track(const std::string&name,const Library&library,Id&out){

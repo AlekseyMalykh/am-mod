@@ -171,6 +171,8 @@ static Result record_audio(State&s,const pt_arr_audio_take*takes,unsigned count,
    if(!dest[t.track]){auto r=s.song.add_track("Audio "+std::to_string(s.song.tracks.size()+1),s.library,dest[t.track]);if(r!=Result::ok)return r;}
    if(t.start+t.length>s.song.length){auto r=s.song.song_length(t.start+t.length,s.library);if(r!=Result::ok)return r;}
    if(s.song.clips.size()>=arrangement_clip_limit||s.song.next==UINT64_MAX||s.song.revision==UINT64_MAX)return Result::limit;
+   /* New takes never land on existing material; overlaps (crossfade) come only from moving or trimming blocks. */
+   for(const auto&e:s.song.clips)if(e.track==dest[t.track]&&e.start<t.start+t.length&&t.start<e.start+e.length)return Result::invalid;
    ArrangementClip c;c.id=s.song.next++;c.track=dest[t.track];c.start=t.start;c.length=t.length;c.audio_asset=t.asset;c.audio_frames=t.frames;c.audio_ticks=t.length;c.audio_rate=t.rate;c.audio_pad=t.pad;c.audio_sources=t.sources;c.audio_tap=t.tap;
    for(unsigned row=0;row<s.song.tracks.size();++row)if(s.song.tracks[row].id==c.track)resolved[i]=row;
    s.song.clips.push_back(c);++s.song.revision;if(!first)first=c.id;
