@@ -68,10 +68,10 @@ for p in (R.parent/'docs').rglob('*'):
 for name in ('README.md','README.ru.md','README.es.md','CHANGELOG.md','NOTICE.md','LICENSE'):
  files[name]=(R.parent/name).read_bytes()
 files['README_RU.md']=files['README.ru.md']
-files['CHANGES.ru.txt']=(R.parent/'docs/ARRANGE_ROWS3.ru.md').read_bytes()
+files['CHANGES.ru.txt']=(R.parent/'docs/ARRANGE_ROWS3B.ru.md').read_bytes()
 for name in ('README_RU.md','README.ru.md'):
  files[name]=files['CHANGES.ru.txt']
-files['README.md']=b'# Am MOD Rows 3\n\nAfter Rows 2: with Loop on, Seq Rec records MIDI loop passes without choosing a mode and can be re-armed while the loop keeps playing; audio blocks on one row may overlap with an equal-power crossfade. See docs/ARRANGE_ROWS3.ru.md.\n'
+files['README.md']=b'# Am MOD Rows 3b\n\nFixes audio Loop startup after Rows 3a: pre-Play blocks do not fail a take; the first playing block establishes the capture tempo instead of the selected-sequence tempo read at Arm. Software checks passed; device validation remains required. See docs/ARRANGE_ROWS3B.ru.md.\n'
 files.pop('README.es.md',None)
 files['autorun/PIANO-TEST-README.ru.txt']=files['CHANGES.ru.txt']
 tracked=subprocess.check_output([GIT,'ls-files','-z'],cwd=R.parent).decode().split('\0')
