@@ -45,7 +45,12 @@ void loop_writer(){
 void loop_audio_commit(int good,int playing){
  bool waiting=rec.state.load()==SAMPLE_RECORD_WAITING;
  /* 4 Dec 2026: only blocks heard while the loop plays are written; before Play there may be no song position. */
- if(playing){if(!good)block_fail(2);else if(!block_bpm)block_fail(3);else if(!std::isfinite(block_bpm)||std::fabs(block_bpm-rec.config.loop_bpm)>.05)block_fail(4);}
+ if(playing){if(!good)block_fail(2);else if(!block_bpm)block_fail(3);else{
+  /* Rows 3a device log: the tempo the UI read at arm time (selected sequence) was not the
+   * Arrange playback tempo. The playhead tempo of the first played block is the loop tempo;
+   * only a change during the take is an error. */
+  if(!rec.loop_tempo)rec.loop_tempo=block_bpm;
+  if(!std::isfinite(block_bpm)||std::fabs(block_bpm-rec.loop_tempo)>.05)block_fail(4);}}
  if(!playing&&!waiting)rec.loop_done.store(1);
  uint64_t write=rec.written.load(std::memory_order_relaxed),read=rec.read.load(std::memory_order_acquire);
  double stride=block_bpm*16/rec.config.rate;

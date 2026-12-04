@@ -30,6 +30,7 @@ struct Recorder {
  std::atomic<int64_t> loop_lengths[SAMPLE_RECORD_LOOP_PASSES]{};
  std::atomic<unsigned> loop_completed{0},loop_ready{0},loop_acknowledged{0},loop_done{0};
  unsigned loop_pass=0;double loop_phase=-1,loop_duration=0;
+ double loop_tempo=0; /* playhead tempo of the first block heard while the loop plays */
  ~Recorder(){cancel.store(1);if(worker.joinable())worker.join();std::free(ring);}
 } recorders[4];
 /* Control/worker context 0 is the grouped Arrange/legacy take; 1..3 are
@@ -112,7 +113,7 @@ extern "C" int sample_record_begin(const char*directory,const sample_record_conf
  if(std::snprintf(rec.directory,sizeof rec.directory,"%s/RecordInputs-XXXXXX",directory)>=(int)sizeof rec.directory||!mkdtemp(rec.directory)){std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;return 0;}
  char path_directory[1024];std::memcpy(path_directory,rec.directory,sizeof path_directory);
  for(unsigned g=0;g<count;++g)std::snprintf(rec.paths[g],sizeof rec.paths[g],"%.1023s/Take-%c%02u.wav",path_directory,'A'+pads[g]/16,pads[g]%16+1);
- rec.loop_pass=0;rec.loop_phase=-1;rec.loop_duration=0;rec.loop_completed.store(0);rec.loop_ready.store(0);rec.loop_acknowledged.store(0);rec.loop_done.store(0);
+ rec.loop_pass=0;rec.loop_phase=-1;rec.loop_duration=0;rec.loop_tempo=0;rec.loop_completed.store(0);rec.loop_ready.store(0);rec.loop_acknowledged.store(0);rec.loop_done.store(0);
  for(unsigned p=0;p<c->loop_count;++p){rec.loop_lengths[p].store(c->loop_ticks);for(unsigned g=0;g<count;++g){unsigned pad=c->loop_pads[p][g];std::snprintf(rec.loop_paths[p][g],1100,"%.1023s/Loop-%02u-%c%02u.wav",path_directory,p+1,'A'+pad/16,pad%16+1);}}
  for(unsigned i=0;i<3;++i){rec.group[i]=0;while(rec.group[i]<count&&pads[rec.group[i]]!=c->row[i].pad)++rec.group[i];}
  rec.written.store(0);rec.read.store(0);rec.frames.store(0);rec.musical_duration=0;rec.tick.store(-1);rec.end_tick.store(-1);rec.stop.store(0);rec.cancel.store(0);rec.failure.store(0);block_reason.store(0);rec.state.store(SAMPLE_RECORD_PREPARING,std::memory_order_release);
