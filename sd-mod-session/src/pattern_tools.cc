@@ -549,6 +549,13 @@ void make_room(State&s,unsigned needed){
 }
 void need_room(State&s,unsigned needed){make_room(s,needed);if(s.library.entries.size()+needed>library_limit)throw std::runtime_error("Pattern library full (32)");}
 }
+extern "C" int pt_arr_pattern_room(unsigned needed){
+ if(!needed||needed>library_limit)return 0;
+ try{auto current=snapshot();if(current->library.entries.size()+needed<=library_limit)return 1;
+  State candidate=*current;make_room(candidate,needed);return candidate.library.entries.size()+needed<=library_limit?1:0;
+ }catch(...){return -1;}
+}
+
 namespace {
 std::array<uint64_t,2> sequence_mask(int seq){
  std::array<uint64_t,2> mask{};if(music_sequence_mutes_get&&seq>=0&&seq<128)music_sequence_mutes_get((unsigned)seq,mask.data());return mask;

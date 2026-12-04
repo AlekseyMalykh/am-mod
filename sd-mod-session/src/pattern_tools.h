@@ -13,6 +13,8 @@ uint64_t pt_serial(void);
 /* Bind the current UI owner's operations to the project shown on screen. */
 void pt_expect_epoch(uint64_t);
 unsigned pt_count(void);
+/* UI/control dry run of the same safe cleanup as a new pattern transaction: 1 yes, 0 full, -1 unavailable. No Store/history writes. */
+int pt_arr_pattern_room(unsigned needed);
 int pt_info(unsigned,struct pt_entry*);
 /* UI-owned copied pr_notes only. No native pointer/reader enters this API.
  * mode 0 pads,1 mixer,2 selected/manual,3 empty with supplied route catalog. */

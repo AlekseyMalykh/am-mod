@@ -11,7 +11,9 @@ extern "C" int pt_arr_record_into(uint64_t clip,int64_t start,int64_t end,const 
   const LibraryEntry original=*source;const Pattern&p=original.pattern;
   bool shared=original.link>=0;for(const auto&c:s.song.clips)if(c.id!=clip&&c.audio_asset.empty()&&c.pattern==p.id())shared=true;
   if(s.song.revision==UINT64_MAX||s.library.revision==UINT64_MAX||p.revision()==UINT64_MAX||
-     (shared&&(s.library.entries.size()>=library_limit||s.library.next==UINT64_MAX)))return Result::limit;
+     (shared&&s.library.next==UINT64_MAX))return Result::limit;
+  if(shared){need_room(s,1);target=std::find_if(s.song.clips.begin(),s.song.clips.end(),[&](const ArrangementClip&c){return c.id==clip;});if(target==s.song.clips.end())return Result::stale;
+   if(s.song.revision==UINT64_MAX||s.library.revision==UINT64_MAX)return Result::limit;}
   const auto begin=start-target->start,finish=end-target->start;
   std::vector<Route>routes;std::vector<PatternEvent>events;
   auto route_for=[&](const Route&r,unsigned&index)->Result{
