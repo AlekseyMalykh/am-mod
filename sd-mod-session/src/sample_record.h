@@ -16,6 +16,7 @@ struct sample_record_config {
  uint64_t limit;
  uintptr_t sequence;
  unsigned to_arrange;
+ unsigned arrange_punch; /* Use the running song clock, not the input recorder PPQ. */
  unsigned loop_count,loop_wait_wrap;
  int64_t loop_ticks;double loop_bpm;
  unsigned loop_pads[SAMPLE_RECORD_LOOP_PASSES][3];

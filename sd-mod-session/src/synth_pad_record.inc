@@ -36,12 +36,15 @@ extern int song_ui_arrange_midi_input(unsigned,const struct step_event*) __attri
 extern int song_ui_arrange_midi_input_at(unsigned,const struct step_event*,uint64_t) __attribute__((weak));
 static void *pads_record_program;static uint64_t pads_record_generation;static int pads_record_map[128];
 static unsigned pads_record_keys;
-int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]){
- void *program=current_program();if(!program||!key||capacity<128||!notes)return 0;
+int workflow_pads_mapping(char *key,unsigned capacity,int notes[128]){
+ void *program=current_program();if(!program||!key||capacity<128||!notes||am_synth_archive_loading())return 0;
  const char *name=FIELD(program,0xdc8,const char*);if(!name||strnlen(name,128)>=128)return 0;
  for(unsigned i=0;i<128;++i){int n=FIELD(program,0x12a8+i*4,int);notes[i]=n>=0&&n<128&&FIELD(program,0x14a8+(unsigned)n*4,int)==(int)i?n:-1;}
- memcpy(pads_record_map,notes,sizeof pads_record_map);
- snprintf(key,capacity,"%s",name);pads_record_program=program;pads_record_generation=am_synth_archive_generation();return 1;
+ snprintf(key,capacity,"%s",name);return 1;
+}
+int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]){
+ if(!workflow_pads_mapping(key,capacity,notes))return 0;
+ memcpy(pads_record_map,notes,sizeof pads_record_map);pads_record_program=current_program();pads_record_generation=am_synth_archive_generation();return 1;
 }
 int workflow_pads_record_valid(void){
  if(!pads_record_program||current_program()!=pads_record_program||am_synth_archive_loading()||pads_record_generation!=am_synth_archive_generation())return 0;

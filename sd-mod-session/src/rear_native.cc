@@ -357,6 +357,7 @@ int owner_tick(void *p) {
         if(s->multirecord){
             if(applied){
                 auto&info=s->take_info;info={};info.count=s->destinations;info.frames=sample_record_frames();info.rate=s->record_config.rate;info.tap=s->record_config.tap;info.start=sample_record_start_tick();info.end=sample_record_end_tick();
+                std::fprintf(stderr,"MULTI_RECORD_AUDIO_CLOCK punch=%u start=%lld end=%lld frames=%llu\n",s->record_config.arrange_punch,(long long)info.start,(long long)info.end,(unsigned long long)info.frames);
                 for(unsigned g=0;g<info.count;++g){info.pads[g]=s->targets[g];for(const auto&r:s->record_config.row)if(r.enabled&&r.pad==info.pads[g])info.sources[g]|=1u<<r.source;
                     const char*path=sample_record_file(g);const char*asset=std::strstr(path,"RecordInputs-");std::snprintf(info.assets[g],sizeof info.assets[g],"%s",asset?asset:path);}
                 s->result_tick=sample_record_start_tick();s->record_complete.store(1,std::memory_order_release);message(s,2,"Recorded pads saved");}

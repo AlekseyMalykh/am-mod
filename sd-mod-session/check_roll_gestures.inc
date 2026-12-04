@@ -72,6 +72,69 @@ static void check_roll_length_controls(int external){
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].sound==0&&roll.notes[i].event.time==1234;
  puts("PASS Piano Roll K controls: grouped Pad/Tune duration, DATA focus/fine/neutral, Pickup crossing, Scaled anchoring, Jump and immediate reversal after saturation");
 }
+/* Commit vertical pad moves through both real UI hosts, not just preview/cancel. */
+static void check_roll_vertical_controls(int external){
+ struct step_event before[2];unsigned selected=0,total=roll.count;
+ for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){assert(selected<2&&roll.notes[i].sound==0);before[selected++]=roll.notes[i].event;}
+ assert(selected==2&&roll.layer==PR_PADS);
+ unsigned char pinned=roll.pinned[1];roll.pinned[1]=1;pr_rows(&roll);
+ for(unsigned pass=0;pass<2;++pass){
+  gesture_edge(0x0b,1,0,external);assert(roll_move_held&&roll_editing);
+  if(!pass){ /* K2: one numeric pad step, then release commits both duplicates. */
+   assert(roll_control(0x11,65,0)&&roll_delta_row==1);
+  }else{ /* Fader: frozen visible A01 row is the lower endpoint. */
+   assert(roll_fader_rows[0]==0&&roll_control(0x14,0,0)&&roll_delta_row==-1);
+  }
+  assert(roll.plan.added_count==2&&roll.plan.removed_count==2&&roll.count==total);
+  for(unsigned i=0;i<2;++i){struct step_event e=roll.plan.added[i];e.data[32]=before[i].data[32];assert(e.time==before[i].time&&((e.type^before[i].type)&~0x100u)==0&&!memcmp(e.data,before[i].data,37));}
+  gesture_edge(0x0b,0,0,external);assert(!roll_move_held&&!roll_editing&&roll.count==total&&pr_selected(&roll)==2);
+  unsigned found=0;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){assert(roll.notes[i].sound==(!pass?1:0));struct step_event e=roll.notes[i].event;e.data[32]=before[found].data[32];assert(e.time==before[found].time&&!memcmp(e.data,before[found].data,37));++found;}assert(found==2);
+ }
+ /* Fader can also apply the upward move, then return using the same group. */
+ gesture_edge(0x0b,1,0,external);int row=0;while(row<roll_fader_count&&roll_fader_rows[row]!=1)++row;assert(row<roll_fader_count&&roll_fader_count>1);
+ unsigned raw=(unsigned)(row*127+roll_fader_count-2)/(unsigned)(roll_fader_count-1);
+ assert(roll_control(0x14,raw,0)&&roll_delta_row==1&&roll.plan.added_count==2);
+ gesture_edge(0x0b,0,0,external);assert(pr_selected(&roll)==2);
+ for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected)assert(roll.notes[i].sound==1);
+ gesture_edge(0x0b,1,0,external);assert(roll_control(0x14,0,0)&&roll_delta_row==-1);gesture_edge(0x0b,0,0,external);
+ assert(roll.count==total&&pr_selected(&roll)==2);for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected)assert(roll.notes[i].sound==0);
+ roll.pinned[1]=pinned;pr_rows(&roll);
+ puts(external?"PASS Arrange vertical pad move: two selected duplicate onsets A01 -> A02 -> A01, K2 and fader, NR release commits, group/count/time/length/velocity/packed payload preserved":"PASS native vertical pad move: two selected duplicate onsets A01 -> A02 -> A01, K2 and fader, NR release commits, group/count/time/length/velocity/packed payload preserved");
+}
+static void check_roll_fader_modes(int external){
+ void*old_app=FIELD((void*)base,0x71e3dc8,void*);
+ static unsigned char app[0xe0],audio[0x150],core[0x5a8],props[0x60];
+ FIELD(app,0,uintptr_t)=base+0x6e07288;FIELD(app,0xd8,void*)=audio;FIELD(audio,0,uintptr_t)=base+0x6e0c430;FIELD(audio,0x148,void*)=core;FIELD(core,0,uintptr_t)=base+0x6e0cf38;FIELD(core,0x5a0,void*)=props;FIELD((void*)base,0x71e3dc8,void*)=app;
+ for(unsigned mode=0;mode<3;++mode){
+  FIELD(props,0x5c,unsigned)=mode;gesture_edge(0x0b,1,0,external);assert(roll_editing&&roll_move_held&&roll_fader_count>1);
+  if(mode==0){assert(roll_control(0x14,127,0)&&!roll.plan.added_count);assert(roll_control(0x14,0,0)&&!roll_delta_row);}
+  else assert(roll_control(0x14,0,0)&&!roll_delta_row);
+  for(unsigned value=1;value<=64;++value)assert(roll_control(0x14,value,0));
+  fprintf(stderr,"VERTICAL_FADER mode=%u rows=%d delta=%d position=%.3f\n",mode,roll_fader_count,roll_delta_row,(double)roll_knobs[3].position);
+  assert(roll_delta_row>0&&roll.plan.added_count==2); /* A slow continuous drag must not lose sub-row motion. */
+  for(int value=63;value>=0;--value)assert(roll_control(0x14,(unsigned)value,0));
+  assert(!roll_delta_row&&!roll.plan.added_count);
+  gesture_tap(0x0c,0,external);gesture_edge(0x0b,0,0,external);assert(!roll_editing&&!roll_move_held&&pr_selected(&roll)==2);
+ }
+ FIELD((void*)base,0x71e3dc8,void*)=old_app;roll_knobs_reset();
+ puts(external?"PASS Arrange slow vertical fader: Pickup/Scaled/Jump, intermediate positions and reversal, paired cancel":"PASS native slow vertical fader: Pickup/Scaled/Jump, intermediate positions and reversal, paired cancel");
+}
+static void check_roll_group_fader_limit(int external){
+ void*old_app=FIELD((void*)base,0x71e3dc8,void*);static unsigned char app[0xe0],audio[0x150],core[0x5a8],props[0x60];
+ FIELD(app,0,uintptr_t)=base+0x6e07288;FIELD(app,0xd8,void*)=audio;FIELD(audio,0,uintptr_t)=base+0x6e0c430;FIELD(audio,0x148,void*)=core;FIELD(core,0,uintptr_t)=base+0x6e0cf38;FIELD(core,0x5a0,void*)=props;FIELD(props,0x1c,unsigned)=2;FIELD(props,0x5c,unsigned)=1;FIELD((void*)base,0x71e3dc8,void*)=app;
+ unsigned second=0,selected=0;int64_t at=0;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){second=i;at=roll.notes[i].event.time;++selected;}assert(selected==2);
+ for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=i==second;
+ gesture_edge(0x0b,1,0,external);assert(roll_control(0x11,127,0)&&roll_delta_row==63);gesture_edge(0x0b,0,0,external);
+ for(unsigned i=0;i<roll.count;++i){roll.notes[i].selected=roll.notes[i].event.time==at&&(roll.notes[i].sound==0||roll.notes[i].sound==63);}assert(pr_selected(&roll)==2);
+ gesture_edge(0x0b,1,0,external);assert(roll_fader_count==128&&roll_control(0x14,0,0));for(unsigned raw=1;raw<=127;++raw)assert(roll_control(0x14,raw,0));assert(roll_delta_row==64&&roll.plan.added_count==2);
+ assert(roll_control(0x14,126,0)&&roll_delta_row<64); /* No dead travel when reversing from a grouped limit. */
+ gesture_tap(0x0c,0,external);gesture_edge(0x0b,0,0,external);
+ for(unsigned i=0;i<roll.count;++i){roll.notes[i].selected=roll.notes[i].event.time==at&&roll.notes[i].sound==63;}assert(pr_selected(&roll)==1);
+ gesture_edge(0x0b,1,0,external);assert(roll_control(0x11,1,0)&&roll_delta_row==-63);gesture_edge(0x0b,0,0,external);
+ for(unsigned i=0;i<roll.count;++i){roll.notes[i].selected=roll.notes[i].event.time==at&&roll.notes[i].sound==0;}assert(pr_selected(&roll)==2);
+ FIELD((void*)base,0x71e3dc8,void*)=old_app;roll_knobs_reset();
+ puts(external?"PASS Arrange grouped Scaled fader: row spacing, actual upper limit and immediate reversal, cancelled preview unchanged":"PASS native grouped Scaled fader: row spacing, actual upper limit and immediate reversal, cancelled preview unchanged");
+}
 static void check_roll_gestures(int external){
  static struct step_event original[PR_MAX_EVENTS];unsigned original_count=roll.count;
  for(unsigned i=0;i<original_count;++i)original[i]=roll.notes[i].event;
@@ -92,6 +155,9 @@ static void check_roll_gestures(int external){
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=roll.notes[i].event.time==at&&roll.notes[i].sound==0;
  assert(pr_selected(&roll)==2);
  check_roll_length_controls(external);
+ check_roll_vertical_controls(external);
+ check_roll_fader_modes(external);
+ check_roll_group_fader_limit(external);
  unsigned char pinned=roll.pinned[1];roll.pinned[1]=1;pr_rows(&roll); /* A02 is an explicit destination row. */
  gesture_edge(0x0b,1,0,external);assert(roll_editing&&roll_move_held&&roll_fader_count>1);
  int destination=roll_fader_rows[roll_fader_count-1];assert(destination>0);

@@ -28,7 +28,7 @@ static void check_joint_record(void){
   float l[1024],r[1024];for(unsigned i=0;i<1024;++i){l[i]=.1f;r[i]=.2f;}
   for(unsigned b=0;b<30;++b){assert(sample_record_audio_begin(1024,44100));
    for(unsigned row=1;row<3;++row)if(captured.row[row].enabled)sample_record_audio_source(captured.row[row].source,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);
-   sample_record_audio_timing(120,(double)(split?480:0)/960+(double)b*1024*2/44100);sample_record_audio_commit(1,1,0);}
+   sample_record_audio_timing(120,(double)(split?480:0)/960+(double)b*1024*2/44100);sample_record_audio_commit(1,1,(split?480:0)+(int64_t)llround((double)b*1024*1920/44100));}
   struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==split+1&&preview.frames==30720);
   tick_record=arrange_midi.from+960;if(!no_notes)assert(song_ui_arrange_midi_input(0,NULL));tick_record=arrange_midi.from+1440;
   assert(pt_serial()==before);press_record(0x51,0);assert(!song_ui_arrange_midi_status(NULL)&&arrange_midi_pending==!no_notes&&pt_serial()==before);

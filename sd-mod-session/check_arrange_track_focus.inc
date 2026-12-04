@@ -24,6 +24,10 @@ static void check_track_focus(void){
  turn(DATA_ENCODER,127,0);assert(arrange_row==0);turn(DATA_ENCODER,2,0);assert(arrange_row==2);
  paint(screen_obj,(void*)0x10);press(0x6f,0);assert(pt_arr_info(&a)&&a.tracks==3&&a.clips==1&&arrange_row==2&&arrange_track_focus);
  press(MINUS,1);assert(pt_arr_info(&a)&&a.tracks==2&&a.clips==1);arrange_row=0;
+ turn(DATA_ENCODER,3,0);assert(arrange_row==3);press(0x6f,0);struct pt_arr_track added;struct pt_track_instrument instrument;assert(pt_arr_info(&a)&&a.tracks==3&&pt_arr_track_at(2,&added)&&pt_arr_instrument(added.id,&instrument)&&instrument.synth);press(MINUS,1);assert(pt_arr_info(&a)&&a.tracks==2);
+ arrange_row=0;turn(DATA_ENCODER,4,0);assert(arrange_row==4);press(0x6f,0);assert(pt_arr_info(&a)&&a.tracks==3&&pt_arr_track_at(2,&added)&&!strncmp(added.name,"Audio",5)&&pt_arr_instrument(added.id,&instrument)&&!instrument.synth);press(MINUS,1);assert(pt_arr_info(&a)&&a.tracks==2);
+ action(23);assert(pt_arr_info(&a)&&a.tracks==3&&pt_arr_track_at(2,&added)&&!strncmp(added.name,"Audio",5));press(MINUS,1);assert(pt_arr_info(&a)&&a.tracks==2);arrange_row=0;
+ puts("PASS Tracks creation rows: Pads MIDI, Synth with independent instrument, Audio; Actions Audio; each one Undo with original rows intact");
  focus_chord();assert(!arrange_track_focus);
  turn(DATA_ENCODER,1,0);assert(arrange_cursor==cursor+arrange_grid);
  /* The unmodified Note Repeat gesture still moves a block only on release. */

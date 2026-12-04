@@ -352,7 +352,8 @@ static int roll_knob_input(unsigned cc,unsigned raw,int shifted,unsigned *mapped
 static void roll_knob_applied(unsigned cc,int shifted){
  struct roll_knob_anchor *a=roll_knobs+(cc==0x14?3:cc-0x10);
  a->expected=fmaxf(0,fminf(127,roll_knob_target(cc,shifted)));
- if(roll_editing&&fabsf(a->position-a->expected)>1.f)a->position=a->expected;
+ /* A row is quantized: retain fractional Scaled travel until the next row. */
+ if(roll_editing&&cc!=0x14&&fabsf(a->position-a->expected)>1.f)a->position=a->expected;
 }
 static unsigned roll_categories(int pad){unsigned flags=0;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound==pad)flags|=roll.notes[i].flags;return flags;}
 static void roll_enter(void){
@@ -369,6 +370,13 @@ static void roll_edit_start(void){
  if(!pr_selected(&roll))pr_select(&roll,0);
  if(!pr_selected(&roll)){say("Select an event or Insert from Actions");return;}
  roll_fader_count=roll.row_count;memcpy(roll_fader_rows,roll.rows,(size_t)roll.row_count*sizeof(int));
+ if(roll.layer==PR_PADS){int targets[128],count=0;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+  if(roll_pattern_index>=0){count=pt_pad_targets((unsigned)roll_pattern_index,targets);}else
+#endif
+  {for(int pad=0;pad<128;++pad){targets[pad]=FN(0x157f800,int(*)(void*,int))(controller,pad);if(targets[pad]>=0&&targets[pad]<128)++count;}}
+  if(count>0){roll_fader_count=0;for(int pad=0;pad<128;++pad)if(targets[pad]>=0&&targets[pad]<128)roll_fader_rows[roll_fader_count++]=pad;}
+ }
  roll_editing=1;roll_delta_time=roll_delta_length=0;roll_delta_row=roll_delta_velocity=0;pr_cancel(&roll);
  roll_parameter_focus=0;roll_knobs_reset();
 }
@@ -587,11 +595,14 @@ static int roll_control(unsigned cc,unsigned v,int event_shift){
   if(cc!=0x14)roll_parameter_focus=(int)cc-0x10;
   unsigned mapped;if(v>127||!roll_knob_input(cc,v,event_shift,&mapped)){repaint();return 1;}v=mapped;
  }
- if(cc==0x14){if(event_shift){pr_zoom(&roll,0,12+(int)v*27/128);roll_knob_applied(cc,event_shift);repaint();return 1;}if(!roll_editing){roll_data_begin_move();pr_cursor(&roll,roll.cursor_tick,(int)v*(roll.row_count-1)/127);if(roll_data_moved)pr_range_apply(&roll);}
+ if(cc==0x14){if(event_shift){pr_zoom(&roll,0,12+(int)v*27/128);roll_knob_applied(cc,event_shift);repaint();return 1;}if(!roll_editing){roll_data_begin_move();pr_cursor(&roll,roll.cursor_tick,((int)v*(roll.row_count-1)+63)/127);if(roll_data_moved)pr_range_apply(&roll);}
   else {for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){
-    int row=(int)v*(roll_fader_count-1)/127;roll_delta_row=roll_fader_rows[row]-pr_note_row(&roll,roll.notes+i);
+    int row=((int)v*(roll_fader_count-1)+63)/127;roll_delta_row=roll_fader_rows[row]-pr_note_row(&roll,roll.notes+i);
     break;}
-   roll_edit_preview();}
+   int requested=roll_delta_row;roll_edit_preview();
+   /* Keep sub-row travel, but discard excess travel at the group's actual limit. */
+   if(roll_delta_row!=requested)roll_knobs[3].position=roll_knob_target(0x14,0);
+  }
   roll_knob_applied(cc,event_shift);repaint();return 1;}
  if(cc<0x10||cc>0x12)return 1;
  int k=(int)cc-0x10;

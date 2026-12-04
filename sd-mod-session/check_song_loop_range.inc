@@ -5,7 +5,7 @@ static void check_song_loop_range(void){
  assert(arrange_loop_draft_start==3840&&arrange_loop_draft_end==5760);press_record(B1,0);assert(!arrange_loop_edit&&!arrange_loop_explicit&&pt_serial()==receipt);
  press_record(0x4a,1);arrange_control(0x64,4,0);press_record(0x6f,0);arrange_control(0x64,126,0);press_record(B3,0);
  assert(arrange_loop_explicit&&arrange_loop_start==3840&&arrange_loop_end==5760&&pt_serial()==receipt);
- arrange_selected=0;sample_record_ui_arrange(1,1,1);sample_record_ui_tick(1);select_pads_source(1);select_midi_mode(3);assert(record_count_in_set(0));arrange_play_forward_until=0;
+ arrange_selected=0;arrange_row=1;sample_record_ui_arrange(1,1,1);sample_record_ui_tick(1);select_pads_source(1);select_midi_mode(3);assert(record_count_in_set(0));arrange_play_forward_until=0;
  press_record(0x50,0);press_record(0x52,0);assert(requested_render_from==3840&&requested_render_to==5760&&!arrange_midi_target.id&&pt_serial()==receipt);
  arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();
  struct step_event note={0};note.type=3;note.data[32]=36;note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);

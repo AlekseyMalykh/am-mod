@@ -340,6 +340,14 @@ int main(int argc,char**argv){
     unlink(missing_path);arrange_missing_at=0;arrange_tick();assert(arrange_audio_missing(missing_id));
     struct pt_arr_clip retained;assert(pt_arr_clip_by_id(missing_id,&retained)&&retained.start==missing_clip.start&&retained.length==missing_clip.length);
     puts("PASS missing audio UI: visible No audio block, delete/restore refreshed outside per-block painting, timeline and Store preserved");
+    /* Undo can reuse a pattern id/revision for a new empty pattern. */
+    pt_reset();pt_expect_epoch(0);uint64_t cache_base,cache_copy,cache_empty;assert(pt_arr_new_pattern(0,0,0,3840,&cache_base));struct pt_arr_clip cache_clip;assert(pt_arr_clip_by_id(cache_base,&cache_clip));
+    int cache_index=pt_pattern_index(cache_clip.pattern);struct pt_entry cache_entry;assert(cache_index>=0&&pt_info((unsigned)cache_index,&cache_entry));
+    struct step_event cache_note={.type=3};float cache_velocity=.5f;int64_t cache_gate=960;memcpy(cache_note.data,&cache_velocity,4);memcpy(cache_note.data+24,&cache_gate,8);cache_note.data[34]=100;
+    struct pr_plan cache_plan={.revision=cache_entry.revision,.added=&cache_note,.added_count=1};assert(pt_commit((unsigned)cache_index,&cache_plan));
+    assert(pt_arr_copy_independent(cache_base,cache_clip.track,3840,&cache_copy)&&pt_arr_clip_by_id(cache_copy,&cache_clip));uint64_t cached_pattern=cache_clip.pattern;const struct arrange_notes*cached=arrange_notes_for(cached_pattern);assert(cached&&cached->count==1);
+    assert(pt_history(-1)&&pt_arr_new_pattern(0,0,0,3840,&cache_empty)&&pt_arr_clip_by_id(cache_empty,&cache_clip)&&cache_clip.pattern==cached_pattern);cached=arrange_notes_for(cached_pattern);assert(cached&&!cached->count);
+    puts("PASS empty thumbnail after Undo/id reuse: cached notes do not leak into a new empty pattern");
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

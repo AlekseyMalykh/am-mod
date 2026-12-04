@@ -131,7 +131,20 @@ extern "C" int pt_pattern_source_pads(uint64_t mask[2]){if(!mask)return 0;mask[0
   unsigned pad=e.pattern.routes()[note.route].pad;if(pad>=128)return 0;
   mask[pad/64]|=UINT64_C(1)<<(pad%64);
  }return 1;}catch(...){return 0;}}
-extern "C" int pt_note_number(unsigned index,int pad){try{auto s=snapshot();if(index>=s->library.entries.size())return -1;for(const auto&r:s->library.entries[index].pattern.routes())if(int(r.pad)==pad)return r.source_note;}catch(...){}return -1;}
+extern "C" int workflow_pads_mapping(char*,unsigned,int[128]) __attribute__((weak));
+namespace {
+/* Existing routes remain authoritative. Extend only from the same verified Program/map. */
+bool pad_route_extension(const Pattern&p,std::vector<Route>&routes){
+ char key[128];int map[128];if(!workflow_pads_mapping||!workflow_pads_mapping(key,sizeof key,map)||p.routes().empty())return false;
+ for(const auto&r:p.routes())if(r.program_key!=key||r.pad>=128||map[r.pad]!=(int)r.source_note)return false;
+ bool used[128]{};for(unsigned pad=0;pad<128;++pad)if(map[pad]>=0){if(map[pad]>=128||used[map[pad]])return false;used[map[pad]]=true;}
+ routes=p.routes();for(unsigned pad=0;pad<128;++pad){if(map[pad]<0)continue;bool have=false;for(const auto&r:routes)if(r.pad==pad)have=true;if(have)continue;
+  Route r;r.program_key=key;r.pad=pad;r.source_note=(unsigned)map[pad];routes.push_back(r);
+ }return true;
+}
+}
+extern "C" int pt_pad_targets(unsigned index,int out[128]){if(!out)return 0;std::fill(out,out+128,-1);try{auto s=snapshot();if(index>=s->library.entries.size())return 0;const auto&p=s->library.entries[index].pattern;std::vector<Route>routes;if(!pad_route_extension(p,routes))routes=p.routes();unsigned count=0;for(const auto&r:routes)if(r.pad<128&&r.source_note<128){out[r.pad]=(int)r.source_note;}for(unsigned pad=0;pad<128;++pad)count+=out[pad]>=0;return (int)count;}catch(...){return 0;}}
+extern "C" int pt_note_number(unsigned index,int pad){try{auto s=snapshot();if(index>=s->library.entries.size())return -1;for(const auto&r:s->library.entries[index].pattern.routes())if(int(r.pad)==pad)return r.source_note;std::vector<Route>routes;if(pad_route_extension(s->library.entries[index].pattern,routes))for(const auto&r:routes)if(int(r.pad)==pad)return r.source_note;}catch(...){}return -1;}
 extern "C" int pt_pad_number(unsigned index,int note){try{auto s=snapshot();if(index>=s->library.entries.size())return -1;int pad=-1;for(const auto&r:s->library.entries[index].pattern.routes())if(int(r.source_note)==note){if(pad>=0&&pad!=int(r.pad))return -1;pad=r.pad;}return pad;}catch(...){return -1;}}
 extern "C" int pt_pattern_synth_pad(unsigned index,const char*key,unsigned carrier){try{
  if(!key||!key[0]||::strnlen(key,128)>=128||carrier>=128)return -1;
@@ -153,6 +166,9 @@ extern "C" int pt_encode(unsigned index,const pr_note*n,step_event*out){
 extern "C" int pt_commit(unsigned index,const pr_plan*plan){if(!plan||plan->removed_count>PR_MAX_EVENTS||plan->added_count>PR_MAX_EVENTS||(!plan->removed&&plan->removed_count)||(!plan->added&&plan->added_count))return 0;return edit([&](Library&l){
     if(index<l.entries.size()&&l.entries[index].link>=0)throw std::runtime_error("Seq block: edit in Seq or Select pads");
     std::vector<step_event>removed,added;if(plan->removed_count)removed.assign(plan->removed,plan->removed+plan->removed_count);if(plan->added_count)added.assign(plan->added,plan->added+plan->added_count);
+    if(index>=l.entries.size())return Result::invalid;
+    auto&p=l.entries[index].pattern;bool needs_routes=false;for(const auto&e:added){bool found=false;for(const auto&r:p.routes())if(r.source_note==e.data[32])found=true;if(!found)needs_routes=true;}
+    if(needs_routes){std::vector<Route>routes;if(!pad_route_extension(p,routes))return Result::stale;Pattern value;auto result=Pattern::restore(p.id(),p.parent(),p.revision(),p.length(),routes,p.events(),getter(),value);if(result!=Result::ok)return result;p=std::move(value);}
     return l.edit(index,plan->revision,removed,added,getter());
 });}
 extern "C" int pt_arr_info(pt_arrangement*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();out->revision=s->song.revision;out->length=s->song.length;out->tracks=s->song.tracks.size();out->clips=s->song.clips.size();out->read_only=s->mode==2||s->arr_mode==2;return 1;}catch(...){return 0;}}
@@ -258,7 +274,7 @@ extern "C" int pt_arr_duplicate(const uint64_t*ids,unsigned n,uint64_t*out){
    copies.push_back(*it);begin=std::min(begin,it->start);end=std::max(end,it->start+it->length);
   }
   bool below=false;auto delta=end-begin;
-  for(const auto&c:copies){if(c.start>library_tick_limit-delta-c.length){below=true;break;}
+  for(const auto&c:copies){if(c.start>library_tick_limit-delta-c.length||c.start+delta+c.length>a.length){below=true;break;}
    for(const auto&e:a.clips)if(c.track==e.track&&c.start+delta<e.start+e.length&&e.start<c.start+delta+c.length){below=true;break;}}
   std::vector<Id>targets;
   if(below){unsigned insert=0;
@@ -297,6 +313,14 @@ extern "C" int pt_arr_instrument(uint64_t id,pt_track_instrument*out){if(!out)re
 extern "C" int pt_arr_set_instrument(uint64_t id,const pt_track_instrument*in,uint64_t generation,uint64_t receipt){
  if(!in||in->synth>1||!generation||!receipt||!std::memchr(in->program,0,sizeof in->program))return 0;
  return arrange([&](Arrangement&a,const Library&l){if(epoch.load()!=generation||serial.load()!=receipt)return Result::stale;TrackInstrument value;value.program_key=in->program;value.pad=in->pad;value.synth=in->synth!=0;if(value.synth){unsigned count=0;for(const auto&t:a.tracks)if(t.id!=id&&t.instrument.synth)++count;if(count>=8)throw std::runtime_error("Synth instrument limit (8)");}value.output=in->output;std::copy(in->parameters,in->parameters+36,value.parameters.begin());return a.track_instrument(id,value,l);});
+}
+extern "C" int pt_arr_add_instrument_track(const char*name,const pt_track_instrument*in,uint64_t*out){
+ if(!name||!out||::strnlen(name,32)>=32||(in&&(in->synth>1||!std::memchr(in->program,0,sizeof in->program))))return 0;
+ Id id=0;int ok=edit_state([&](State&s){auto result=s.song.add_track(name,s.library,id);if(result!=Result::ok||!in)return result;
+  TrackInstrument value;value.program_key=in->program;value.pad=in->pad;value.synth=in->synth!=0;value.output=in->output;std::copy(in->parameters,in->parameters+36,value.parameters.begin());
+  if(value.synth){unsigned count=0;for(const auto&t:s.song.tracks)if(t.instrument.synth)++count;if(count>=8)throw std::runtime_error("Synth instrument limit (8)");}
+  return s.song.track_instrument(id,value,s.library);
+ });if(ok)*out=id;return ok;
 }
 extern "C" int pt_arr_audition_target(uint64_t clip,unsigned original,const char*program,unsigned*out){
  if(!program||!out||original>=128)return 0;
@@ -382,10 +406,10 @@ extern "C" int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,co
   std::vector<Route>routes;std::vector<PatternEvent>events;events.reserve(count);
   std::array<int,128>pad_for;pad_for.fill(-1);
   for(unsigned pad=0;pad<128;++pad){int n=source_notes[pad];if(n<0)continue;if(n>=128||pad_for[n]>=0)return Result::invalid;pad_for[n]=(int)pad;}
-  std::array<bool,128>used{};std::array<unsigned,128>route_index{};
+  std::array<unsigned,128>route_index{};
+  for(unsigned n=0;n<128;++n)if(pad_for[n]>=0){Route r;r.program_key=key;r.pad=(unsigned)pad_for[n];r.source_note=n;route_index[n]=(unsigned)routes.size();routes.push_back(r);}
   std::size_t total=count;for(const auto&e:s.library.entries)total+=e.pattern.events().size();if(total>max_events)return Result::limit;
   for(unsigned i=0;i<count;++i){unsigned n=notes[i].data[32];if(n>=128||pad_for[n]<0)return Result::invalid;
-   if(!used[n]){Route r;r.program_key=key;r.pad=(unsigned)pad_for[n];r.source_note=n;route_index[n]=(unsigned)routes.size();routes.push_back(r);used[n]=true;}
    PatternEvent e;e.id=i+1;e.native=notes[i];e.route=route_index[n];events.push_back(e);}
   LibraryEntry entry;entry.name="Pads MIDI";auto result=Pattern::restore(s.library.next,0,1,length,routes,events,getter(),entry.pattern);if(result!=Result::ok)return result;
   s.library.entries.push_back(std::move(entry));Id pattern=s.library.next++;++s.library.revision;

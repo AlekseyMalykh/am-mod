@@ -46,8 +46,18 @@ static void check_gate_groups(void){
  }
  pr_destroy(&p);puts("PASS single/group Pad/Tune/Chop length: unequal gates retain differences, exact bounds/reversal and unchanged packed event fields");
 }
+static void check_vertical_pad_group(void){
+ struct piano_roll p;assert(pr_init(&p,(struct pr_ops){NULL,encode,commit}));count=2;sequence[0]=note(15,120,240,3,0);sequence[1]=note(16,360,480,-4,0);++revision;reload(&p);pr_select_all(&p);
+ assert(pr_edit(&p,0,1,0,0)&&p.plan.added_count==2&&p.plan.added[0].data[32]==16&&p.plan.added[1].data[32]==17);
+ assert(pr_apply(&p));reload(&p);assert(pr_selected(&p)==2&&sequence[0].sound==16&&sequence[1].sound==17);undo(&p);assert(sequence[0].sound==15&&sequence[1].sound==16);pr_select_all(&p);
+ assert(pr_edit(&p,0,999,0,0)&&p.edit_row_delta==111&&p.plan.added[0].data[32]==126&&p.plan.added[1].data[32]==127);
+ assert(pr_edit(&p,0,p.edit_row_delta-1,0,0)&&p.edit_row_delta==110);assert(pr_edit(&p,0,-999,0,0)&&p.edit_row_delta==-15&&p.plan.added[0].data[32]==0&&p.plan.added[1].data[32]==1);
+ for(unsigned i=0;i<2;++i){struct step_event e=p.plan.added[i];e.data[32]=sequence[i].event.data[32];assert(!memcmp(&e,&sequence[i].event,sizeof e));}
+ pr_destroy(&p);puts("PASS vertical multi-pad group: A16/B01 -> B01/B02, group selection and Undo, boundary clamp preserves spacing and packed note fields");
+}
 int main(void){
  check_gate_groups();
+ check_vertical_pad_group();
  struct piano_roll p;assert(pr_init(&p,(struct pr_ops){NULL,encode,commit}));
  sequence[0]=note(0,119,50,0,0);sequence[1]=note(1,360,300,7,3);sequence[2]=sequence[1];count=3;reload(&p);
  assert(p.row_count==3&&p.rows[0]==0&&p.rows[1]==1&&p.rows[2]==127); /* Ascending numeric rows, rendered bottom-up. */

@@ -24,6 +24,7 @@ int pt_history(int direction);
 int pt_notes(unsigned,struct pr_note*,unsigned,unsigned char[128]);
 /* Pads used by actual library events; unused route-catalog entries stay free. */
 int pt_pattern_source_pads(uint64_t mask[2]);
+int pt_pad_targets(unsigned,int[128]); /* Known routes plus verified current Program mapping; UI only. */
 int pt_note_number(unsigned,int pad);
 int pt_pad_number(unsigned,int note);
 /* Return the single Synth carrier only when every stored route matches its binding. */
@@ -71,6 +72,7 @@ int pt_arr_track_move(uint64_t,unsigned);
 /* Push every row mix to the Arrange audio player (control owner). */
 void pt_arr_mix_sync(void);
 struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];};
+int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
 struct pt_track_synth {uint64_t id;unsigned output;unsigned char parameters[36];};
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
 int pt_arr_instrument(uint64_t,struct pt_track_instrument*);

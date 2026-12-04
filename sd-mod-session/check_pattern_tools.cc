@@ -12,6 +12,10 @@ static uint64_t sequence_mutes[128][2];
 extern "C" int music_sequence_mutes_get(unsigned sequence,uint64_t out[2]){
     assert(sequence<128);out[0]=sequence_mutes[sequence][0];out[1]=sequence_mutes[sequence][1];return (out[0]|out[1])!=0;
 }
+static unsigned pad_mapping_probe;
+extern "C" int workflow_pads_mapping(char*key,unsigned capacity,int notes[128]){
+ if(!pad_mapping_probe){return 0;}assert(capacity>=128);std::snprintf(key,capacity,"%s",pad_mapping_probe==2?"other":"program");std::fill(notes,notes+128,-1);notes[0]=pad_mapping_probe==3?37:36;notes[1]=pad_mapping_probe==4?36:42;return 1;
+}
 static int fail_after=-1;
 void*operator new(std::size_t size){if(fail_after==0){fail_after=-1;throw std::bad_alloc();}if(fail_after>0)--fail_after;void*p=std::malloc(size?size:1);if(!p)throw std::bad_alloc();return p;}
 void operator delete(void*p)noexcept{std::free(p);}
@@ -259,6 +263,10 @@ int main(){
         assert(pt_history(-1)&&pt_arr_info(&info)&&info.tracks==1&&info.clips==3&&pt_count()==3);
         assert(pt_arr_duplicate(&copy,1,&duplicate)&&pt_arr_clip_by_id(duplicate,&below)&&below.track==c.track&&below.start==c.start+c.length);
         assert(pt_history(-1)&&pt_count()==3);
+        assert(pt_arr_length(c.start+c.length));auto boundary_serial=pt_serial();auto boundary_length=c.start+c.length;
+        assert(pt_arr_duplicate(&copy,1,&duplicate)&&pt_arr_clip_by_id(duplicate,&below)&&below.track!=c.track&&below.start==c.start&&pt_arr_info(&info)&&info.length==boundary_length&&pt_serial()==boundary_serial+1);
+        assert(pt_history(-1)&&pt_count()==3&&pt_history(-1));
+        std::cout<<"PASS duplicate at song end: parallel copy on new row, unchanged song length and one Undo\n";
         assert(pt_arr_colours(ids,2,0x4080ff)&&pt_pattern_colour(0)==0x4080ff&&pt_pattern_colour(1)==0x4080ff&&!pt_pattern_colour(2));
         assert(pt_history(-1)&&!pt_pattern_colour(0)&&pt_history(1)&&pt_pattern_colour(0)==0x4080ff);
         pt_archive_save(nullptr,nullptr,original);Input independent(written);independent.song(arrangement_written);pt_reset();read(independent);

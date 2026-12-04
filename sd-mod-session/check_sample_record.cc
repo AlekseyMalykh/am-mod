@@ -43,6 +43,10 @@ int main(int argc,char**argv){
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);removed=sample_record_file(0);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);assert(access(removed.c_str(),F_OK));
  c.to_arrange=1;c.to_seq=1;c.sequence=0;c.limit=128;c.threshold=0;c.tap=SAMPLE_RECORD_DRY;
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_timing(120,3);sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_READY);assert(sample_record_start_tick()==2880&&sample_record_end_tick()==2885);sample_record_release(0);
+ // Re-arm audio without stopping song: input PPQ can restart at zero while song clock is in its middle.
+ c.arrange_punch=1;
+ for(int64_t at:{4800,6720}){assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_timing(120,0);sample_record_audio_commit(1,1,at);wait_for(SAMPLE_RECORD_READY);assert(sample_record_start_tick()==at&&sample_record_end_tick()==at+5);sample_record_release(0);}
+ c.arrange_punch=0;puts("PASS resumed Arrange audio uses current song clock when input recorder PPQ restarts at zero");
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);assert(sample_record_audio_begin(128,48000));sample_record_audio_commit(1,1,999);wait_for(SAMPLE_RECORD_ERROR);sample_record_release(0);
  /* Rows 3 device log: before Play (Arrange preparing playback) blocks carry no song position and must not fail the take. */
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);for(unsigned k=0;k<4;++k){assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,1,1);sample_record_audio_commit(1,0,-1);}assert(sample_record_state()==SAMPLE_RECORD_WAITING&&!*sample_record_error());

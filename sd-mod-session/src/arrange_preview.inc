@@ -72,21 +72,21 @@ static void arrange_draw_wave(void*g,const struct pt_arr_clip*c,int x,int end,in
 #pragma weak am_synth_archive_snapshot
 #define ARRANGE_NOTE_SLOTS 24
 #define ARRANGE_NOTE_MAX 384
-struct arrange_notes {uint64_t pattern,revision,epoch,used;unsigned melodic;int64_t length;unsigned count;unsigned char low,high;int64_t time[ARRANGE_NOTE_MAX],duration[ARRANGE_NOTE_MAX];unsigned char pad[ARRANGE_NOTE_MAX],source_pad[ARRANGE_NOTE_MAX];};
+struct arrange_notes {uint64_t pattern,revision,epoch,serial,used;unsigned melodic;int64_t length;unsigned count;unsigned char low,high;int64_t time[ARRANGE_NOTE_MAX],duration[ARRANGE_NOTE_MAX];unsigned char pad[ARRANGE_NOTE_MAX],source_pad[ARRANGE_NOTE_MAX];};
 static struct arrange_notes arrange_note_cache[ARRANGE_NOTE_SLOTS];
 static const struct arrange_notes*arrange_notes_for(uint64_t pattern){
     int p=pt_pattern_index(pattern);struct pt_entry e;if(p<0||!pt_info((unsigned)p,&e)||e.length<=0)return NULL;
     struct am_synth_binding binding;uint64_t binding_revision=0;unsigned mode=0,melodic=0;
     if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&binding_revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
         melodic=pt_pattern_synth_pad((unsigned)p,binding.program_key,binding.carrier)>=0;
-    uint64_t epoch=pt_epoch();
+    uint64_t epoch=pt_epoch(),serial=pt_serial();
     static uint64_t tick;++tick;struct arrange_notes*slot=arrange_note_cache;
     for(unsigned i=0;i<ARRANGE_NOTE_SLOTS;++i){struct arrange_notes*n=arrange_note_cache+i;
-        if(n->pattern==pattern&&n->revision==e.revision&&n->epoch==epoch&&n->melodic==melodic){n->used=tick;return n;}
+        if(n->pattern==pattern&&n->revision==e.revision&&n->epoch==epoch&&n->serial==serial&&n->melodic==melodic){n->used=tick;return n;}
         if(n->used<slot->used)slot=n;}
     static struct pr_note buffer[ARRANGE_NOTE_MAX];
     unsigned have=e.count<ARRANGE_NOTE_MAX?e.count:ARRANGE_NOTE_MAX;int got=e.count<=ARRANGE_NOTE_MAX?pt_notes((unsigned)p,have?buffer:NULL,have,NULL):-1;
-    slot->pattern=pattern;slot->revision=e.revision;slot->epoch=epoch;slot->melodic=melodic;slot->used=tick;slot->length=e.length;slot->count=0;slot->low=127;slot->high=0;
+    slot->pattern=pattern;slot->revision=e.revision;slot->epoch=epoch;slot->serial=serial;slot->melodic=melodic;slot->used=tick;slot->length=e.length;slot->count=0;slot->low=127;slot->high=0;
     if(got>0)for(int i=0;i<got;++i){
         int row=melodic?60+buffer[i].tune:buffer[i].sound;
         if(row<0)row=0;
