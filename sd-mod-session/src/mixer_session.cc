@@ -95,6 +95,13 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
                     for(unsigned i=1;i<5;++i)if(o[i])std::fprintf(stderr,"MIXER_LIVE_OBJECTS seen%u=%lx delta=%lld vptr=%lx\n",i,
                         (unsigned long)o[i],(long long)(o[i]-o[0]),vt(o[i]));}}}
     }
+    {   /* Arrange PCM clock lock (off the audio thread; every 3 s while it updates). */
+        static uint64_t clock_ms;static double clock_updates=-1;static unsigned clock_lines;
+        timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);uint64_t ms=static_cast<uint64_t>(t.tv_sec)*1000+t.tv_nsec/1000000;
+        if(ms-clock_ms>=3000&&clock_lines<200){clock_ms=ms;double d[6];mixer_live_arrange_clock_diag(d);
+            if(d[1]!=clock_updates&&(d[0]||d[1])){clock_updates=d[1];++clock_lines;
+                std::fprintf(stderr,"ARRANGE_PCM_CLOCK anchors=%.0f updates=%.0f native_ratio=%.6f error_samples=%.2f bpm=%.4f rate=%.1f\n",d[0],d[1],d[2],d[3],d[4],d[5]);}}
+    }
     mixer_meter_snapshot meter;
     if(mixer_live_take_meter(s->live,&meter)){
         timespec time{};clock_gettime(CLOCK_MONOTONIC,&time);

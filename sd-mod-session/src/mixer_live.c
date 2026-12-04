@@ -7,6 +7,7 @@
 #endif
 #include <stdatomic.h>
 #include <math.h>
+#include <string.h>
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #include "arrange_audio_player.h"
 #include "arrange_pcm_clock.h"
@@ -17,6 +18,16 @@ static _Thread_local const void*arrange_offline_position;
 extern int mixer_live_native_input_position(void*) __attribute__((weak));
 static int arrange_emit(void*bus,unsigned pad,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate(bus,pad,l,r,2,0)==MIXER_BUS_OK;}
 #endif
+/* Arrange PCM clock diagnostics: written by the audio owner (relaxed), read by UI. */
+static _Atomic uint64_t arrange_clock_anchors,arrange_clock_updates,arrange_clock_ratio_bits,arrange_clock_error_bits,arrange_clock_bpm_bits,arrange_clock_rate_bits;
+void mixer_live_arrange_clock_diag(double out[6])
+{
+    uint64_t v[4]={atomic_load_explicit(&arrange_clock_ratio_bits,memory_order_relaxed),atomic_load_explicit(&arrange_clock_error_bits,memory_order_relaxed),
+        atomic_load_explicit(&arrange_clock_bpm_bits,memory_order_relaxed),atomic_load_explicit(&arrange_clock_rate_bits,memory_order_relaxed)};
+    out[0]=(double)atomic_load_explicit(&arrange_clock_anchors,memory_order_relaxed);
+    out[1]=(double)atomic_load_explicit(&arrange_clock_updates,memory_order_relaxed);
+    for(unsigned i=0;i<4;++i)memcpy(out+2+i,v+i,8);
+}
 #include <stdlib.h>
 #include <string.h>
 #if ATOMIC_POINTER_LOCK_FREE != 2
@@ -116,7 +127,14 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
         else if(!offline_kit_vptr)have=mixer_live_native_position(s->epoch,position,&block)&&position[56];
         if(have){double bpm,ppq;memcpy(&bpm,position,8);memcpy(&ppq,position+40,8);
             if(isfinite(bpm)&&bpm>0&&isfinite(ppq)&&ppq>=0){double step=bpm*960./(60.*s->rate),tick=ppq*960.;
-                if(!offline_kit_vptr){int64_t frame;memcpy(&frame,position+16,8);tick=am_arrange_pcm_clock_tick(&s->arrange_clock,block,frame,tick,step,frames);}
+                if(!offline_kit_vptr){int64_t frame;memcpy(&frame,position+16,8);double nominal=step;
+                    tick=am_arrange_pcm_clock_tick(&s->arrange_clock,block,frame,tick,nominal,frames,s->rate,&step);
+                    if(tick>=0){uint64_t bits;double v=s->arrange_clock.ratio;memcpy(&bits,&v,8);atomic_store_explicit(&arrange_clock_ratio_bits,bits,memory_order_relaxed);
+                        v=s->arrange_clock.error/nominal;memcpy(&bits,&v,8);atomic_store_explicit(&arrange_clock_error_bits,bits,memory_order_relaxed);
+                        memcpy(&bits,&bpm,8);atomic_store_explicit(&arrange_clock_bpm_bits,bits,memory_order_relaxed);
+                        v=s->rate;memcpy(&bits,&v,8);atomic_store_explicit(&arrange_clock_rate_bits,bits,memory_order_relaxed);
+                        atomic_store_explicit(&arrange_clock_anchors,s->arrange_clock.anchors,memory_order_relaxed);
+                        atomic_store_explicit(&arrange_clock_updates,s->arrange_clock.updates,memory_order_relaxed);}}
                 if(tick>=0&&arrange_audio_player_render(tick,step,frames,arrange_emit,destination)<0)return 0;}}
         else s->arrange_clock.valid=0;}
 #endif

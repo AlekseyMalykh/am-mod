@@ -42,6 +42,8 @@ void mixer_live_program(const struct mixer_route_ops*,void*program,void*clock,un
  * scoped calls, matched calls, calls from another thread during an engine block,
  * scoped calls for a different Program object. */
 void mixer_live_diag(uint64_t out[7]);
+/* Arrange PCM clock: anchors, DLL updates, learned native/nominal ratio, last error (samples), bpm, rate. */
+void mixer_live_arrange_clock_diag(double out[6]);
 /* Diagnostic: bound Program and up to four other Program objects seen in scope. */
 void mixer_live_diag_objects(const struct mixer_live*,uintptr_t out[5]);
 /* Experimental pinned installer. Call pre-main/stopped only. No automatic
