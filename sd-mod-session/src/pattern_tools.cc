@@ -24,6 +24,7 @@ std::atomic<uint64_t>serial{1};
 thread_local char error[96];
 thread_local uint64_t expected_epoch;
 void need_room(State&,unsigned);
+void validate_library_setups(const Library&);
 void set_error(const char*text){std::snprintf(error,sizeof error,"%s",text);}
 am_midi_choice_get getter(){return reinterpret_cast<am_midi_choice_get>(image+0x27e4230);}
 template<class T>T field(const void*p,std::size_t n){T v;std::memcpy(&v,static_cast<const char*>(p)+n,sizeof v);return v;}
@@ -33,6 +34,7 @@ template<class F>int edit_state(F function){try{
     uint64_t generation=epoch.load();if(expected_epoch&&generation!=expected_epoch)throw std::runtime_error("Project changed: reopen Patterns");
     auto old=snapshot();if(old->mode==2||old->arr_mode==2)throw std::runtime_error("Newer song data: read only");
     auto next=std::make_shared<State>(*old);Result result=function(*next);if(result!=Result::ok)throw std::runtime_error(message(result));
+    validate_library_setups(next->library);
     result=next->song.validate(next->library);if(result!=Result::ok)throw std::runtime_error("Pattern is used by arrangement");
     next->mode=1;std::lock_guard<std::mutex>lock(mutex);if(current!=old||epoch.load()!=generation)throw std::runtime_error("Project changed: retry");
     if(serial.load()==UINT64_MAX)throw std::runtime_error("Pattern receipt exhausted");
@@ -72,6 +74,7 @@ std::shared_ptr<State>capture_archive(void*wrapper){
         if(result==Result::unsupported){next->mode=2;next->opaque=std::move(library_text);}
         else if(result!=Result::ok)throw std::runtime_error("Damaged pattern library");else next->mode=1;
     }
+    if(next->mode==1)validate_library_setups(next->library);
     if(arr_found){Result result=next->mode==2?Result::unsupported:arrangement_decode(arr_text,next->library,next->song);
         if(result==Result::unsupported){next->arr_mode=2;next->arr_opaque=std::move(arr_text);}
         else if(result!=Result::ok)throw std::runtime_error("Damaged arrangement or pattern references");else next->arr_mode=1;
@@ -528,7 +531,7 @@ bool same_pattern(const Pattern&a,const Pattern&b){
 /* r32a: Seq blocks of one sequence share one unmodified library entry, and Seq entries or empty patterns that no
  * block uses any more are dropped, so tapping sequence pads (and deleting the blocks again) cannot fill the 32-pattern library. */
 namespace {
-bool plain_link(const LibraryEntry&e){if(e.link<0||e.link>=128)return false;for(auto b:e.mask)if(b)return false;
+bool plain_link(const LibraryEntry&e){if(e.keep||e.link<0||e.link>=128)return false;for(auto b:e.mask)if(b)return false;
     char n[24];std::snprintf(n,sizeof n,"Seq %02d",e.link+1);return e.name==n;}
 bool used(const Arrangement&a,Id id){for(const auto&c:a.clips)if(c.audio_asset.empty()&&c.pattern==id)return true;return false;}
 void make_room(State&s,unsigned needed){
@@ -541,7 +544,7 @@ void make_room(State&s,unsigned needed){
                 for(auto&c:t.song.clips)if(c.audio_asset.empty()&&c.pattern==from)c.pattern=keep;
                 t.library.entries.erase(t.library.entries.begin()+j);changed=true;}else ++j;}}
     for(std::size_t i=0;i<t.library.entries.size();){const auto&e=t.library.entries[i];
-        if((e.link>=0||(e.pattern.events().empty()&&!e.part))&&!used(t.song,e.pattern.id())){ /* unused Seq entry or empty pattern */t.library.entries.erase(t.library.entries.begin()+i);changed=true;}else ++i;}
+        if(!e.keep&&(e.link>=0||(e.pattern.events().empty()&&!e.part))&&!used(t.song,e.pattern.id())){ /* unused Seq entry or empty pattern */t.library.entries.erase(t.library.entries.begin()+i);changed=true;}else ++i;}
     if(!changed||t.library.revision==UINT64_MAX||t.song.revision==UINT64_MAX)return;
     ++t.library.revision;++t.song.revision;
     if(t.song.validate(t.library)!=Result::ok)return;
@@ -765,3 +768,5 @@ extern "C" int am_arrange_render_window(const char*key,const int map[128],int64_
   std::stable_sort(notes.begin(),notes.end(),[](const step_event&a,const step_event&b){return a.time<b.time;});std::copy(notes.begin(),notes.end(),out);*count=(unsigned)notes.size();*length=end-from;return 1;
  }catch(...){return 0;}
 }
+
+#include "pattern_manager.inc"

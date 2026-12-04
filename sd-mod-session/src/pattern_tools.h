@@ -22,6 +22,18 @@ int pt_capture(const struct pr_note*,unsigned,int64_t,uint64_t,const char*,const
 int pt_extract(unsigned,int64_t,int64_t);
 int pt_variation(unsigned);
 int pt_remove(unsigned);
+/* Library actions use the displayed Store receipt; all edits are one Undo. */
+struct pt_library_item {struct pt_entry entry;unsigned uses,keep,cleanup;};
+int pt_library_info(unsigned,struct pt_library_item*);
+int pt_library_keep(uint64_t,int,uint64_t);
+int pt_library_delete(uint64_t,uint64_t);
+int pt_library_cleanup(uint64_t);
+int pt_library_save(uint64_t clip,const char*,uint64_t,uint64_t*);
+int pt_library_insert(uint64_t pattern,uint64_t track,int64_t start,int linked,uint64_t,uint64_t*);
+int pt_library_export(uint64_t pattern,uint64_t receipt,char*,size_t);
+int pt_library_files(char names[][96],unsigned);
+int pt_library_import(const char*filename,int current_kit,uint64_t receipt,uint64_t*);
+
 int pt_history(int direction);
 int pt_notes(unsigned,struct pr_note*,unsigned,unsigned char[128]);
 /* Pads used by actual library events; unused route-catalog entries stay free. */

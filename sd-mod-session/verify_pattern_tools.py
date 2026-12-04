@@ -18,6 +18,7 @@ tracked+=['src/pattern_library.h','check_track_instrument.inc']
 
 tracked+=['src/synth_values.h','src/synth_tracks.h']
 
+tracked+=['src/pattern_manager.inc', 'check_pattern_manager.inc']
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
 tracked+=['check_pattern_capacity.inc','check_pads_store.inc','src/arrange_pad_capture.h','check_overdub_store.inc','src/arrange_record_into.inc']
 before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]

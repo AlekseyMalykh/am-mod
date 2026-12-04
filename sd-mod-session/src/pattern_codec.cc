@@ -19,12 +19,13 @@ struct Reader {
 std::uint32_t checksum(const std::string&s){std::uint32_t h=2166136261u;for(unsigned char c:s)h=(h^c)*16777619u;return h;}
 }
 std::string library_encode(const Library&library){
-    bool v2=false,v3=false;for(const auto&entry:library.entries){if(entry.colour)v3=true;if(entry.link>=0)v2=true;else for(unsigned char mask:entry.mask)if(mask)v2=true;}if(v3)v2=true;
+    bool v4=false,v2=false,v3=false;for(const auto&entry:library.entries){if(entry.keep||!entry.setup.empty())v4=true;if(entry.colour)v3=true;if(entry.link>=0)v2=true;else for(unsigned char mask:entry.mask)if(mask)v2=true;}if(v4)v3=true;if(v3)v2=true;
     Writer w;w.number(library.next,8);w.number(library.revision,8);w.number(library.entries.size(),1);
     for(const auto&entry:library.entries){const auto&p=entry.pattern;
         w.number(p.id(),8);w.number(p.parent(),8);w.number(p.revision(),8);w.number(std::uint64_t(p.length()),8);w.number(entry.part,1);w.text(entry.name,63);
         if(v2){if(entry.link<-1||entry.link>127)throw std::runtime_error("Pattern link");w.number(std::uint64_t(entry.link+1),1);for(unsigned char m:entry.mask)w.number(m,1);}
         if(v3){if(entry.colour>0xffffffu)throw std::runtime_error("Pattern colour");w.number(entry.colour,3);}
+        if(v4){if(entry.setup.size()>2048)throw std::runtime_error("Pattern setup limit");w.number(entry.keep,1);w.number(entry.setup.size(),2);w.bytes+=entry.setup;}
         w.number(p.routes().size(),2);for(const auto&r:p.routes()){w.text(r.program_key,127);w.number(r.pad,1);w.number(r.source_note,1);w.number(r.mixer_bus+2,1);}
         w.number(p.events().size(),4);for(const auto&e:p.events()){
             w.number(e.id,8);w.number(e.source_snapshot,8);w.number(e.source_event,8);w.number(e.route,2);
@@ -33,11 +34,11 @@ std::string library_encode(const Library&library){
         }
     }
     if(w.bytes.size()>byte_limit)throw std::runtime_error("Pattern archive limit");
-    w.number(checksum(w.bytes),4);std::string result=v3?"AMC1 ":v2?"AMS1 ":"AMP1 ";result.reserve(6+w.bytes.size()*2);
+    w.number(checksum(w.bytes),4);std::string result=v4?"AMK1 ":v3?"AMC1 ":v2?"AMS1 ":"AMP1 ";result.reserve(6+w.bytes.size()*2);
     const char hex[]="0123456789abcdef";for(unsigned char c:w.bytes){result+=hex[c>>4];result+=hex[c&15];}result+='\n';return result;
 }
 Result library_decode(const std::string&text,am_midi_choice_get get,Library&out){
-    bool v3=!text.compare(0,5,"AMC1 "),v2=v3||!text.compare(0,5,"AMS1 ");
+    bool v4=!text.compare(0,5,"AMK1 "),v3=v4||!text.compare(0,5,"AMC1 "),v2=v3||!text.compare(0,5,"AMS1 ");
     if(!v2&&text.compare(0,5,"AMP1 "))return Result::unsupported;
     if(text.size()<6||(text.size()-6)%2||text.size()>6+2*(byte_limit+4)||text.back()!='\n')return Result::invalid;
     try{
@@ -55,7 +56,7 @@ Result library_decode(const std::string&text,am_midi_choice_get get,Library&out)
             if(!id||id>=value.next||parent>=value.next||!ids.insert(id).second||part>1||length>INT64_MAX)return Result::invalid;
             if(length>std::uint64_t(library_tick_limit))return Result::unsupported;
             LibraryEntry entry;entry.part=part;entry.name=r.text(63);
-            if(v2){auto link=r.number(1);if(link>128)return Result::invalid;entry.link=int(link)-1;for(auto&m:entry.mask)m=(unsigned char)r.number(1);}if(v3)entry.colour=(std::uint32_t)r.number(3);std::vector<Route>routes;auto nr=r.number(2);if(nr>max_routes)return Result::limit;
+            if(v2){auto link=r.number(1);if(link>128)return Result::invalid;entry.link=int(link)-1;for(auto&m:entry.mask)m=(unsigned char)r.number(1);}if(v3)entry.colour=(std::uint32_t)r.number(3);if(v4){auto keep=r.number(1),size=r.number(2);if(keep>1||size>2048||size>r.bytes.size()-r.at)return Result::invalid;entry.keep=keep;entry.setup=r.bytes.substr(r.at,size);r.at+=size;}std::vector<Route>routes;auto nr=r.number(2);if(nr>max_routes)return Result::limit;
             for(unsigned j=0;j<nr;++j){Route route;route.program_key=r.text(127);route.pad=r.number(1);route.source_note=r.number(1);route.mixer_bus=int(r.number(1))-2;routes.push_back(std::move(route));}
             /* This editor's Sound rows have one Program catalog. Preserve a
              * future multi-Program entry opaquely rather than misroute edits. */

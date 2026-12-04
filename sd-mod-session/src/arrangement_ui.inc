@@ -19,6 +19,7 @@ static void arrange_missing_refresh(const struct pt_arrangement*a){
 #include "native_meter.h"
 #include "phone_input.h"
 #include <math.h>
+static int arrange_name_return;
 static struct phone_input arrange_name;static int arrange_name_kind;static uint64_t arrange_name_target; /* menu 7: 1 pattern, 2 track */
 static uint64_t arrange_epoch,arrange_selected;
 static struct pt_arr_clip arrange_clipboard;
@@ -53,22 +54,22 @@ static int arrange_edit_row;
 static int64_t arrange_edit_cursor,arrange_edit_left;
 static const int64_t arrange_grids[]={240,480,960,1920,3840};
 /* Labels by action id; arrange_order is the grouped display order (Add / Block / Track / Song). */
-static const char*const arrange_actions[]={"Track: add","Add: pattern from library","Block: copy","Block: paste at cursor",
+static const char*const arrange_actions[]={"Track: add","Pattern library","Block: copy","Block: paste at cursor",
     "Block: move selection here","Block: extend one cycle","Block: trim end to cursor","Block: join next block",
-    "Track: mute","Track: solo","Block: delete","Song: +4 bars","Song: -4 bars","Block: open editor","Add: empty pattern","Block: make variation","Song: render to current seq","Add: current sequence","Track: delete","Block: rename pattern","Track: rename","Block: colour","Track: MIDI instrument","Track: add audio"};
-static const int arrange_order[]={17,14,1, 13,19,21,2,3,4,5,6,7,15,10, 0,23,20,22,8,9,18, 11,12,16};
+    "Track: mute","Track: solo","Block: delete","Song: +4 bars","Song: -4 bars","Block: open editor","Add: empty pattern","Block: make variation","Song: render to current seq","Add: current sequence","Track: delete","Block: rename pattern","Track: rename","Block: colour","Track: MIDI instrument","Track: add audio","Block: save to library"};
+static const int arrange_order[]={17,14,1, 13,19,21,2,3,4,5,6,7,15,10,24, 0,23,20,22,8,9,18, 11,12,16};
 static const uint32_t arrange_colours[]={0,0xffc247,0x00c8ff,0xff70b8,0x98ff00,0x8830ff,0xff6000,0x00ffb0,0xffe000,0xff4747,0x4080ff,0xffffff};
 static const char*const arrange_colour_names[]={"Automatic","Amber","Cyan","Pink","Lime","Purple","Orange","Mint","Yellow","Red","Blue","White"};
 #define ARRANGE_COLOURS ((int)(sizeof arrange_colours/sizeof *arrange_colours))
 #define ARRANGE_ORDER_COUNT ((int)(sizeof arrange_order/sizeof *arrange_order))
 /* 5i (device request): Actions is a list of groups; a group row opens or closes its items. */
 static const char*const arrange_group_name[]={"Pattern","Block","Track","Song"};
-static const int arrange_group_from[]={0,3,14,21,ARRANGE_ORDER_COUNT};
+static const int arrange_group_from[]={0,3,15,22,ARRANGE_ORDER_COUNT};
 static unsigned arrange_groups_open;
 static _Atomic unsigned arrange_wave_dirty;
 /* Visible rows: -1-g = group header, >= 0 = position in arrange_order. */
-static int arrange_action_rows(int*out){int n=0;
-    for(int g=0;g<4;++g){out[n++]=-1-g;if(arrange_groups_open&(1u<<g))for(int i=arrange_group_from[g];i<arrange_group_from[g+1];++i)out[n++]=i;}
+static int arrange_action_rows(int*out){int n=0;out[n++]=2;
+    for(int g=0;g<4;++g){out[n++]=-1-g;if(arrange_groups_open&(1u<<g))for(int i=arrange_group_from[g];i<arrange_group_from[g+1];++i)if(i!=2)out[n++]=i;}
     return n;}
 static int arrange_action_count(void){int rows[ARRANGE_ORDER_COUNT+4];return arrange_action_rows(rows);}
 static uint64_t arrange_multi[512];static unsigned arrange_multi_count;static int arrange_anchor_row;
@@ -865,16 +866,20 @@ static void arrange_release(unsigned code){
     }
     arrange_data_moved=0;repaint(screen);
 }
+static uint64_t arrange_library_receipt,arrange_library_target;
+static int arrange_library_selection;
+static char arrange_library_files[256][96];static int arrange_library_file_count;
 static void arrange_name_begin(int kind,uint64_t target,const char*current){
-    phone_init(&arrange_name,kind==1?63:31);
+    phone_init(&arrange_name,kind==2?31:63);arrange_name_return=arrange_menu>=11?11:0;
     if(!phone_sync(&arrange_name,current?current:"",current?strlen(current):0)){say("Name unavailable");return;}
     phone_enable(&arrange_name,1);arrange_name_kind=kind;arrange_name_target=target;arrange_menu=7;atomic_store(&arrange_naming,1);
     say("Pads: letters / DATA: cursor / B3: save");}
-static void arrange_name_end(void){arrange_menu=0;arrange_name_kind=0;atomic_store(&arrange_naming,0);}
+static void arrange_name_end(void){arrange_menu=arrange_name_return;if(arrange_menu==11&&arrange_name_kind==1)arrange_pick=arrange_library_selection;arrange_name_kind=0;atomic_store(&arrange_naming,0);}
 static void arrange_name_save(void){
     phone_commit(&arrange_name);char text[96];
     if(!phone_utf8(&arrange_name,text,sizeof text)||!text[0]){say("Name required");return;}
-    int ok=arrange_name_kind==1?pt_rename(arrange_name_target,text):pt_arr_rename_track(arrange_name_target,text);
+    uint64_t saved=0;int ok=arrange_name_kind==3?pt_library_save(arrange_name_target,text,pt_serial(),&saved):arrange_name_kind==1?pt_rename(arrange_name_target,text):pt_arr_rename_track(arrange_name_target,text);
+    if(ok&&saved){arrange_name_return=11;arrange_pick=pt_pattern_index(saved);arrange_library_receipt=pt_serial();}
     if(ok)arrange_name_end();
     arrange_result(ok);}
 /* Track removal is immediate and remains one Store Undo transaction.
@@ -912,7 +917,16 @@ static void arrange_execute(void){
     if(arrange_pick==19){arrange_pick=display;struct pt_entry e;int p=have_clip?pt_pattern_index(c.pattern):-1;if(p<0||!pt_info((unsigned)p,&e)){say("Select a block first");return;}arrange_name_begin(1,c.pattern,e.name);return;}
     if(arrange_pick==20){arrange_pick=display;if(!have_track){say("No track here");return;}arrange_name_begin(2,t.id,t.name);return;}
     if(arrange_pick==0||arrange_pick==23){ok=arrange_create_track(arrange_pick==23?2:0);}
-    else if(arrange_pick==1){if(!have_track){say("Add a track first");return;}if(!pt_count()){say("Create Parts in Events > Piano Roll");return;}arrange_menu=2;arrange_pick=0;return;}
+    else if(arrange_pick==1){if(arrange_play_state||(arrange_transport_state()&5u)){say("Stop playback and recording before library");return;}
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging())sample_record_arrange_close_keep();
+#endif
+arrange_menu=11;arrange_pick=0;arrange_library_receipt=pt_serial();return;}
+    else if(arrange_pick==24){if(arrange_play_state||(arrange_transport_state()&5u)){say("Stop playback and recording before saving");return;}
+#ifdef MPC_MULTI_INPUT_STAGE4
+    if(sample_record_ui_arranging())sample_record_arrange_close_keep();
+#endif
+struct pt_entry e;int p=have_clip&&!c.audio?pt_pattern_index(c.pattern):-1;if(p<0||!pt_info((unsigned)p,&e)){say("Select a MIDI block first");return;}arrange_name_begin(3,c.id,e.name);return;}
     else if(arrange_pick==2){if(!have_clip){say("No block to copy");return;}arrange_clipboard=c;arrange_menu=0;say("Copied; move cursor, Actions > Paste");return;}
     else if(arrange_pick==3){if(!have_track||(!arrange_clipboard.pattern&&!arrange_clipboard.audio)){say("Copy a block first");return;}ok=pt_arr_paste_independent(&arrange_clipboard,t.id,arrange_cursor,&id);if(ok)arrange_selected=id;}
     else if(arrange_pick==4){if(!have_clip||!have_track){say("Select a block, then choose destination");return;}ok=pt_arr_move(c.id,t.id,arrange_cursor);}
@@ -937,9 +951,11 @@ static void arrange_execute(void){
     if(ok)arrange_menu=0;
     arrange_result(ok);
 }
+#include "arrange_library_ui.inc"
 static int arrange_button(unsigned code,int shifted){
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
     pt_expect_epoch(arrange_epoch);
+    if(arrange_menu>=11&&arrange_library_button(code,shifted)){repaint(screen);return 1;}
     if(arrange_loop_edit){
         if(code==B1)arrange_loop_edit=0;
         else if(code==B2)arrange_selection_loop_bounds(&arrange_loop_draft_start,&arrange_loop_draft_end);
@@ -1025,7 +1041,7 @@ static int arrange_button(unsigned code,int shifted){
             else say(sample_record_ui_notice()[0]?sample_record_ui_notice():"Recorder not ready");
             arrange_record_start_at=-1;repaint(screen);return 1;}
         if(code==0x52&&busy_rec&&!(now_ms()<arrange_play_forward_until)){say("Recording: Stop or Seq Rec ends the take");return 1;}
-        if(sample_record_ui_minimized()&&arrange_menu!=9&&arrange_menu!=10){
+        if(sample_record_ui_minimized()&&arrange_menu!=9&&arrange_menu!=10&&arrange_menu<11){
             if((code==B3&&!shifted)||(code==B1&&shifted)){sample_record_ui_minimize(0);repaint(screen);return 1;}
             if(code==B2){arrange_follow^=1;say(arrange_follow?"Follow playhead on":"Follow playhead off");repaint(screen);return 1;}
             if(code==B1){if(busy_rec)say("Recording: Stop finishes first");else sample_record_arrange_close_keep();repaint(screen);return 1;}
@@ -1279,6 +1295,7 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
         else{int max=a.tracks>(unsigned)arrange_rows?(int)a.tracks-arrange_rows:0;arrange_top=max-(int)value*max/127;}
         repaint(screen);return 1;}
     if(arrange_data_held&&!arrange_menu&&(cc==DATA_ENCODER||cc==0x14)&&!shifted){arrange_data_moved=1;arrange_range=1;arrange_selected=0;}
+    if(arrange_menu>=11){int n=arrange_library_count();if(n){if(cc==DATA_ENCODER)arrange_pick=arrange_clamp(arrange_pick+delta,0,n-1);else if(cc==0x14||cc==K1)arrange_pick=ui_list_fader(value,n-1);}repaint(screen);return 1;}
     if(arrange_menu){int n=arrange_menu==1?arrange_action_count():arrange_menu==2?(int)pt_count():arrange_menu==4?arrange_new_count+1:arrange_menu==8?ARRANGE_COLOURS:arrange_menu==9?130:arrange_menu==10?33:0;
         if(n){if(cc==DATA_ENCODER)arrange_pick=arrange_clamp(arrange_pick+delta,0,n-1);else if(cc==0x14)arrange_pick=ui_list_fader(value,n-1);else if(cc==K1)arrange_pick=(int)value*(n-1)/127;}
     }else if(cc==DATA_ENCODER){
@@ -1365,18 +1382,19 @@ static void arrange_paint(void*g){
 #ifdef MPC_MULTI_INPUT_STAGE4
     mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?(arrange_follow?"Follow On":"Follow Off"):
 #endif
-    arrange_loop_edit?"Selection":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
+    arrange_loop_edit?"Selection":arrange_menu==11?"Actions":arrange_menu>=12?"Back":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
 #ifdef MPC_MULTI_INPUT_STAGE4
     mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?"Recorder":
 #endif
-    arrange_loop_edit?"Apply":arrange_menu==7||arrange_menu==10?"Save":arrange_editing?"Apply":arrange_menu==3||arrange_menu==6?"Delete":arrange_menu?"Choose":atomic_load(&export_shift)?"New block":"Actions",214,4,106,25,13);(void)have_under;
-    text_at(g,arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?"Track Synth":arrange_menu==9?"MIDI instrument":arrange_menu==7?(arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
+    arrange_loop_edit?"Apply":arrange_menu==13?"Delete":arrange_menu==14?"Clean":arrange_menu==16?"Import":arrange_menu==11&&(unsigned)arrange_pick<pt_count()?"Insert copy":arrange_menu==7||arrange_menu==10?"Save":arrange_editing?"Apply":arrange_menu==3||arrange_menu==6?"Delete":arrange_menu?"Choose":atomic_load(&export_shift)?"New block":"Actions",214,4,106,25,13);(void)have_under;
+    text_at(g,arrange_menu>=11?"Pattern library":arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?"Track Synth":arrange_menu==9?"MIDI instrument":arrange_menu==7?(arrange_name_kind==3?"Save block to library":arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
     if(!arrange_menu){ /* 5i: playhead (or cursor) position and tempo in the title row */
         int64_t at=arrange_cursor;if(arrange_play_state==2&&arrange_transport_backend.clock){unsigned run=0;int64_t tick=arrange_transport_clock(NULL,&run);if(run&&a.length>0)at=arrange_song_tick(tick)%a.length;}
         char pos[24],info[48];arrange_bbt(at,pos,sizeof pos);float bpm=0;
         if(arrange_bpm(&bpm))snprintf(info,sizeof info,"%s  %.2f BPM",pos,bpm);else snprintf(info,sizeof info,"%s",pos);
         colour(g,arrange_play_state==2?0xffffffffu:0xffaaaaaau);text_at(g,info,150,31,162,16,12,0x22);}
-    if(arrange_menu==7){char view[160];phone_view(&arrange_name,22,view,sizeof view);
+    if(arrange_menu>=11){arrange_library_paint(g);}
+    else if(arrange_menu==7){char view[160];phone_view(&arrange_name,22,view,sizeof view);
         for(unsigned i=0;i<16;++i)atomic_store(&arrange_name_lights[i],phone_light(&arrange_name,i+1)); /* pad letters, as in the Mixer rename */
         {int pads=arrange_name.enabled;colour(g,pads?0xffffc247u:0xff303030u);rect(g,230,58,82,22); /* K1 = input type, highlighted like the Mixer */
          colour(g,pads?0xff000000u:0xffffffffu);text(g,pads?"K1: Pads":"K1: Encoder",230,58,82,22,12);}
@@ -1530,8 +1548,8 @@ static void arrange_paint(void*g){
             colour(g,0xffffffffu);text_at(g,labels[k],x+4,213,97,11,10,0x21);
             colour(g,0xffffc247u);text_at(g,value[k],x+4,226,97,12,11,0x21);}
     }else{
-        colour(g,0xffaaaaaau);text_at(g,arrange_menu==7?"":"DATA / Fader: choose",6,199,308,15,11,0x21);
-        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu==7?"Rename: Mod text input":arrange_menu==10?"K1 value / DATA edit / B3 save / B1 cancel":arrange_menu==9?(arrange_pick==0?"Own Synth for this track / B3: edit":arrange_pick==1?"Keep each pattern instrument":"MIDI uses this pad sound and Mixer route"):"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
+        colour(g,0xffaaaaaau);text_at(g,arrange_menu==7||arrange_menu>=11?"":"DATA / Fader: choose",6,199,308,15,11,0x21);
+        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu>=11?"DATA choose / B2 actions / B3 select":arrange_menu==7?"Rename: Mod text input":arrange_menu==10?"K1 value / DATA edit / B3 save / B1 cancel":arrange_menu==9?(arrange_pick==0?"Own Synth for this track / B3: edit":arrange_pick==1?"Keep each pattern instrument":"MIDI uses this pad sound and Mixer route"):"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
     }
 #ifdef MPC_MULTI_INPUT_STAGE4
     extern void rear_ui_keys_paint_compact(const struct resample_painter*) __attribute__((weak));

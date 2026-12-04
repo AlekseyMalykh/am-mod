@@ -5,6 +5,8 @@
 #define SONG_UI_PROOF_MAIN sequential_main
 #include "check_song_ui.c"
 #undef SONG_UI_PROOF_MAIN
+static char pattern_library_root[1024];
+int am_midi_file_root(char*out,size_t size){return pattern_library_root[0]&&snprintf(out,size,"%s",pattern_library_root)>0&&strlen(pattern_library_root)<size;}
 static int empty_sequence_fixture;
 int step_native_read_seq(void*sequencer,int slot,struct step_event*out,unsigned cap,unsigned*count,int64_t*length,const char**key,int map[128]){
  (void)sequencer;(void)out;(void)cap;if(!empty_sequence_fixture)return -1;
@@ -108,7 +110,7 @@ int main(int argc,char**argv){
     stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
     draw_trace=fopen(argv[2],"w");assert(draw_trace);shot();
     action(0);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==1);
-    action(1);assert(arrange_menu==2);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
+    action(1);assert(arrange_menu==11);press(B2,0);assert(arrange_menu==12);turn(DATA_ENCODER,1,0);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
     phase="Chop inside pinned block, paired edges, shared history";
     turn(DATA_ENCODER,3,0);assert(arrange_cursor==2880);shot();press(0x4b,0);assert(pt_arr_info(&a)&&a.clips==2);shot();
     struct pt_arr_clip right,left;assert(arrange_clip(arrange_selected,&right)&&right.start==2880&&right.offset==2880&&right.length==4800);
@@ -168,7 +170,7 @@ int main(int argc,char**argv){
     int previous_pick=0;for(unsigned value=127;value>0;--value){turn(0x14,value,0);assert(arrange_pick>=previous_pick);previous_pick=arrange_pick;}
     turn(0x14,0,0);assert(arrange_pick==arrange_action_count()-1);drawn_menu_rows=0;shot();assert(drawn_menu_rows==6&&thumb_y+thumb_h==194);
     turn(K1,0,0);assert(arrange_pick==0);turn(K1,127,0);assert(arrange_pick==arrange_action_count()-1);
-    press(B1,0);action(1);assert(arrange_menu==2);shot();press(B1,0);
+    press(B1,0);action(1);assert(arrange_menu==11);shot();press(B1,0);
     fclose(draw_trace);draw_trace=timeline_trace;
     phase="Range selected by Shift B2 survives DATA confirmation and repeated clicks";
     struct pt_arr_clip range_a,range_b;assert(pt_arr_clip_at(0,&range_a)&&pt_arr_clip_at(1,&range_b));
@@ -348,6 +350,7 @@ int main(int argc,char**argv){
     assert(pt_arr_copy_independent(cache_base,cache_clip.track,3840,&cache_copy)&&pt_arr_clip_by_id(cache_copy,&cache_clip));uint64_t cached_pattern=cache_clip.pattern;const struct arrange_notes*cached=arrange_notes_for(cached_pattern);assert(cached&&cached->count==1);
     assert(pt_history(-1)&&pt_arr_new_pattern(0,0,0,3840,&cache_empty)&&pt_arr_clip_by_id(cache_empty,&cache_clip)&&cache_clip.pattern==cached_pattern);cached=arrange_notes_for(cached_pattern);assert(cached&&!cached->count);
     puts("PASS empty thumbnail after Undo/id reuse: cached notes do not leak into a new empty pattern");
+    #include "check_arrange_library.inc"
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

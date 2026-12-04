@@ -7,6 +7,12 @@
 #include <cstdlib>
 #include <new>
 #include <stdexcept>
+#include <cstdio>
+#include <fstream>
+#include <unistd.h>
+#include <sys/stat.h>
+static std::string pattern_test_root;
+extern "C" int am_midi_file_root(char*out,size_t size){if(pattern_test_root.empty())return 0;return std::snprintf(out,size,"%s",pattern_test_root.c_str())>0&&pattern_test_root.size()<size;}
 using namespace am_pattern;
 static uint64_t sequence_mutes[128][2];
 extern "C" int music_sequence_mutes_get(unsigned sequence,uint64_t out[2]){
@@ -304,5 +310,6 @@ int main(){
 #include "check_pads_store.inc"
 #include "check_overdub_store.inc"
 #include "check_pattern_capacity.inc"
+#include "check_pattern_manager.inc"
 return 0;
 }
