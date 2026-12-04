@@ -493,6 +493,9 @@ int sample_record_arrange_begin(void){
   arrange_record_take=1;arrange_record_epoch=pt_epoch();arrange_record_revision=a.revision;arrange_record_from=arrange_audio_loop_from;
   if(!arrange_play_state)arrange_play_start(arrange_audio_loop_from);
   if(!arrange_play_state){arrange_audio_loop=arrange_record_take=0;return 0;}
+  /* The last saved pass becomes selected and can be shorter than the loop.
+   * Keep the accepted recording window after transport Stop and on next Play. */
+  arrange_loop_start=arrange_audio_loop_from;arrange_loop_end=arrange_audio_loop_to;arrange_loop_explicit=1;
   sample_record_ui_minimize(1);say("REC audio loop: new track per lap / Stop saves now");return 1;
  }
  if(arrange_play_state==2){ /* punch-in: playback goes on, the take starts at the current position */
