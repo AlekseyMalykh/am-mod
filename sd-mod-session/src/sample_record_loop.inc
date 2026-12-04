@@ -60,7 +60,11 @@ void loop_audio_commit(int good,int playing){
    waiting=false;rec.tick.store(0);rec.state.store(SAMPLE_RECORD_RUNNING,std::memory_order_release);}
   if(write-read>=ring_size){rec.failure.store(OVERFLOW);break;}
   for(unsigned g=0;g<rec.count;++g)for(unsigned ch=0;ch<2;++ch)rec.ring[((write&(ring_size-1))*3+g)*2+ch]=finite(rec.mix[g][ch][n]);
-  ++write;rec.loop_duration+=stride;
+  ++write;
+  /* Compensate per-sample rounding: at 44.1kHz an eight-beat pass otherwise
+   * ends 2.5e-8 ticks short and incorrectly waits for one more audio frame. */
+  double increment=stride-rec.loop_duration_error,next_duration=rec.loop_duration+increment;
+  rec.loop_duration_error=(next_duration-rec.loop_duration)-increment;rec.loop_duration=next_duration;
   if(rec.loop_duration+1e-8>=rec.config.loop_ticks){rec.loop_duration-=rec.config.loop_ticks;rec.loop_boundaries[rec.loop_pass].store(write,std::memory_order_release);++rec.loop_pass;rec.loop_completed.store(rec.loop_pass,std::memory_order_release);if(rec.stop.load()||rec.loop_pass>=rec.config.loop_count)rec.loop_done.store(1);}
   if(write>=rec.config.limit)rec.loop_done.store(1);
  }
