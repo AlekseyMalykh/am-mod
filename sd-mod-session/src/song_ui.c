@@ -1086,6 +1086,7 @@ void song_ui_tick(void)
         else report("ARRANGE return failed: Song navigation unavailable");
     }
     arrange_sequence_restore_tick();
+    arrange_slot_guard_tick();
     song_ui_prepare_editor();
     /* Leaving Song while Arrange plays (Mixer etc.): keep playing and keep Arrange for the return. */
     if(!v){

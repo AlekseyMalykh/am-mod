@@ -55,7 +55,7 @@ r32d-controls1 добавляет velocity 0–127, видимые границ�
 
 Б. БЛИЖАЙШИЙ СОГЛАСОВАННЫЙ ПОРЯДОК
 
-Кандидат r32d-rows2 / Am MOD Rows 2 (4 декабря): исправлена регрессия Rows 1 — отсчёт мода попадал в обычную запись Seq/Sample (у Arrange теперь свой Count-in, 1 bar; Sample/Seq снова Off); Shift+DATA везде масштаб (блок не сдвигается); Pad Bank + K в Tracks сбрасывает Level/Pan/Out; Key/Scale/Tempo: B1 Cancel, B3 Apply. Не исправлены: Seq 128 после выхода из Arrange (нужен журнал), повторное включение MIDI Loop Overdub во время игры (в перестройке рекордера). Инструкция: docs/ARRANGE_ROWS2.ru.md.
+Кандидат r32d-rows2 / Am MOD Rows 2 (4 декабря): исправлена регрессия Rows 1 — отсчёт мода попадал в обычную запись Seq/Sample (у Arrange теперь свой Count-in, 1 bar; Sample/Seq снова Off); Shift+DATA везде масштаб (блок не сдвигается); Pad Bank + K в Tracks сбрасывает Level/Pan/Out; Key/Scale/Tempo: B1 Cancel, B3 Apply. Seq 128 после Arrange: по журналу Song выбирал 128 при возврате (1→128) — добавлена защита, служебная секвенция не остаётся текущей. Не исправлено: повторное включение MIDI Loop Overdub во время игры (в перестройке рекордера). Инструкция: docs/ARRANGE_ROWS2.ru.md.
 
 Кандидат r32d-rows1 / Am MOD Rows 1 (4 декабря): у строк Level/Pan/Out (Master / A–H / Pad route для старых проектов) в заголовке, K1–K3 в Tracks, перестановка строк удержанием Note Repeat, Count-in 1 bar по умолчанию, Resample не пишется в Arrange. Программные проверки и сборка пройдены, записан на карту (backup 20261204-045021), аппаратная проба впереди. Инструкция: docs/ARRANGE_ROWS1.ru.md.
 

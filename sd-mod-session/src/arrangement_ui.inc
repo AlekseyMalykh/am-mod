@@ -1516,3 +1516,21 @@ int song_ui_reset_knob(unsigned column,unsigned shift){(void)shift;
     if(column==0){level=0;}else if(column==1){pan=0;}else{out=0;}
     if(pt_arr_track_mix(t.id,out,level,pan))say(column==0?"Level reset: 0 dB":column==1?"Pan reset: centre":"Out reset: Master");
     repaint(screen);return 1;}
+
+/* Device log 4 Dec 2026 (Rows 1): after Arrange stopped, returning to Song made the
+ * stock Song screen select the service Seq 128 (SEQ_SELECT_PROBE 1->128); Play in
+ * Mixer/Sample then played Seq 128 as an ordinary sequence. Outside Arrange playback
+ * and export, the service slot never stays the current sequence. UI thread only. */
+static int arrange_last_user_seq=-1;
+static void arrange_slot_guard_tick(void){
+    if(arrange_play_state||arrange_export_pending||atomic_load(&arrangement_editor)||atomic_load(&arrange_service_busy)||arrange_restore_selection>=0)return;
+    unsigned tr=step_native_transport_state?step_native_transport_state():0;if(tr&5u)return;
+    struct song_ref r;if(!song_ref_any(&r)||!r.sequencer)return;
+    int current=FN(0x2909ce0,int(*)(void*))(r.sequencer);
+    if(current>=0&&current<ARRANGE_SLOT){arrange_last_user_seq=current;return;}
+    if(current!=ARRANGE_SLOT)return;
+    int back=arrange_last_user_seq>=0?arrange_last_user_seq:0;
+    void *seq=FN(0x2909be0,void*(*)(void*,int))(r.sequencer,back);if(!seq)return;
+    FN(0x13cf750,void(*)(void*,void*))((char*)r.sequencer+0x178,seq);
+    char msg[96];snprintf(msg,sizeof msg,"ARRANGE_SEQUENCE guard restored=%d",back+1);report(msg);
+}
