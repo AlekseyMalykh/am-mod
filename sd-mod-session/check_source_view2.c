@@ -9,7 +9,7 @@
 #include "src/rear_audio.h"
 static unsigned fixture_input_mode;
 unsigned rear_setting(unsigned ch,unsigned field){return field==REAR_MODE?fixture_input_mode:legacy_view_rear_setting(ch,field);}
-static unsigned mix_labels;
+static unsigned mix_labels,choice_probe,choice_left,choice_right;
 static int selected_input=1;
 int rear_native_source(void){return selected_input;}
 static unsigned compare_strip;
@@ -17,7 +17,7 @@ static uint64_t strip_hash;
 static void hash_number(uint64_t value){strip_hash=(strip_hash^value)*UINT64_C(1099511628211);}
 static void hash_geometry(int x,int y,int w,int h,uint32_t colour){hash_number((unsigned)x);hash_number((unsigned)y);hash_number((unsigned)w);hash_number((unsigned)h);hash_number(colour);}
 static unsigned input_spectrum,source_layout_probe,left_rail,right_meter,pan_knob,output_knob;
-static void source_rect(void*u,int x,int y,int w,int h,uint32_t colour){if(compare_strip&&x<80&&y>=36&&y<198){hash_number(1);hash_geometry(x,y,w,h,colour);}if(colour==0xff386477u)++input_spectrum;if(source_layout_probe){if(x==20&&y==106&&w==5&&h==86)++left_rail;if(x==111&&w==156&&h==12)++right_meter;}r(u,x,y,w,h,colour);}
+static void source_rect(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==112){if(x==160)++choice_left;if(x==298)++choice_right;}if(compare_strip&&x<80&&y>=36&&y<198){hash_number(1);hash_geometry(x,y,w,h,colour);}if(colour==0xff386477u)++input_spectrum;if(source_layout_probe){if(x==20&&y==106&&w==5&&h==86)++left_rail;if(x==111&&w==156&&h==12)++right_meter;}r(u,x,y,w,h,colour);}
 static void source_text(void*u,const char*text,int x,int y,int w,int h,unsigned size,uint32_t ink,int centre){
  if(!strcmp(text,"L+R Mix"))++mix_labels;
  if(compare_strip&&x<80&&y>=36&&y<198){hash_number(2);hash_geometry(x,y,w,h,ink);hash_number(size);hash_number((unsigned)centre);for(const char*q=text;*q;++q)hash_number((unsigned char)*q);hash_number(0);}
@@ -42,5 +42,9 @@ int main(int argc,char**argv){
  /* The original Input FX EQ gets the same visible right-only input spectrum. */
  model.input=model.source[0];s.source_page=0;s.master=2;s.input_tab=1;input_spectrum=0;paint_trace(argv[1],"input-eq-right",&s,&painter);assert(input_spectrum);
  model.input.fx_bypass=1;input_spectrum=0;paint_trace(argv[1],"input-eq-right-bypass",&s,&painter);assert(input_spectrum);
+ s.source_page=2;s.source_tab=2;s.page=MIXER_OVERVIEW;s.master=0;s.fx_parameters=0;s.cursor=1;
+ choice_probe=1;for(unsigned value=0;value<=2;++value){s.input_edit=1;s.input_value=value;choice_left=choice_right=0;mixer_view_paint(&s,&painter);assert(choice_left==(value>0)&&choice_right==(value<2));}
+ s.input_edit=0;choice_left=choice_right=0;mixer_view_paint(&s,&painter);assert(!choice_left&&!choice_right);choice_probe=0;
+ puts("PASS finite choice painter: first/right, middle/both, last/left, inactive/none; bounded text");
  puts("PASS source MIX/FX/Route and EQ painter fit 320x240; quiet right-only Input FX EQ draws an input spectrum, including bypass");return 0;
 }

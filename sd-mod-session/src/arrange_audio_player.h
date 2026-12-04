@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 /* Control owner. Assets are relative to directory. 0 loading, 1 published, -1 refused.
+ * Absent files are silent windows; malformed files still refuse preparation.
  * Publication preserves the previous graph on failure; no pad or sample is edited. */
 int arrange_audio_player_prepare(const struct arrange_audio_window*,const char assets[][128],unsigned,
  const char*directory,uint64_t epoch,uint64_t receipt,int64_t length,int looping);

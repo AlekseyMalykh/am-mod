@@ -1,3 +1,4 @@
+#define AM_ARRANGE_AUDIO_DIRECTORY "/tmp"
 /* Real SongScreen hook + production Arrange overlay, native graphics/model
  * fixtures. Runs the entire existing Sequential/Export regression first. */
 #define MPC_PATTERN_TOOLS_TRIAL 1
@@ -40,12 +41,13 @@ static int drawn_menu_rows,thumb_y,thumb_h,grid_probe,grid_lines_seen;
 static unsigned char grid_positions[320];
 static int grid_value_seen,swatch_probe,swatches_drawn;
 static unsigned preview_note_probe,preview_note_count;static int preview_note_y[16],preview_note_w[16];
+static unsigned missing_labels;
 static unsigned loop_probe,loop_fills;static unsigned char loop_boundaries[320];
 static void ink(void*g,uint32_t c){(void)g;trace_ink=c;}
 static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(loop_probe){if(trace_ink==0xff70c8dfu&&w==2&&y==47&&h==150)loop_boundaries[x]=1;if(trace_ink==0xff172c36u||trace_ink==0xff293c46u)++loop_fills;}if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
 static void font_make(uint64_t*f,int face,float size){(void)face;*f=0;trace_size=size;}
 static void label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
-    (void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
+    (void)g;(void)s;(void)lines;(void)scale;if(!strcmp(drawn,"No audio"))++missing_labels;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
     if((x==11||x==25)&&y>=62&&y<194&&h==22)++drawn_menu_rows;
     if(x==110&&y==226&&!strcmp(drawn,"0.25 beat"))grid_value_seen=1;
     if(draw_trace)fprintf(draw_trace,"T %d %d %d %d %08x %.1f @%x %s\n",x,y,w,h,trace_ink,trace_size,flags,drawn);
@@ -326,6 +328,18 @@ int main(int argc,char**argv){
     arrange_play_state=arrange_play_looping=0;assert(!arrange_visible_loop(&loop_from,&loop_to));
     loop_fills=0;memset(loop_boundaries,0,sizeof loop_boundaries);shot();assert(!loop_fills);loop_probe=0;
     puts("PASS Loop visuals: shaded window, ruler-spanning boundary lines, offscreen edge clipping, bar-snapped stopped range, frozen exact playback/recording range and Loop Off");
+    struct pt_arrangement missing_before;assert(pt_arr_info(&missing_before));
+    struct pt_arr_audio_take missing_take={.track=missing_before.tracks,.pad=5,.sources=2,.rate=44100,.frames=44100,.length=3840};
+    snprintf(missing_take.asset,sizeof missing_take.asset,"am-mod-missing-ui-%ld.wav",(long)getpid());
+    char missing_path[256];snprintf(missing_path,sizeof missing_path,"/tmp/%s",missing_take.asset);unlink(missing_path);
+    uint64_t missing_id=0;unsigned missing_tracks[3];assert(pt_arr_add_audio(&missing_take,1,pt_epoch(),missing_before.revision,&missing_id,missing_tracks));
+    arrange_missing_at=0;arrange_tick();assert(arrange_audio_missing(missing_id));
+    struct pt_arr_clip missing_clip;assert(pt_arr_clip_by_id(missing_id,&missing_clip));arrange_row=arrange_track_index(missing_clip.track);arrange_top=arrange_row;arrange_left=0;arrange_span=7680;arrange_menu=arrange_track_focus=0;
+    missing_labels=0;shot();assert(missing_labels);
+    FILE*restored=fopen(missing_path,"wb");assert(restored);fputs("present",restored);fclose(restored);arrange_missing_at=0;arrange_tick();assert(!arrange_audio_missing(missing_id));
+    unlink(missing_path);arrange_missing_at=0;arrange_tick();assert(arrange_audio_missing(missing_id));
+    struct pt_arr_clip retained;assert(pt_arr_clip_by_id(missing_id,&retained)&&retained.start==missing_clip.start&&retained.length==missing_clip.length);
+    puts("PASS missing audio UI: visible No audio block, delete/restore refreshed outside per-block painting, timeline and Store preserved");
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

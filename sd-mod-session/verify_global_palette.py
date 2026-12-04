@@ -5,6 +5,7 @@ R=Path(__file__).resolve().parent
 O=R/'build/global-palette';O.mkdir(parents=True,exist_ok=True)
 sources=['check_global_palette.c','check_palette_banks_ui.c','src/music_ui.c','src/music_settings.c','src/music_settings.h','src/mixer_model.c','src/mixer_model.h','src/phone_input.c']
 sources+=['src/usb_drive_lights.h','src/music_ui.h']
+sources+=['src/ui_choice_arrows.h']
 hashes={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in sources}
 for architecture,cc,runner in [('host','gcc',[]),('arm','aarch64-linux-gnu-gcc',['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808'])]:
  for mode,extra in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:

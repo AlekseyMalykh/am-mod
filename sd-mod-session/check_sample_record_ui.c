@@ -15,6 +15,7 @@ int am_synth_record_mode_set(unsigned mode){if(mode>1)return 0;synth_record_mode
 static struct sample_record_config started;
 static unsigned starts,overwrite,occupied,native_busy,cancelled,done,notes,source=1,keys,waiting,pending,unready,generation=1;
 static unsigned bank_probe,bank_used[8];
+static unsigned choice_probe,choice_left,choice_right;
 static unsigned blue,replace_text,meters,solo_text,to_seq_text,recording_text;
 static unsigned keyboard_controls,keyboard_paints;
 int rear_ui_keys_control(unsigned cc,unsigned v,unsigned s){(void)v;(void)s;if(cc<0x10||cc>0x12)return 0;++keyboard_controls;return 1;}
@@ -48,7 +49,7 @@ uint32_t music_led_correct(uint32_t rgb){return rgb;}
 uint32_t music_user_rgb(unsigned raw){(void)raw;return 0xff0000;}
 int music_pad_colour(unsigned pad){(void)pad;return 0;}
 int music_pad_lighting_mode(void){return 0;}
-static void r(void*u,int x,int y,int w,int h,uint32_t colour){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);if(h==3&&colour==0xff1fd8a0u)++meters;if(colour==0xff00c8ffu)++blue;if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,colour);}
+static void r(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==68){if(x==161)++choice_left;if(x==299)++choice_right;}(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);if(h==3&&colour==0xff1fd8a0u)++meters;if(colour==0xff00c8ffu)++blue;if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,colour);}
 static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strcmp(s,"To Seq");recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
 static void button(unsigned code){assert(sample_record_ui_button(code,1));assert(sample_record_ui_button(code,0));}
 static void shifted(unsigned code){assert(sample_record_ui_button_at(code,1,1));assert(sample_record_ui_button_at(code,0,1));}
@@ -60,6 +61,13 @@ int main(int argc,char**argv){
  assert(argc==2);(void)argv;mixer_defaults(&model);pending=1;sample_record_ui_tick(1);sample_record_ui_control(0x12,127,0);pending=0;sample_record_ui_tick(1);
  /* Button starts with Auto, and never reuses occupied or Arrange-reserved pads. */
  occupied=3;reserved_pads[0]=1u<<2;button(0x0e);assert(starts==1&&started.row[1].pad==3);finish_fixture();
+ /* Exercise Settings through the real encoder, including draft cancellation. */
+ struct resample_painter choice_painter={NULL,r,t};button(0x0c);button(0x6f);choice_probe=1;
+ choice_left=choice_right=0;sample_record_ui_paint(&choice_painter);assert(choice_left==1&&choice_right==1);
+ sample_record_ui_control(0x64,127,0);choice_left=choice_right=0;sample_record_ui_paint(&choice_painter);assert(!choice_left&&choice_right==1);
+ sample_record_ui_control(0x64,2,0);choice_left=choice_right=0;sample_record_ui_paint(&choice_painter);assert(choice_left==1&&!choice_right);
+ sample_record_ui_control(0x64,127,0);button(0x6f);button(0x0c);choice_probe=0;
+ puts("PASS Recorder choice arrows follow real encoder: first/right, middle/both, last/left");
  /* Enable split inputs and Synth using the real staged settings. */
  button(0x0c);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_tick(1);
  sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);button(0x0c);assert(sample_record_ui_synth_enabled()&&model.source_split);

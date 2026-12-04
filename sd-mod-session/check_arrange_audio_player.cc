@@ -30,7 +30,16 @@ int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[
  w.start=3;assert(prepare(&w,assets,1,argv[1],1,3)==1);o=render(2,4);assert(o.l[0]==0&&o.l[1]==.25f&&o.l[3]==.5f);
  // Same Store receipt, different seek/window: do not reuse the previous graph.
  w.first=4;w.end=8;assert(prepare(&w,assets,1,argv[1],1,3)==1);o=render(3,2);assert(o.l[0]==.5f&&o.l[1]==.625f);
- char bad[1][128]={"missing.wav"};assert(prepare(&w,bad,1,argv[1],1,4)==-1);assert(strstr(arrange_audio_player_error(),"missing"));o=render(3,2);assert(o.l[0]==.5f); // failure preserves audible old graph
+ char bad[1][128]={"missing.wav"};std::remove((std::string(argv[1])+"/missing.wav").c_str());
+ assert(prepare(&w,bad,1,argv[1],1,4)==1);o=render(3,2);assert(!o.calls); // all missing is a valid silent song
+ assert(prepare(&w,assets,1,argv[1],1,4)==1);o=render(3,2);assert(o.l[0]==.5f);
+ assert(std::remove(file.c_str())==0);assert(prepare(&w,assets,1,argv[1],1,4)==1);o=render(3,2);assert(!o.calls);
+ wav(file);assert(prepare(&w,assets,1,argv[1],1,4)==1);o=render(3,2);assert(o.l[0]==.5f); // restored file, same epoch/receipt
+ arrange_audio_window mixed[2]={w,w};mixed[0].track=mixed[1].track=9;mixed[1].clip=2;mixed[1].start=2;
+ char mixed_assets[2][128]={"take.wav","missing.wav"};assert(prepare(mixed,mixed_assets,2,argv[1],1,40)==1);o=render(3,2);assert(o.calls==1&&o.l[0]==.5f); // no phantom crossfade
+ char invalid[1][128]={"../take.wav"};assert(prepare(&w,invalid,1,argv[1],1,41)==-1);o=render(3,2);assert(o.l[0]==.5f);
+ std::string corrupt=std::string(argv[1])+"/corrupt.wav";{std::ofstream f(corrupt);f<<"broken";}
+ char corrupt_asset[1][128]={"corrupt.wav"};assert(prepare(&w,corrupt_asset,1,argv[1],1,42)==-1);o=render(3,2);assert(o.l[0]==.5f); // real failures preserve previous graph
  // Same asset name in a new project must load new PCM.
  wav(file,-1);assert(prepare(&w,assets,1,argv[1],2,5)==1);o=render(3,2);assert(o.l[0]==-.5f);
  routing();

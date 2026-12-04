@@ -1,5 +1,6 @@
 extern const char *input_fx_status(void) __attribute__((weak));
 #include "mixer_view.h"
+#include "ui_choice_arrows.h"
 #include "rear_audio.h"
 #ifdef MPC_MULTI_INPUT_STAGE1
 #include "source_channel.h"
@@ -1186,7 +1187,7 @@ static void input_route_rows(const struct mixer_view_state*s,const struct resamp
     int rw=rows>vis?224:231;
     for(unsigned n=0;n<shown_rows;++n){
         unsigned i=top+n;
-        char lab[24],val[24],shown[32];
+        char lab[24],val[24];
         unsigned id=mixer_view_input_row(i,kind);
         route_row(s,id,lab,sizeof lab,val,sizeof val);
         int y=60+(int)n*pitch,on=i==s->cursor,edit=on&&s->input_edit,locked=id==3&&point!=1;
@@ -1194,8 +1195,16 @@ static void input_route_rows(const struct mixer_view_state*s,const struct resamp
         if(on)rect(p,85,y,2,rh,AMBER);
         if(edit)rect(p,85,y+rh-1,rw,1,AMBER);
         text(p,lab,92,y,100,rh,13,locked?GREY:on?AMBER:WHITE,0);
-        if(edit)snprintf(shown,sizeof shown,"< %s >",val);else snprintf(shown,sizeof shown,"%s",val);
-        text(p,shown,196,y,rw-111,rh,13,locked?GREY:on?AMBER:WHITE,1);
+        text(p,val,196+(edit?10:0),y,rw-111-(edit?20:0),rh,13,locked?GREY:on?AMBER:WHITE,1);
+        if(edit&&!locked){int current=0,maximum=0;
+            if(id==1){current=rear_native_monitor?rear_native_monitor():0;maximum=2;}
+            else if(id>=2&&id<=4){current=id==2?(int)point:id==3?(int)track:(int)wet;maximum=id==2?2:id==3?7:1;}
+            else if(id==5){int src=rear_native_source?rear_native_source():0;current=input_fx_mode&&input_fx_mode()==2?4:src==1?1:src==5||src==6||src==7?2:src==4?3:0;maximum=4;}
+            else if(id==6){int src=rear_native_source?rear_native_source():0;current=kind==2?(src==6?1:src==7?2:0):(int)(rear_setting?rear_setting(0,REAR_MODE):0);maximum=kind==2?2:4;}
+            else if(id==7){float db=-60;if(rear_native_threshold)rear_native_threshold(&db);current=(int)lroundf(db)+60;maximum=60;}
+            else if(id>=9&&id<=14){unsigned field=(id-9)%3;current=(int)(rear_setting?rear_setting((id-9)/3,field==0?REAR_LEVEL:field==1?REAR_PAN:REAR_MONITOR):0);maximum=field==2?1:100;}
+            ui_choice_arrows(p,196,y,rw-111,rh,ui_choice_directions(current,0,maximum),AMBER);
+        }
     }
     if(rows>vis){ /* scroll bar */
         int th=(int)shown_rows*pitch-1,ty=60;
@@ -1638,7 +1647,8 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
             else if(rows==4&&row==1){static const char*const modes[]={"Stereo","L+R Split","L+R Mix"};unsigned mode=editing?s->input_value:!s->project->source_split?0:rear_setting(0,REAR_MODE)==REAR_MIX?2:1;snprintf(value,sizeof value,"%s",modes[mode<3?mode:0]);}
             else if(row==3)snprintf(value,sizeof value,"%s",source_input_name(editing?source_input_id(s->input_value):rear_native_source?rear_native_source():-1));
             else if(editing)snprintf(value,sizeof value,"%s",s->source_page==1?(s->input_value?"On":"Off"):s->input_value==2?"On":s->input_value?"Auto":"Off");else snprintf(value,sizeof value,"%s",monitor_name);
-            text(p,label,17,y+2,135,21,14,WHITE,0);text(p,value,157,y+2,145,21,14,s->input_edit&&row==s->cursor?AMBER:WHITE,1);
+            text(p,label,17,y+2,135,21,14,WHITE,0);text(p,value,157+(editing?10:0),y+2,145-(editing?20:0),21,14,editing?AMBER:WHITE,1);
+            if(editing)ui_choice_arrows(p,157,y+2,145,21,ui_choice_directions((int)s->input_value,0,!row?8:s->source_page==1?1:2),AMBER);
         }
     }else {
 #endif

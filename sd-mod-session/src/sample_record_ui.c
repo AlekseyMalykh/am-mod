@@ -1,4 +1,5 @@
 #include "sample_record_ui.h"
+#include "ui_choice_arrows.h"
 #include "record_count_in.h"
 #include "sample_record_native.h"
 #include "synth_archive.h"
@@ -220,6 +221,7 @@ static void suggest_targets(void){
 }
 static void set_target(unsigned pad){unsigned i=slot(row);config.row[i].pad=pad;valid_targets|=1u<<i;manual_targets|=1u<<i;suggestions_needed=1;notice[0]=0;}
 static void toggle_synth(void){synth_enabled^=1;if(synth_enabled){config.row[0].enabled=1;if(sample_record_ui_arranging()&&(arrange_tracks[0]==arrange_tracks[1]||(mix.source_split&&arrange_tracks[0]==arrange_tracks[2]))){for(unsigned t=arrange_track_count;t<32;++t)if(t!=arrange_tracks[1]&&(!mix.source_split||t!=arrange_tracks[2])){arrange_tracks[0]=t;break;}}}else if(am_synth_keys_set)am_synth_keys_set(0);if(row>=rows())row=rows()-1;suggestions_needed=1;notice[0]=0;}
+static int setting_maximum(unsigned index){return setting_is_bank(index)?8:index==9?3:index==0||index==3||((index==1||index==2)&&sample_record_ui_arranging())?2:index==4?61:index==5?2:index==6?8:index==7?7:1;}
 static unsigned setting_current(void){
  if(setting_is_bank(setting_row))return arrange_record_bank;
  if(setting_row==9)return midi_record_mode;
@@ -496,7 +498,7 @@ int sample_record_ui_control(unsigned cc,unsigned value,unsigned shift){
  }
  if(cc==0x12&&!sample_record_ui_arranging()){set_start_button(value>=64);return 1;}
  if(cc==0x64){int delta=value>64?(int)value-128:value==64?0:(int)value;
-  if(settings&&setting_edit){if(!busy()){int maximum=setting_is_bank(setting_row)?8:setting_row==9?3:setting_row==0||setting_row==3||((setting_row==1||setting_row==2)&&sample_record_ui_arranging())?2:setting_row==4?61:setting_row==5?2:setting_row==6?8:setting_row==7?7:1;int next=(int)setting_value+delta;setting_value=(unsigned)(next<0?0:next>maximum?maximum:next);}return 1;}
+  if(settings&&setting_edit){if(!busy()){int maximum=setting_maximum(setting_row);int next=(int)setting_value+delta;setting_value=(unsigned)(next<0?0:next>maximum?maximum:next);}return 1;}
   if(delta){int current=(int)(settings?setting_row:row)+(delta>0?1:-1),last=settings?(int)setting_count()-1:(int)rows()-1;unsigned next=(unsigned)(current<0?0:current>last?last:current);if(settings)setting_row=next;else row=next;}return 1;
  }
  if(settings){if(busy()||setting_edit)return 1;if(cc==0x10){if(!rear_native_source_set(source_input_id(value*3/128)))hint("Input source unavailable");}
@@ -612,7 +614,9 @@ void sample_record_ui_paint(const struct resample_painter*p){
    else if(i==7)snprintf(value,sizeof value,"%s",midi_grid_names[setting_edit&&i==setting_row?setting_value:midi_quantize]);
    else if(setting_edit&&i==setting_row){if(i==0)snprintf(value,sizeof value,"%s",source_input_name(source_input_id(setting_value)));else if(i==1)snprintf(value,sizeof value,"%s",input_modes[setting_value]);else if(i==2)snprintf(value,sizeof value,setting_value?"Audio":"MIDI");else if(i==3)snprintf(value,sizeof value,"%s",tap_name(setting_value));else if(setting_value)snprintf(value,sizeof value,"%d dB",(int)setting_value-61);else snprintf(value,sizeof value,!sample_record_ui_arranging()&&!start_button?"-60 dB Auto":"Off");}
    else if(i==0)snprintf(value,sizeof value,"%s",source_input_name(rear_native_source()));else if(i==1)snprintf(value,sizeof value,"%s",input_modes[mix.source_split?(input_mix()?2:1):0]);else if(i==2)snprintf(value,sizeof value,!synth_midi()?"Audio":"MIDI");else if(i==3)snprintf(value,sizeof value,"%s",tap_name(config.tap));else if(config.threshold>0)snprintf(value,sizeof value,"%.0f dB",20*log10f(config.threshold));else snprintf(value,sizeof value,!sample_record_ui_arranging()&&!start_button?"-60 dB Auto":"Off");
-   text(p,value,158,y,145,height,12,setting_edit&&i==setting_row?AMBER:WHITE,1);
+   int editing=setting_edit&&i==setting_row;
+   text(p,value,158+(editing?10:0),y,145-(editing?20:0),height,12,editing?AMBER:WHITE,1);
+   if(editing)ui_choice_arrows(p,158,y,145,height,ui_choice_directions((int)setting_value,0,setting_maximum(i)),AMBER);
   }
   knob(p,0,"Input",source_input_name(rear_native_source()));if(config.threshold>0)snprintf(value,sizeof value,"%.0f dB",20*log10f(config.threshold));else snprintf(value,sizeof value,!sample_record_ui_arranging()&&!start_button?"-60 dB Auto":"Off");knob(p,1,"Threshold",value);if(sample_record_ui_arranging())knob(p,2,"Record tap",tap_name(config.tap));else knob(p,2,"Start mode",start_button?"Button":"Auto");
  }else{

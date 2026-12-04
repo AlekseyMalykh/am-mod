@@ -15,6 +15,7 @@ tracked+=['check_overdub_record.inc']
 tracked+=['check_loop_record.inc','src/arrange_loop_clock.h','src/arrange_loop_record.inc']
 tracked+=['check_song_loop_range.inc','src/sample_record_loop.inc','check_arrange_mixer_transport.inc']
 tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
+tracked+=['src/arrange_audio_asset.h', 'src/ui_choice_arrows.h']
 before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
 for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  objects=[]

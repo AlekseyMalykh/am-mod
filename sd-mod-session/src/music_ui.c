@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "ui_choice_arrows.h"
 #include "shift_badge.h"
 #include "music_ui.h"
 #ifdef MPC_MIDI_TOOLS
@@ -1007,6 +1008,15 @@ static unsigned palette_select(unsigned value,unsigned current,int relative,int 
  }
  return count?slots[choice(value,(int)index,0,(int)count-1,relative)]:0;
 }
+static void choice_rect(void*g,int x,int y,int w,int h,uint32_t ink){colour(g,ink);rect(g,x,y,w,h);}
+static unsigned mod_directions(void){
+ unsigned value=mod_value();
+ if(hidecursor_row(mod_row)||rollcol_row(mod_row)||reserved_row(mod_row)||trackcol_row(mod_row)||usbaudio_row(mod_row)||usbfiles_row(mod_row)||fxmode_row(mod_row)||textin_row(mod_row)||fxview_row(mod_row))return ui_choice_directions((int)value,0,1);
+ if(relation_row(mod_row)||(mod_tab==2&&!vivid_row(mod_row)&&!reserved_row(mod_row)))
+  return (palette_select(127,value,1,!relation_row(mod_row))!=value?1u:0u)|(palette_select(1,value,1,!relation_row(mod_row))!=value?2u:0u);
+ unsigned hi=rec_row(mod_row)?(mod_row==6?2:mod_row==7?7:1):vivid_row(mod_row)?2:link_row(mod_row)||group_row(mod_row)||mod_tab==3?3:mod_field(mod_row)==MUSIC_SETTING_TAIL?MUSIC_TAIL_CHOICES-1:1;
+ return ui_choice_directions((int)value,0,(int)hi);
+}
 static void mod_change(unsigned value,int relative){
  if(mod_tab==MOD_ABOUT_TAB||palette_row(mod_row)||mod_row==mod_rows()||row_disabled(mod_row))return;
  if(hidecursor_row(mod_row)){lighting_save_error=!music_set_hide_play_cursor((unsigned)choice(value,(int)music_hide_play_cursor(),0,1,relative));repaint(project);return;}
@@ -1191,7 +1201,9 @@ static void mod_settings_paint(void*g){
    colour(g,off?0xff303030:0xff000000u|colour_row_rgb(i));rect(g,294,y+5,11,11);
    value_width=92;
   }
-  colour(g,off?0xff606060:current&&mod_edit?0xffffc247:0xffffffff);text_aligned(g,name,196,y,value_width,21,13,0x22);
+  int editing=current&&mod_edit&&!off;
+  colour(g,off?0xff606060:editing?0xffffc247:0xffffffff);text_aligned(g,name,196+(editing?10:0),y,value_width-(editing?20:0),21,13,0x22);
+  if(editing){struct resample_painter painter={g,choice_rect,NULL};ui_choice_arrows(&painter,196,y,value_width,21,mod_directions(),0xffffc247);}
   if(current){k1_label=label;snprintf(value_text,sizeof(value_text),"%s",name);k1_value=value_text;}
  }
  colour(g,((usbaudio_row(mod_row)&&music_fx_mode_active()==1)||fxmode_row(mod_row))?0xffff6060:0xffa0a0a0);

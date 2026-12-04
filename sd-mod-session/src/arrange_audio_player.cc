@@ -1,4 +1,5 @@
 #include "arrange_audio_player.h"
+#include "arrange_audio_asset.h"
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -42,7 +43,7 @@ uint32_t le(const unsigned char*p,unsigned n){uint32_t v=0;for(unsigned i=0;i<n;
 void read(std::ifstream&f,void*out,size_t size){if(!f.read((char*)out,size))throw std::runtime_error("Truncated Arrange WAV");}
 std::shared_ptr<const Audio>load(const std::string&dir,const std::string&name,uint64_t epoch,uint64_t frames,size_t&bytes){
  if(name.empty()||name.size()>127||name[0]=='/'||name.find("..")!=std::string::npos||name.find('\\')!=std::string::npos)throw std::runtime_error("Invalid Arrange WAV name");
- std::ifstream f(dir+"/"+name,std::ios::binary);if(!f)throw std::runtime_error("Arrange WAV missing");
+ std::ifstream f(dir+"/"+name,std::ios::binary);if(!f){if(arrange_audio_asset_missing(dir.c_str(),name.c_str()))return {};throw std::runtime_error("Cannot open Arrange WAV");}
  unsigned char h[24];read(f,h,12);if(std::memcmp(h,"RIFF",4)||std::memcmp(h+8,"WAVE",4))throw std::runtime_error("Invalid Arrange WAV");
  unsigned format=0,channels=0,bits=0,align=0,rate=0;uint64_t size=0;std::streampos data=0;
  for(unsigned guard=0;guard<128&&f;++guard){read(f,h,8);uint32_t n=le(h+4,4);auto at=f.tellg();
@@ -66,17 +67,29 @@ std::shared_ptr<const Audio>load(const std::string&dir,const std::string&name,ui
 }
 void*worker(void*ptr){auto&j=*(Job*)ptr;try{size_t bytes=0;
  for(size_t i=0;i<j.graph->clips.size();++i){auto&c=j.graph->clips[i];const auto&name=j.graph->assets[i];
+  if(arrange_audio_asset_missing(j.graph->directory.c_str(),name.c_str()))continue;
   for(size_t k=0;k<i;++k)if(j.graph->assets[k]==name&&j.graph->clips[k].window.frames==c.window.frames){c.audio=j.graph->clips[k].audio;break;}
   if(!c.audio&&j.previous&&j.previous->epoch==j.graph->epoch&&j.previous->directory==j.graph->directory)
-   for(const auto&old:j.previous->clips)if(old.audio->name==name&&old.audio->frames==c.window.frames){c.audio=old.audio;bytes+=c.audio->pcm.size()*sizeof(float);break;}
+   for(const auto&old:j.previous->clips)if(old.audio&&old.audio->name==name&&old.audio->frames==c.window.frames){c.audio=old.audio;bytes+=c.audio->pcm.size()*sizeof(float);break;}
   if(!c.audio)c.audio=load(j.graph->directory,name,j.graph->epoch,c.window.frames,bytes);
   if(bytes>budget)throw std::runtime_error("Arrange audio exceeds 256 MB memory budget");
+ }
+ /* Silent blocks must not fade an overlapping available block. */
+ auto&cs=j.graph->clips;for(size_t x=0;x<cs.size();++x)for(size_t y=0;y<cs.size();++y){
+  if(x==y||!cs[x].audio||!cs[y].audio){continue;}const auto&a=cs[x].window;const auto&b=cs[y].window;
+  if(!a.track||a.track!=b.track||!(b.start<a.start||(b.start==a.start&&b.clip<a.clip)))continue;
+  int64_t lo=a.start,hi=std::min(a.start+a.length,b.start+b.length);if(hi<=lo)continue;
+  cs[x].fade_in_end=std::max(cs[x].fade_in_end,hi);cs[y].fade_out_start=std::min(cs[y].fade_out_start,lo);
  }
  }catch(const std::exception&e){std::snprintf(j.error,sizeof j.error,"%s",e.what());}catch(...){std::snprintf(j.error,sizeof j.error,"Arrange audio loading failed");}
  j.done.store(true,std::memory_order_release);return nullptr;}
 bool matches(const Graph&g,const arrange_audio_window*w,const char assets[][128],unsigned n,const char*dir,uint64_t epoch,uint64_t receipt,int64_t length,int looping){
  if(g.epoch!=epoch||g.receipt!=receipt||g.length!=length||g.directory!=dir||g.clips.size()!=n||g.looping!=(looping!=0))return false;
  for(unsigned i=0;i<n;++i){const auto&a=g.clips[i].window;const auto&b=w[i];if(!std::memchr(assets[i],0,128)||g.assets[i]!=assets[i]||a.clip!=b.clip||a.track!=b.track||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length)return false;}return true;
+}
+bool availability_matches(const Graph&g){for(size_t i=0;i<g.clips.size();++i){
+ if(arrange_audio_asset_missing(g.directory.c_str(),g.assets[i].c_str())!=!g.clips[i].audio)return false;}
+ return true;
 }
 void reclaim(Control&c){if(!readers.load(std::memory_order_seq_cst))c.retired.clear();}
 }
@@ -109,15 +122,11 @@ extern "C" int arrange_audio_player_prepare(const arrange_audio_window*w,const c
   if(same){c.ready=j->graph;c.error[0]=0;}
   delete j;c.job=nullptr;if(same)return 1;
  }
- if(c.ready&&matches(*c.ready,w,assets,n,dir,epoch,receipt,length,looping))return 1;
- if(c.owner&&matches(*c.owner,w,assets,n,dir,epoch,receipt,length,looping)){c.ready.reset();return 1;}
+ if(c.ready&&matches(*c.ready,w,assets,n,dir,epoch,receipt,length,looping)&&availability_matches(*c.ready))return 1;
+ if(c.owner&&matches(*c.owner,w,assets,n,dir,epoch,receipt,length,looping)&&availability_matches(*c.owner)){c.ready.reset();return 1;}
  try{std::unique_ptr<Job>j(new Job);j->graph=std::make_shared<Graph>();j->graph->epoch=epoch;j->graph->receipt=receipt;j->graph->length=length;j->graph->looping=looping!=0;j->graph->directory=dir;j->previous=c.owner;
   for(unsigned i=0;i<n;++i){const auto&v=w[i];if(v.source>=128||!v.frames||v.first>=v.end||v.end>v.frames||v.start<0||v.length<=0||v.start>length-v.length||!std::memchr(assets[i],0,128))throw std::runtime_error("Invalid Arrange audio window");
    j->graph->clips.push_back({v,{},v.start,v.start+v.length});j->graph->assets.emplace_back(assets[i]);}
-  {auto&cs=j->graph->clips;for(size_t x=0;x<cs.size();++x)for(size_t y=0;y<cs.size();++y){if(x==y)continue;const auto&a=cs[x].window;const auto&b=cs[y].window;
-    if(!a.track||a.track!=b.track||!(b.start<a.start||(b.start==a.start&&b.clip<a.clip)))continue;
-    int64_t lo=a.start,hi=std::min(a.start+a.length,b.start+b.length);if(hi<=lo)continue;
-    cs[x].fade_in_end=std::max(cs[x].fade_in_end,hi);cs[y].fade_out_start=std::min(cs[y].fade_out_start,lo);}}
   pthread_t t;if(pthread_create(&t,nullptr,worker,j.get()))throw std::runtime_error("Cannot start Arrange audio loader");pthread_detach(t);c.job=j.release();return 0;
  }catch(const std::exception&e){std::snprintf(c.error,sizeof c.error,"%s",e.what());return -1;}
 }
@@ -132,7 +141,7 @@ extern "C" int arrange_audio_player_render(double tick,double step,unsigned fram
  readers.fetch_add(1,std::memory_order_seq_cst);const Graph*g=active.load(std::memory_order_seq_cst);int result=0;
  if(g&&pt_epoch&&pt_epoch()!=g->epoch)g=nullptr;
  if(g){result=1;mix_snapshot();uint64_t touched[mix_slots];float target_l[mix_slots],target_r[mix_slots];unsigned touched_count=0;
-  for(const auto&c:g->clips){const auto&w=c.window;bool sound=false;
+  for(const auto&c:g->clips){if(!c.audio)continue;const auto&w=c.window;bool sound=false;
   double begin=g->looping?std::fmod(tick,double(g->length)):tick,end=begin+double(frames)*step;
   if(end<=double(g->length)&&(double(w.start)>=end||double(w.start+w.length)<=begin))continue;
   for(unsigned i=0;i<frames;++i){double t=tick+double(i)*step;if(g->looping)t=std::fmod(t,double(g->length));left[i]=right[i]=0;if(t<w.start||t>=w.start+w.length)continue;

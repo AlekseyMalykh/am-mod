@@ -4,6 +4,17 @@ extern void step_native_arrange_audio_enable(int) __attribute__((weak));
 /* SongScreen UI owner only. Producer sees arrangement_active, never these
  * values or native pointers. Timeline units are quarter-note beats (960). */
 #include "ui_list_geometry.h"
+#include "arrange_audio_asset.h"
+static uint64_t arrange_missing_ids[512],arrange_missing_epoch,arrange_missing_serial,arrange_missing_at;
+static unsigned arrange_missing_count;
+static int arrange_audio_missing(uint64_t id){for(unsigned i=0;i<arrange_missing_count;++i)if(arrange_missing_ids[i]==id)return 1;return 0;}
+static void arrange_missing_refresh(const struct pt_arrangement*a){
+ uint64_t now=now_ms(),epoch=pt_epoch(),serial=pt_serial();
+ if(arrange_missing_epoch==epoch&&arrange_missing_serial==serial&&now<arrange_missing_at)return;
+ arrange_missing_epoch=epoch;arrange_missing_serial=serial;arrange_missing_at=now+1000;unsigned count=0;uint64_t ids[512];
+ for(unsigned i=0;i<a->clips;++i){struct pt_arr_clip c;char asset[128];if(pt_arr_clip_at(i,&c)&&c.audio&&pt_arr_clip_asset(c.id,asset,sizeof asset)&&arrange_audio_asset_missing(AM_ARRANGE_AUDIO_DIRECTORY,asset)&&count<512)ids[count++]=c.id;}
+ int changed=count!=arrange_missing_count||memcmp(ids,arrange_missing_ids,count*sizeof *ids);memcpy(arrange_missing_ids,ids,count*sizeof *ids);arrange_missing_count=count;if(changed)repaint(screen);
+}
 #include "record_count_in.h"
 #include "native_meter.h"
 #include "phone_input.h"
@@ -706,6 +717,7 @@ static void arrange_tick(void){
     if(arrange_resync_at&&now_ms()>=arrange_resync_at){struct song_ref r;arrange_resync_at=0;if(song_ref_any(&r))arrange_sync_links(r.sequencer);repaint(screen);}
     if(arrange_epoch!=pt_epoch()){arrange_new_length=3840;arrange_close();say("Project changed: reopen Arrange");repaint(screen);return;}
     struct pt_arrangement a;if(!pt_arr_info(&a)){arrange_close();return;}
+    arrange_missing_refresh(&a);
     if(atomic_load(&arrangement_editor)&&(!step_pattern_active||!step_pattern_active())){
         atomic_store(&arrangement_editor,0);atomic_fetch_add(&input_epoch,1);repaint(screen);
     }
@@ -1415,15 +1427,16 @@ static void arrange_paint(void*g){
                 if(arrange_nr_multi&&arrange_is_multi(c.id)){struct pt_arr_track nt;int ti=arrange_track_index(c.track)+arrange_nr_drow;c.start+=arrange_nr_dt;if(ti>=0&&pt_arr_track_at((unsigned)ti,&nt))c.track=nt.id;} /* preview of the Note Repeat move */
                 if(c.track!=t.id||c.start>=arrange_left+arrange_span||c.start+c.length<=arrange_left)continue;
                 int x=c.start<arrange_left?72:arrange_x(c.start),end=c.start+c.length>arrange_left+arrange_span?312:arrange_x(c.start+c.length);if(end<=x)end=x+1;
-                uint32_t rgb=c.muted||t.muted?0x555555u:c.audio?0x1fd8a0u:arrange_block_rgb(c.pattern);
+                int missing=c.audio&&arrange_audio_missing(c.id);
+                uint32_t rgb=missing?0xff7070u:c.muted||t.muted?0x555555u:c.audio?0x1fd8a0u:arrange_block_rgb(c.pattern);
                 uint32_t fill=((rgb>>16&255)/5)<<16|((rgb>>8&255)/5)<<8|(rgb&255)/5;
                 int sel=c.id==arrange_selected||arrange_is_multi(c.id),bh=h-5,w=end-x;
                 colour(g,0xff000000u|fill);rect(g,x,y+2,w,bh);
                 colour(g,sel?0xffffc247u:0xff000000u|rgb);int line=sel?2:1;
                 rect(g,x,y+2,w,line);rect(g,x,y+2+bh-line,w,line);if(c.start>=arrange_left)rect(g,x,y+2,line,bh);if(c.start+c.length<=arrange_left+arrange_span)rect(g,end-line,y+2,line,bh);
-                if(c.audio)arrange_draw_wave(g,&c,x+1,end-1,y+3,bh-2,rgb);else arrange_draw_notes(g,&c,x+1,end-1,y+3,bh-2,rgb);
+                if(missing){colour(g,0xffff7070u);int cy=y+2+bh/2;rect(g,x+2,cy,w>4?w-4:1,1);}else if(c.audio)arrange_draw_wave(g,&c,x+1,end-1,y+3,bh-2,rgb);else arrange_draw_notes(g,&c,x+1,end-1,y+3,bh-2,rgb);
                 struct pt_entry e;int p=pt_pattern_index(c.pattern);uint64_t muted[2]={0,0};int pm=p>=0&&pt_pattern_mutes_get((unsigned)p,muted);
-                if(c.audio&&w>24){colour(g,0xffffffffu);text(g,"Audio",x+2,y+3,w-4,bh-2,11);}if(w>24&&p>=0&&pt_info((unsigned)p,&e)){colour(g,0xffffffffu);text(g,e.name,x+2,y+3,w-4-(pm&&w>44?20:0),bh-2,11);}
+                if(c.audio&&w>24){colour(g,0xffffffffu);text(g,missing?"No audio":"Audio",x+2,y+3,w-4,bh-2,11);}if(w>24&&p>=0&&pt_info((unsigned)p,&e)){colour(g,0xffffffffu);text(g,e.name,x+2,y+3,w-4-(pm&&w>44?20:0),bh-2,11);}
                 if(pm&&w>24){colour(g,0xffff7070u);text(g,"PM",end-21,y+3,19,bh-2,10);}
             }
 #ifdef MPC_MULTI_INPUT_STAGE4
@@ -1479,7 +1492,8 @@ static void arrange_paint(void*g){
     if(atomic_load(&arrange_midi_phase)==2){if(arrange_midi_mode==3)snprintf(status,sizeof status,"Loop pass %u/64 / %u notes / Shift-minus: Undo",arrange_loop_clock.pass+1,arrange_midi.count);else snprintf(status,sizeof status,"REC MIDI %u notes / Quantize %s / B3: Recorder",arrange_midi.count,arrange_midi.grid?"On":"Off");}
     if(arrange_audio_loop){unsigned state=sample_record_state();snprintf(status,sizeof status,state==SAMPLE_RECORD_RUNNING?"REC Audio Loop %u / Stop: save now":state==SAMPLE_RECORD_WAITING?"ARM Audio Loop / waiting for next loop edge":"Saving Loop WAV / playback continues",sample_record_loop_pass());}
 #endif
-    if(arrange_audio_cache_missing&&arrange_audio_cache_missing())snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_audio_cache_missing());
+    if(arrange_missing_count)snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_missing_count);
+    else if(arrange_audio_cache_missing&&arrange_audio_cache_missing())snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_audio_cache_missing());
     if(arrange_play_state==4)snprintf(status,sizeof status,"Preparing audio ranges / Stop cancels");
     if(arrange_editing){char s[24];arrange_bbt(arrange_draft.start,s,sizeof s);if(arrange_draft.audio)snprintf(status,sizeof status,"Audio %s / In %.2fb / Len %.2fb",s,arrange_draft.offset/960.,arrange_draft.length/960.);else snprintf(status,sizeof status,"Preview bar %s / Length %.2f bars",s,arrange_draft.length/3840.);}
     if(!arrange_menu){

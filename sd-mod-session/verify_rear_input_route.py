@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess,json,hashlib
 R=Path(__file__).resolve().parent;O=R/'build/rear-input-route';O.mkdir(parents=True,exist_ok=True)
 tracked=['src/rear_ui.c','src/mixer_control.c','src/mixer_view.c','src/mixer_view.h','check_rear_ui.c','check_rear_input_route.c',Path(__file__).name]
+tracked+=['src/ui_choice_arrows.h']
 sha=lambda n:hashlib.sha256((R/n).read_bytes()).hexdigest();before={n:sha(n) for n in tracked}
 for variant,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  for name,sources in [('route',['check_rear_input_route.c','src/mixer_control.c']),('ui',['check_rear_ui.c'])]:

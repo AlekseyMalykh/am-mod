@@ -21,6 +21,10 @@ int main(void){
  assert(music_palette_save(31,0xff0088,"Last in B"));
  assert(palette_select(127,31,1,1)==13); /* Backwards over empty slots. */
  assert(palette_select(1,13,1,1)==31);
+ mod_tab=3;mod_row=1;assert(music_set_hide_play_cursor(0)&&mod_directions()==2);assert(music_set_hide_play_cursor(1)&&mod_directions()==1);assert(music_set_hide_play_cursor(0));
+ mod_tab=2;mod_row=1;assert(music_set_service_colour(0,0)&&mod_directions()==2);assert(music_set_service_colour(0,13)&&mod_directions()==3);assert(music_set_service_colour(0,31)&&mod_directions()==1);
+ puts("PASS finite Mod choices: toggle endpoints and sparse palette first/middle/last directions");
+ mod_tab=0;mod_row=0;
  palette_load(31);key_page=5;palette_edit=1;++palette_ticket;
  palette_publish();uint64_t ticket=music_ui_palette_ticket(),light;
  assert(music_ui_button_owns(0x23));

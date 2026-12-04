@@ -1457,7 +1457,12 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     unsigned added=0;int64_t song=0;
 #ifdef MPC_MULTI_INPUT_STAGE5
     uint64_t receipt=0;int audio_count=pt_arr_audio_windows(render_from,render_to,render_audio,ARRANGE_AUDIO_WINDOWS,&receipt);if(audio_count<0){snprintf(msg,msg_size,"Invalid audio clip window");return -1;}
-    for(int i=0;i<audio_count;++i)if(map[render_audio[i].source]<0||map[render_audio[i].source]>127)render_audio[i].pad=128;
+    for(int i=0;i<audio_count;++i){
+#ifdef MPC_ARRANGE_PCM_TRIAL
+        if(render_audio_direct){render_audio[i].pad=128;continue;} /* File-backed audio needs no native sample mapping. */
+#endif
+        if(map[render_audio[i].source]<0||map[render_audio[i].source]>127)render_audio[i].pad=128;
+    }
     int r=am_arrange_render_window(key,map,render_from,render_to,render_audio,(unsigned)audio_count,receipt,render_added,8192,&added,&song);
 #else
     int r=am_arrange_render(key,map,0,render_added,8192,&added,&song);
