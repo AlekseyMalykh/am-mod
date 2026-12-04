@@ -11,6 +11,9 @@ unsigned record_count_in_meter_get(void) __attribute__((weak));
 int record_count_in_meter_set(unsigned) __attribute__((weak));
 int record_count_in_meter(unsigned*,unsigned*) __attribute__((weak));
 int record_count_in_set(unsigned) __attribute__((weak));
+/* Arrange recorder count-in (bars), separate from Sample Record / native Seq recording. */
+unsigned record_count_in_arrange_get(void) __attribute__((weak));
+int record_count_in_arrange_set(unsigned) __attribute__((weak));
 int record_count_in_wait(unsigned,float) __attribute__((weak));
 int record_count_in_due(unsigned) __attribute__((weak));
 unsigned record_count_in_active(void) __attribute__((weak));

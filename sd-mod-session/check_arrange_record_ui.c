@@ -86,15 +86,19 @@ static void begin_fault_take(void){
  struct step_event note={0};note.type=3;note.data[32]=15;note.data[34]=100;float velocity=.75f;memcpy(note.data,&velocity,4);
  tick_record=480;assert(song_ui_arrange_midi_input(0,&note));tick_record=960;arrange_midi_tick();
 }
+/* ARRANGE_TEST_COUNT_IN: these fixtures predate the separate Arrange count-in (4 Dec 2026);
+ * one setting drives both, as the recorder UI does for its own mode. */
+int record_count_in_arrange_set(unsigned);
+static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_count_in_arrange_set(v);return a&&b;}
+#define record_count_in_set(v) test_count_in_set(v)
 #include "check_joint_record.inc"
 #include "check_recorder_track_delete.inc"
 #include "check_pads_record.inc"
 #include "check_overdub_record.inc"
 #include "check_loop_record.inc"
 #include "check_song_loop_range.inc"
-int record_count_in_set(unsigned);
 int main(int argc,char**argv){
- record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
+ record_count_in_set(0);record_count_in_arrange_set(0); /* fixtures start without Count-in; Arrange default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  unsigned led=99;assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
  atomic_store(&arrangement_editor,1);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&arrangement_editor,0);
  atomic_store(&shown,0);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&shown,1);
@@ -159,20 +163,20 @@ int main(int argc,char**argv){
  begin_fault_take();pt_reset();arrange_epoch=pt_epoch();am_arrange_midi_begin(&arrange_midi,0,pt_epoch());arrange_midi.active=0;atomic_store(&arrange_midi_phase,1);arrange_play_state=1;tr=2;arrange_midi_buffer_count=0;arrange_midi_early_keys=0;arrange_midi_early_gates=0;
  assert(song_ui_arrange_midi_input_at(0,&midi,1000));assert(song_ui_arrange_midi_input_at(0,NULL,1100));arrange_play_state=2;tr=3;tick_record=0;arrange_midi_tick();memcpy(&gate,arrange_midi.events[0].data+24,8);assert(gate==192&&arrange_midi.events[0].time==0);
  tick_record=480;arrange_midi_finish();assert(pt_count()==1);puts("PASS first short tap preserves hardware-capture duration when UI events arrive together");
- pt_reset();arrange_epoch=pt_epoch();tr=2;arrange_play_state=0;arrange_play_forward_until=0;arrange_open();sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(record_count_in_set(1));
+ pt_reset();arrange_epoch=pt_epoch();tr=2;arrange_play_state=0;arrange_play_forward_until=0;arrange_open();sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(record_count_in_arrange_set(1));
  press_record(0x50,0);press_record(0x52,0);arrange_play_ready_at=0;arrange_play_tick();assert(arrange_play_state==1&&record_count_in_active()==RCI_ARRANGE&&record_count_in_left()==4);
  assert(song_ui_arrange_midi_input(0,&midi));assert(song_ui_arrange_midi_input(0,NULL));assert(!arrange_midi.count);count_wall+=2000;arrange_play_tick();assert(arrange_play_state==2);tick_record=0;
- assert(song_ui_arrange_midi_input(0,&midi));assert(arrange_midi.count==1&&arrange_midi.events[0].time==0&&!record_count_in_active());tick_record=480;assert(song_ui_arrange_midi_input(0,NULL));press_record(0x51,0);assert(pt_count()==1);tr=2;arrange_play_stop(0);assert(record_count_in_set(0));
+ assert(song_ui_arrange_midi_input(0,&midi));assert(arrange_midi.count==1&&arrange_midi.events[0].time==0&&!record_count_in_active());tick_record=480;assert(song_ui_arrange_midi_input(0,NULL));press_record(0x51,0);assert(pt_count()==1);tr=2;arrange_play_stop(0);assert(record_count_in_arrange_set(0));
  puts("PASS real Arrange count-in: no Play before four beats, pre-count taps excluded, first downbeat captured before UI timer, Stop commits");
  /* The native transport acknowledges Play asynchronously on hardware. A short
   * first pad tap after the count-in must survive before that acknowledgement. */
- pt_reset();arrange_epoch=pt_epoch();tr=2;arrange_play_state=0;arrange_play_forward_until=0;arrange_open();sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(record_count_in_set(1));
+ pt_reset();arrange_epoch=pt_epoch();tr=2;arrange_play_state=0;arrange_play_forward_until=0;arrange_open();sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(record_count_in_arrange_set(1));
  press_record(0x50,0);press_record(0x52,0);arrange_play_ready_at=0;arrange_play_tick();assert(record_count_in_active()==RCI_ARRANGE);count_wall+=2000;
  defer_play_clock=1;arrange_play_tick();defer_play_clock=0;assert(arrange_play_state==2&&tr==2);
  assert(song_ui_arrange_midi_input_at(0,&midi,2000));assert(song_ui_arrange_midi_input_at(0,NULL,2100));
  tr=3;tick_record=0;arrange_midi_tick();assert(arrange_midi.count==1&&!arrange_midi.held[0]&&arrange_midi.events[0].time==0);
  memcpy(&gate,arrange_midi.events[0].data+24,8);assert(gate==192);
- tick_record=480;arrange_midi_finish();tr=2;arrange_play_stop(0);assert(record_count_in_set(0));
+ tick_record=480;arrange_midi_finish();tr=2;arrange_play_stop(0);assert(record_count_in_arrange_set(0));
  puts("PASS short first MIDI tap after count-in survives delayed native Play acknowledgement");
  begin_fault_take();tick_record=720;arrange_midi_tick();assert(arrange_midi.fault);arrange_midi_finish();assert(!pt_count()&&!song_ui_arrange_midi_status(NULL));
  begin_fault_take();tick_record=-1;arrange_midi_tick();assert(arrange_midi.fault);arrange_midi_finish();assert(!pt_count());

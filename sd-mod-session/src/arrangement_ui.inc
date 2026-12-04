@@ -1226,7 +1226,9 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
         repaint(screen);return 1;
     }
     if(arrange_editing){
-        if(cc==DATA_ENCODER)arrange_draft.start+=(int64_t)delta*(shifted?1:arrange_grid);
+        /* 4 Dec 2026: Shift+DATA is zoom on every Arrange view; it never moves the edited block. */
+        if(cc==DATA_ENCODER&&shifted){int n=delta>0?delta:-delta;if(n>8)n=8;while(n--){if(delta>0&&arrange_span>960)arrange_span/=2;else if(delta<0&&arrange_span<a.length)arrange_span*=2;}if(arrange_span<960)arrange_span=960;repaint(screen);return 1;}
+        if(cc==DATA_ENCODER)arrange_draft.start+=(int64_t)delta*arrange_grid;
         else if(cc==0x10)arrange_draft.start=(int64_t)value*(a.length-arrange_draft.length)/127;
         else if(cc==0x11&&arrange_draft.audio){int64_t last=arrange_draft.audio_ticks-1;arrange_draft.offset=(int64_t)((__int128)value*last/127);if(arrange_draft.length>arrange_draft.audio_ticks-arrange_draft.offset)arrange_draft.length=arrange_draft.audio_ticks-arrange_draft.offset;}
         else if(cc==0x14||cc==0x11){int index=cc==0x14?ui_list_fader(value,(int)a.tracks-1):(int)value*((int)a.tracks-1)/127;struct pt_arr_track row;if(pt_arr_track_at((unsigned)index,&row)){arrange_draft.track=row.id;arrange_row=index;}}
@@ -1505,3 +1507,12 @@ static void arrange_paint(void*g){
     else if(!arrange_loop_edit&&mini&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_paint_compact){const struct resample_painter painter={g,arrange_record_rect,arrange_record_text};rear_ui_keys_paint_compact(&painter);}
 #endif
 }
+
+/* Pad Bank + K (common reset gesture) in Arrange > Tracks: K1 Level 0 dB, K2 Pan centre, K3 Out Master. */
+int song_ui_reset_knob(unsigned column,unsigned shift){(void)shift;
+    if(!atomic_load(&arrangement_active)||!visible(screen)||!arrange_track_focus||arrange_menu||arrange_editing||arrange_track_moving||column>2)return 0;
+    struct pt_arr_track t;if(arrange_row<0||!pt_arr_track_at((unsigned)arrange_row,&t))return 0;
+    unsigned out=t.out;int level=t.level,pan=t.pan;
+    if(column==0){level=0;}else if(column==1){pan=0;}else{out=0;}
+    if(pt_arr_track_mix(t.id,out,level,pan))say(column==0?"Level reset: 0 dB":column==1?"Pan reset: centre":"Out reset: Master");
+    repaint(screen);return 1;}

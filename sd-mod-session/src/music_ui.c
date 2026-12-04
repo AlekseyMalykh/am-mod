@@ -76,6 +76,9 @@ static void *sample,*project;
 static _Atomic(uintptr_t) sample_id,project_id,request;
 static _Atomic unsigned dead_sample,dead_project,active,custom,held_count;
 static int lights,key_page,focus,role,last_shift=-1,last_index=-2;
+/* Key / Scale / Tempo page: values preview live; B1 Cancel restores this snapshot, B3 Apply keeps. */
+static int key_snap_tonic,key_snap_scale,key_snap_tempo;static float key_snap_bpm;
+static void *project_tempo(float *bpm);
 static uint64_t last_generation;
 static char last_sample[MUSIC_NAME_BYTES];
 static unsigned owned_buttons[112];
@@ -368,7 +371,8 @@ int music_ui_tick(void)
     uintptr_t requested=atomic_exchange(&request,0);
     if (requested && (requested&~(uintptr_t)7)==atomic_load(&project_id) && visible(project)) {
         exit_usb=(requested&7)==4;
-        key_page=exit_usb?7:(requested&3)==3?6:(requested&2)?5:(requested&1)?2:1;lighting_save_error=0;mod_tab=mod_row=mod_edit=mod_reset_confirm=palette_edit=0; focus=0; repaint(project); report(key_page==2?"MOD_OFF_CONFIRM_OPEN":"PROJECT_KEY_PAGE_OPEN");
+        key_page=exit_usb?7:(requested&3)==3?6:(requested&2)?5:(requested&1)?2:1;lighting_save_error=0;
+        if(key_page==1){music_get_key(&key_snap_tonic,&key_snap_scale);key_snap_tempo=project_tempo(&key_snap_bpm)!=NULL;}mod_tab=mod_row=mod_edit=mod_reset_confirm=palette_edit=0; focus=0; repaint(project); report(key_page==2?"MOD_OFF_CONFIRM_OPEN":"PROJECT_KEY_PAGE_OPEN");
     }
     int sv=visible(sample)&&!music_ui_repeat_active(),pv=visible(project);
     /* Project is a native overlay; underlying Sample can remain showing.
@@ -1290,7 +1294,7 @@ void music_ui_project(void *p,void *g)
     }
     int tonic,scale; music_get_key(&tonic,&scale);
     colour(g,0xff000000); rect(g,0,0,320,240);
-    ui_header_key(g,0,"Back",0xffffffffu); text(g,"Key / Scale / Tempo",20,55,280,28,20);
+    ui_header_key(g,0,"Cancel",0xffffffffu); ui_header_key(g,2,"Apply",0xffffc247u); text(g,"Key / Scale / Tempo",20,55,280,28,20);
     char key[48]; music_key_text(tonic,scale,key,sizeof(key));
     colour(g,0xffffc247); text(g,key,10,95,300,26,20);
     colour(g,0xffffffff); text(g,"Default for pad layouts",10,137,300,18,13);
@@ -1594,7 +1598,14 @@ int music_ui_button(void *event)
     }
     if (key_page && visible(project)) {
         if (code==0x31) return 0; /* native Shift remains a real modifier */
-        if (code==0x0c) { key_page=0; repaint(project); music_ui_tick(); }
+        if (key_page==1&&code==0x0c) { /* Cancel: restore Key / Scale / Tempo */
+            music_set_key(key_snap_tonic,key_snap_scale);
+            float bpm;void *controller=project_tempo(&bpm);
+            if(key_snap_tempo&&controller&&bpm!=key_snap_bpm)FN(0x1956f00,void(*)(void*,float))(controller,key_snap_bpm);
+            key_page=0; repaint(project); music_ui_tick(); report("PROJECT_KEY_CANCELLED");
+        }
+        else if (key_page==1&&code==0x0e) { key_page=0; repaint(project); music_ui_tick(); report("PROJECT_KEY_APPLIED"); }
+        else if (code==0x0c) { key_page=0; repaint(project); music_ui_tick(); }
         owned_buttons[code]=1; atomic_fetch_add(&held_count,1); return 1;
     }
     if (!visible(sample)) return 0;

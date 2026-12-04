@@ -288,6 +288,7 @@ __attribute__((weak)) void note_native_mix_shift_tick(void){}
 __attribute__((weak)) int workflow_copy_mode_id(void){return -2;}
 __attribute__((weak)) int workflow_reset_knob(unsigned column,unsigned shift){(void)column;(void)shift;return 0;}
 extern int rear_ui_reset_knob(unsigned column,unsigned shift) __attribute__((weak));
+extern int song_ui_reset_knob(unsigned column,unsigned shift) __attribute__((weak));
 extern int startup_project_loading(void) __attribute__((weak));
 extern int workflow_startup_loading(void) __attribute__((weak));
 extern int workflow_browser_shown(void) __attribute__((weak));
@@ -3390,6 +3391,7 @@ static unsigned process_events(void)
 #ifdef MPC_CHORDS
                 if(!done)done=chords_ui_reset_knob(column,shift);
 #endif
+                if(!done&&song_ui_reset_knob)done=song_ui_reset_knob(column,shift);
                 if(!done)done=step_native_reset_knob(column,shift);
                 if(!done)done=music_ui_reset_knob(column,shift);
                 if(!done)done=note_native_reset_knob(column,shift);

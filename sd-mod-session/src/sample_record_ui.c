@@ -53,6 +53,9 @@ static const char*const input_modes[]={"Stereo","L+R Split","L+R Mix"};
 static unsigned setting_edit,setting_value;
 static unsigned count_pending,count_overwrite;
 static const char*const count_names[]={"Off","1 bar","2 bars"};
+int sample_record_ui_arranging(void);
+static unsigned count_in_get(void){if(sample_record_ui_arranging()&&record_count_in_arrange_get)return record_count_in_arrange_get();return record_count_in_get?record_count_in_get():0;}
+static int count_in_set(unsigned v){if(sample_record_ui_arranging()&&record_count_in_arrange_set)return record_count_in_arrange_set(v);return record_count_in_set?record_count_in_set(v):0;}
 static unsigned midi_quantize;
 static unsigned midi_record_mode;
 static const char*const midi_modes[]={"New block","Overdub","Replace","Loop Overdub"};
@@ -220,7 +223,7 @@ static void toggle_synth(void){synth_enabled^=1;if(synth_enabled){config.row[0].
 static unsigned setting_current(void){
  if(setting_is_bank(setting_row))return arrange_record_bank;
  if(setting_row==9)return midi_record_mode;
- if(setting_row==5)return record_count_in_get?record_count_in_get():0;
+ if(setting_row==5)return count_in_get();
  if(setting_row==6)return record_count_in_meter_get?record_count_in_meter_get():0;
  if(setting_row==8)return atomic_load(&midi_pads);
  if(setting_row==7)return midi_quantize;
@@ -251,7 +254,7 @@ static void setting_save(void){
   suggestions_needed=1;}
  else if(setting_row==2){if(step_native_transport_state()&4u){hint("Stop MIDI recording before changing type");return;}if(sample_record_ui_arranging()){if(!arrange_source_set(setting_value))return;}else{if(am_synth_record_mode_set&&!am_synth_record_mode_set(setting_value)){hint("Synth record setting unavailable");return;}if(setting_value!=synth_enabled)toggle_synth();}}
  else if(setting_row==3)config.tap=setting_value;
- else if(setting_row==5){if(record_count_in_set&&!record_count_in_set(setting_value)){hint("Finish count-in first");return;}}
+ else if(setting_row==5){if(!count_in_set(setting_value)){hint("Finish count-in first");return;}}
  else if(setting_row==6){if(record_count_in_meter_set&&!record_count_in_meter_set(setting_value)){hint("Finish count-in first");return;}}
  else if(setting_row==8){if(!arrange_source_set(setting_value?0:1))return;}
  else if(setting_row==9){midi_record_mode=setting_value;sample_record_ui_arm(0);if(setting_value&&song_ui_arrange_midi_focus){unsigned lane=song_ui_arrange_midi_focus();if(lane<32)arrange_tracks[0]=lane;}}
@@ -604,7 +607,7 @@ void sample_record_ui_paint(const struct resample_painter*p){
    else if(i==2&&sample_record_ui_arranging()){unsigned source=setting_edit&&i==setting_row?setting_value:setting_current();if(!(setting_edit&&i==setting_row))source=!synth_midi()?2:atomic_load(&midi_pads)?0:1;snprintf(value,sizeof value,"%s",source==0?"Pads MIDI":source==1?"Synth MIDI":"Synth Audio");}
    else if(i==9)snprintf(value,sizeof value,"%s",midi_modes[setting_edit&&i==setting_row?setting_value:midi_record_mode]);
    else if(i==8)snprintf(value,sizeof value,"%s",(setting_edit&&i==setting_row?setting_value:atomic_load(&midi_pads))?"Pads":"Synth");
-   else if(i==5)snprintf(value,sizeof value,"%s",count_names[setting_edit&&i==setting_row?setting_value:record_count_in_get?record_count_in_get():0]);
+   else if(i==5)snprintf(value,sizeof value,"%s",count_names[setting_edit&&i==setting_row?setting_value:count_in_get()]);
    else if(i==6)snprintf(value,sizeof value,"%s",count_meter_names[setting_edit&&i==setting_row?setting_value:record_count_in_meter_get?record_count_in_meter_get():0]);
    else if(i==7)snprintf(value,sizeof value,"%s",midi_grid_names[setting_edit&&i==setting_row?setting_value:midi_quantize]);
    else if(setting_edit&&i==setting_row){if(i==0)snprintf(value,sizeof value,"%s",source_input_name(source_input_id(setting_value)));else if(i==1)snprintf(value,sizeof value,"%s",input_modes[setting_value]);else if(i==2)snprintf(value,sizeof value,setting_value?"Audio":"MIDI");else if(i==3)snprintf(value,sizeof value,"%s",tap_name(setting_value));else if(setting_value)snprintf(value,sizeof value,"%d dB",(int)setting_value-61);else snprintf(value,sizeof value,!sample_record_ui_arranging()&&!start_button?"-60 dB Auto":"Off");}

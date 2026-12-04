@@ -232,7 +232,7 @@ int song_ui_arrange_midi_input_at(unsigned key,const struct step_event*on,uint64
  if(phase==1){arrange_midi_tick();phase=atomic_load(&arrange_midi_phase);
   /* Once Play was sent after the count-in, preserve a complete short tap
    * while waiting for the native clock, even with Count-in still configured. */
-  if(phase==1&&key<16&&(!record_count_in_get||!record_count_in_get()||(arrange_play_state==2&&!arrange_midi_punch))){
+  if(phase==1&&key<16&&(!record_count_in_arrange_get||!record_count_in_arrange_get()||(arrange_play_state==2&&!arrange_midi_punch))){
    if(arrange_midi_buffer_count>=64){arrange_midi.fault=1;return 0;}
    struct arrange_midi_early_event*e=arrange_midi_buffer+arrange_midi_buffer_count++;e->key=key;e->down=on!=NULL;e->at=at;if(on)e->note=*on;return 1;
   }
@@ -247,7 +247,7 @@ int song_ui_arrange_midi_input_at(unsigned key,const struct step_event*on,uint64
  if(result&&!on&&key<16&&(arrange_midi_early_gates&(1u<<key))&&previous){float bpm=record_count_in_tempo?record_count_in_tempo():120.f;if(bpm<20||bpm>999)bpm=120;
   int64_t duration=(int64_t)((at-arrange_midi_gate_ms[key])*bpm*960./60000.);if(duration<1)duration=1;memcpy(arrange_midi.events[previous-1].data+24,&duration,8);arrange_midi_early_gates&=~(1u<<key);}
  if(result&&on&&arrange_midi.count>before){
-  if(timestamped&&key<16&&at<arrange_midi_start_ms&&(!record_count_in_get||!record_count_in_get())){arrange_midi.events[before].time=0;arrange_midi_gate_ms[key]=at;arrange_midi_early_gates|=1u<<key;}
+  if(timestamped&&key<16&&at<arrange_midi_start_ms&&(!record_count_in_arrange_get||!record_count_in_arrange_get())){arrange_midi.events[before].time=0;arrange_midi_gate_ms[key]=at;arrange_midi_early_gates|=1u<<key;}
 
   uint16_t mask;memcpy(&mask,on->data+4,2);int pitch=arrange_midi_pads?(int)key:60+((mask&1)?FN(0x27e4230,int(*)(const void*,int,int))(on->data+4,0,0):0);
   if(pitch<0)pitch=0;

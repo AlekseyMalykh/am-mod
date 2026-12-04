@@ -3,7 +3,8 @@
 #include <stdatomic.h>
 #include <math.h>
 #include <time.h>
-static _Atomic unsigned mode=1; /* 4 Dec 2026: Count-in 1 bar by default */static unsigned meter_choice;
+static _Atomic unsigned mode; /* Sample Record and native Seq recording: Off unless chosen */
+static _Atomic unsigned arrange_mode=1; /* 4 Dec 2026: Arrange recorder (audio and MIDI): 1 bar by default */static unsigned meter_choice;
 static const unsigned meter_beats[]={0,2,3,4,5,6,7,9,12};
 static const unsigned meter_ticks[]={0,960,960,960,960,480,480,480,480};
 static _Atomic uint64_t click_request,downbeat;
@@ -15,10 +16,12 @@ unsigned record_count_in_meter_get(void){return meter_choice;}
 int record_count_in_meter_set(unsigned value){if(value>=9||owner)return 0;meter_choice=value;return 1;}
 unsigned record_count_in_get(void){return atomic_load(&mode);}
 int record_count_in_set(unsigned value){if(value>2||owner)return 0;atomic_store(&mode,value);return 1;}
+unsigned record_count_in_arrange_get(void){return atomic_load(&arrange_mode);}
+int record_count_in_arrange_set(unsigned value){if(value>2||owner)return 0;atomic_store(&arrange_mode,value);return 1;}
 unsigned record_count_in_active(void){return owner;}
 unsigned record_count_in_left(void){if(!owner)return 0;uint64_t elapsed=milliseconds()-began;unsigned beats=(unsigned)(elapsed/period);return beats<total?total-beats:0;}
 int record_count_in_wait(unsigned tag,float bpm){
- if(!owner){unsigned bars=record_count_in_get();if(!bars)return 0;
+ if(!owner){unsigned bars=tag==RCI_ARRANGE||tag==RCI_MIDI_PUNCH?record_count_in_arrange_get():record_count_in_get();if(!bars)return 0;
   if(!isfinite(bpm)||bpm<20||bpm>999)return -1;
   unsigned beats=meter_choice?meter_beats[meter_choice]:4,ticks=meter_choice?meter_ticks[meter_choice]:960;
   if(!meter_choice&&record_count_in_meter&&!record_count_in_meter(&beats,&ticks))return -1;
