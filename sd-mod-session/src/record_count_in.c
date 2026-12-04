@@ -3,7 +3,7 @@
 #include <stdatomic.h>
 #include <math.h>
 #include <time.h>
-static _Atomic unsigned mode;static unsigned meter_choice;
+static _Atomic unsigned mode=1; /* 4 Dec 2026: Count-in 1 bar by default */static unsigned meter_choice;
 static const unsigned meter_beats[]={0,2,3,4,5,6,7,9,12};
 static const unsigned meter_ticks[]={0,960,960,960,960,480,480,480,480};
 static _Atomic uint64_t click_request,downbeat;

@@ -40,17 +40,21 @@ int main(){
      assert(routed.track_instrument(drums,target,library)==Result::ok);
      PreparedArrangement p;assert(prepare_arrangement(routed,library,7,p)==Result::ok);
      for(const auto&n:p.notes)if(n.track==drums){assert(p.targets[n.target].pad==33&&p.targets[n.target].explicit_program&&n.source_pad==0&&n.native.data[32]==36);}else assert(!p.targets[n.target].explicit_program);
-     auto encoded=arrangement_encode(routed,library);assert(encoded.compare(0,5,"AAR4 ")==0);Arrangement back;assert(arrangement_decode(encoded,library,back)==Result::ok&&arrangement_encode(back,library)==encoded);
+     auto encoded=arrangement_encode(routed,library);assert(encoded.compare(0,5,"AAR6 ")==0);Arrangement back;assert(arrangement_decode(encoded,library,back)==Result::ok&&arrangement_encode(back,library)==encoded);
+     {Arrangement legacy=routed;for(auto&t:legacy.tracks){t.out=255;t.level=0;t.pan=0;}auto old=arrangement_encode(legacy,library);assert(old.compare(0,5,"AAR6 ")!=0);Arrangement back2;assert(arrangement_decode(old,library,back2)==Result::ok&&!back2.tracks.empty()&&back2.tracks[0].out==255);
+      Arrangement mixed=routed;assert(!mixed.tracks.empty());mixed.tracks[0].out=3;mixed.tracks[0].level=-125;mixed.tracks[0].pan=-20;auto m=arrangement_encode(mixed,library);assert(m.compare(0,5,"AAR6 ")==0);Arrangement back3;
+      assert(arrangement_decode(m,library,back3)==Result::ok&&back3.tracks[0].out==3&&back3.tracks[0].level==-125&&back3.tracks[0].pan==-20&&back3.tracks[0].id==mixed.tracks[0].id&&arrangement_encode(back3,library)==m);
+      if(mixed.tracks.size()>=2){auto first=mixed.tracks[0].id;Arrangement moved=mixed;assert(moved.move_track(first,1,library)==Result::ok&&moved.tracks[1].id==first&&moved.tracks[1].out==3&&moved.move_track(first,99,library)==Result::invalid);}}
      for(std::size_t n=0;n<encoded.size();++n)assert(arrangement_decode(encoded.substr(0,n),library,back)!=Result::ok);
      auto rev=routed.revision;target.pad=128;assert(routed.track_instrument(drums,target,library)==Result::invalid&&routed.revision==rev);target.pad=1;target.program_key="";assert(routed.track_instrument(drums,target,library)==Result::invalid);
-     target.pad=0;assert(routed.track_instrument(drums,target,library)==Result::ok);assert(arrangement_encode(routed,library).compare(0,5,"AAR1 ")==0);
+     target.pad=0;assert(routed.track_instrument(drums,target,library)==Result::ok);assert(arrangement_encode(routed,library).compare(0,5,"AAR6 ")==0);
      assert(library_encode(library)==source);}
     auto canonical=music(original);Id right=99;
     auto serialized=arrangement_encode(song,library);Arrangement restored;
     assert(arrangement_decode(serialized,library,restored)==Result::ok&&arrangement_encode(restored,library)==serialized);
     for(std::size_t n=0;n<serialized.size();++n){auto previous=restored.revision;assert(arrangement_decode(serialized.substr(0,n),library,restored)!=Result::ok&&restored.revision==previous);}
     auto damaged=serialized;damaged[10]=damaged[10]=='0'?'1':'0';assert(arrangement_decode(damaged,library,restored)==Result::invalid);
-    assert(arrangement_decode("AAR6 future\n",library,restored)==Result::unsupported);
+    assert(arrangement_decode("AAR9 future\n",library,restored)==Result::unsupported);
     assert(song.cut_clip(dclip,9600,library,right)==Result::ok&&song.clips.size()==4);
     PreparedArrangement cut;assert(prepare_arrangement(song,library,7,cut)==Result::ok&&music(cut)==canonical&&!original.matches(7,song,library));
     assert(song.join_clips(dclip,right,library)==Result::ok&&song.clips.size()==3);

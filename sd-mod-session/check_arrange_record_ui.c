@@ -92,7 +92,9 @@ static void begin_fault_take(void){
 #include "check_overdub_record.inc"
 #include "check_loop_record.inc"
 #include "check_song_loop_range.inc"
-int main(int argc,char**argv){assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
+int record_count_in_set(unsigned);
+int main(int argc,char**argv){
+ record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  unsigned led=99;assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
  atomic_store(&arrangement_editor,1);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&arrangement_editor,0);
  atomic_store(&shown,0);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&shown,1);

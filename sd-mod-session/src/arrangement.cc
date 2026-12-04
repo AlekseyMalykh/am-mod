@@ -99,6 +99,7 @@ Result Arrangement::join_clips(Id first,Id second,const Library&library){return 
     if(a->track!=b->track||a->pattern!=b->pattern||a->muted!=b->muted||a->start+a->length!=b->start||phase(a->offset,a->length,p->length())!=b->offset)return Result::invalid;
     Id remove=b->id;a->length+=b->length;s.clips.erase(std::find_if(s.clips.begin(),s.clips.end(),[&](const ArrangementClip&c){return c.id==remove;}));return Result::ok;
 });}
+Result Arrangement::move_track(Id id,unsigned index,const Library&library){return change(*this,library,[&](Arrangement&s){if(index>=s.tracks.size())return Result::invalid;for(std::size_t i=0;i<s.tracks.size();++i)if(s.tracks[i].id==id){auto t=s.tracks[i];s.tracks.erase(s.tracks.begin()+long(i));s.tracks.insert(s.tracks.begin()+long(index),t);return Result::ok;}return Result::invalid;});}
 Result Arrangement::track_state(Id id,bool muted,bool solo,const Library&library){return change(*this,library,[&](Arrangement&s){for(auto&t:s.tracks)if(t.id==id){t.muted=muted;t.solo=solo;return Result::ok;}return Result::invalid;});}
 Result Arrangement::track_instrument(Id id,const TrackInstrument&instrument,const Library&library){return change(*this,library,[&](Arrangement&s){for(auto&t:s.tracks)if(t.id==id){t.instrument=instrument;return Result::ok;}return Result::invalid;});}
 Result Arrangement::clip_state(Id id,bool muted,const Library&library){return change(*this,library,[&](Arrangement&s){auto*c=clip(s,id);if(!c)return Result::invalid;c->muted=muted;return Result::ok;});}

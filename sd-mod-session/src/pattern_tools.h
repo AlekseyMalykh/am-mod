@@ -31,7 +31,7 @@ int pt_pattern_synth_pad(unsigned,const char*program,unsigned carrier);
 int pt_encode(unsigned,const struct pr_note*,struct step_event*);
 int pt_commit(unsigned,const struct pr_plan*);
 struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,read_only;};
-struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;};
+struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;};
 struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;};
 int pt_arr_duplicate(const uint64_t*,unsigned,uint64_t*); /* One transaction, with new tracks on overlap. */
 uint32_t pt_pattern_colour(unsigned); /* Zero: automatic colour. */
@@ -64,6 +64,12 @@ int pt_arr_multi(const uint64_t*ids,unsigned n,int64_t dt,int drow,int mode);
 int pt_rename(uint64_t pattern,const char*name);
 int pt_arr_rename_track(uint64_t track,const char*name);
 int pt_arr_track_state(uint64_t,int,int);
+/* Row mix (out 0 Master, 1-8 A-H, 255 pad route; level dB*10, -600 off; pan -50..50): live, no Undo/serial. */
+int pt_arr_track_mix(uint64_t,unsigned,int,int);
+/* Reorder rows: one Undo step. */
+int pt_arr_track_move(uint64_t,unsigned);
+/* Push every row mix to the Arrange audio player (control owner). */
+void pt_arr_mix_sync(void);
 struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];};
 struct pt_track_synth {uint64_t id;unsigned output;unsigned char parameters[36];};
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);

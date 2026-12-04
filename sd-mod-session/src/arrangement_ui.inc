@@ -154,6 +154,17 @@ static uint64_t arrange_play_deadline,arrange_play_confirm_until;
 static int arrange_play_retries,arrange_ss_held,arrange_detached;
 /* Note Repeat held = move: one block through the Edit preview, several blocks by (dt, drow) on release. */
 static int arrange_nr_edit,arrange_nr_multi,arrange_nr_drow,arrange_nr_top;static int64_t arrange_nr_dt,arrange_nr_first;
+/* Tracks: hold Note Repeat and move the selected row with the fader / DATA; release applies (one Undo). */
+static int arrange_track_moving,arrange_track_move_from,arrange_track_move_to;
+static void arrange_mix_text(const struct pt_arr_track*t,char*level,char*pan,char*out,size_t n){
+    if(t->level<=-600)snprintf(level,n,"Off");else snprintf(level,n,"%+.1f dB",t->level/10.);
+    if(!t->pan)snprintf(pan,n,"Centre");else snprintf(pan,n,"%c%d",t->pan<0?'L':'R',(t->pan<0?-t->pan:t->pan)*2);
+    if(t->out==255)snprintf(out,n,"Pad route");else if(t->out)snprintf(out,n,"Mixer %c",'A'+(int)t->out-1);else snprintf(out,n,"Master");}
+static void arrange_mix_short(const struct pt_arr_track*t,char*s,size_t n){char o[16],l[16],p[16];
+    if(t->out==255)snprintf(o,sizeof o,"Pad");else if(t->out)snprintf(o,sizeof o,"%c",'A'+(int)t->out-1);else snprintf(o,sizeof o,"M");
+    if(t->level<=-600)snprintf(l,sizeof l,"off");else if(!t->level)snprintf(l,sizeof l,"0");else snprintf(l,sizeof l,"%+d",(t->level>0?t->level+5:t->level-5)/10);
+    if(!t->pan)snprintf(p,sizeof p,"C");else snprintf(p,sizeof p,"%c%d",t->pan<0?'L':'R',(t->pan<0?-t->pan:t->pan)*2);
+    snprintf(s,n,"%s %s %s",o,l,p);}
 static int64_t arrange_play_from,arrange_play_to;
 static unsigned arrange_follow=1;
 static int64_t arrange_restart_from;static uint64_t arrange_restart_at,arrange_restart_deadline; /* Play while playing */
@@ -457,7 +468,9 @@ void sample_record_arrange_close(void){
  arrange_record_take=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);repaint(screen);
 }
 int sample_record_arrange_prepare(struct sample_record_config*c){
- arrange_audio_loop_pending=0;if(!c||!sample_record_ui_arranging()||(!arrange_loop&&!arrange_play_looping))return 1;
+ arrange_audio_loop_pending=0;
+ /* 4 Dec 2026: Resample (Input Config) is not an Arrange input; Bounce will cover it. */
+ if(c&&sample_record_ui_arranging()&&(c->row[1].enabled||c->row[2].enabled)){int src=rear_native_source();if(!(src==0||src==1||(src>=5&&src<=7))){say("Resample is not an Arrange input: Settings > Input");return 0;}}if(!c||!sample_record_ui_arranging()||(!arrange_loop&&!arrange_play_looping))return 1;
  struct pt_arrangement a;if(!pt_arr_info(&a)||a.read_only||atomic_load(&arrange_midi_phase)||c->row[0].enabled){say("Loop audio: disable Synth/MIDI row; select Rear inputs");return 0;}
  if(arrange_play_state&&!arrange_play_looping){say("Stop playback before starting an audio loop");return 0;}
  int64_t from,to;if(arrange_play_state){from=arrange_play_from;to=arrange_play_to;}else arrange_loop_bounds(&from,&to);
@@ -803,6 +816,10 @@ static void arrange_begin_edit(void){
 }
 static void arrange_release(unsigned code){
     if(code==0x0b&&arrange_focus_nr){arrange_focus_nr=0;return;}
+    if(code==0x0b&&arrange_track_moving){arrange_track_moving=0;struct pt_arr_track t;
+        if(arrange_track_move_to!=arrange_track_move_from&&pt_arr_track_at((unsigned)arrange_track_move_from,&t)){int ok=pt_arr_track_move(t.id,(unsigned)arrange_track_move_to);if(ok)arrange_row=arrange_track_move_to;else arrange_row=arrange_track_move_from;arrange_result(ok);}
+        else{arrange_row=arrange_track_move_from;repaint(screen);}
+        return;}
     if(code==0x0b){arrange_ss_held=0;
         if(arrange_nr_edit){arrange_nr_edit=0;if(arrange_editing){int ok=arrange_draft.audio?pt_arr_edit_audio_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_draft.offset,arrange_edit_revision):pt_arr_edit_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_edit_revision);if(ok){arrange_editing=0;arrange_new_length=arrange_draft.length;}arrange_result(ok);}}
         else if(arrange_nr_multi){arrange_nr_multi=0;if(arrange_nr_dt||arrange_nr_drow){int ok=pt_arr_multi(arrange_multi,arrange_multi_count,arrange_nr_dt,arrange_nr_drow,0);arrange_result(ok);}else repaint(screen);}
@@ -1051,6 +1068,12 @@ static int arrange_button(unsigned code,int shifted){
     if(arrange_editing){if(code==B3){int ok=arrange_draft.audio?pt_arr_edit_audio_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_draft.offset,arrange_edit_revision):pt_arr_edit_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_edit_revision);if(ok){arrange_editing=0;arrange_new_length=arrange_draft.length;}arrange_result(ok);}return 1;}
     if(code==0x6f&&arrange_menu){code=B3;shifted=0;} /* encoder click chooses */
     if(arrange_track_focus&&!arrange_menu){
+        if(code==0x0b&&!shifted){struct pt_arrangement ma;struct pt_arr_track mt;
+#ifdef MPC_MULTI_INPUT_STAGE4
+            if(arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase)){say("Finish recording before moving tracks");return 1;}
+#endif
+            if(!pt_arr_info(&ma)||ma.read_only||arrange_row<0||(unsigned)arrange_row>=ma.tracks||!pt_arr_track_at((unsigned)arrange_row,&mt)){say("Select a track first");return 1;}
+            arrange_track_moving=1;arrange_track_move_from=arrange_track_move_to=arrange_row;say("Move track: Fader / DATA, release applies");repaint(screen);return 1;}
         if(code==0x6f){
             struct pt_arrangement a;if(!pt_arr_info(&a))return 1;unsigned lanes=a.tracks;
 #ifdef MPC_MULTI_INPUT_STAGE4
@@ -1172,6 +1195,22 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
     lane_tracks=arrange_lane_track_count(lane_tracks);
 #endif
     int delta=value>64?(int)value-128:value==64?0:(int)value;
+    if(arrange_track_moving&&(cc==DATA_ENCODER||cc==0x14)){int last=(int)a.tracks-1;if(last<0)last=0;
+        if(cc==DATA_ENCODER){arrange_track_move_to+=delta>0?1:delta<0?-1:0;}else{arrange_track_move_to=ui_list_fader(value,last);}
+        arrange_track_move_to=arrange_clamp(arrange_track_move_to,0,last);
+        if(arrange_track_move_to<arrange_top){arrange_top=arrange_track_move_to;}
+        if(arrange_track_move_to>=arrange_top+arrange_rows){arrange_top=arrange_track_move_to-arrange_rows+1;}
+        {char m[64];snprintf(m,sizeof m,"Move track to position %d: release",arrange_track_move_to+1);say(m);}repaint(screen);return 1;}
+    if(arrange_track_focus&&!arrange_menu&&!arrange_editing&&!arrange_track_moving&&(cc==0x10||cc==0x11||cc==0x12)){struct pt_arr_track t;
+        if(arrange_row<0||(unsigned)arrange_row>=a.tracks||!pt_arr_track_at((unsigned)arrange_row,&t)){say("Select a track first");repaint(screen);return 1;}
+        unsigned out=t.out;int level=t.level,pan=t.pan;
+        if(cc==0x10){level=value?-600+(int)((value-1)*660/126):-600;}
+        else if(cc==0x11){pan=(int)value*100/127-50;if(pan>=-1&&pan<=1){pan=0;}}
+        else{unsigned choice=value*10/128;out=choice<9?choice:255;}
+        level=arrange_clamp(level,-600,60);
+        if(level>-600){level=level/5*5;}
+        if(!pt_arr_track_mix(t.id,out,level,pan))say(pt_error()[0]?pt_error():"Track mix unavailable");
+        repaint(screen);return 1;}
     if(arrange_track_focus&&!arrange_menu&&!arrange_editing&&cc==DATA_ENCODER&&!shifted){
         arrange_row=arrange_clamp(arrange_row+delta,0,(int)lane_tracks);arrange_tick();repaint(screen);return 1;
     }
@@ -1358,9 +1397,12 @@ static void arrange_paint(void*g){
             colour(g,index==(unsigned)arrange_row?0xff252525u:0xff101010u);rect(g,0,y,312,h-1);
             if(loop_overlap){colour(g,index==(unsigned)arrange_row?0xff293c46u:0xff172c36u);rect(g,loop_x,y,loop_end-loop_x,h-1);}
             arrange_grid_lines(g,y,h-1);
+            if(arrange_track_moving&&index==(unsigned)arrange_track_move_to){colour(g,0xffffc247u);rect(g,0,y,312,2);rect(g,0,y+h-3,312,2);}
             if(arrange_track_focus&&index==(unsigned)arrange_row){colour(g,0xff3d3422u);rect(g,0,y,69,h-1);colour(g,0xffffc247u);rect(g,0,y,2,h-1);rect(g,67,y,2,h-1);}
 
-            char name[48];snprintf(name,sizeof name,"%s%.7s",t.muted?"M ":t.solo?"S ":"",t.name);colour(g,index==(unsigned)arrange_row?0xffffc247u:0xffffffffu);text_at(g,name,3,y,66,h-8,11,0x21);
+            char name[48];snprintf(name,sizeof name,"%s%.7s",t.muted?"M ":t.solo?"S ":"",t.name);colour(g,index==(unsigned)arrange_row?0xffffc247u:0xffffffffu);
+            if(h>=26&&index<a.tracks){char mix[64];text_at(g,name,3,y+1,66,h/2-1,11,0x21);arrange_mix_short(&t,mix,sizeof mix);colour(g,t.out==255?0xff8a8a8au:0xff7fd8ffu);text_at(g,mix,3,y+h/2,66,h/2-2,9,0x21);}
+            else text_at(g,name,3,y,66,h-8,11,0x21);
             for(unsigned j=0;j<a.clips;++j){struct pt_arr_clip c;if(!pt_arr_clip_at(j,&c))continue;if(arrange_editing&&c.id==arrange_draft.id)c=arrange_draft;
                 if(arrange_nr_multi&&arrange_is_multi(c.id)){struct pt_arr_track nt;int ti=arrange_track_index(c.track)+arrange_nr_drow;c.start+=arrange_nr_dt;if(ti>=0&&pt_arr_track_at((unsigned)ti,&nt))c.track=nt.id;} /* preview of the Note Repeat move */
                 if(c.track!=t.id||c.start>=arrange_left+arrange_span||c.start+c.length<=arrange_left)continue;
@@ -1445,6 +1487,10 @@ static void arrange_paint(void*g){
             if(sh)snprintf(value[2],sizeof value[2],"%.2f bars",arrange_span/3840.);else arrange_bbt(arrange_left,value[2],sizeof value[2]);
         }
         if(arrange_loop_edit){labels[0]="Loop Start";labels[1]="Grid";labels[2]="Loop End";snprintf(value[0],sizeof value[0],"%lld.%lld.%03lld",(long long)(arrange_loop_draft_start/3840+1),(long long)(arrange_loop_draft_start%3840/960+1),(long long)(arrange_loop_draft_start%960));snprintf(value[2],sizeof value[2],"%lld.%lld.%03lld",(long long)(arrange_loop_draft_end/3840+1),(long long)(arrange_loop_draft_end%3840/960+1),(long long)(arrange_loop_draft_end%960));snprintf(status,sizeof status,"DATA: %s / click: switch / Shift: 1 tick",arrange_loop_focus?"End":"Start");toast_until=0;}
+        if(arrange_track_focus&&!arrange_editing&&!arrange_loop_edit){struct pt_arr_track tm;
+            if(pt_arr_track_at((unsigned)arrange_row,&tm)){labels[0]="Level";labels[1]="Pan";labels[2]="Out";arrange_mix_text(&tm,value[0],value[1],value[2],sizeof value[0]);}
+            else{labels[0]=labels[1]=labels[2]="";value[0][0]=value[1][0]=value[2][0]=0;}
+            snprintf(status,sizeof status,"%s",arrange_track_moving?"Move track: Fader / DATA, release applies":"Tracks: K1 Level / K2 Pan / K3 Out / hold NR: move");}
         colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:status,6,199,308,10,9,0x21);
         for(int k=0;k<3;++k){int x=k*106;colour(g,0xff242424u);rect(g,x,212,105,28);
             colour(g,0xffffffffu);text_at(g,labels[k],x+4,213,97,11,10,0x21);

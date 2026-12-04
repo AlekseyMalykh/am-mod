@@ -8,7 +8,10 @@ constexpr unsigned arrangement_track_limit=32,arrangement_clip_limit=512;
 /* Empty program_key inherits every original pattern route. Explicit pad routing
  * changes the playback destination only; recorded note/row identity is retained. */
 struct TrackInstrument {std::string program_key;unsigned pad=0;bool synth=false;unsigned output=0;std::array<unsigned char,36>parameters{};};
-struct ArrangementTrack {Id id=0;std::string name;bool muted=false,solo=false;TrackInstrument instrument;};
+struct ArrangementTrack {Id id=0;std::string name;bool muted=false,solo=false;TrackInstrument instrument;
+    /* Row mix for audio blocks: out 0 Master Direct, 1..8 Mixer A-H, 255 legacy route of the source pad;
+     * level dB*10 (-600 = off), pan -50..50. Not part of Undo; stored as AAR6. */
+    unsigned out=0;int level=0,pan=0;};
 struct ArrangementClip {
     Id id=0,track=0,pattern=0;
     std::int64_t start=0,length=0,offset=0;
@@ -37,6 +40,7 @@ struct Arrangement {
     Result erase_clip(Id,const Library&);
     Result erase_track(Id,const Library&);
     Result track_state(Id,bool,bool,const Library&);
+    Result move_track(Id,unsigned,const Library&);
     Result track_instrument(Id,const TrackInstrument&,const Library&);
     Result clip_state(Id,bool,const Library&);
     Result song_length(std::int64_t,const Library&);

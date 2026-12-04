@@ -17,7 +17,7 @@ extern "C" int arrange_audio_routes_ready(){return route_ready;}
 static void finish(){for(unsigned i=0;i<total;++i){if(!refresh_job)samples[queued[i].target]=1000+calls*16+i;frames[queued[i].target]=queued[i].end-queued[i].first;}phase=BATCH_JOB_DONE;}
 int main(){
  samples[5]=105;frames[5]=44100;samples[6]=106;frames[6]=44100;reserved[0]=1;
- arrange_audio_window w[3]={{1,44100,100,200,0,100,5,5},{2,44100,100,200,100,100,5,5},{3,44100,0,44100,0,100,6,6}};
+ arrange_audio_window w[3]={{1,44100,100,200,0,100,5,5,0},{2,44100,100,200,100,100,5,5,0},{3,44100,0,44100,0,100,6,6,0}};
  assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1&&total==1&&queued[0].target==1&&queued[0].expected_sample==105);assert(w[0].pad==1&&w[1].pad==1&&w[2].pad==6);
  assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1);finish();assert(arrange_audio_cache_prepare(w,3,stamp)==1&&calls==1&&releases==1&&routes==2);
  assert(arrange_audio_cache_prepare(w,3,stamp)==1&&calls==1);route_ready=false;assert(arrange_audio_cache_prepare(w,3,stamp)==0&&calls==1);route_ready=true;
@@ -32,7 +32,7 @@ int main(){
  arrange_audio_cache_consumed();assert(arrange_audio_cache_prepare(w,1,stamp)==0&&refresh_calls==1&&calls==extracts);finish();assert(arrange_audio_cache_prepare(w,1,stamp)==1&&samples[w[0].pad]==pcm&&calls==extracts);assert(arrange_audio_cache_prepare(w,1,stamp)==1&&refresh_calls==1);
  for(unsigned i=0;i<128;++i){samples[i]=2000+i;frames[i]=44100;}w[0]=good;assert(arrange_audio_cache_prepare(w,1,stamp)==-1&&std::strstr(arrange_audio_cache_error(),"free playback pad"));
  std::memset(samples,0,sizeof samples);std::memset(frames,0,sizeof frames);++epoch;samples[5]=105;frames[5]=44100;arrange_audio_window many[20]{};
- for(unsigned i=0;i<20;++i)many[i]={i+1,44100,100+i*100,180+i*100,(int64_t)i*100,100,5,5};
+ for(unsigned i=0;i<20;++i)many[i]={i+1,44100,100+i*100,180+i*100,(int64_t)i*100,100,5,5,0};
  assert(arrange_audio_cache_prepare(many,16,stamp)==0);finish();assert(arrange_audio_cache_prepare(many,16,stamp)==1);assert(arrange_audio_cache_prepare(many+16,4,stamp)==0);finish();assert(arrange_audio_cache_prepare(many+16,4,stamp)==1);
  unsigned before_refresh=refresh_calls;extracts=calls;arrange_audio_cache_consumed();assert(arrange_audio_cache_prepare(many,20,stamp)==0&&total==16);finish();assert(arrange_audio_cache_prepare(many,20,stamp)==0&&total==4);finish();assert(arrange_audio_cache_prepare(many,20,stamp)==1&&refresh_calls==before_refresh+2&&calls==extracts);
  uintptr_t present=samples[5];samples[5]=0;extracts=calls;assert(arrange_audio_cache_prepare(many,20,stamp)==1&&arrange_audio_cache_missing()==20&&calls==extracts);for(unsigned i=0;i<20;++i)assert(many[i].pad==128);samples[5]=present;

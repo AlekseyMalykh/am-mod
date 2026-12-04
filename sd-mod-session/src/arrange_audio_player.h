@@ -15,7 +15,13 @@ void arrange_audio_player_enable(int);
 void arrange_audio_player_collect(uint64_t epoch,int retain);
 /* Single audio owner. The callback receives already cleared stereo scratch per clip.
  * tick is local to the rendered Arrange range; step is ticks/output sample. */
-typedef int (*arrange_audio_emit)(void*,unsigned,const float*,const float*,unsigned);
+/* emit(user, source pad, out, left, right, frames): out 255 = source pad route, 0 Master, 1..8 Mixer A-H. */
+typedef int (*arrange_audio_emit)(void*,unsigned,unsigned,const float*,const float*,unsigned);
+/* Row mix table (control owner writes, audio owner reads; seqlock, no allocation).
+ * begin, then mix(slot,track,out,dB,pan -1..1) per row, then end(count). dB <= -100 is off. */
+void arrange_audio_player_mix_begin(void);
+void arrange_audio_player_mix(unsigned,uint64_t,unsigned,float,float);
+void arrange_audio_player_mix_end(unsigned);
 int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit,void*);
 #ifdef __cplusplus
 }

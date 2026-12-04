@@ -24,6 +24,20 @@ Control&control(){static Control*c=new Control;return *c;}
 std::atomic<const Graph*>active{nullptr};std::atomic<unsigned>readers{0};std::atomic<bool>enabled{false};
 static_assert(ATOMIC_POINTER_LOCK_FREE==2,"Audio graph pointer must be lock free");
 static float left[capacity],right[capacity]; /* single native audio owner */
+constexpr unsigned mix_slots=32;
+struct MixSlot {std::atomic<uint64_t>track{0};std::atomic<uint32_t>out{255};std::atomic<float>gl{1},gr{1};};
+MixSlot mix_table[mix_slots];std::atomic<unsigned>mix_count{0},mix_version{0};
+/* Audio owner only: last consistent copy and the gains already applied per row. */
+struct MixCopy {uint64_t track;unsigned out;float gl,gr;};MixCopy mix_copy[mix_slots];unsigned mix_copied;
+struct MixRamp {uint64_t track;float gl,gr;};MixRamp mix_ramp[mix_slots];unsigned mix_ramps;
+void mix_snapshot(){for(unsigned attempt=0;attempt<3;++attempt){unsigned v=mix_version.load(std::memory_order_acquire);if(v&1u){continue;}
+  unsigned n=std::min(mix_count.load(std::memory_order_relaxed),mix_slots);MixCopy local[mix_slots];
+  for(unsigned i=0;i<n;++i)local[i]={mix_table[i].track.load(std::memory_order_relaxed),mix_table[i].out.load(std::memory_order_relaxed),mix_table[i].gl.load(std::memory_order_relaxed),mix_table[i].gr.load(std::memory_order_relaxed)};
+  std::atomic_thread_fence(std::memory_order_acquire);if(mix_version.load(std::memory_order_relaxed)!=v){continue;}
+  std::copy(local,local+n,mix_copy);mix_copied=n;return;}}
+const MixCopy*mix_find(uint64_t track){for(unsigned i=0;i<mix_copied;++i)if(mix_copy[i].track==track)return mix_copy+i;return nullptr;}
+MixRamp*ramp_find(uint64_t track,float gl,float gr){for(unsigned i=0;i<mix_ramps;++i)if(mix_ramp[i].track==track)return mix_ramp+i;
+  if(mix_ramps<mix_slots){mix_ramp[mix_ramps]={track,gl,gr};return mix_ramp+mix_ramps++;}mix_ramp[0]={track,gl,gr};return mix_ramp;}
 uint32_t le(const unsigned char*p,unsigned n){uint32_t v=0;for(unsigned i=0;i<n;++i)v|=uint32_t(p[i])<<(8*i);return v;}
 void read(std::ifstream&f,void*out,size_t size){if(!f.read((char*)out,size))throw std::runtime_error("Truncated Arrange WAV");}
 std::shared_ptr<const Audio>load(const std::string&dir,const std::string&name,uint64_t epoch,uint64_t frames,size_t&bytes){
@@ -62,10 +76,19 @@ void*worker(void*ptr){auto&j=*(Job*)ptr;try{size_t bytes=0;
  j.done.store(true,std::memory_order_release);return nullptr;}
 bool matches(const Graph&g,const arrange_audio_window*w,const char assets[][128],unsigned n,const char*dir,uint64_t epoch,uint64_t receipt,int64_t length,int looping){
  if(g.epoch!=epoch||g.receipt!=receipt||g.length!=length||g.directory!=dir||g.clips.size()!=n||g.looping!=(looping!=0))return false;
- for(unsigned i=0;i<n;++i){const auto&a=g.clips[i].window;const auto&b=w[i];if(!std::memchr(assets[i],0,128)||g.assets[i]!=assets[i]||a.clip!=b.clip||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length)return false;}return true;
+ for(unsigned i=0;i<n;++i){const auto&a=g.clips[i].window;const auto&b=w[i];if(!std::memchr(assets[i],0,128)||g.assets[i]!=assets[i]||a.clip!=b.clip||a.track!=b.track||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length)return false;}return true;
 }
 void reclaim(Control&c){if(!readers.load(std::memory_order_seq_cst))c.retired.clear();}
 }
+extern "C" void arrange_audio_player_mix_begin(){mix_version.fetch_add(1,std::memory_order_acq_rel);}
+extern "C" void arrange_audio_player_mix(unsigned slot,uint64_t track,unsigned out,float db,float pan){
+ if(slot>=mix_slots){return;}
+ if(!std::isfinite(db)){db=-1000;}
+ if(!std::isfinite(pan)){pan=0;}
+pan=std::max(-1.f,std::min(1.f,pan));float g=db<=-100?0.f:std::pow(10.f,std::min(db,12.f)/20.f);
+ mix_table[slot].track.store(track,std::memory_order_relaxed);mix_table[slot].out.store(out<=8||out==255?out:255,std::memory_order_relaxed);
+ mix_table[slot].gl.store(g*(pan>0?1-pan:1),std::memory_order_relaxed);mix_table[slot].gr.store(g*(pan<0?1+pan:1),std::memory_order_relaxed);}
+extern "C" void arrange_audio_player_mix_end(unsigned count){mix_count.store(std::min(count,mix_slots),std::memory_order_relaxed);mix_version.fetch_add(1,std::memory_order_acq_rel);}
 extern "C" const char*arrange_audio_player_error(){return control().error;}
 extern "C" void arrange_audio_player_enable(int on){enabled.store(on!=0,std::memory_order_release);}
 extern "C" void arrange_audio_player_collect(uint64_t epoch,int retain){
@@ -104,14 +127,23 @@ extern "C" int arrange_audio_player_render(double tick,double step,unsigned fram
  if(!enabled.load(std::memory_order_acquire)||!frames||frames>capacity||!emit||!std::isfinite(tick)||tick<0||!std::isfinite(step)||step<=0)return 0;
  readers.fetch_add(1,std::memory_order_seq_cst);const Graph*g=active.load(std::memory_order_seq_cst);int result=0;
  if(g&&pt_epoch&&pt_epoch()!=g->epoch)g=nullptr;
- if(g){result=1;for(const auto&c:g->clips){const auto&w=c.window;bool sound=false;
+ if(g){result=1;mix_snapshot();uint64_t touched[mix_slots];float target_l[mix_slots],target_r[mix_slots];unsigned touched_count=0;
+  for(const auto&c:g->clips){const auto&w=c.window;bool sound=false;
   double begin=g->looping?std::fmod(tick,double(g->length)):tick,end=begin+double(frames)*step;
   if(end<=double(g->length)&&(double(w.start)>=end||double(w.start+w.length)<=begin))continue;
   for(unsigned i=0;i<frames;++i){double t=tick+double(i)*step;if(g->looping)t=std::fmod(t,double(g->length));left[i]=right[i]=0;if(t<w.start||t>=w.start+w.length)continue;
    double frame=double(w.first)+(t-double(w.start))*double(w.end-w.first)/double(w.length);uint64_t a=(uint64_t)frame,b=std::min(a+1,w.end-1);if(a>=w.end)continue;
    float f=float(frame-double(a));left[i]=c.audio->pcm[a*2]*(1-f)+c.audio->pcm[b*2]*f;right[i]=c.audio->pcm[a*2+1]*(1-f)+c.audio->pcm[b*2+1]*f;sound=true;
   }
-  if(sound&&!emit(user,w.source,left,right,frames)){result=-1;break;}
- }}
+  if(!sound)continue;
+  /* Row level/pan, ramped over the block from the gain applied last time; Out of the row. */
+  const MixCopy*m=w.track?mix_find(w.track):nullptr;unsigned out=m?m->out:255u;float gl=m?m->gl:1.f,gr=m?m->gr:1.f;
+  MixRamp*ramp=ramp_find(w.track,gl,gr);float sl=ramp->gl,sr=ramp->gr;
+  if(sl!=gl||sr!=gr||gl!=1.f||gr!=1.f)for(unsigned i=0;i<frames;++i){float k=float(i+1)/float(frames);left[i]*=sl+(gl-sl)*k;right[i]*=sr+(gr-sr)*k;}
+  bool seen=false;for(unsigned j=0;j<touched_count;++j)seen|=touched[j]==w.track;if(!seen&&touched_count<mix_slots){touched[touched_count]=w.track;target_l[touched_count]=gl;target_r[touched_count]=gr;++touched_count;}
+  if(!emit(user,w.source,out,left,right,frames)){result=-1;break;}
+ }
+  for(unsigned j=0;j<touched_count;++j){MixRamp*ramp=ramp_find(touched[j],target_l[j],target_r[j]);ramp->gl=target_l[j];ramp->gr=target_r[j];}
+ }
  readers.fetch_sub(1,std::memory_order_seq_cst);return result;
 }

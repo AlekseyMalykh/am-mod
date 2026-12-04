@@ -16,7 +16,8 @@
 static int synth_emit(void*bus,unsigned output,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate_destination(bus,output,l,r)==MIXER_BUS_OK;}
 static _Thread_local const void*arrange_offline_position;
 extern int mixer_live_native_input_position(void*) __attribute__((weak));
-static int arrange_emit(void*bus,unsigned pad,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate(bus,pad,l,r,2,0)==MIXER_BUS_OK;}
+/* Row Out: 255 = route of the source pad (legacy projects), 0 = Master Direct, 1..8 = Mixer A-H. */
+static int arrange_emit(void*bus,unsigned pad,unsigned out,const float*l,const float*r,unsigned frames){(void)frames;return (out==255?mixer_buses_accumulate(bus,pad,l,r,2,0):mixer_buses_accumulate_destination(bus,out,l,r))==MIXER_BUS_OK;}
 #endif
 /* Arrange PCM clock diagnostics: written by the audio owner (relaxed), read by UI. */
 static _Atomic uint64_t arrange_clock_anchors,arrange_clock_updates,arrange_clock_ratio_bits,arrange_clock_error_bits,arrange_clock_bpm_bits,arrange_clock_rate_bits;

@@ -1485,6 +1485,7 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     if(render_audio_direct){char assets[ARRANGE_AUDIO_WINDOWS][128];
         for(int i=0;i<audio_count;++i)if(!pt_arr_clip_asset(render_audio[i].clip,assets[i],sizeof assets[i])){snprintf(msg,msg_size,"Audio asset unavailable");return -1;}
         struct pt_arrangement a;if(!pt_arr_info(&a))return -1;
+        pt_arr_mix_sync();
         prepared=arrange_audio_player_prepare(render_audio,assets,(unsigned)audio_count,"/data/TempProjects/Temp-Project_[ProjectData]",pt_epoch(),receipt,render_to?render_to-render_from:a.length-render_from,render_to>render_from);
         for(int i=0;i<audio_count;++i)render_audio[i].pad=128; /* PCM player owns audio, no native pad trigger */
         preparation_error=arrange_audio_player_error();

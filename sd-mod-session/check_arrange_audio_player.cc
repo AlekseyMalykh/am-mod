@@ -15,8 +15,8 @@ static void wav(const std::string&file,int sign=1){std::ofstream f(file,std::ios
 static void stereo24(const std::string&file){std::ofstream f(file,std::ios::binary);f.write("RIFF",4);le(f,84,4);f.write("WAVEfmt ",8);le(f,16,4);le(f,1,2);le(f,2,2);le(f,44100,4);le(f,264600,4);le(f,6,2);le(f,24,2);f.write("data",4);le(f,48,4);for(int i=0;i<8;++i){le(f,i*1048576,3);le(f,(unsigned)(-i*524288)&0xffffff,3);}}
 static int prepare(arrange_audio_window*w,const char assets[][128],unsigned count,const char*dir,uint64_t epoch,uint64_t receipt){int result;for(unsigned i=0;i<1000;++i){result=arrange_audio_player_prepare(w,assets,count,dir,epoch,receipt,8,1);if(result){if(result==1){assert(arrange_audio_player_commit(epoch,receipt));current_epoch=epoch;}return result;}std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(false);return -1;}
 struct Output {float l[16]{},r[16]{};unsigned calls=0;};
-static int emit(void*p,unsigned pad,const float*l,const float*r,unsigned n){assert(pad==5&&n<=16);auto&o=*(Output*)p;++o.calls;for(unsigned i=0;i<n;++i){o.l[i]+=l[i];o.r[i]+=r[i];}return 1;}
-static int bus_emit(void*p,unsigned pad,const float*l,const float*r,unsigned n){(void)n;return mixer_buses_accumulate((mixer_buses*)p,pad,l,r,2,0)==MIXER_BUS_OK;}
+static int emit(void*p,unsigned pad,unsigned out,const float*l,const float*r,unsigned n){assert(pad==5&&out==255&&n<=16);auto&o=*(Output*)p;++o.calls;for(unsigned i=0;i<n;++i){o.l[i]+=l[i];o.r[i]+=r[i];}return 1;}
+static int bus_emit(void*p,unsigned pad,unsigned out,const float*l,const float*r,unsigned n){(void)n;(void)out;return mixer_buses_accumulate((mixer_buses*)p,pad,l,r,2,0)==MIXER_BUS_OK;}
 static void routing(){mixer_project project;mixer_defaults(&project);assert(mixer_set_output(&project,5,2)==MIXER_OK);project.track[1].mix.level_db=-6.0206f;
  for(unsigned mute=0;mute<2;++mute){project.track[1].mix.mute=mute;mixer_bus_result error;auto*b=mixer_buses_prepare(&project,0,44100,16,nullptr,&error);assert(b&&error==MIXER_BUS_OK);
   assert(mixer_buses_begin(b,2)==MIXER_BUS_OK);assert(arrange_audio_player_render(3,1,2,bus_emit,b)==1);assert(mixer_buses_finish(b,nullptr,0)==MIXER_BUS_OK);mixer_pcm_view view;assert(mixer_buses_view(b,MIXER_METER_MASTER,&view));assert(std::fabs(view.channel[0][0]-(mute?0:-.25f))<.00001f);mixer_buses_destroy(b);}
@@ -44,5 +44,15 @@ int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[
  current_epoch=99;o=render(3,2);assert(!o.calls);current_epoch=3;
  arrange_audio_player_enable(0);o=render(3,2);assert(!o.calls);arrange_audio_player_collect(current_epoch,0);arrange_audio_player_enable(1);o=render(3,2);assert(!o.calls);
  assert(arrange_audio_player_render(0,1,8193,emit,nullptr)==0);assert(arrange_audio_player_render(NAN,1,8,emit,nullptr)==0);
+ // Row mix (4 Dec 2026): Level/Pan of the row, ramped from the previous gain; Out of the row; unknown rows keep the pad route.
+ {struct Routed{unsigned out=999,calls=0;float l[2]{},r[2]{};}rt;
+  arrange_audio_emit routed=[](void*p,unsigned pad,unsigned out,const float*l,const float*r,unsigned n)->int{(void)pad;auto&o=*(Routed*)p;o.out=out;++o.calls;for(unsigned i=0;i<n&&i<2;++i){o.l[i]=l[i];o.r[i]=r[i];}return 1;};
+  arrange_audio_window row=w;row.track=7;char one[1][128]={"take.wav"};assert(prepare(&row,one,1,argv[1],3,9)==1);
+  arrange_audio_player_mix_begin();arrange_audio_player_mix(0,7,3,-6.0206f,0);arrange_audio_player_mix_end(1);
+  assert(arrange_audio_player_render(3,1,2,routed,&rt)==1&&rt.calls==1&&rt.out==3&&std::fabs(rt.l[0]-.25f)<1e-4f&&std::fabs(rt.r[0]+.125f)<1e-4f);
+  arrange_audio_player_mix_begin();arrange_audio_player_mix(0,7,0,-6.0206f,1);arrange_audio_player_mix_end(1);
+  assert(arrange_audio_player_render(3,1,2,routed,&rt)==1&&rt.out==0&&std::fabs(rt.l[0]-.125f)<1e-4f&&std::fabs(rt.l[1])<1e-6f&&std::fabs(rt.r[0]+.125f)<1e-4f);
+  arrange_audio_player_mix_begin();arrange_audio_player_mix(0,8,1,-100,0);arrange_audio_player_mix_end(1);
+  assert(arrange_audio_player_render(3,1,2,routed,&rt)==1&&rt.out==255&&std::fabs(rt.l[1]-.625f)<1e-4f);} /* ramps back to unity */
  puts("PASS Arrange PCM: exact trim/seek, mono and signed stereo24, commit boundary, overlapping regions, block-boundary loop, live mute/move/window changes, failure preserves old graph, project epoch reload, stop, real mixer output/level/mute, bounded callback; no Extract or pad APIs linked");
 }

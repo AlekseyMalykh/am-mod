@@ -40,7 +40,9 @@ static void wait_state(unsigned g,unsigned expected){for(unsigned n=0;n<2000;++n
 static void feed(float a,float b,float c){float aa[64],bb[64],cc[64];for(unsigned n=0;n<64;++n){aa[n]=a;bb[n]=b;cc[n]=c;}assert(sample_record_audio_begin(64,44100));sample_record_audio_source(0,SAMPLE_RECORD_SOURCE_FX,aa,aa,1,1);sample_record_audio_source(2,SAMPLE_RECORD_SOURCE_FX,bb,bb,1,1);sample_record_audio_source(3,SAMPLE_RECORD_SOURCE_FX,cc,cc,1,1);sample_record_audio_source(1,SAMPLE_RECORD_SOURCE_FX,bb,cc,1,1);sample_record_audio_commit(1,1,123);}
 static uint64_t frames(unsigned g){context(g);uint64_t result=sample_record_frames();sample_record_context(0);return result;}
 static void finish_all(int visible){for(unsigned n=0;n<2000&&count_groups;++n){pump(visible);usleep(1000);}assert(!count_groups&&!native_busy&&!cancelled);}
+int record_count_in_set(unsigned);
 int main(int argc,char**argv){
+ record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */
  assert(argc==2);directory=argv[1];mixer_defaults(&model);sample_record_ui_tick(1);assert(!starts);
  /* Enable split Input and Synth through the real settings controls. */
  button(0x0c);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);pump(1);

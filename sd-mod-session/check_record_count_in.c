@@ -12,6 +12,7 @@ static struct am_meter_bbt mixed_position(void*map,int64_t t){(void)map;struct a
 static float left[1024],right[1024];
 static float render(float gain){memset(left,0,sizeof left);memset(right,0,sizeof right);int produced=record_count_in_render(left,right,1024,44100,gain);float peak=0;for(unsigned i=0;i<1024;++i){assert(left[i]==right[i]&&isfinite(left[i]));if(fabsf(left[i])>peak)peak=fabsf(left[i]);}assert(produced==(peak>0));return peak;}
 int main(void){
+ assert(record_count_in_get()==1&&record_count_in_set(0)); /* 4 Dec 2026: 1 bar by default */
  assert(!record_count_in_get()&&!record_count_in_wait(RCI_SAMPLE,120));assert(!record_count_in_active());
  assert(record_count_in_set(1)&&record_count_in_wait(RCI_SAMPLE,120)==1&&record_count_in_left()==4);
  assert(render(1)>.05f);assert(!record_count_in_set(2));now=2999;assert(!record_count_in_due(RCI_SAMPLE)&&record_count_in_left()==1);

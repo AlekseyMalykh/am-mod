@@ -114,7 +114,7 @@ int main(){
     auto wrong_destination=native_destination;wrong_destination.playing=true;assert(!pt_prepare_native_plan(wrong_destination,native_plan)&&native_plan.notes.size()==4&&!pt_native_plan_current(native_plan,wrong_destination));
     assert(pt_arr_cut(block,3840,&right)&&!pt_prepared_current(ready));assert(pt_arr_join(block,right));
     assert(!pt_native_plan_current(native_plan,native_destination));
-    pt_archive_save(nullptr,nullptr,original);std::string library_saved=written,song_saved=arrangement_written;assert(song_saved.compare(0,5,"AAR1 ")==0);
+    pt_archive_save(nullptr,nullptr,original);std::string library_saved=written,song_saved=arrangement_written;assert(song_saved.compare(0,5,"AAR6 ")==0);
     Input combined(library_saved);combined.song(song_saved);char swap[48];std::memcpy(swap,combined.members,48);std::memcpy(combined.members,combined.members+48,48);std::memcpy(combined.members+48,swap,48);
     pt_reset();pt_expect_epoch(0);read(combined);assert(pt_arr_info(&info)&&info.clips==1&&pt_count()==2);assert(pt_prepare_song(ready));
     auto loaded_epoch=pt_epoch();success=0;read(combined);success=1;assert(pt_epoch()==loaded_epoch&&pt_prepared_current(ready));
@@ -125,7 +125,7 @@ int main(){
     try{pt_archive_read(nullptr,nullptr,read_original);}catch(const std::exception&){refused=true;}assert(refused&&pt_arr_info(&info)&&info.clips==1&&pt_count()==2);
     Input dangling("");dangling.count=0;dangling.bounds();dangling.song(song_saved);std::memmove(dangling.members,dangling.members+48,48);dangling.count=1;dangling.bounds();input=&dangling;refused=false;
     try{pt_archive_read(nullptr,nullptr,read_original);}catch(const std::exception&){refused=true;}assert(refused&&pt_count()==2);
-    Input future_song(library_saved);future_song.song("AAR6 opaque song\n");read(future_song);pt_expect_epoch(pt_epoch());assert(pt_arr_info(&info)&&info.read_only&&!pt_remove(0)&&!pt_arr_add_track("New",&row));
+    Input future_song(library_saved);future_song.song("AAR9 opaque song\n");read(future_song);pt_expect_epoch(pt_epoch());assert(pt_arr_info(&info)&&info.read_only&&!pt_remove(0)&&!pt_arr_add_track("New",&row));
     pt_archive_save(nullptr,nullptr,original);assert(arrangement_written==future_song.arrangement&&written==library_saved);
     pt_reset();pt_expect_epoch(0);pr_destroy(&roll);
     assert(!pt_native_plan_current(native_plan,native_destination));
@@ -183,6 +183,17 @@ int main(){
         assert(!pt_arr_add_link(0,0,0,ev,3,7680,"program",map,&id)&&!std::strcmp(pt_error(),"Arrange: 32 rows max")&&pt_count()==1);
         pt_reset();pt_expect_epoch(0);
         std::cout<<"PASS seq link reuse: one entry per sequence, live refresh, full-library message, unused Seq entries pruned, Undo\n";
+        { /* 4 Dec 2026 row mix and order: live mix without Undo/serial, kept by Undo; move is one Undo step. */
+        pt_reset();pt_expect_epoch(0);uint64_t r1=0,r2=0;assert(pt_arr_add_track("Mix A",&r1)&&pt_arr_add_track("Mix B",&r2));
+        pt_arr_track mt;assert(pt_arr_track_at(0,&mt)&&mt.id==r1&&mt.out==0&&!mt.level&&!mt.pan);
+        auto mix_receipt=pt_serial();assert(pt_arr_track_mix(r1,3,-60,-20)&&pt_serial()==mix_receipt);
+        assert(!pt_arr_track_mix(r1,9,0,0)&&!pt_arr_track_mix(r1,0,61,0)&&!pt_arr_track_mix(r1,0,0,51)&&!pt_arr_track_mix(424242,0,0,0)&&pt_arr_track_mix(r2,255,-600,50));
+        assert(pt_arr_track_move(r1,1)&&pt_serial()!=mix_receipt&&pt_arr_track_at(1,&mt)&&mt.id==r1&&mt.out==3&&mt.level==-60&&mt.pan==-20);
+        assert(pt_arr_track_mix(r1,4,-30,10));
+        assert(pt_history(-1)&&pt_arr_track_at(0,&mt)&&mt.id==r1&&mt.out==4&&mt.level==-30&&mt.pan==10);
+        assert(pt_arr_track_at(1,&mt)&&mt.id==r2&&mt.out==255&&mt.level==-600&&mt.pan==50);
+        assert(!pt_arr_track_move(r1,2)&&!pt_arr_track_move(424242,0));
+        std::cout<<"PASS row mix: Level/Pan/Out live without Undo or serial, kept through Undo, validated ranges, row move as one Undo step\n";}
     }
     { /* Source sequence mutes are per linked sequence, never a global pad filter. */
         pt_reset();pt_expect_epoch(0);step_event ev[4];for(unsigned i=0;i<3;++i)ev[i]=notes[i].event;

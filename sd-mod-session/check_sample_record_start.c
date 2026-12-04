@@ -30,7 +30,9 @@ static void finish_handoff(void){
 }
 static void audio(float peak){float l[64]={0},rr[64]={0};for(unsigned i=16;i<64;++i)l[i]=rr[i]=peak;assert(sample_record_audio_begin(64,44100));for(unsigned i=0;i<3;++i)if(started.row[i].enabled)sample_record_audio_source(started.row[i].source,SAMPLE_RECORD_SOURCE_FX,l,rr,1,1);sample_record_audio_commit(1,1,123);}
 static void save_take(void){wait_record(SAMPLE_RECORD_READY);sample_record_release(0);native_busy=0;done=1;sample_record_ui_tick(1);}
+int record_count_in_set(unsigned);
 int main(int argc,char**argv){
+ record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */
  assert(argc==2);engine_directory=argv[1];mixer_defaults(&model);engine=1;occupied=1u<<3;pending=1;
  struct resample_painter painter={NULL,r,mode_text};sample_record_ui_tick(1);sample_record_ui_paint(&painter);assert(mode_auto&&start_grey&&!starts);
  pending=0;sample_record_ui_tick(1);assert(!starts&&!native_busy);/* Entry waits for explicit Arm or pad selection. */

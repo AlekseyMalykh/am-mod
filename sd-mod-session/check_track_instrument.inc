@@ -20,7 +20,7 @@
  assert(!pt_arr_audition_target(clip1,0,"other",&heard));
  PreparedArrangement p;assert(pt_prepare_song(p));for(const auto&n:p.notes)assert(p.targets[n.target].pad==(n.track==row1?16u:0u));
  assert(pt_history(-1));pt_track_instrument got{};assert(pt_arr_instrument(row1,&got)&&!got.program[0]);assert(pt_history(1));assert(pt_arr_instrument(row1,&got)&&got.pad==16);
- pt_archive_save(nullptr,nullptr,original);assert(written==source_bytes&&arrangement_written.compare(0,5,"AAR4 ")==0);
+ pt_archive_save(nullptr,nullptr,original);assert(written==source_bytes&&arrangement_written.compare(0,5,"AAR6 ")==0);
  Input saved(written);saved.song(arrangement_written);read(saved);pt_expect_epoch(0);assert(pt_arr_instrument(row1,&got)&&got.pad==16);
  pt_entry entry;assert(pt_info(0,&entry));int muted=0;assert(pt_pattern_row_toggle(0,0,entry.revision,&muted)&&muted==1);
  assert(pt_prepare_song(p)&&p.notes.empty()); /* mute belongs to the source row, not replacement pad 16 */
@@ -32,7 +32,7 @@
  assert(pt_arr_set_instrument(row1,&synth,pt_epoch(),pt_serial()));synth.parameters[0]=2;synth.output=8;assert(pt_arr_set_instrument(row2,&synth,pt_epoch(),pt_serial()));
  assert(pt_prepare_song(p));for(const auto&n:p.notes)assert(p.targets[n.target].synth_track==n.track);
  pt_arrangement song;assert(pt_arr_info(&song));pt_arr_audio_take wav{};wav.track=2;wav.pad=4;wav.sources=1;wav.rate=44100;wav.frames=44100;wav.length=960;std::strcpy(wav.asset,"track-synth-test.wav");uint64_t audio_clip=0;unsigned audio_rows[3];assert(pt_arr_add_audio(&wav,1,pt_epoch(),song.revision,&audio_clip,audio_rows));
- pt_archive_save(nullptr,nullptr,original);assert(arrangement_written.compare(0,5,"AAR5 ")==0);Input mixed(written);mixed.song(arrangement_written);read(mixed);pt_expect_epoch(0);
+ pt_archive_save(nullptr,nullptr,original);assert(arrangement_written.compare(0,5,"AAR6 ")==0);Input mixed(written);mixed.song(arrangement_written);read(mixed);pt_expect_epoch(0);
  pt_track_synth all[8];assert(pt_arr_synths(all,8)==2);assert(pt_arr_instrument(row1,&got)&&got.synth&&got.parameters[0]==0&&got.output==1);assert(pt_arr_instrument(row2,&got)&&got.synth&&got.parameters[0]==2&&got.output==8);assert(pt_arr_clip_by_id(audio_clip,&copy)&&copy.audio&&copy.audio_frames==44100);
  assert(pt_arr_duplicate(&clip1,1,&duplicate)&&pt_arr_clip_by_id(duplicate,&copy)&&copy.track!=row1);assert(pt_arr_synths(all,8)==3&&pt_arr_instrument(copy.track,&got)&&got.synth&&got.output==1);assert(pt_history(-1)&&pt_arr_synths(all,8)==2);
  for(unsigned i=0;i<6;++i){uint64_t id;assert(pt_arr_add_track("Synth",&id)&&pt_arr_set_instrument(id,&synth,pt_epoch(),pt_serial()));}assert(pt_arr_synths(all,8)==8);

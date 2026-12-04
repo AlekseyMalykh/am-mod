@@ -104,7 +104,18 @@ extern "C" int pt_capture(const pr_note*notes,unsigned count,int64_t length,uint
 extern "C" int pt_extract(unsigned i,int64_t begin,int64_t end){return edit([&](Library&l){return l.window(i,begin,end,getter());});}
 extern "C" int pt_variation(unsigned i){return edit([&](Library&l){return l.variation(i);});}
 extern "C" int pt_remove(unsigned i){return edit([&](Library&l){return l.erase(i);});}
-extern "C" int pt_history(int direction){try{std::lock_guard<std::mutex>lock(mutex);if(expected_epoch&&expected_epoch!=epoch.load())throw std::runtime_error("Project changed: reopen Patterns");auto&from=direction<0?undo:redo;auto&to=direction<0?redo:undo;if(from.empty())throw std::runtime_error("No pattern history");if(serial.load()==UINT64_MAX)throw std::runtime_error("Pattern receipt exhausted");to.push_back(current);current=from.back();from.pop_back();serial.fetch_add(1);error[0]=0;return 1;}catch(const std::exception&e){set_error(e.what());return 0;}}
+extern "C" void arrange_audio_player_mix_begin(void) __attribute__((weak));
+extern "C" void arrange_audio_player_mix(unsigned,uint64_t,unsigned,float,float) __attribute__((weak));
+extern "C" void arrange_audio_player_mix_end(unsigned) __attribute__((weak));
+extern "C" void pt_arr_mix_sync(void){if(!arrange_audio_player_mix||!arrange_audio_player_mix_begin||!arrange_audio_player_mix_end)return;try{auto s=snapshot();unsigned n=0;arrange_audio_player_mix_begin();for(const auto&t:s->song.tracks){if(n>=32)break;arrange_audio_player_mix(n++,t.id,t.out,t.level<=-600?-1000.f:float(t.level)/10.f,float(t.pan)/50.f);}arrange_audio_player_mix_end(n);}catch(...){}}
+extern "C" int pt_arr_track_mix(uint64_t id,unsigned out,int level,int pan){
+ if((out>8&&out!=255)||level<-600||level>60||pan<-50||pan>50)return 0;
+ try{std::lock_guard<std::mutex>lock(mutex);if(!current||current->mode==2||current->arr_mode==2){return 0;}
+  auto next=std::make_shared<State>(*current);bool found=false;for(auto&t:next->song.tracks)if(t.id==id){t.out=out;t.level=level;t.pan=pan;found=true;}
+  if(!found){return 0;}next->mode=1;next->arr_mode=1;current=std::move(next);}catch(...){return 0;}
+ pt_arr_mix_sync();return 1;}
+extern "C" int pt_arr_track_move(uint64_t id,unsigned index){return arrange([&](Arrangement&a,const Library&l){return a.move_track(id,index,l);});}
+extern "C" int pt_history(int direction){try{std::lock_guard<std::mutex>lock(mutex);if(expected_epoch&&expected_epoch!=epoch.load())throw std::runtime_error("Project changed: reopen Patterns");auto&from=direction<0?undo:redo;auto&to=direction<0?redo:undo;if(from.empty())throw std::runtime_error("No pattern history");if(serial.load()==UINT64_MAX)throw std::runtime_error("Pattern receipt exhausted");to.push_back(current);{auto live=current;auto restored=std::make_shared<State>(*from.back());for(auto&t:restored->song.tracks)for(const auto&p:live->song.tracks)if(p.id==t.id){t.out=p.out;t.level=p.level;t.pan=p.pan;}current=std::move(restored);}from.pop_back();serial.fetch_add(1);error[0]=0;return 1;}catch(const std::exception&e){set_error(e.what());return 0;}}
 extern "C" int pt_notes(unsigned index,pr_note*out,unsigned capacity,unsigned char loaded[128]){try{
     auto s=snapshot();if(index>=s->library.entries.size())return -1;const auto&p=s->library.entries[index].pattern;
     if(p.events().size()>capacity||(!out&&!p.events().empty()))return -1;
@@ -145,7 +156,7 @@ extern "C" int pt_commit(unsigned index,const pr_plan*plan){if(!plan||plan->remo
     return l.edit(index,plan->revision,removed,added,getter());
 });}
 extern "C" int pt_arr_info(pt_arrangement*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();out->revision=s->song.revision;out->length=s->song.length;out->tracks=s->song.tracks.size();out->clips=s->song.clips.size();out->read_only=s->mode==2||s->arr_mode==2;return 1;}catch(...){return 0;}}
-extern "C" int pt_arr_track_at(unsigned index,pt_arr_track*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.tracks.size())return 0;const auto&t=s->song.tracks[index];out->id=t.id;std::snprintf(out->name,sizeof out->name,"%s",t.name.c_str());out->muted=t.muted;out->solo=t.solo;return 1;}catch(...){return 0;}}
+extern "C" int pt_arr_track_at(unsigned index,pt_arr_track*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.tracks.size())return 0;const auto&t=s->song.tracks[index];out->id=t.id;std::snprintf(out->name,sizeof out->name,"%s",t.name.c_str());out->muted=t.muted;out->solo=t.solo;out->out=t.out;out->level=t.level;out->pan=t.pan;return 1;}catch(...){return 0;}}
 extern "C" int pt_arr_clip_at(unsigned index,pt_arr_clip*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.clips.size())return 0;const auto&c=s->song.clips[index];out->id=c.id;out->track=c.track;out->pattern=c.pattern;out->start=c.start;out->length=c.length;out->offset=c.offset;out->muted=c.muted;out->audio=!c.audio_asset.empty();out->audio_ticks=c.audio_ticks;out->audio_frames=c.audio_frames;return 1;}catch(...){return 0;}}
 extern "C" int pt_arr_clips_mute(const uint64_t*ids,unsigned n,int muted){
  if(!ids||!n||n>arrangement_clip_limit)return 0;
@@ -699,7 +710,7 @@ extern "C" int pt_arr_audio_windows(int64_t from,int64_t to,arrange_audio_window
   bool solo=false;for(const auto&t:s->song.tracks)solo|=t.solo;unsigned count=0;
   for(const auto&c:s->song.clips){if(c.audio_asset.empty()||c.muted||c.start>=end||c.start+c.length<=from)continue;auto track=std::find_if(s->song.tracks.begin(),s->song.tracks.end(),[&](const ArrangementTrack&t){return t.id==c.track;});if(track==s->song.tracks.end()||track->muted||(solo&&!track->solo))continue;
    if(count>=capacity)return -1;
-   int64_t start=std::max(from,c.start),stop=std::min(end,c.start+c.length);auto&v=out[count++];v={};v.clip=c.id;v.source=v.pad=c.audio_pad;v.frames=c.audio_frames;v.first=(uint64_t)((__int128)(c.offset+start-c.start)*c.audio_frames/c.audio_ticks);v.end=(uint64_t)((__int128)(c.offset+stop-c.start)*c.audio_frames/c.audio_ticks);v.start=start-from;v.length=stop-start;if(v.first>=v.end)return -1;
+   int64_t start=std::max(from,c.start),stop=std::min(end,c.start+c.length);auto&v=out[count++];v={};v.clip=c.id;v.track=c.track;v.source=v.pad=c.audio_pad;v.frames=c.audio_frames;v.first=(uint64_t)((__int128)(c.offset+start-c.start)*c.audio_frames/c.audio_ticks);v.end=(uint64_t)((__int128)(c.offset+stop-c.start)*c.audio_frames/c.audio_ticks);v.start=start-from;v.length=stop-start;if(v.first>=v.end)return -1;
   }*receipt=serial.load();return (int)count;
  }catch(...){return -1;}
 }

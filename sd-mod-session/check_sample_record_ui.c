@@ -56,6 +56,7 @@ static uint64_t reserved_pads[2];
 int pt_arr_audio_reserved(uint64_t out[2]){out[0]=reserved_pads[0];out[1]=reserved_pads[1];return 1;}
 static void finish_fixture(void){native_busy=0;done=1;sample_record_ui_tick(1);}
 int main(int argc,char**argv){
+ record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */
  assert(argc==2);(void)argv;mixer_defaults(&model);pending=1;sample_record_ui_tick(1);sample_record_ui_control(0x12,127,0);pending=0;sample_record_ui_tick(1);
  /* Button starts with Auto, and never reuses occupied or Arrange-reserved pads. */
  occupied=3;reserved_pads[0]=1u<<2;button(0x0e);assert(starts==1&&started.row[1].pad==3);finish_fixture();

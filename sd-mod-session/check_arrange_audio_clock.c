@@ -11,7 +11,7 @@ int mixer_live_native_position(uint64_t epoch,void*out,uint64_t*block){(void)epo
 enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*b,unsigned output,const float*l,const float*r){(void)b;(void)output;(void)l;(void)r;assert(0);return MIXER_BUS_INVALID;}
 int source_mixer_render(struct source_mixer*s,struct mixer_buses*b,unsigned n,int live){assert(s==(void*)1&&b==(void*)2&&n==64);last_live=live;return 1;}
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*l,const float*r,unsigned channels,unsigned clear){assert(b==(void*)2&&pad==5&&l&&r&&channels==2&&!clear);++accumulated;return MIXER_BUS_OK;}
-int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){assert(frames==64);++calls;tick_seen=tick;step_seen=step;if(fail_player)return -1;float pcm[64]={0};return emit(user,5,pcm,pcm,frames);}
+int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){assert(frames==64);++calls;tick_seen=tick;step_seen=step;if(fail_player)return -1;float pcm[64]={0};return emit(user,5,255,pcm,pcm,frames);}
 static void position(unsigned char*p,double bpm,double ppq,unsigned playing){memset(p,0,88);memcpy(p,&bpm,8);memcpy(p+40,&ppq,8);p[56]=(unsigned char)playing;}
 int main(void){struct mixer_live live={0};live.source=(void*)1;live.rate=44100;
  position(test_position,120,2,1);assert(render_sources(&live,(void*)2,64)==1&&calls==1&&accumulated==1&&last_live);assert(tick_seen==1920&&fabs(step_seen-120.*960/(60*44100))<1e-12);
