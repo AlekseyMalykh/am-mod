@@ -18,6 +18,7 @@ tracked+=['src/arrange_loop_clock.h','src/arrange_loop_record.inc']
 
 tracked+=['src/synth_values.h','src/synth_tracks.h']
 
+tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
 digest=lambda:{s:sha(R/s) for s in tracked};before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808');checks=[]
 def run(args):subprocess.run(args,cwd=R,check=True)

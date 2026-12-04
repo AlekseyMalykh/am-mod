@@ -10,7 +10,7 @@ static int arrange_loop_sync(void){
  if(arrange_loop_limit)return 2;
  if(arrange_midi.epoch!=pt_epoch()||arrange_midi_receipt!=pt_serial()){arrange_midi.fault=1;return -1;}
  arrange_midi_check_input();if(arrange_midi.fault)return -1;
- unsigned running=0;int64_t raw=step_native_clock_ticks?step_native_clock_ticks(NULL,&running):-1;
+ unsigned running=0;int64_t raw=arrange_transport_clock(NULL,&running);
  if(!running)return 0; /* an ordinary Stop may clear its native clock */
  uint64_t now=now_ms();
  if(raw<0||(arrange_loop_ms&&now-arrange_loop_ms>arrange_loop_half_ms)){arrange_midi.fault=1;return -1;}
