@@ -28,6 +28,12 @@ int mixer_control_synth_input(void){return source_synth;}
 static int stock_entry_calls,stock_entry_allowed;
 static int stock_entry(void*self){assert(self==(void*)0x1234);++stock_entry_calls;return stock_entry_allowed;}
 int main(void){
+ mixer_publish_arrange_context(MIXER_READY,2);assert(!phone_native_arrange_mixer());
+ mixer_publish_arrange_context(MIXER_OPEN,0);assert(!phone_native_arrange_mixer());
+ mixer_publish_arrange_context(MIXER_OPEN,1);assert(!phone_native_arrange_mixer());
+ mixer_publish_arrange_context(MIXER_OPEN,2);assert(phone_native_arrange_mixer());
+ mixer_publish_arrange_context(0,2);assert(!phone_native_arrange_mixer());
+ puts("PASS Mixer transport context: open Song origin only; closed, Sample and Seq origins remain native");
  record_visible=1;assert(sample_synth_surface());assert(!synth_keys_on_screen());
  keys=1;assert(synth_keys_on_screen());
  atomic_store(&mixer_route,MIXER_OPEN);assert(!sample_synth_surface());

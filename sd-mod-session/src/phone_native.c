@@ -511,6 +511,9 @@ static struct mixer_entry mixer_entry;
 static uint64_t mixer_binding;
 static void synth_keys_button_refresh(void);
 static _Atomic uint64_t mixer_route, mixer_pending;
+static _Atomic unsigned mixer_arrange_origin;
+int phone_native_arrange_mixer(void){return atomic_load(&mixer_arrange_origin)!=0;}
+static void mixer_publish_arrange_context(unsigned state,int origin){atomic_store(&mixer_arrange_origin,(state&MIXER_OPEN)&&origin==2);}
 static _Atomic int mixer_stock_pads; /* Input ROUTE page: pads stay the Sample screen's (stock input + lights) */
 static _Atomic unsigned mixer_input_fault, mixer_project_invalidated;
 static uint64_t mixer_pad_pairs[16], mixer_button_pairs[112];
@@ -547,6 +550,7 @@ static int mixer_ui_blocked(void)
 
 static void mixer_close_ui(void)
 {
+    mixer_publish_arrange_context(0,0);
     mixer_leds_disable();
     struct mixer_control *control = mixer_session_control(mixer_ui_session);
     if (mixer_control_active(control)) {
@@ -674,7 +678,9 @@ static void mixer_publish_route(void)
     unsigned state = mixer_session_status(mixer_ui_session) == 1 && !mixer_ui_blocked()
         ? MIXER_READY : 0;
     if (state && mixer_control_active(control)) state |= MIXER_OPEN;
+    if((state&MIXER_OPEN)&&!(atomic_load(&mixer_route)&MIXER_OPEN))mixer_origin=mixer_origin_seen;
     atomic_store(&mixer_route, state ? (mixer_binding << 2) | state : 0);
+    mixer_publish_arrange_context(state,mixer_origin);
     struct mixer_view_state view = {0};
     mixer_control_view(control,now_ms(),&view);
     atomic_store(&mixer_stock_pads,(state&MIXER_OPEN)&&mixer_surface_stock_pads(&view));

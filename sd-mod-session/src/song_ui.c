@@ -40,6 +40,9 @@ static _Atomic unsigned arrangement_active;
 static _Atomic unsigned arrangement_editor;
 static _Atomic unsigned arrange_audio_preparing;
 static _Atomic unsigned arrange_service_busy,arrange_return_available,arrange_return_requested;
+static _Atomic unsigned arrange_mixer_buttons;
+extern int phone_native_arrange_mixer(void) __attribute__((weak));
+static int arrange_mixer_transport(void);
 static _Atomic unsigned arrange_naming; /* Arrange rename: pads type letters */
 static void arrange_open(void),arrange_close(void),arrange_paint(void*),arrange_tick(void);
 static int arrange_button(unsigned,int),arrange_control(unsigned,unsigned,int),arrange_forwarded_release(unsigned);
@@ -57,6 +60,9 @@ static void arrange_release(unsigned);
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+static int arrange_mixer_transport(void){return atomic_load(&arrange_return_available)&&phone_native_arrange_mixer&&phone_native_arrange_mixer();}
+#endif
 
 /* Pinned MPC Sample 1.3.0.12 addresses (virtual image offsets).
  * SongScreen: vptr 0x6e24a00; paintOverChildren +0xd8 is the shared no-op,
@@ -388,6 +394,9 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if(!bit) return 0;
     if(!down) return (atomic_load(&owned_buttons)&bit)!=0;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if((code==0x51||code==0x52)&&arrange_mixer_transport()){
+        atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_mixer_buttons,bit);return 1;
+    }
     if(code==0x50&&atomic_load(&arrange_service_busy)&&!atomic_load(&shown)){
         atomic_fetch_or(&owned_buttons,bit);return 1;
     }
@@ -638,7 +647,12 @@ int song_ui_control_ticket(void *e,int shift,uint64_t value){
 }
 int song_ui_button_ticket(void *e,int shift,uint64_t value){
     if(value!=song_ui_ticket()){
-        if(!FIELD(e,9,unsigned char))atomic_fetch_and(&owned_buttons,~button_bit(FIELD(e,8,unsigned char)));
+        if(!FIELD(e,9,unsigned char)){
+            unsigned bit=button_bit(FIELD(e,8,unsigned char));atomic_fetch_and(&owned_buttons,~bit);
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+            atomic_fetch_and(&arrange_mixer_buttons,~bit);
+#endif
+        }
         return 1;
     }
     return song_ui_button(e,shift);
@@ -649,6 +663,7 @@ int song_ui_button(void *e,int shift)
     if(!bit) return 0;
     if(!down){ atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+        atomic_fetch_and(&arrange_mixer_buttons,~bit);
         int release=arrange_forwarded_release(code);if(release)return release==2?1:0; /* matched owner: consume chord or forward stock transport */
 #ifdef MPC_MULTI_INPUT_STAGE4
         if(sample_record_ui_arranging()&&sample_record_ui_button_at(code,0,(unsigned)shift)&&!atomic_load(&arrangement_editor))return 1;
@@ -659,6 +674,12 @@ int song_ui_button(void *e,int shift)
         return 1;
     }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(atomic_load(&arrange_mixer_buttons)&bit){
+        /* A queued Mixer gesture cannot become native Seq Play after exit. */
+        if(!arrange_mixer_transport()||!atomic_load(&arrangement_active))return 1;
+        report(code==0x52?"ARRANGE_MIXER Play":"ARRANGE_MIXER Stop");
+        return arrange_button(code,shift);
+    }
     if(code==0x50&&atomic_load(&arrange_service_busy)&&!atomic_load(&shown)){
         report("ARRANGE_RECORD blocked: stop Arrange before native sequence recording");
         say("Stop Arrange before sequence recording");return 1;
@@ -1101,7 +1122,7 @@ void song_ui_tick(void)
 #endif
         if(atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)){
             if(!arrange_detached){arrange_detached=1;report("ARRANGE detached: kept for the return to Song");}
-            if(arrange_play_state)arrange_play_tick();
+            if(arrange_mixer_transport())arrange_tick();else if(arrange_play_state)arrange_play_tick();
         }else{arrange_detached=0;arrange_close();}
     }else{if(arrange_detached){arrange_detached=0;report("ARRANGE_PLAY attached");}if(atomic_load(&arrangement_active))arrange_tick();}
 #endif
