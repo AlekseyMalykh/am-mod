@@ -946,11 +946,11 @@ static int link_row(unsigned row){return mod_tab==0&&row==1;}
 static int group_row(unsigned row){return mod_tab==0&&row==2;}
 /* FX View affects the Am MOD Mixer only. Use the running mode, as changing
  * FX mode applies on restart; keep all following Quick rows contiguous. */
-static int quick_fxview_visible(void){return music_fx_mode_active()==1;}
-static int quick_row(unsigned row,unsigned am_row){return mod_tab==0&&row==am_row-(unsigned)!quick_fxview_visible();}
+static int quick_fxview_visible(void){return 1;}
+static int quick_row(unsigned row,unsigned am_row){return mod_tab==0&&row==am_row-(am_row>5?1u:0u);}
 static int fxview_row(unsigned row){return mod_tab==0&&quick_fxview_visible()&&row==3;}
 static int textin_row(unsigned row){return quick_row(row,4);}
-static int fxmode_row(unsigned row){return quick_row(row,5);}
+static int fxmode_row(unsigned row){(void)row;return 0;}
 static int usbaudio_row(unsigned row){return quick_row(row,6);}
 static int usbfiles_row(unsigned row){return quick_row(row,7);}
 static unsigned usb_audio_choice(void){return music_fx_mode_active()==1?music_usb_audio():0;}
@@ -1002,7 +1002,7 @@ static int row_disabled(unsigned row){
  if(music_pad_lighting_mode())return 0;
  return hidecursor_row(row)||trackcol_row(row)||link_row(row)||group_row(row)||(mod_tab==2&&row<mod_rows());
 }
-static unsigned mod_rows(void){return mod_tab==MOD_ABOUT_TAB?0:mod_tab==2?MUSIC_SERVICE_COUNT+MUSIC_RELATION_COUNT+3:mod_tab==1?5:mod_tab==0?7+(unsigned)quick_fxview_visible():2;}
+static unsigned mod_rows(void){return mod_tab==MOD_ABOUT_TAB?0:mod_tab==2?MUSIC_SERVICE_COUNT+MUSIC_RELATION_COUNT+3:mod_tab==1?5:mod_tab==0?7:2;}
 static unsigned mod_field(unsigned row){return mod_tab==1?(row==2?MUSIC_SETTING_TAIL:MUSIC_SETTING_WAVE+row):mod_tab==3?MUSIC_SETTING_BLINK:MUSIC_SETTING_LIGHTING;}
 static int palette_row(unsigned row){return mod_tab==2&&row==0;}
 static unsigned mod_value(void){if(hidecursor_row(mod_row))return music_hide_play_cursor();if(rollcol_row(mod_row))return music_piano_roll_colour();if(reserved_row(mod_row))return music_palette_reserved();return usbaudio_row(mod_row)?usb_audio_choice():usbfiles_row(mod_row)?(unsigned)usbfiles_enabled():trackcol_row(mod_row)?music_pad_colour_source():rec_row(mod_row)?music_rec_get(mod_row-6):fxmode_row(mod_row)?music_fx_mode():textin_row(mod_row)?music_text_input():fxview_row(mod_row)?music_fx_view():vivid_row(mod_row)?music_led_vivid():relation_row(mod_row)?music_relation_colour(relation_role(mod_row)):link_row(mod_row)?(unsigned)music_pad_link_lighting():group_row(mod_row)?(unsigned)music_mute_group_lighting():mod_tab==2?music_service_colour(mod_row-1):(unsigned)music_mod_setting(mod_field(mod_row));}

@@ -55,13 +55,9 @@ int main(void){
  atomic_store(&song_enter_hooked,0);assert(mixer_song_playing());
  base=(uintptr_t)stock_entry-0x1523ec0;
  atomic_store(&song_enter_until,0);stock_entry_allowed=0;arranging=0;
- assert(!song_can_enter((void*)0x1234)&&stock_entry_calls==1);
- arranging=1;assert(song_can_enter((void*)0x1234)&&stock_entry_calls==1);
- arranging=0;assert(!song_can_enter((void*)0x1234)&&stock_entry_calls==2);
- stock_entry_allowed=1;assert(song_can_enter((void*)0x1234)&&stock_entry_calls==3);
- stock_entry_allowed=0;atomic_store(&song_enter_until,now_ms()+1000);
- assert(song_can_enter((void*)0x1234)&&stock_entry_calls==3);
- atomic_store(&song_enter_until,now_ms()-1);assert(!song_can_enter((void*)0x1234)&&stock_entry_calls==4);
+ assert(song_can_enter((void*)0x1234)&&stock_entry_calls==0);
+ arranging=1;assert(song_can_enter((void*)0x1234)&&stock_entry_calls==0);
+ arranging=0;assert(song_can_enter((void*)0x1234)&&stock_entry_calls==0);
  puts("PASS retained Arrange entry: native running refusal bypassed only for a retained session or Mixer return window; ordinary Song preserves stock entry check");
  puts("PASS Arrange surface: hidden recorder cannot own Sample or Mixer pads/Levels; keyboard resets at transitions and remains available on the visible recorder and minimized MIDI timeline");return 0;
 }

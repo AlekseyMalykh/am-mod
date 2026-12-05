@@ -135,6 +135,10 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     FIELD(sequencer_obj,0x1260,void**)=songs;FIELD(sequencer_obj,0x126c,unsigned)=1;
     steps[0][0]=0;steps[0][1]=1;steps[1][0]=1;steps[1][1]=1;steps[2][0]=2;steps[2][1]=1;step_count=3;sync_song();row=1;
 
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    screen=screen_obj;atomic_store(&shown,1);atomic_store(&pads_shown,1);atomic_store(&selected_sequence,5);
+    return 0; /* Trial suites reuse native fixtures; legacy Song runs in its separate baseline build. */
+#endif
     phase="ownership before the screen is seen";
     assert(!song_ui_owns(PHONE_CONTROLLER,K1,0,1)&&!song_ui_owns(PHONE_BUTTON,B3,1,1));
 

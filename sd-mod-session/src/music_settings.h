@@ -39,8 +39,8 @@ unsigned music_text_input(void);
 int music_set_text_input(unsigned pads);
 unsigned music_fx_view(void);
 int music_set_fx_view(unsigned view);
-unsigned music_fx_mode(void);        /* saved choice: 0 Stock, 1 Am MOD */
-unsigned music_fx_mode_active(void); /* mode in force since start-up */
+unsigned music_fx_mode(void);        /* sole backend: always Am MOD (1) */
+unsigned music_fx_mode_active(void); /* always Am MOD (1), including legacy Stock preferences */
 int music_set_fx_mode(unsigned mode);
 unsigned music_usb_audio(void); /* saved: 0 stereo, 1 Master + A-H; restart */
 int music_set_usb_audio(unsigned mode);

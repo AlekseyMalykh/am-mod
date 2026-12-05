@@ -876,7 +876,8 @@ static int mixer_queue_pad(void *raw, unsigned pad, int down, int up)
     uint64_t route = atomic_load(&mixer_route);
     uint64_t binding = mixer_capture_route();
     uint64_t *held = &mixer_pad_pairs[pad];
-    if (!*held && atomic_load(&mixer_stock_pads)) return 0;
+    int navigation=down&&(route&MIXER_OPEN)&&atomic_load(&native_shift_requested)&&(pad==7||pad==11);
+    if (!*held && atomic_load(&mixer_stock_pads)&&!navigation) return 0;
     if (!*held && (!down || atomic_load(&mixer_input_fault))) return 0;
     /* Shift+Pad9 is the stock Fader Settings again (device request 07.11);
      * the Mixer opens with PAD FX + KNOB FX. */
@@ -908,6 +909,7 @@ static int mixer_queue_pad(void *raw, unsigned pad, int down, int up)
     e.down = down != 0;
     e.when_ms = now_ms();
     e.generation = entry ? route >> 2 : binding;
+    e.workflow_ticket = !!atomic_load(&native_shift_requested);
     memcpy(e.native,raw,16);
     if (size > 0 && size <= 8) {
         memcpy(e.midi,(char*)raw+16,24);
@@ -1016,6 +1018,18 @@ static void mixer_pad_ui(const struct phone_event *e, struct mixer_control *cont
         if (e->up) mixer_forward_pad(raw);
     }
     if (!current) return;
+    if(e->kind==PHONE_MIXER_PAD&&e->down&&(e->workflow_ticket&1u)&&(e->pad==7||e->pad==11)&&!suppress&&mixer_control_active(control)){
+        struct mixer_view_state view={0};mixer_control_view(control,now_ms(),&view);
+        if(!view.name_edit){
+            mixer_close_ui();mixer_origin=0;
+            if(e->pad==11)atomic_store(&song_enter_until,now_ms()+1500);
+            unsigned shift=atomic_load(&native_buttons_down[0x31]);
+            unsigned char key[16]={0};key[8]=0x31;key[9]=1;if(!shift)forward_buttons(key);
+            mixer_forward_pad(raw);mixer_native_pads|=bit;
+            if(!shift){key[9]=0;forward_buttons(key);}
+            return;
+        }
+    }
     if (e->kind == PHONE_MIXER_ENTRY || (e->pad == 8 && !e->down && mixer_entry.held)) {
         int ready = mixer_session_status(mixer_ui_session) == 1 && !atomic_load(&mixer_input_fault);
         enum mixer_entry_action action = mixer_entry_pad(&mixer_entry,e->pad,e->down,
@@ -1141,6 +1155,10 @@ void phone_native_inject_button(unsigned code,unsigned down);
 extern void am_midi_ui_request_midi_in(void) __attribute__((weak));
 /* Am MOD: the stock Input Config is replaced by the Mixer Input ROUTE tab. Leave it with its own Back press,
  * then open the Mixer on Sample. */
+void phone_native_open_mixer(void){
+ mixer_origin_seen=2;mixer_origin_at=now_ms();mixer_open_after=now_ms();
+ if(!note_native_sample_visible()){phone_native_inject_button(0x06,1);phone_native_inject_button(0x06,0);}
+}
 void phone_native_open_input_route(void){
  struct mixer_control*c=mixer_ui_session?mixer_session_control(mixer_ui_session):NULL;
  if(c&&mixer_control_active(c)){mixer_control_show_input(c,2);return;} /* Mixer already open: switch its page */
@@ -2184,7 +2202,7 @@ static void name_cursor_paint(void*p,void*g){
 static int song_can_enter(void *self)
 {
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
-    if(song_ui_arrange_retained()){fprintf(stderr,"SONG_ENTER allowed while playing (retained Arrange)\n");return 1;}
+    (void)self;return 1; /* Song is the Arrange screen, including during playback. */
 #endif
     if(now_ms()<atomic_load(&song_enter_until)){fprintf(stderr,"SONG_ENTER allowed while playing (Mixer return)\n");return 1;}
     return FN(0x1523ec0,int(*)(void*))(self)&0xff;
@@ -3120,10 +3138,18 @@ static void pad_event(void *event)
     }
 #endif
 #if defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
-    if(pad==11&&down&&atomic_load(&native_shift_requested)&&song_ui_request_arrange_return()){
+    if(pad==11&&down&&atomic_load(&native_shift_requested)
+#ifdef MPC_MIXER_LIVE
+       &&!(atomic_load(&mixer_route)&MIXER_OPEN)
+#endif
+       &&song_ui_request_arrange_return()){
         atomic_fetch_or(&consumed_song_pattern,bit);
         return;
     }
+#endif
+#ifdef MPC_MIXER_LIVE
+    if (mixer_pad_pairs[pad] && mixer_queue_pad(event,pad,down,up)) return;
+    if(down&&(pad==7||pad==11)&&atomic_load(&native_shift_requested)&&(atomic_load(&mixer_route)&MIXER_OPEN)&&mixer_queue_pad(event,pad,down,up))return;
 #endif
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 #if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
@@ -3148,9 +3174,6 @@ static void pad_event(void *event)
         if (up) am_synth_pad(pad,0);
         return;
     }
-#ifdef MPC_MIXER_LIVE
-    if (mixer_pad_pairs[pad] && mixer_queue_pad(event,pad,down,up)) return;
-#endif
 #ifdef MPC_POWER_BUTTON
     if (power_control_busy()) return;
 #endif

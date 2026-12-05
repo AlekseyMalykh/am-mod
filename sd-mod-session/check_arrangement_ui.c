@@ -7,6 +7,8 @@
 #undef SONG_UI_PROOF_MAIN
 static char pattern_library_root[1024];
 int am_midi_file_root(char*out,size_t size){return pattern_library_root[0]&&snprintf(out,size,"%s",pattern_library_root)>0&&strlen(pattern_library_root)<size;}
+static unsigned mixer_requests;
+void phone_native_open_mixer(void){++mixer_requests;}
 static int empty_sequence_fixture;
 int step_native_read_seq(void*sequencer,int slot,struct step_event*out,unsigned cap,unsigned*count,int64_t*length,const char**key,int map[128]){
  (void)sequencer;(void)out;(void)cap;if(!empty_sequence_fixture)return -1;
@@ -44,12 +46,14 @@ static unsigned char grid_positions[320];
 static int grid_value_seen,swatch_probe,swatches_drawn;
 static unsigned preview_note_probe,preview_note_count;static int preview_note_y[16],preview_note_w[16];
 static unsigned missing_labels;
+static char b_labels[3][40];
 static unsigned loop_probe,loop_fills;static unsigned char loop_boundaries[320];
 static void ink(void*g,uint32_t c){(void)g;trace_ink=c;}
 static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(loop_probe){if(trace_ink==0xff70c8dfu&&w==2&&y==47&&h==150)loop_boundaries[x]=1;if(trace_ink==0xff172c36u||trace_ink==0xff293c46u)++loop_fills;}if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
 static void font_make(uint64_t*f,int face,float size){(void)face;*f=0;trace_size=size;}
 static void label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
     (void)g;(void)s;(void)lines;(void)scale;if(!strcmp(drawn,"No audio"))++missing_labels;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
+    if(y==4&&h==25&&(x==0||x==107||x==214))snprintf(b_labels[x==0?0:x==107?1:2],40,"%.39s",drawn);
     if((x==11||x==25)&&y>=62&&y<194&&h==22)++drawn_menu_rows;
     if(x==110&&y==226&&!strcmp(drawn,"0.25 beat"))grid_value_seen=1;
     if(draw_trace)fprintf(draw_trace,"T %d %d %d %d %08x %.1f @%x %s\n",x,y,w,h,trace_ink,trace_size,flags,drawn);
@@ -103,12 +107,17 @@ int main(int argc,char**argv){
     for(unsigned i=0;i<2;++i){notes[i].sound=36;notes[i].event.type=3;notes[i].event.time=i*3840;float v=.8f;memcpy(notes[i].event.data,&v,4);int64_t gate=10000;memcpy(notes[i].event.data+24,&gate,8);notes[i].event.data[32]=36;notes[i].event.data[34]=100;}
     assert(pt_capture(notes,2,7680,1,"song-ui-program",mapping,outputs,0)&&pt_count()==1);
     int original_ops=ops,original_steps=step_count;unsigned char source[sizeof steps];memcpy(source,steps,sizeof steps);
-    phase="Arrange entry uses local menu, refuses running transport";
-    press(B1,0);turn(DATA_ENCODER,63,0);assert(atomic_load(&export_choice)==export_items());
-    transport_state=3;press(B3,0);assert(!atomic_load(&arrangement_active)&&atomic_load(&export_menu_active));
-    transport_state=2;press(B3,0);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));
+    phase="Song opens Arrange directly; running first-entry waits without native list";
+    transport_state=3;paint(screen_obj,(void*)0x10);assert(!atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));
+    turn(K1,127,0);turn(DATA_ENCODER,1,0);press(B3,0);assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
+    transport_state=2;song_ui_tick();paint(screen_obj,(void*)0x10);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active)&&song_menu_items()==export_items());
     stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
     draw_trace=fopen(argv[2],"w");assert(draw_trace);shot();
+    assert(!strcmp(b_labels[0],"Mixer")&&strstr(b_labels[1],"Follow")&&!strcmp(b_labels[2],"Actions"));
+    atomic_store(&export_shift,1);shot();assert(!strcmp(b_labels[0],"Export")&&strstr(b_labels[1],"Range")&&!strcmp(b_labels[2],"New block"));atomic_store(&export_shift,0);
+    press(B3,0);assert(arrange_menu==1);press(B1,1);assert(!arrange_menu&&atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));
+    puts("PASS Song B buttons: Mixer/Follow/Actions, Shift Export/Range/New block, menu Shift+B1 cancels without exporting");
+
     action(0);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==1);
     action(1);assert(arrange_menu==11);press(B2,0);assert(arrange_menu==12);turn(DATA_ENCODER,4,0);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
     phase="Chop inside pinned block, paired edges, shared history";
@@ -187,21 +196,20 @@ int main(int argc,char**argv){
     phase="Play/Record held locally; Stop stays native; Shift B1 toggles Arrange";
     press(0x52,0);press(0x50,0);assert(!song_ui_owns(PHONE_BUTTON,0x51,0,1));
     assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
-    uint64_t old_ticket=song_ui_ticket();press(B1,0);assert(!atomic_load(&arrangement_active));
-    transport_state=3;press(B1,1);assert(!atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));transport_state=2;
-    press(B1,1);assert(atomic_load(&arrangement_active));press(B1,0);assert(!atomic_load(&arrangement_active));
+    uint64_t old_ticket=song_ui_ticket();unsigned requests=mixer_requests;press(B1,0);assert(atomic_load(&arrangement_active)&&mixer_requests==requests+1&&song_ui_ticket()==old_ticket);
+    transport_state=3;press(B1,1);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));transport_state=2;
+    arrange_close();arrange_open();
     unsigned char stale[16]={0};stale[8]=K1;stale[9]=127;
     assert(song_ui_control_ticket(stale,0,old_ticket)&&ops==original_ops);
     stale[8]=B1;stale[9]=1;assert(song_ui_button_ticket(stale,0,old_ticket)&&!atomic_load(&export_menu_active));
     phase="New/Load invalidates editor, including held Chop up";
-    press(B1,0);turn(DATA_ENCODER,63,0);press(B3,0);assert(atomic_load(&arrangement_active));
     /* Native reset must close the host before any new-project input. */
     action(13);assert(atomic_load(&arrangement_editor));
     assert(song_ui_owns(PHONE_BUTTON,0x4b,0,1));old_ticket=song_ui_ticket();pt_reset();arrange_tick();assert(!atomic_load(&arrangement_active));
     assert(song_ui_owns(PHONE_BUTTON,0x4b,0,0));unsigned char up[16]={0};up[8]=0x4b;assert(song_ui_button_ticket(up,0,old_ticket));assert(!song_ui_owns(PHONE_BUTTON,0x4b,0,0));
     assert(pt_arr_info(&a)&&!a.tracks&&!a.clips&&!pt_count()&&!bridge_active&&!atomic_load(&arrangement_editor));
     FILE*legacy_trace=draw_trace;char workflow_path[4096];snprintf(workflow_path,sizeof workflow_path,"%s-new.txt",argv[2]);draw_trace=fopen(workflow_path,"w");assert(draw_trace);
-    press(B1,0);turn(DATA_ENCODER,63,0);press(B3,0);assert(atomic_load(&arrangement_active));shot();
+    paint(screen_obj,(void*)0x10);assert(atomic_load(&arrangement_active));shot();
     press(B3,1);assert(atomic_load(&arrangement_editor)&&bridge_active&&pt_count()==1);
     assert(pt_arr_info(&a)&&a.tracks==1&&a.clips==1);struct pt_arr_clip fresh;assert(pt_arr_clip_at(0,&fresh)&&fresh.start==0&&fresh.length==3840);
     assert(!pt_pattern_assigned(0));press(B1,0);assert(!arrange_selected);shot();
@@ -218,7 +226,7 @@ int main(int argc,char**argv){
     uint64_t copied_pattern=copied.pattern;action(15);assert(pt_count()==4&&arrange_clip(copied.id,&copied)&&copied.pattern!=copied_pattern);press(MINUS,1);assert(pt_count()==3&&arrange_clip(copied.id,&copied)&&copied.pattern==copied_pattern);
     assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
     FILE*direct_trace=draw_trace;char separate_path[4096];snprintf(separate_path,sizeof separate_path,"%s-separate.txt",argv[2]);draw_trace=fopen(separate_path,"w");assert(draw_trace);
-    press(B1,0);arrange_cursor=7680;shot();action(13);assert(atomic_load(&arrangement_editor)&&bridge_clip==fresh.id&&bridge_separated);
+    press(B1,0);arrange_selected=0;arrange_range=0;arrange_multi_count=0;arrange_cursor=7680;shot();action(13);assert(atomic_load(&arrangement_editor)&&bridge_clip==fresh.id&&bridge_separated);
     int part_index=pt_pattern_index(fresh.pattern);struct pt_entry part_entry;assert(part_index>=0&&pt_info((unsigned)part_index,&part_entry));
     struct step_event two[2]={notes[0].event,notes[0].event};two[0].time=0;two[0].data[32]=0;two[1].time=960;two[1].data[32]=1;
     struct pr_plan addition={0};addition.revision=part_entry.revision;addition.added=two;addition.added_count=2;assert(pt_commit((unsigned)part_index,&addition));

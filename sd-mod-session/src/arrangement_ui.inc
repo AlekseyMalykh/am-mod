@@ -963,6 +963,11 @@ static int arrange_button(unsigned code,int shifted){
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
     pt_expect_epoch(arrange_epoch);
     if(code==0x0b&&song_ui_arrange_repeat_enabled()){arrange_forwarded|=16u;return 0;}
+    if(code==B1&&!shifted&&!arrange_menu&&!arrange_editing&&!arrange_loop_edit&&!atomic_load(&arrangement_editor)
+#ifdef MPC_MULTI_INPUT_STAGE4
+       &&(!sample_record_ui_arranging()||sample_record_ui_minimized())
+#endif
+    ){extern void phone_native_open_mixer(void) __attribute__((weak));if(phone_native_open_mixer)phone_native_open_mixer();else say("Mixer unavailable");return 1;}
     if(arrange_menu>=11&&arrange_library_button(code,shifted)){repaint(screen);return 1;}
     if(arrange_loop_edit){
         if(code==B1)arrange_loop_edit=0;
@@ -1050,9 +1055,9 @@ static int arrange_button(unsigned code,int shifted){
             arrange_record_start_at=-1;repaint(screen);return 1;}
         if(code==0x52&&busy_rec&&!(now_ms()<arrange_play_forward_until)){say("Recording: Stop or Seq Rec ends the take");return 1;}
         if(sample_record_ui_minimized()&&arrange_menu!=9&&arrange_menu!=10&&arrange_menu<11){
-            if((code==B3&&!shifted)||(code==B1&&shifted)){sample_record_ui_minimize(0);repaint(screen);return 1;}
-            if(code==B2){arrange_follow^=1;say(arrange_follow?"Follow playhead on":"Follow playhead off");repaint(screen);return 1;}
-            if(code==B1){if(busy_rec)say("Recording: Stop finishes first");else sample_record_arrange_close_keep();repaint(screen);return 1;}
+            if(code==B3&&!shifted){sample_record_ui_minimize(0);repaint(screen);return 1;}
+            if(code==B2&&!shifted){arrange_follow^=1;say(arrange_follow?"Follow playhead on":"Follow playhead off");repaint(screen);return 1;}
+            if(code==B1&&shifted){if(busy_rec){say("Stop recording before Export");repaint(screen);return 1;}sample_record_arrange_close_keep();}
             if(busy_rec&&!(code==0x52&&now_ms()<arrange_play_forward_until)&&code!=0x51&&!((code==PLUS||code==MINUS)&&!shifted)){say("Recording: B3 opens controls / Stop finishes");return 1;}
         }else if(code!=0x52&&code!=0x51){
             if(code==B1&&!shifted&&busy_rec){say("Recording: Stop finishes first");return 1;}
@@ -1085,7 +1090,7 @@ static int arrange_button(unsigned code,int shifted){
         else if(code==0x6f||code==PLUS)phone_move(&arrange_name,1);
         else if(code==MINUS)phone_move(&arrange_name,-1);
         repaint(screen);return 1;}
-    if(code==B1&&shifted){
+    if(code==B1&&shifted&&!arrange_menu&&!arrange_editing){
         if(arrange_export_begin()){arrange_close();atomic_store(&export_choice,0u);atomic_store(&export_menu_active,1u);say("Export the arrangement: choose");}
         repaint(screen);return 1;}
     if(code==B3&&shifted&&!arrange_editing&&!arrange_menu){ /* Shift+B3: New block (range: empty pattern over it) */
@@ -1117,7 +1122,7 @@ static int arrange_button(unsigned code,int shifted){
 #endif
         return 1;}
     if((code==PLUS||code==MINUS)&&shifted){arrange_editing=0;arrange_result(pt_history(code==MINUS?-1:1));return 1;}
-    if(code==B1){if(arrange_editing){arrange_editing=0;arrange_row=arrange_edit_row;arrange_cursor=arrange_edit_cursor;arrange_left=arrange_edit_left;say("Block edit cancelled");}else if(arrange_menu)arrange_menu=0;else if(arrange_selected||arrange_range||arrange_multi_count){arrange_selected=0;arrange_range=0;arrange_multi_count=0;}else{arrange_close();say("Sequential Song");}arrange_data_held=0;repaint(screen);return 1;}
+    if(code==B1){if(arrange_editing){arrange_editing=0;arrange_row=arrange_edit_row;arrange_cursor=arrange_edit_cursor;arrange_left=arrange_edit_left;say("Block edit cancelled");}else if(arrange_menu)arrange_menu=0;else if(arrange_selected||arrange_range||arrange_multi_count){arrange_selected=0;arrange_range=0;arrange_multi_count=0;}else{say("Song / Arrange");}arrange_data_held=0;repaint(screen);return 1;}
     if(arrange_editing){if(code==B3){int ok=arrange_draft.audio?pt_arr_edit_audio_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_draft.offset,arrange_edit_revision):pt_arr_edit_clip(arrange_draft.id,arrange_draft.track,arrange_draft.start,arrange_draft.length,arrange_edit_revision);if(ok){arrange_editing=0;arrange_new_length=arrange_draft.length;}arrange_result(ok);}return 1;}
     if(code==0x6f&&arrange_menu){code=B3;shifted=0;} /* encoder click chooses */
     if(arrange_track_focus&&!arrange_menu){
@@ -1385,7 +1390,7 @@ static void arrange_paint(void*g){
     unsigned visible_tracks=a.tracks;
 #endif
     if(arrange_track_focus)visible_tracks+=3;
-    colour(g,0xffffffffu);text(g,arrange_loop_edit||arrange_menu==7||arrange_menu==13||arrange_menu==14||arrange_editing?"Cancel":atomic_load(&export_shift)?"Export":"Back",0,4,106,25,13);
+    colour(g,0xffffffffu);text(g,arrange_loop_edit||arrange_menu==7||arrange_menu==13||arrange_menu==14||arrange_editing?"Cancel":arrange_menu?"Back":atomic_load(&export_shift)?"Export":"Mixer",0,4,106,25,13);
     text(g,
 #ifdef MPC_MULTI_INPUT_STAGE4
     mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?(arrange_follow?"Follow On":"Follow Off"):

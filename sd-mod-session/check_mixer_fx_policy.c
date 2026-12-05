@@ -11,7 +11,7 @@ int main(int argc,char**argv){
  assert(argc==3);setbuf(stdout,NULL);
  char dir[]="/tmp/am-fx-policy-XXXXXX",name[128];assert(mkdtemp(dir));
  snprintf(name,sizeof(name),"%s/.am-mod-fx-mode",dir);FILE*f=fopen(name,"w");assert(f);fprintf(f,"AM_FXMODE %s\n",argv[2]);fclose(f);
- assert(music_lighting_preferences_open(dir));unsigned mode=argv[2][0]-'0';assert(music_fx_mode_active()==mode);
+ assert(music_lighting_preferences_open(dir));unsigned mode=1;assert(music_fx_mode_active()==1&&music_fx_mode()==1);puts("PASS legacy Stock preference uses the sole Am MOD backend");
  load(argv[1]);phase="FX mode isolation";assert(mixer_live_native_install(base));ops=mixer_live_native_ops()->route;
  collection_checks();service(0x220a4a0,reset_engine);service(0x2226d10,events);service(0x18c6990,render_list);service(0x221ee10,voice_chunk);service(0x2760ae0,native_source);assert(pad_eq_native_install(base));use_voice_pcm=1;
  float baseline[2][N];policy_fixture(2,0);run_live();memcpy(baseline,root_pcm,sizeof baseline);
@@ -34,6 +34,6 @@ int main(int argc,char**argv){
   puts("PASS Am MOD FX isolation: all/some selected equal Direct, no session, attached session, native fallback, detach and missing direct target never feed FX Select");
  }else{assert(energy(main_pcm[0])>0);puts("PASS Stock preserves the native selected-Pad FX bus with no Mixer session");}
  /* Preference edits do not switch the running audio/UI mode. */
- assert(music_set_fx_mode(!mode));assert(music_fx_mode()==!mode&&music_fx_mode_active()==mode);
+ assert(!music_set_fx_mode(0));assert(music_fx_mode()==1&&music_fx_mode_active()==1);assert(music_set_fx_mode(1));
  release_collections();unlink(name);rmdir(dir);return 0;
 }

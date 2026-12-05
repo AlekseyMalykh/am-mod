@@ -96,7 +96,7 @@ static void receive_button(void *e)
 }
 static void receive_pad(void *e)
 {
-    assert(FIELD(e,8,unsigned char)==8);
+    unsigned p=FIELD(e,8,unsigned char);assert(p==8||p==7||p==11);
     unsigned down=FIELD(e,16,unsigned char);
     assert(down<2);
     if(down) assert(atomic_load(&native_buttons_down[0x31]));
@@ -398,6 +398,17 @@ int main(void)
     button(0x31,0);
     drain();
     assert(stock_pad[0]==1 && !atomic_load(&native_buttons_down[0x31]));
+
+    /* Arrival-time Shift survives release before FIFO dispatch. Navigation
+     * closes the Mixer, passes the native shortcut once and owns its release. */
+    for(unsigned target=7;target<=11;target+=4){
+        assert(mixer_control_open(session.control,1,0));mixer_publish_route();
+        unsigned before_on=stock_pad[1],before_off=stock_pad[0];
+        button(0x31,1);pad(target,1);button(0x31,0);drain();
+        assert(!mixer_control_active(session.control)&&stock_pad[1]==before_on+1);
+        pad(target,0);drain();assert(stock_pad[0]==before_off+1&&!atomic_load(&native_buttons_down[0x31])&&!mixer_pad_pairs[target]);
+    }
+    puts("PASS Mixer Shift+Pad8 MIDI Config and Shift+Pad12 Song: close Mixer, arrival-time Shift, one native down/up and released-Shift preservation");
 
     fixture_palette_ticket=9;
     pad(14,1);pad(14,1); /* duplicate down must not reserve another up */
