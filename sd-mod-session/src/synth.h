@@ -45,6 +45,11 @@ int am_synth_keys_get(void);
 void am_synth_keys_set(int on); /* pads on the Sample Record screen play the synth */
 void am_synth_pad(unsigned pad,int down);
 struct am_synth_state{float peak,env_level,bend,mod;unsigned env_stage,voices;unsigned notes[4];}; /* env_stage: 1 attack 2 decay 3 sustain 4 release */
+#define AM_SYNTH_SCOPE_POINTS 128u
+struct am_synth_scope {unsigned count;float sample[AM_SYNTH_SCOPE_POINTS];};
+/* Bounded audio snapshot of this instance's own PCM, before channel FX.
+ * UI reader never waits for audio; failure leaves the caller's output intact. */
+int am_synth_scope_read(unsigned slot,struct am_synth_scope*out);
 int am_synth_peek(struct am_synth_state*out); /* live state for the Mixer illustration; 0 when the synth is idle */
 int am_synth_mic_muted(void); /* synth in use and Mic param Off: the input callback silences the microphone */
 unsigned am_synth_param_get(unsigned index);

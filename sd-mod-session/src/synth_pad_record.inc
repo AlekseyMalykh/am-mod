@@ -12,7 +12,8 @@ static unsigned synth_record_enabled,synth_record_keys,synth_record_stopping;
 static unsigned synth_record_carrier=128;
 static uint64_t synth_record_serial,synth_record_ids[16];
 static struct am_synth_handle synth_arrange_handles[16];
-static unsigned synth_arrange_keys,synth_arrange_slots[16];
+static unsigned synth_arrange_keys,synth_arrange_slots[16],synth_visual_slot;
+unsigned workflow_synth_live_slot(void){return synth_record_enabled?synth_visual_slot:0;}
 extern unsigned song_ui_arrange_synth_slot(void) __attribute__((weak));
 #pragma weak am_synth_instance_preview_on
 #pragma weak am_synth_instance_owned_off
@@ -127,7 +128,7 @@ void workflow_synth_record_stop(void){
  if(c)batch_piano_input_stop(base,c);
 }
 void workflow_synth_record_disarm(void){
- workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;
+ workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;synth_visual_slot=0;
 }
 static void synth_input_validate(void){
  if(pads_record_keys&&!workflow_pads_record_valid())workflow_synth_record_stop();
@@ -147,7 +148,7 @@ void workflow_synth_record_tick(void){
 }
 int workflow_synth_record_toggle(void){
  workflow_synth_record_stop();
- if(synth_record_enabled){synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;return 0;}
+ if(synth_record_enabled){synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;synth_visual_slot=0;return 0;}
  void*program=current_program();if(!program)return -1;
  struct am_synth_binding binding;uint64_t revision;unsigned mode;
  if(!am_synth_archive_snapshot(&binding,&revision,&mode)||am_synth_archive_loading())return -3;
@@ -241,10 +242,10 @@ int workflow_synth_pad(unsigned key,unsigned pitch,unsigned velocity,int down){
  if(direct){
   unsigned slot=song_ui_arrange_synth_slot?song_ui_arrange_synth_slot():0;
   int accepted=slot?(am_synth_instance_preview_on&&am_synth_instance_preview_on(slot,pitch,velocity,synth_arrange_handles+key)):am_synth_owned_on(pitch,velocity,synth_arrange_handles+key);
-  if(accepted){synth_arrange_slots[key]=slot;synth_arrange_keys|=bit;synth_record_keys|=bit;synth_record_note(key,&note);}
+  if(accepted){synth_visual_slot=slot;synth_arrange_slots[key]=slot;synth_arrange_keys|=bit;synth_record_keys|=bit;synth_record_note(key,&note);}
   else synth_input_failed(-7);
  }else if(batch_piano_synth_input(base,c,synth_record_program,&note,key,synth_record_serial)){
-  synth_record_note(key,&note);
+  synth_visual_slot=0;synth_record_note(key,&note);
   synth_record_ids[key]=synth_record_serial;synth_record_keys|=bit;
  }else synth_input_failed(-7);
  fprintf(stderr,"SYNTH_PAD_RECORD key=%u pitch=%u velocity=%u id=%llu queued=%u\n",

@@ -1,5 +1,6 @@
 extern const char *input_fx_status(void) __attribute__((weak));
 #include "mixer_view.h"
+#include "synth.h"
 #include "ui_choice_arrows.h"
 #include "rear_audio.h"
 #ifdef MPC_MULTI_INPUT_STAGE1
@@ -1378,8 +1379,10 @@ void mixer_view_tuner(const struct resample_painter*p)
     mixer_view_tuner_ex(p,"Input",have,hz,"Play or sing a note","");
 }
 extern unsigned am_synth_param_get(unsigned) __attribute__((weak));
-struct synth_live{float peak,env_level,bend,mod;unsigned env_stage,voices;unsigned notes[4];};
-extern int am_synth_peek(struct synth_live*) __attribute__((weak));
+#pragma weak am_synth_peek
+#pragma weak am_synth_instance_peek
+#pragma weak am_synth_scope_read
+extern unsigned workflow_synth_live_slot(void) __attribute__((weak));
 extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
 extern void music_get_key(int*,int*) __attribute__((weak));
 extern unsigned music_light_colour_count(void) __attribute__((weak));
@@ -1465,7 +1468,7 @@ float mixer_view_synth_frac(const struct mixer_view_state*s,int id){return synth
 static void synth_line(const struct resample_painter*p,int x,int y0,int y1,uint32_t col){int a=y0<y1?y0:y1,b=y0<y1?y1:y0;rect(p,x,a,2,b-a+2,col);} /* connected 2 px line segment */
 /* Synth module art: the same painter draws the big module (top left) and the thumbnails (right). */
 static unsigned synth_pv(int id){return am_synth_param_get&&synth_pidx(id)>=0?am_synth_param_get((unsigned)synth_pidx(id)):0;}
-static void synth_art_tone(const struct mixer_view_state*s,const struct resample_painter*p,int x,int y,int w,int h,const struct synth_live*live,int playing,int on)
+static void synth_art_tone(const struct mixer_view_state*s,const struct resample_painter*p,int x,int y,int w,int h,const struct am_synth_state*live,int playing,int on,const struct am_synth_scope*scope)
 {
     unsigned wv=am_synth_param_get?am_synth_param_get(0):0,cut=am_synth_param_get?am_synth_param_get(1):100;
     float amp=0.15f+0.85f*(live->peak*5.0f>1.0f?1.0f:live->peak*5.0f);
@@ -1476,8 +1479,8 @@ static void synth_art_tone(const struct mixer_view_state*s,const struct resample
     int prev=mid;
     for(int i=0;i<cols;++i){
         float ph=(float)i/(float)cols*2.0f+phase+wob;ph-=(float)(int)ph;if(ph<0.0f)ph+=1.0f;
-        float v=synth_wave_at(wv,ph);
-        int yy=mid-(int)(v*(float)(h/2-3)*amp*(0.35f+0.65f*(float)cut/127.0f));
+        float v=scope&&scope->count?scope->sample[(unsigned)i*(scope->count-1)/(unsigned)(cols-1)]*4.0f:playing?0:synth_wave_at(wv,ph);if(v>1)v=1;if(v< -1)v=-1;
+        int yy=mid-(int)(v*(float)(h/2-3)*(scope?1.f:amp*(0.35f+0.65f*(float)cut/127.0f)));
         synth_line(p,x+2+i*cw,i?prev:yy,yy,on?(playing?AMBER:0xff806018u):0xff604810u);prev=yy;
     }
 }
@@ -1530,7 +1533,7 @@ static void synth_art_voices(const struct resample_painter*p,int x,int y,int w,i
         rect(p,px-2,mid-hh/2,5,hh,on?AMBER:0xff604810u);
     }
 }
-static void synth_art_keys(const struct resample_painter*p,int x,int y,int w,int h,const struct synth_live*live,int playing,int big)
+static void synth_art_keys(const struct resample_painter*p,int x,int y,int w,int h,const struct am_synth_state*live,int playing,int big)
 {
     static const char*const nm[12]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     int cw=(w-10)/4,chh=(h-10)/4;
@@ -1545,9 +1548,9 @@ static void synth_art_keys(const struct resample_painter*p,int x,int y,int w,int
         if(big){char n[16];snprintf(n,sizeof n,"%s%d",nm[note%12],(int)(note/12)-1);text(p,n,cx,cy,cw,chh-1,11,on?BLACK:WHITE,1);}
     }
 }
-static void synth_art(const struct mixer_view_state*s,const struct resample_painter*p,unsigned pg,int x,int y,int w,int h,const struct synth_live*live,int playing,int on,int big)
+static void synth_art(const struct mixer_view_state*s,const struct resample_painter*p,unsigned pg,int x,int y,int w,int h,const struct am_synth_state*live,int playing,int on,int big,const struct am_synth_scope*scope)
 {
-    if(pg==0)synth_art_tone(s,p,x,y,w,h,live,playing,on);
+    if(pg==0)synth_art_tone(s,p,x,y,w,h,live,playing,on,scope);
     else if(pg==1)synth_art_env(p,x,y,w,h,on,2);
     else if(pg==5)synth_art_env(p,x,y,w,h,on,30);
     else if(pg==2)synth_art_keys(p,x,y,w,h,live,playing,big);
@@ -1566,13 +1569,15 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
     if(s->synth_hold){static const char*const nn[12]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         unsigned n=s->synth_hold_note;snprintf(hold,sizeof(hold),"Hold %s%d",nn[n%12],(int)(n/12)-1);}
     rect(p,214,2,104,26,s->synth_hold?0xff4a3a10u:0xff242424u);text(p,hold,214,2,104,25,13,s->synth_hold?AMBER:WHITE,1);}
-    struct synth_live live;int playing=am_synth_peek&&am_synth_peek(&live);if(!playing)memset(&live,0,sizeof live);
+    unsigned live_slot=workflow_synth_live_slot?workflow_synth_live_slot():0;
+    struct am_synth_state live;int playing=live_slot?(am_synth_instance_peek&&am_synth_instance_peek(live_slot,&live)):(am_synth_peek&&am_synth_peek(&live));if(!playing)memset(&live,0,sizeof live);
+    struct am_synth_scope scope;const struct am_synth_scope*signal=playing&&am_synth_scope_read&&am_synth_scope_read(live_slot,&scope)?&scope:NULL;
     /* top left: the open module, expanded (graphs, pads); top right: thumbnails in pad order (Loop + pad opens one) */
     static const char*const mods[5]={"Tone","Envelope","Keys","Filter + LFO","Voices"};
     static const char*const pages[MIXER_SYNTH_PAGES]={"Oscillators","Mix","Amp","Filter","16 Levels","Filter","LFO","Voices","Controller"};
     static const unsigned char big_art[MIXER_SYNTH_PAGES]={0,0,1,5,2,3,3,4,4};
     rect(p,4,32,132,108,0xff141414u);
-    synth_art(s,p,big_art[page],4,32,132,108,&live,playing,1,1);
+    synth_art(s,p,big_art[page],4,32,132,108,&live,playing,1,1,signal);
     {char t[48];unsigned two=mixer_view_synth_sibling(page)!=page;
      snprintf(t,sizeof t,"%s: %s%s",mods[mod],pages[page],two?(page==mixer_view_synth_first_page(mod)?" 1/2":" 2/2"):"");text(p,t,8,33,124,11,10,GREY,0);
      if(page==0){char info[24];snprintf(info,sizeof info,"Voices %u",live.voices);text(p,info,84,127,48,11,10,GREY,1);}}
@@ -1581,7 +1586,7 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
         unsigned col=m==4?0u:m,row=m==4?1u:0u;
         int cx=140+(int)col*44,cy=32+(int)row*56;int sel=m==mod;
         rect(p,cx,cy,42,54,sel?0xff4a3a10u:0xff1c1c1cu);
-        synth_art(s,p,m,cx,cy,42,40,&live,playing,sel,0);
+        synth_art(s,p,m,cx,cy,42,40,&live,playing,sel,0,signal);
         if(sel)rect(p,cx,cy,42,2,AMBER);
         static const char*const shortn[5]={"Tone","Env","Keys","Filter","Voices"};
         char t[24];snprintf(t,sizeof t,"%u %s",m+1,shortn[m]);

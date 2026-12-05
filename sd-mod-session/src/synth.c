@@ -16,6 +16,10 @@ extern int rear_native_use_synth(void) __attribute__((weak));
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
+#if ATOMIC_INT_LOCK_FREE != 2
+#error Synth scope requires lock-free 32-bit atomics
+#endif
+_Static_assert(sizeof(unsigned)==4 && sizeof(float)==4,"Synth scope scalar sizes");
 #define VOICES 8
 #define RATE 44100.0f
 enum { ENV_OFF, ENV_ATTACK, ENV_DECAY, ENV_SUSTAIN, ENV_RELEASE };
@@ -37,6 +41,7 @@ struct synth_instance {
  unsigned noise_state;float last_inc;struct voice voices[VOICES];
  _Atomic int hold_note;unsigned char held_voice[VOICES];unsigned long clock_age;
  _Atomic unsigned parameters[AM_SYNTH_PARAMS];_Atomic int used,active_voices;
+ _Atomic unsigned scope_version,scope_count,scope_bits[AM_SYNTH_SCOPE_POINTS];
  _Atomic float st_peak,st_env_level,st_bend,st_mod;_Atomic unsigned st_env_stage,st_voices,st_notes[4];
  float lfo2_phase,bend_semitones,mod_depth,lfo_phase;
  _Atomic unsigned event_head,event_tail,hard_reset;
@@ -228,6 +233,12 @@ static float lfo_wave(unsigned shape,float x){x-=floorf(x);return shape==0?sinf(
 static float osc_wave(unsigned w,float ph){return w==0?sinf(6.2831853f*ph):w==1?2.0f*ph-1.0f:w==2?(ph<0.5f?1.0f:-1.0f):(ph<0.5f?4.0f*ph-1.0f:3.0f-4.0f*ph);}
 static float seconds(unsigned cc,float low,float high){float x=(float)cc/127.0f;return low*powf(high/low,x);}
 void am_synth_render_add(float *left,float *right,unsigned frames){
+ if(!left||!frames)return;
+ /* Subtract pre-existing bus audio: the scope belongs only to this synth.
+  * Keep one real channel, never an L+R downmix that can cancel in stereo. */
+ unsigned scope_count=frames<AM_SYNTH_SCOPE_POINTS?frames:AM_SYNTH_SCOPE_POINTS;
+ float scope_l[AM_SYNTH_SCOPE_POINTS],scope_r[AM_SYNTH_SCOPE_POINTS];
+ for(unsigned i=0;i<scope_count;++i){unsigned at=scope_count>1?(unsigned)((uint64_t)i*(frames-1)/(scope_count-1)):0;scope_l[i]=left[at];scope_r[i]=right?right[at]:0;}
  drain();
  unsigned w=atomic_load(&state()->parameters[0]);
  float att=1.0f/(RATE*seconds(atomic_load(&state()->parameters[2]),0.002f,2.0f)),dec=1.0f/(RATE*seconds(atomic_load(&state()->parameters[3]),0.01f,3.0f));
@@ -299,6 +310,12 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
    if(right){left[f]+=fl*gain_v;right[f]+=fr*gain_v;}else left[f]+=0.5f*(fl+fr)*gain_v;
   }
  }
+ {float power_l=0,power_r=0;
+  for(unsigned i=0;i<scope_count;++i){unsigned at=scope_count>1?(unsigned)((uint64_t)i*(frames-1)/(scope_count-1)):0;scope_l[i]=left[at]-scope_l[i];scope_r[i]=right?right[at]-scope_r[i]:0;power_l+=scope_l[i]*scope_l[i];power_r+=scope_r[i]*scope_r[i];}
+  atomic_fetch_add(&state()->scope_version,1);
+  for(unsigned i=0;i<scope_count;++i){uint32_t bits;float v=power_r>power_l?scope_r[i]:scope_l[i];memcpy(&bits,&v,4);atomic_store(&state()->scope_bits[i],bits);}
+  atomic_store(&state()->scope_count,scope_count);atomic_fetch_add(&state()->scope_version,1);
+ }
  {float pk=0.0f,el=0.0f;unsigned es=0,vc=0;unsigned long newest=0;uint32_t nb[4]={0,0,0,0};
   for(unsigned f=0;f<frames;++f){float x=left[f]<0?-left[f]:left[f];if(x>pk)pk=x;}
   for(unsigned i=0;i<VOICES;++i){struct voice *v=&state()->voices[i];if(v->env==ENV_OFF)continue;++vc;if(v->env!=ENV_RELEASE)nb[v->note>>5]|=1u<<(v->note&31);if(v->age>=newest){newest=v->age;el=v->level;es=v->env;}}
@@ -359,6 +376,16 @@ void am_synth_fader(unsigned value){
  else if(mode==2){unsigned v14=value*16383u/127u;push(3u<<16|((v14>>7)&127u)<<8|(v14&127u));}
 }
 
+int am_synth_scope_read(unsigned slot,struct am_synth_scope*out){
+ if(slot>=AM_SYNTH_INSTANCES||!out)return 0;
+ struct synth_instance*s=instances+slot;struct am_synth_scope result={0};
+ for(unsigned attempt=0;attempt<3;++attempt){unsigned before=atomic_load(&s->scope_version);if(!before||(before&1))continue;
+  result.count=atomic_load(&s->scope_count);if(!result.count||result.count>AM_SYNTH_SCOPE_POINTS)return 0;
+  for(unsigned i=0;i<result.count;++i){uint32_t bits=atomic_load(&s->scope_bits[i]);memcpy(result.sample+i,&bits,4);}
+  if(before==atomic_load(&s->scope_version)){*out=result;return 1;}
+ }
+ return 0;
+}
 int am_synth_peek(struct am_synth_state*out){
  if(!out)return 0;
  memset(out,0,sizeof *out);

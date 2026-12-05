@@ -98,10 +98,10 @@ void am_synth_ui_binding_probe(void){
  assert(workflow_synth_pad_queue(4,64,100,1));workflow_synth_record_tick();assert(synth_arrange_keys==(1u<<4)&&input_ons==before_ons);
  assert(workflow_synth_pad_queue(4,64,0,0));workflow_synth_record_tick();assert(!synth_arrange_keys&&!synth_record_keys&&input_offs==before_offs);
  assert(workflow_synth_pad_queue(5,65,90,1));workflow_synth_record_tick();assert(synth_arrange_keys==(1u<<5));workflow_synth_record_disarm();assert(!synth_arrange_keys);
- selected_bank=1;assert(workflow_synth_record_ensure()==1);assert(workflow_synth_pad_queue(6,60,100,1));workflow_synth_record_tick();assert(synth_arrange_slots[6]==1);
- selected_bank=2;assert(workflow_synth_pad_queue(7,67,100,1));workflow_synth_record_tick();assert(synth_arrange_slots[7]==2);selected_bank=0;
+ selected_bank=1;assert(workflow_synth_record_ensure()==1);assert(workflow_synth_pad_queue(6,60,100,1));workflow_synth_record_tick();assert(synth_arrange_slots[6]==1&&workflow_synth_live_slot()==1);
+ selected_bank=2;assert(workflow_synth_pad_queue(7,67,100,1));workflow_synth_record_tick();assert(synth_arrange_slots[7]==2&&workflow_synth_live_slot()==2);selected_bank=0;assert(workflow_synth_live_slot()==2);
  assert(workflow_synth_pad_queue(6,60,0,0));workflow_synth_record_tick();assert(!(synth_arrange_keys&(1u<<6))&&(synth_arrange_keys&(1u<<7)));
- for(unsigned i=0;i<50;++i){float l[256]={0},rr[256]={0};am_synth_instance_render(1,l,rr,256);memset(l,0,sizeof l);memset(rr,0,sizeof rr);am_synth_instance_render(2,l,rr,256);}assert(!am_synth_instance_active(1)&&am_synth_instance_active(2));workflow_synth_record_disarm();
+ for(unsigned i=0;i<50;++i){float l[256]={0},rr[256]={0};am_synth_instance_render(1,l,rr,256);memset(l,0,sizeof l);memset(rr,0,sizeof rr);am_synth_instance_render(2,l,rr,256);}assert(!am_synth_instance_active(1)&&am_synth_instance_active(2));workflow_synth_record_disarm();assert(!workflow_synth_live_slot());
  puts("PASS selected Synth record monitoring: captured instance per physical key survives later selection changes, distinct voice queues and matched release without native preview calls");
  arrange_monitor=0;puts("PASS Arrange Synth monitoring: owned DSP handles, zero native preview/record input calls, matched Off and panic cleanup");
  char name[128];int map[128];assert(workflow_pads_record_prepare(name,sizeof name,map)&&map[0]==0&&map[17]==17&&map[127]==127);

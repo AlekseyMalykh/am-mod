@@ -42,6 +42,7 @@ void workflow_synth_pad_queue_cancel(void); /* producer-safe Stop/context invali
 int workflow_synth_record_error(void); /* atomic status; no native access on producer. */
 uint64_t workflow_synth_record_fault_serial(void); /* sticky evidence of dropped input; UI observer */
 int workflow_synth_pad(unsigned key,unsigned pitch,unsigned velocity,int down);
+unsigned workflow_synth_live_slot(void); /* UI: last accepted live Synth voice owner, not a row ID. */
 void workflow_synth_record_stop(void);
 void workflow_synth_record_tick(void);
 #endif
