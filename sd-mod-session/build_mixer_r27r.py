@@ -117,7 +117,7 @@ if pattern_tools_trial:
 if pad_midi_trial:
     common.append('-DMPC_PAD_MIDI_RECORDING_TRIAL=1')
     hashes['src/pad_midi_note.h']=sha((R/'src/pad_midi_note.h').read_bytes())
-    for name in ('src/synth_pad_record.inc','src/synth.h','src/synth_sequence.h','src/synth_binding.h','src/synth_archive.h','src/workflow_ui.h','src/mixer_control.h'):
+    for name in ('src/synth_pad_record.inc','src/performance_repeat.h','src/synth.h','src/synth_sequence.h','src/synth_binding.h','src/synth_archive.h','src/workflow_ui.h','src/mixer_control.h'):
         hashes[name]=sha((R/name).read_bytes())
 if pad_midi_probe:
     common.append('-DMPC_PAD_MIDI_VM_PROBE=1')

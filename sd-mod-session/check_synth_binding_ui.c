@@ -21,7 +21,9 @@ static int has_sample(void*p){assert(p==instrument);return occupied||instrument[
 static struct step_event make_note(unsigned source,int64_t tick,int64_t length,unsigned probability,unsigned channel,float velocity){struct step_event e={0};e.time=tick;e.type=3|(channel<<12);memcpy(e.data,&velocity,4);memcpy(e.data+24,&length,8);e.data[32]=(unsigned char)source;e.data[34]=(unsigned char)probability;return e;}
 static void set_choice(void*p,int index,int kind,int value){assert(!index&&!kind);unsigned short mask=1;short tune=(short)value;memcpy(p,&mask,2);memcpy((char*)p+2,&tune,2);}
 static int get_choice(void*p,int index,int fallback){(void)fallback;assert(!index);short tune;memcpy(&tune,(char*)p+2,2);return tune;}
-static void*native_api(unsigned offset){if(offset==0x27e54d0)return make_note;if(offset==0x27e4400)return set_choice;if(offset==0x27e4230)return get_choice;if(offset==0x286bbe0)return get_instrument;if(offset==0x2804760)return has_sample;assert(!"unexpected native call");return NULL;}
+static unsigned repeat_allowed_test,repeat_held_test,repeat_timer_test;static int64_t repeat_clock_test;
+static void timer_construct(void*p){memset(p,0,24);}static void timer_start(void*p,int interval){(void)p;assert(interval==4);repeat_timer_test=1;}static void timer_stop(void*p,int stop){(void)p;assert(!stop);repeat_timer_test=0;}
+static void*native_api(unsigned offset){if(offset==0xff1a00)return timer_construct;if(offset==0xff9370)return timer_start;if(offset==0xff99b0)return timer_stop;if(offset==0x27e54d0)return make_note;if(offset==0x27e4400)return set_choice;if(offset==0x27e4230)return get_choice;if(offset==0x286bbe0)return get_instrument;if(offset==0x2804760)return has_sample;assert(!"unexpected native call");return NULL;}
 #define FN(o,T) ((T)native_api(o))
 int batch_piano_input_stop(uintptr_t b,void*c){assert(b==base&&c==context);return 1;}
 unsigned batch_piano_synth_held(void){return 0;}
@@ -37,6 +39,13 @@ int batch_piano_input(uintptr_t b,void*c,void*p,const void*event,unsigned key){
  if(event){assert(p==program);const struct step_event*n=event;assert(n->data[34]==100);pads_source=n->data[32];float v;memcpy(&v,n->data,4);pads_velocity=(unsigned)(v*127+.5f);++pads_ons;}else ++pads_offs;return 1;
 }
 #include "src/synth_pad_record.inc"
+int song_ui_arrange_repeat_enabled(void){return (int)repeat_allowed_test;}
+unsigned music_ui_repeat_ticks(void){return 240;}
+int music_ui_repeat_held(void){return (int)repeat_held_test;}int music_ui_repeat_rate(void){return 3;}
+int64_t song_ui_arrange_repeat_clock(void){return repeat_clock_test;}
+static unsigned scheduled_ons,scheduled_offs;static int64_t scheduled_last;
+int song_ui_arrange_midi_input_tick(unsigned key,const struct step_event*on,int64_t tick){assert(key<16&&tick>=scheduled_last);scheduled_last=tick;if(on)++scheduled_ons;else ++scheduled_offs;return 1;}
+
 unsigned batch_piano_synth_faults(void){return native_input_faults;}
 int song_ui_arrange_midi_monitoring(void){return arrange_monitor;}
 unsigned song_ui_arrange_synth_slot(void){return selected_bank;}
@@ -109,6 +118,10 @@ void am_synth_ui_binding_probe(void){
  puts("PASS Pads monitor queue: A/B/H source mapping and velocity, paired bank-independent release, no Synth binding changes, stale map/project/queue rejection and sticky failure serial");
 
  puts("PASS automatic carrier beyond A16; Synth MIDI default: normal record ensure, queued On/Off with exact velocity, Audio excludes note recording, Stop/project epochs discard pending input, overflow panic, occupied carrier rejected");
+ /* Repeat the same physical receiver path used by Arrange, not playback events. */
+ repeat_allowed_test=repeat_held_test=1;repeat_clock_test=scheduled_last=0;scheduled_ons=scheduled_offs=0;arrange_monitor=1;selected_bank=0;assert(workflow_synth_record_ensure()>0);assert(workflow_synth_pad_queue(4,64,73,1));workflow_synth_record_tick();assert(repeat_timer_test&&synth_arrange_keys==(1u<<4));repeat_clock_test=120;synth_repeat_callback(NULL);repeat_clock_test=240;synth_repeat_callback(NULL);repeat_clock_test=360;synth_repeat_callback(NULL);repeat_clock_test=480;synth_repeat_callback(NULL);assert(scheduled_ons==2&&scheduled_offs==2);assert(workflow_synth_pad_queue(4,64,0,0));workflow_synth_record_tick();synth_repeat_callback(NULL);assert(!repeat_timer_test&&!synth_record_keys&&!synth_repeat.held);
+ workflow_synth_record_disarm();repeat_clock_test=scheduled_last=0;scheduled_ons=scheduled_offs=0;arrange_monitor=0;assert(workflow_pads_record_prepare(name,sizeof name,map));unsigned pad_before=pads_ons;assert(workflow_pads_record_queue(1,17,93,1));workflow_synth_record_tick();repeat_clock_test=240;synth_repeat_callback(NULL);assert(pads_ons==pad_before+2&&pads_source==17&&pads_velocity==93&&scheduled_ons==1&&scheduled_offs==1);repeat_allowed_test=0;synth_repeat_callback(NULL);assert(!repeat_timer_test&&!pads_record_keys&&!synth_repeat.held);repeat_held_test=0;
+ puts("PASS Recorder Note Repeat: production physical Synth and Pads queue, native timer, DSP handle gates, recorded edges, captured bank/velocity, source close stops voices, no playback feedback");
  test_synth_load_opaque();workflow_synth_record_tick();assert(workflow_synth_record_toggle()==-2);
  assert(am_synth_archive_snapshot(&b,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_OPAQUE);
  puts("PASS Synth UI binding: empty carrier, key capture, preset edits/load, same-pointer project change, opaque read-only, legacy preset isolation");

@@ -27,7 +27,8 @@ struct pt_library_item {struct pt_entry entry;unsigned uses,keep,cleanup;};
 int pt_library_info(unsigned,struct pt_library_item*);
 int pt_library_keep(uint64_t,int,uint64_t);
 int pt_library_delete(uint64_t,uint64_t);
-int pt_library_cleanup(uint64_t);
+int pt_library_cleanup(uint64_t); /* Working entries only; protects Keep and Parts. */
+int pt_library_cleanup_unused(uint64_t); /* Explicit confirmed removal includes Keep/Parts, protects song references. */
 int pt_library_save(uint64_t clip,const char*,uint64_t,uint64_t*);
 int pt_library_insert(uint64_t pattern,uint64_t track,int64_t start,int linked,uint64_t,uint64_t*);
 int pt_library_export(uint64_t pattern,uint64_t receipt,char*,size_t);
@@ -85,9 +86,10 @@ int pt_arr_track_mix(uint64_t,unsigned,int,int);
 int pt_arr_track_move(uint64_t,unsigned);
 /* Push every row mix to the Arrange audio player (control owner). */
 void pt_arr_mix_sync(void);
+uint64_t pt_arr_mix_serial(void); /* Separate from edit/record receipt. */
 struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];};
 int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
-struct pt_track_synth {uint64_t id;unsigned output;unsigned char parameters[36];};
+struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];};
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
 int pt_arr_instrument(uint64_t,struct pt_track_instrument*);
 int pt_arr_set_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);
@@ -100,6 +102,8 @@ int pt_arr_new_pattern(uint64_t track,uint64_t route_template,int64_t start,int6
 /* One MIDI take, one history transaction; no native sequence or WAV is created. */
 int pt_arr_record_synth(uint64_t track,int64_t start,int64_t length,const struct step_event*,unsigned,
                       const char*program,unsigned carrier,uint64_t epoch,uint64_t revision,uint64_t*clip);
+/* Capture a new Synth row and its settings atomically with the MIDI take. */
+int pt_arr_record_synth_setup(uint64_t,int64_t,int64_t,const struct step_event*,unsigned,const char*,unsigned,const struct pt_track_instrument*,uint64_t,uint64_t,uint64_t*);
 int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,const struct step_event*,unsigned,
  const char*program,const int source_notes[128],uint64_t epoch,uint64_t revision,uint64_t*clip);
 /* Existing clip, song-time half-open punch range. replace=0 appends;
@@ -110,6 +114,7 @@ int pt_arr_record_into(uint64_t clip,int64_t start,int64_t end,const struct step
 /* Joint audio/MIDI take; copied values, one atomic Store publication. */
 int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const struct step_event*,unsigned,
  const char*program,unsigned carrier,const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first,unsigned resolved[3]);
+int pt_arr_record_bundle_setup(unsigned,int64_t,int64_t,const struct step_event*,unsigned,const char*,unsigned,const struct pt_track_instrument*,const struct pt_arr_audio_take*,unsigned,uint64_t,uint64_t,uint64_t*,unsigned[3]);
 int pt_arr_variation(uint64_t clip);
 int pt_arr_edit_clip(uint64_t clip,uint64_t track,int64_t start,int64_t length,uint64_t expected_revision);
 int pt_pattern_assigned(unsigned index);

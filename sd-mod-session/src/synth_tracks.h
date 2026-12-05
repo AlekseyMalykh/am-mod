@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 #define AM_TRACK_SYNTHS 8u
-struct am_track_synth {uint64_t id;unsigned carrier,output;unsigned char parameters[AM_SYNTH_PARAMS];};
+struct am_track_synth {uint64_t id;unsigned carrier,output;int level,pan;unsigned char parameters[AM_SYNTH_PARAMS];};
 struct am_track_synth_route {uint64_t id,serial;unsigned slot,carrier,output;};
 /* UI owner. Stable track identities own voices; slot numbers are runtime only. */
 int am_synth_tracks_publish(const char*program,uint64_t epoch,uint64_t generation,const struct am_track_synth*,unsigned);

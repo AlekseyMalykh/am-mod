@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include "song_ui.h"
+#include "music_ui.h"
+#pragma weak music_ui_repeat_active
 #ifdef MPC_MULTI_INPUT_STAGE4
 #include "sample_record_ui.h"
 #include "sample_record_native.h"
@@ -380,6 +382,9 @@ void song_ui_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity,uin
 int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
 {
     if(kind==PHONE_CONTROLLER){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(song_ui_arrange_repeat_enabled()&&music_ui_repeat_active&&music_ui_repeat_active())return 0;
+#endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
         if(atomic_load(&shown)&&atomic_load(&arrangement_active))return code==DATA_ENCODER||(code>=0x10&&code<=0x12)||code==0x14;
 #endif
@@ -402,6 +407,7 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     }
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)){
 #ifdef MPC_MULTI_INPUT_STAGE4
+        if(song_ui_arrange_repeat_enabled()&&music_ui_repeat_active&&music_ui_repeat_active()&&((code>=B1&&code<=B3)||(code>=0x6b&&code<=0x6d)))return 0;
         if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
         if(code==0x49){if(atomic_load(&arrangement_editor))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif

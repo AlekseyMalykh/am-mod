@@ -20,6 +20,7 @@ static ssize_t pattern_fixture_readv(pid_t pid,const struct iovec*local,unsigned
 
 static int synth_view_bound;
 int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){
+ if(native_roll_synth_fixture){memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
  if(!synth_view_bound)return 0;
  memset(out,0,sizeof *out);strcpy(out->program_key,"synth-ui");out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;
 }
@@ -37,7 +38,9 @@ static void host_separated(uint64_t id){assert(!pattern_host&&!atomic_load(&pian
 extern int check_arrangement_native_choices(uintptr_t);
 static void host_redraw(void){++host_redraws;}
 static void host_press(unsigned code,int shifted){assert(step_pattern_button(code,1,shifted));assert(step_pattern_button(code,0,shifted));}
-static void host_action(int action){host_press(0x0e,1);int delta=action-roll_action;assert(step_pattern_control(0x64,(unsigned)(delta<0?128+delta:delta),0));host_press(0x0e,0);}
+static void host_action(int action){host_press(0x0e,1);int rows[ROLL_MENU_CAPACITY],n;unsigned group=0;for(unsigned g=0;g<5;++g)for(unsigned i=roll_action_group_from[g];i<roll_action_group_from[g+1];++i)if(roll_action_order[i]==action)group=g;
+ if(!(roll_action_groups_open&(1u<<group))){n=roll_action_rows(rows);int pos=-1;for(int i=0;i<n;++i)if(rows[i]==-1-(int)group)pos=i;assert(pos>=0);int delta=pos-roll_action_pick;assert(step_pattern_control(0x64,(unsigned)delta&127,0));host_press(0x0e,0);}
+ n=roll_action_rows(rows);int pos=-1;for(int i=0;i<n;++i)if(rows[i]==action)pos=i;assert(pos>=0);int delta=pos-roll_action_pick;assert(step_pattern_control(0x64,(unsigned)delta&127,0));host_press(0x0e,0);}
 int main(int argc,char**argv){
  assert(pattern_legacy_roll_main(argc,argv)==0);pt_init(base);assert(check_arrangement_native_choices(base));
  FN(0xf535c0,void(*)(void*,const char*))(program+0xdc8,"pattern-ui-program");
@@ -108,6 +111,7 @@ int main(int argc,char**argv){
  assert(!step_pattern_light(16,&host_light)&&!step_pattern_light(0,NULL));
  host_press(BUTTON_LEVELS,0);assert(roll.layer==PR_TUNE);assert(step_pattern_paint((void*)1,0));
  struct pr_note host_before[PR_MAX_EVENTS],host_after[PR_MAX_EVENTS];int host_count=pt_notes(variation,host_before,PR_MAX_EVENTS,NULL);assert(host_count>0);
+ check_roll_actions();
  host_action(4);assert(pr_selected(&roll)==(unsigned)host_count);host_press(0x0e,0);assert(roll_editing);
  assert(step_pattern_control(0x64,1,0)&&step_pattern_control(0x11,65,0)&&step_pattern_control(0x12,65,0));
  assert(step_pattern_paint((void*)1,0));host_press(0x0e,0);
@@ -115,7 +119,7 @@ int main(int argc,char**argv){
  for(int i=0;i<host_count;++i){assert(host_after[i].event.time==host_before[i].event.time+pr_grid_ticks(roll.grid));assert(host_after[i].tune==host_before[i].tune+1);}
  host_press(BUTTON_MINUS,1);assert(pt_notes(variation,host_after,PR_MAX_EVENTS,NULL)==host_count);assert(!memcmp(&host_after[0].event,&host_before[0].event,sizeof(struct step_event)));host_press(BUTTON_PLUS,1);
  host_action(12);assert(roll.count==(unsigned)host_count+1);assert(step_pattern_paint((void*)1,0));
- host_action(18);assert(!roll_patterns_state&&step_pattern_active());
+ assert(!roll_action_available(18));roll_action=18;roll_action_run();assert(!roll_patterns_state&&step_pattern_active());
  host_press(BUTTON_PLAY,0);host_press(BUTTON_RECORD,0);assert(step_pattern_active());
  host_press(0x0c,0);assert(roll.layer==PR_PADS);host_press(0x0c,0);assert(!step_pattern_active()&&host_redraws&&browse_bank==5&&!step_pattern_light(0,&host_light)&&!atomic_load(&roll_write_armed));
  assert(step_pattern_open(host_entry.id,0,host_redraw));assert(variation>0&&pt_remove(0));assert(step_pattern_active()&&roll_pattern_index==(int)variation-1);

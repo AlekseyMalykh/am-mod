@@ -1710,7 +1710,7 @@ static void read_sample_for_pad(int pad,char out[513])
 #pragma weak am_synth_tracks_clear
 #pragma weak am_synth_track_binding
 #pragma weak am_synth_archive_generation
-static uint64_t track_synth_receipt,track_synth_epoch,track_synth_generation;
+static uint64_t track_synth_receipt,track_synth_epoch,track_synth_generation,track_synth_mix_receipt;
 static void*track_synth_program;
 int step_native_arrange_synth_prepare(void){
  if(!on_ui())return 0;
@@ -1720,7 +1720,7 @@ int step_native_arrange_synth_prepare(void){
  void*c=core_step_controller();void*things=c?FIELD(c,0x248,void*):NULL;void*program=things?FIELD(things,0xb8,void*):NULL;
  const char*key=program?FIELD(program,0xdc8,const char*):NULL;if(!key||!key[0]||strnlen(key,128)>=128)return 0;
  uint64_t epoch=pt_epoch(),receipt=pt_serial(),generation=am_synth_archive_generation();
- if(receipt==track_synth_receipt&&epoch==track_synth_epoch&&generation==track_synth_generation&&program==track_synth_program)return 1;
+ if(receipt==track_synth_receipt&&pt_arr_mix_serial()==track_synth_mix_receipt&&epoch==track_synth_epoch&&generation==track_synth_generation&&program==track_synth_program)return 1;
  uint64_t reserved[2]={0};if(!pt_arr_audio_reserved(reserved))return 0;
  for(int i=0;i<count;++i){unsigned old;if(am_synth_track_binding&&am_synth_track_binding(instruments[i].id,epoch,&old))reserved[old/64]&=~(UINT64_C(1)<<(old%64));}
  uint64_t source_pads[2];if(!pt_pattern_source_pads(source_pads))return 0;reserved[0]|=source_pads[0];reserved[1]|=source_pads[1];
@@ -1735,10 +1735,10 @@ int step_native_arrange_synth_prepare(void){
    if(!pass)break;}
   if(carrier==128)return 0;
   reserved[carrier/64]|=UINT64_C(1)<<(carrier%64);
-  values[i].id=instruments[i].id;values[i].carrier=carrier;values[i].output=instruments[i].output;memcpy(values[i].parameters,instruments[i].parameters,36);
+  values[i].id=instruments[i].id;values[i].carrier=carrier;values[i].output=instruments[i].output;values[i].level=instruments[i].level;values[i].pan=instruments[i].pan;memcpy(values[i].parameters,instruments[i].parameters,36);
  }
  if(pt_epoch()!=epoch||pt_serial()!=receipt||!am_synth_tracks_publish(key,epoch,generation,values,(unsigned)count))return 0;
- track_synth_receipt=receipt;track_synth_epoch=epoch;track_synth_generation=generation;track_synth_program=program;return 1;
+ track_synth_receipt=receipt;track_synth_mix_receipt=pt_arr_mix_serial();track_synth_epoch=epoch;track_synth_generation=generation;track_synth_program=program;return 1;
 }
 int step_native_arrange_instrument(unsigned pad,struct pt_track_instrument*out,char*name,unsigned size){
  if(!on_ui()||pad>=128||!out||!name||!size)return 0;

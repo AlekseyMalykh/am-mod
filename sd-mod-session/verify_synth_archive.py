@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib,json,os,subprocess
 R=Path(__file__).resolve().parent;O=R/'build/synth-archive';O.mkdir(exist_ok=True)
 sources=['src/pad_midi_note.c','src/midi_event.c','src/synth.c','src/synth_binding.c','src/synth_route.c','src/synth_archive.cc','check_synth_archive.cc','check_synth_binding_ui.c','check_synth_route.c']
-tracked=sources+['src/synth.h','src/synth_route.h','src/synth_binding.h','src/synth_archive.h','src/synth_pad_record.inc','src/batch_copy.h','src/pad_midi_note.h','verify_synth_archive.py']
+tracked=sources+['src/synth.h','src/synth_route.h','src/synth_binding.h','src/synth_archive.h','src/synth_pad_record.inc','src/performance_repeat.h','src/batch_copy.h','src/pad_midi_note.h','verify_synth_archive.py']
 sha=lambda p:hashlib.sha256((R/p).read_bytes()).hexdigest()
 before={p:sha(p) for p in tracked};proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
 for name,prefix,flags,runner in [('host','',[],[]),('host-asan','',['-fsanitize=address,undefined','-fno-sanitize-recover=all'],[]),('arm','aarch64-linux-gnu-',[],['qemu-aarch64','-L',os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')]),('arm-ubsan','aarch64-linux-gnu-',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'],['qemu-aarch64','-L',os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')])]:

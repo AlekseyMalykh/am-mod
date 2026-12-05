@@ -19,6 +19,8 @@ static void arrange_missing_refresh(const struct pt_arrangement*a){
 #include "native_meter.h"
 #include "phone_input.h"
 #include <math.h>
+static _Atomic unsigned arrange_repeat_allowed;
+int song_ui_arrange_repeat_enabled(void){return atomic_load(&arrange_repeat_allowed)!=0;}
 static int arrange_name_return;
 static struct phone_input arrange_name;static int arrange_name_kind;static uint64_t arrange_name_target; /* menu 7: 1 pattern, 2 track */
 static uint64_t arrange_epoch,arrange_selected;
@@ -163,7 +165,7 @@ static int arrange_forwarded_release(unsigned code){
     /* 2 means consume the focus chord's release even if the visible owner
      * changed after its down; 1 forwards an original transport release. */
     if(code==0x0b&&arrange_focus_nr){arrange_focus_nr=0;return 2;}
-    unsigned bit=code==0x52?1u:code==0x51?2u:code==MINUS?4u:code==PLUS?8u:0u;
+    unsigned bit=code==0x52?1u:code==0x51?2u:code==MINUS?4u:code==PLUS?8u:code==0x0b?16u:0u;
     if(!bit||!(arrange_forwarded&bit))return 0;
     arrange_forwarded&=~bit;return 1;
 }
@@ -455,8 +457,9 @@ static void arrange_play_start(int64_t from){
 #ifdef MPC_MULTI_INPUT_STAGE4
 static void arrange_record_retarget(int64_t start){
  struct pt_arrangement a;if(!pt_arr_info(&a))return;uint32_t busy=0;
- for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(!pt_arr_clip_at(i,&c)||c.start+c.length<=start)continue;
+ for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(!pt_arr_clip_at(i,&c)||(c.audio&&c.start+c.length<=start))continue;
   for(unsigned k=0;k<a.tracks&&k<32;++k){struct pt_arr_track t;if(pt_arr_track_at(k,&t)&&t.id==c.track){busy|=1u<<k;break;}}}
+ for(unsigned k=0;k<a.tracks&&k<32;++k){struct pt_arr_track t;struct pt_track_instrument v;if(pt_arr_track_at(k,&t)&&pt_arr_instrument(t.id,&v)&&(v.synth||v.program[0]))busy|=1u<<k;}
  if(busy)sample_record_ui_arrange_avoid(busy,a.tracks);
 }
 static int arrange_record_lit(void){
@@ -547,7 +550,7 @@ static void arrange_record_open(void){
  struct pt_arrangement a;if(arrange_menu||arrange_editing||(arrange_play_state&&arrange_play_state!=2)||!pt_arr_info(&a)||a.read_only){say("Arrange busy: try again");return;}
  if(rear_native_busy()){say("Finish other recording first");return;}
  unsigned first=(unsigned)arrange_row;struct pt_arr_track track;if(!sample_record_ui_midi_mode()&&pt_arr_track_at(first,&track)){for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.track==track.id&&c.start<=arrange_cursor&&c.start+c.length>arrange_cursor){first=a.tracks;break;}}}
- arrange_record_mini_was=0;sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);if(!arrange_play_state)sample_record_ui_arm(!sample_record_ui_midi_mode());say(arrange_play_state?"Arrange Record: Seq Rec records now":(sample_record_ui_midi_mode()?"Choose mode and target; Seq Rec arms":"Arrange Record armed: Play / Shift+Play"));repaint(screen);
+ arrange_record_mini_was=0;sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);if(!arrange_play_state)sample_record_ui_arm(!sample_record_ui_midi_mode());say(arrange_play_state?"Arrange Record: Seq Rec records now":(sample_record_ui_midi_mode()?"Destination Auto; Seq Rec arms":"Arrange Record armed: Play / Shift+Play"));repaint(screen);
 }
 static unsigned arrange_lane_track_count(unsigned existing){
  if(atomic_load(&arrange_midi_phase)&&arrange_midi_lane>=existing)existing=arrange_midi_lane+1;
@@ -649,6 +652,7 @@ static void arrange_play_tick(void){
 }
 static int arrange_clamp(int x,int lo,int hi){return x<lo?lo:x>hi?hi:x;}
 static void arrange_close(void){
+    atomic_store(&arrange_repeat_allowed,0);
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(sample_record_ui_arranging()){sample_record_native_cancel();sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);arrange_record_take=0;}
 #endif
@@ -694,6 +698,9 @@ static int arrange_target(struct pt_arr_clip*out){
     return 0;
 }
 static void arrange_tick(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ atomic_store(&arrange_repeat_allowed,atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)&&!arrange_menu&&sample_record_ui_arranging()&&sample_record_ui_midi_requested());
+#endif
     if(step_native_arrange_synth_prepare)(void)step_native_arrange_synth_prepare();
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(sample_record_ui_arranging()){
@@ -955,6 +962,7 @@ struct pt_entry e;int p=have_clip&&!c.audio?pt_pattern_index(c.pattern):-1;if(p<
 static int arrange_button(unsigned code,int shifted){
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
     pt_expect_epoch(arrange_epoch);
+    if(code==0x0b&&song_ui_arrange_repeat_enabled()){arrange_forwarded|=16u;return 0;}
     if(arrange_menu>=11&&arrange_library_button(code,shifted)){repaint(screen);return 1;}
     if(arrange_loop_edit){
         if(code==B1)arrange_loop_edit=0;
@@ -1229,9 +1237,9 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
     if(atomic_load(&arrangement_editor)){step_pattern_control(cc,value,shifted);arrange_tick();return 1;}
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(sample_record_ui_arranging()&&!sample_record_ui_minimized()){sample_record_ui_control(cc,value,(unsigned)shifted);repaint(screen);return 1;}
-    if(!arrange_menu&&!arrange_editing&&arrange_sample_keys()&&rear_ui_pad_keys_control&&rear_ui_pad_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
+    if(!arrange_track_focus&&!arrange_menu&&!arrange_editing&&arrange_sample_keys()&&rear_ui_pad_keys_control&&rear_ui_pad_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
     extern int rear_ui_keys_control(unsigned,unsigned,unsigned) __attribute__((weak));
-    if(sample_record_ui_arranging()&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_control&&rear_ui_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
+    if(sample_record_ui_arranging()&&!arrange_track_focus&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_control&&rear_ui_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
 #endif
     struct pt_arrangement a;if(!pt_arr_info(&a))return 1;
     unsigned lane_tracks=a.tracks;
@@ -1251,7 +1259,7 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
         unsigned out=t.out;int level=t.level,pan=t.pan;
         if(cc==0x10){level=value?-600+(int)((value-1)*660/126):-600;}
         else if(cc==0x11){pan=(int)value*100/127-50;if(pan>=-1&&pan<=1){pan=0;}}
-        else{unsigned choice=value*10/128;out=choice<9?choice:255;}
+        else{struct pt_track_instrument v;int synth=pt_arr_instrument(t.id,&v)&&v.synth;unsigned choice=value*(synth?9:10)/128;out=choice<9?choice:255;}
         level=arrange_clamp(level,-600,60);
         if(level>-600){level=level/5*5;}
         if(!pt_arr_track_mix(t.id,out,level,pan))say(pt_error()[0]?pt_error():"Track mix unavailable");
@@ -1377,17 +1385,17 @@ static void arrange_paint(void*g){
     unsigned visible_tracks=a.tracks;
 #endif
     if(arrange_track_focus)visible_tracks+=3;
-    colour(g,0xffffffffu);text(g,arrange_loop_edit||arrange_menu==7||arrange_editing?"Cancel":atomic_load(&export_shift)?"Export":"Back",0,4,106,25,13);
+    colour(g,0xffffffffu);text(g,arrange_loop_edit||arrange_menu==7||arrange_menu==13||arrange_menu==14||arrange_editing?"Cancel":atomic_load(&export_shift)?"Export":"Back",0,4,106,25,13);
     text(g,
 #ifdef MPC_MULTI_INPUT_STAGE4
     mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?(arrange_follow?"Follow On":"Follow Off"):
 #endif
-    arrange_loop_edit?"Selection":arrange_menu==11?"Actions":arrange_menu>=12?"Back":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
+    arrange_loop_edit?"Selection":arrange_menu==11?"Actions":arrange_menu>=12?"":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
 #ifdef MPC_MULTI_INPUT_STAGE4
     mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?"Recorder":
 #endif
-    arrange_loop_edit?"Apply":arrange_menu==13?"Delete":arrange_menu==14?"Clean":arrange_menu==16?"Import":arrange_menu==11&&(unsigned)arrange_pick<pt_count()?"Insert copy":arrange_menu==7||arrange_menu==10?"Save":arrange_editing?"Apply":arrange_menu==3||arrange_menu==6?"Delete":arrange_menu?"Choose":atomic_load(&export_shift)?"New block":"Actions",214,4,106,25,13);(void)have_under;
-    text_at(g,arrange_menu>=11?"Pattern library":arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?"Track Synth":arrange_menu==9?"MIDI instrument":arrange_menu==7?(arrange_name_kind==3?"Save block to library":arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
+    arrange_loop_edit?"Apply":arrange_menu==13?"Delete one":arrange_menu==14?(arrange_library_cleanup_all?"Delete all":"Clean"):arrange_menu==16?"Import":arrange_menu==11&&(unsigned)arrange_pick<pt_count()?"Insert copy":arrange_menu==7||arrange_menu==10?"Save":arrange_editing?"Apply":arrange_menu==3||arrange_menu==6?"Delete":arrange_menu?"Choose":atomic_load(&export_shift)?"New block":"Actions",214,4,106,25,13);(void)have_under;
+    text_at(g,arrange_menu==12?"Library actions":arrange_menu==13?"Delete selected pattern":arrange_menu==14?(arrange_library_cleanup_all?"Delete all unused":"Clean working patterns"):arrange_menu>=11?"Pattern library":arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?"Track Synth":arrange_menu==9?"MIDI instrument":arrange_menu==7?(arrange_name_kind==3?"Save block to library":arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
     if(!arrange_menu){ /* 5i: playhead (or cursor) position and tempo in the title row */
         int64_t at=arrange_cursor;if(arrange_play_state==2&&arrange_transport_backend.clock){unsigned run=0;int64_t tick=arrange_transport_clock(NULL,&run);if(run&&a.length>0)at=arrange_song_tick(tick)%a.length;}
         char pos[24],info[48];arrange_bbt(at,pos,sizeof pos);float bpm=0;
@@ -1549,12 +1557,12 @@ static void arrange_paint(void*g){
             colour(g,0xffffc247u);text_at(g,value[k],x+4,226,97,12,11,0x21);}
     }else{
         colour(g,0xffaaaaaau);text_at(g,arrange_menu==7||arrange_menu>=11?"":"DATA / Fader: choose",6,199,308,15,11,0x21);
-        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu>=11?"B2 actions / Erase delete / B3 select":arrange_menu==7?"Rename: Mod text input":arrange_menu==10?"K1 value / DATA edit / B3 save / B1 cancel":arrange_menu==9?(arrange_pick==0?"Own Synth for this track / B3: edit":arrange_pick==1?"Keep each pattern instrument":"MIDI uses this pad sound and Mixer route"):"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
+        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu==13||arrange_menu==14?"B1 Cancel / B3 Confirm / Shift-minus Undo":arrange_menu==11?"B2 Library actions / Erase Delete one":arrange_menu>=12?"DATA choose / B1 Back / B3 Choose":arrange_menu==7?"Rename: Mod text input":arrange_menu==10?"K1 value / DATA edit / B3 save / B1 cancel":arrange_menu==9?(arrange_pick==0?"Own Synth for this track / B3: edit":arrange_pick==1?"Keep each pattern instrument":"MIDI uses this pad sound and Mixer route"):"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
     }
 #ifdef MPC_MULTI_INPUT_STAGE4
     extern void rear_ui_keys_paint_compact(const struct resample_painter*) __attribute__((weak));
-    if(!arrange_loop_edit&&!arrange_menu&&!arrange_editing&&arrange_sample_keys()&&rear_ui_pad_keys_paint){const struct resample_painter painter={g,arrange_record_rect,arrange_record_text};rear_ui_pad_keys_paint(&painter,1);}
-    else if(!arrange_loop_edit&&mini&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_paint_compact){const struct resample_painter painter={g,arrange_record_rect,arrange_record_text};rear_ui_keys_paint_compact(&painter);}
+    if(!arrange_track_focus&&!arrange_loop_edit&&!arrange_menu&&!arrange_editing&&arrange_sample_keys()&&rear_ui_pad_keys_paint){const struct resample_painter painter={g,arrange_record_rect,arrange_record_text};rear_ui_pad_keys_paint(&painter,1);}
+    else if(!arrange_track_focus&&!arrange_loop_edit&&mini&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_paint_compact){const struct resample_painter painter={g,arrange_record_rect,arrange_record_text};rear_ui_keys_paint_compact(&painter);}
 #endif
 }
 

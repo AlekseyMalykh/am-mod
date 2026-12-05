@@ -13,6 +13,14 @@ uint64_t pt_epoch(void){return atomic_load(&epoch);}
 static float energy[9];
 static int emit(void*unused,unsigned output,const float*l,const float*r,unsigned n){assert(output<=8);if(unused)assert(mixer_buses_accumulate_destination(unused,output,l,r)==MIXER_BUS_OK);for(unsigned i=0;i<n;++i){assert(isfinite(l[i])&&isfinite(r[i]));energy[output]+=fabsf(l[i])+fabsf(r[i]);}return 1;}
 static void block(void){memset(energy,0,sizeof energy);assert(am_synth_tracks_render(512,emit,NULL));}
+static float row_left,row_right;
+static int emit_row(void*unused,unsigned output,const float*l,const float*r,unsigned n){(void)unused;assert(output==7);for(unsigned i=0;i<n;++i){row_left+=fabsf(l[i]);row_right+=fabsf(r[i]);}return 1;}
+static void check_row_mix(void){
+ struct am_track_synth c={0};c.id=900;c.carrier=124;c.output=7;c.parameters[1]=110;c.parameters[4]=127;c.parameters[6]=100;c.parameters[21]=127;
+ float baseline=0;for(unsigned pass=0;pass<4;++pass){c.level=pass==1?-60:pass==3?-600:0;c.pan=pass==2?-50:0;am_synth_tracks_clear();assert(am_synth_tracks_publish("program",10,7,&c,1));unsigned slot;assert(am_synth_track_slot(c.id,10,&slot));struct am_synth_handle h;assert(am_synth_instance_owned_on(slot,60,100,&h));row_left=row_right=0;assert(am_synth_tracks_render(512,emit_row,NULL));float sum=row_left+row_right;if(!pass){baseline=sum;assert(baseline>1);}else if(pass==1)assert(fabsf(sum/baseline-powf(10.f,-6.f/20.f))<.0001f);else if(pass==2)assert(row_left>1&&row_right<.00001f);else assert(!sum);
+ c.level=0;c.pan=50;assert(am_synth_tracks_publish("program",10,7,&c,1)&&am_synth_instance_owned_off(slot,h));}
+ am_synth_tracks_clear();puts("PASS Synth row mix: actual PCM attenuation, pan, mute and Mixer output; live mix changes preserve held voice ownership");
+}
 int main(void){
  /* Primary engine retains the existing DSP for notes and all parameter pages. */
  for(unsigned p=0;p<36;++p){unsigned v=am_synth_param_get(p);am_synth_param_set(p,v);old_am_synth_param_set(p,v);}
@@ -25,6 +33,7 @@ int main(void){
  am_synth_note(60,99,1);old_am_synth_note(60,99,1);
  for(unsigned p=0;p<36;++p)for(unsigned edge=0;edge<2;++edge){unsigned v=edge?am_synth_parameter_max(p):0;assert(am_synth_value_valid(p,v)&&am_synth_param_value_valid(p,v));am_synth_param_set(p,v);old_am_synth_param_set(p,v);float a[512]={0},b[512]={0},c[512]={0},d[512]={0};am_synth_render_add(a,b,512);old_am_synth_render_add(c,d,512);assert(!memcmp(a,c,sizeof a)&&!memcmp(b,d,sizeof b));}
  am_synth_note(60,0,0);old_am_synth_note(60,0,0);
+ check_row_mix();
  struct am_track_synth configs[2]={0};for(unsigned i=0;i<2;++i){configs[i].id=101+i;configs[i].carrier=126-i;configs[i].output=1+i;configs[i].parameters[0]=i*2;configs[i].parameters[1]=110;configs[i].parameters[4]=127;configs[i].parameters[6]=100;configs[i].parameters[7]=15;configs[i].parameters[10]=1;configs[i].parameters[21]=127;}
  assert(am_synth_tracks_publish("program",10,7,configs,2));unsigned s1=0,s2=0;assert(am_synth_track_slot(101,10,&s1)&&am_synth_track_slot(102,10,&s2)&&s1!=s2);
  struct am_track_synth_route r1,r2;assert(am_synth_track_route(7,"program",126,&r1)&&am_synth_track_route(7,"program",125,&r2));assert(!am_synth_track_route(7,"other",126,&r1));

@@ -163,6 +163,7 @@ void music_ui_init(uintptr_t b) { base=b;
 }
 void music_ui_requested(unsigned code,unsigned down)
 { if(code==0x0b)atomic_store(&repeat_held,!!down);if(code==0x31)atomic_store(&global_shift,!!down); }
+int music_ui_repeat_held(void){return atomic_load(&repeat_held)!=0;}
 int music_ui_repeat_active(void){return atomic_load(&repeat_held)!=0||atomic_load(&repeat_visible)!=0;}
 int music_ui_sequence_visible(void){return atomic_load(&seq_active);}
 int music_ui_active(void) { return atomic_load(&active) || atomic_load(&held_count) || atomic_load(&seq_active)
@@ -540,13 +541,18 @@ static int header_toggled(void *button){
 /* The native Note Repeat rate, as the toggled overlay button shows it,
  * mapped onto the Chords rate list (1/4 1/8 1/8T 1/16 1/16T 1/32). */
 static _Atomic int repeat_rate=-1;
+static _Atomic unsigned repeat_ticks=240;
 static void remember_repeat_rate(const char*title){
     static const char*const names[]={"1/4","1/8","1/8T","1/16","1/16T","1/32"};
     char t[16];unsigned n=0;
     for(const char*s=title;*s&&n<sizeof(t)-1;++s)if(*s!=' ')t[n++]=(char)((*s>='a'&&*s<='z')?*s-32:*s);
     t[n]=0;
+    static const char*const native_names[]={"1/8","1/8T","1/16","1/16T","1/32","1/32T"};
+    static const unsigned native_ticks[]={480,320,240,160,120,80};
+    for(unsigned i=0;i<6;++i)if(!strcmp(t,native_names[i])){atomic_store(&repeat_ticks,native_ticks[i]);break;}
     for(int i=0;i<6;++i)if(!strcmp(t,names[i])){atomic_store(&repeat_rate,i);return;}
 }
+unsigned music_ui_repeat_ticks(void){return atomic_load(&repeat_ticks);}
 int music_ui_repeat_rate(void){return atomic_load(&repeat_rate);}
 static void repeat_paint(void*p,void*g){
     if(FIELD(p,0,uintptr_t)!=base+0x6e1f060)return;

@@ -9,14 +9,8 @@ static void roll_pattern_open_view(int64_t phase){
  if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
   pad=pt_pattern_synth_pad((unsigned)roll_pattern_index,binding.program_key,binding.carrier);
  if(pattern_host_clip){struct pt_arr_clip clip;struct pt_track_instrument instrument;if(pt_arr_clip_by_id(pattern_host_clip,&clip)&&pt_arr_instrument(clip.track,&instrument)&&instrument.synth){int source=roll.count?roll.notes[0].sound:roll.rows[0];int same=1;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound!=source)same=0;if(same)pad=source;}}
- if(pad<0){pr_view_layer(&roll,PR_PADS,roll.rows[0]);pr_cursor(&roll,phase,0);return;}
- roll_pattern_melodic=1;roll_layer_open(PR_TUNE,pad);
- int pitch=120;int64_t nearest=INT64_MAX;
- for(unsigned i=0;i<roll.count;++i){const struct pr_note*n=roll.notes+i;if(n->sound!=pad)continue;
-  int64_t distance=n->event.time>phase?n->event.time-phase:phase-n->event.time;
-  if(distance<nearest){nearest=distance;pitch=pr_note_row(&roll,n);}}
- int offset=pitch-108;roll_pad_page=clamp(offset>=0?offset/16:(offset-15)/16,-7,7);
- roll_layout_update();pr_cursor(&roll,phase,pr_row_index(&roll,pitch));
+ if(pad<0){roll_open_view(phase,roll.rows[0],0);return;}
+ roll_pattern_melodic=1;roll_open_view(phase,pad,1);
 }
 static const char*const roll_pattern_actions[]={"Split by Pads","Split by Mixer","Manual: selected + rest","Empty pattern","Extract range","Create variation","Delete pattern","Copy to sequence"};
 static void roll_patterns_open(void){

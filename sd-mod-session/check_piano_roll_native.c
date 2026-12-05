@@ -3,6 +3,10 @@
 #undef main
 #include "src/usb_drive_lights.h"
 #include "src/seq_mutes.h"
+static int native_roll_synth_fixture;
+#ifndef PIANO_ROLL_PROOF_MAIN
+int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){if(!native_roll_synth_fixture)return 0;memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
+#endif
 static unsigned cursor_play_calls,cursor_seek_calls;static int64_t cursor_seek_time;
 void phone_native_play_continue(void){++cursor_play_calls;}
 static void cursor_seek(void*engine,int64_t tick,unsigned quantize,unsigned publish){assert(engine==(void*)0x1234&&!quantize&&publish==1);++cursor_seek_calls;cursor_seek_time=tick;}
@@ -36,6 +40,7 @@ static void roll_draw_text(void*g,const uint64_t*s,int x,int y,int w,int h,int f
 #define PIANO_ROLL_PROOF_MAIN main
 #endif
 #include "check_roll_gestures.inc"
+#include "check_roll_actions.inc"
 int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(argc==3);struct sigaction sa={.sa_sigaction=fault,.sa_flags=SA_SIGINFO};sigaction(SIGSEGV,&sa,NULL);sigaction(SIGILL,&sa,NULL);sigaction(SIGABRT,&sa,NULL);
  load_elf(argv[1],0x1800000000ULL);setup();phase="piano roll real native event tree and modifiers";
@@ -44,8 +49,8 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  stub(0x286bbe0,roll_instrument);instruments[0]=instruments[1]=instruments[127]=instrument;
  struct step_event a=make_note(0,119,.7f),b=make_note(1,480,.8f);event_choice_set(&b,0,7);event_choice_set(&b,15,3);
  b.data[34]=37;b.data[36]=2;insert_note(&a);insert_note(&b);insert_note(&b);step_native_tick();
- button(0x00,1);button(0x00,0);assert(atomic_load(&piano_active)&&roll.count==3&&roll.row_count==3);
- assert(roll.rows[0]==0&&roll.rows[1]==1&&roll.rows[2]==127);
+ int native_grid=grid;grid=6;button(0x00,1);button(0x00,0);assert(roll.grid==2);grid=native_grid;assert(atomic_load(&piano_active)&&roll.count==3&&roll.row_count==3);
+ assert(roll.rows[0]==0&&roll.rows[1]==1&&roll.rows[2]==127);check_roll_actions();
  pr_select_all(&roll);int before=group_mute_calls;
  assert(pr_edit(&roll,120,0,120,0)&&pr_apply(&roll));assert(group_mute_calls==before+1);
  assert(roll_refresh(1)&&roll.count==3&&pr_selected(&roll)==3);
@@ -216,6 +221,8 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(roll.clip_count>0); /* Same-project sequence/view transitions retain copied notes. */
  check_roll_gestures(0);button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);assert(atomic_load(&roll_write_armed));
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps&&!atomic_load(&roll_write_armed));
+ FN(0xf535c0,void(*)(void*,const char*))(program+0xdc8,"piano-synth-program");native_roll_synth_fixture=1;sound=127;roll_open();assert(atomic_load(&piano_active)&&roll.layer==PR_TUNE&&roll.sound==127&&roll_reference_note==60&&roll_melodic_entry&&roll_refresh(1)&&roll.layer==PR_TUNE);button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps);native_roll_synth_fixture=0;
+ puts("PASS common Step/Arrange Piano Roll view: shared default grid, Synth carrier opens chromatic note rows without a WAV/Orig Note, stable refresh and one Back to the owning screen");
  step_native_project_changed();step_native_tick();assert(!atomic_load(&piano_active)&&!roll.clip_count);
  char preferences[]="/tmp/am-roll-preferences-XXXXXX";assert(mkdtemp(preferences)&&music_lighting_preferences_open(preferences));
  assert(!music_piano_roll_colour()&&!music_set_piano_roll_colour(2));

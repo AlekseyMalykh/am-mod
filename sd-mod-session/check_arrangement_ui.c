@@ -110,7 +110,7 @@ int main(int argc,char**argv){
     stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
     draw_trace=fopen(argv[2],"w");assert(draw_trace);shot();
     action(0);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==1);
-    action(1);assert(arrange_menu==11);press(B2,0);assert(arrange_menu==12);turn(DATA_ENCODER,1,0);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
+    action(1);assert(arrange_menu==11);press(B2,0);assert(arrange_menu==12);turn(DATA_ENCODER,4,0);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
     phase="Chop inside pinned block, paired edges, shared history";
     turn(DATA_ENCODER,3,0);assert(arrange_cursor==2880);shot();press(0x4b,0);assert(pt_arr_info(&a)&&a.clips==2);shot();
     struct pt_arr_clip right,left;assert(arrange_clip(arrange_selected,&right)&&right.start==2880&&right.offset==2880&&right.length==4800);

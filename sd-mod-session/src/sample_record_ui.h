@@ -39,6 +39,7 @@ int sample_record_ui_audio_requested(void);
 int sample_record_ui_joint_routes(void);
 int sample_record_ui_start_joint(void);
 unsigned sample_record_ui_midi_lane(void);
+void sample_record_ui_midi_destination(unsigned lane);
 int64_t sample_record_ui_midi_grid(void); /* UI owner: Off = 0; captured at take start. */
 void sample_record_ui_paint(const struct resample_painter*);
 int sample_record_ui_owns(unsigned kind,unsigned code);

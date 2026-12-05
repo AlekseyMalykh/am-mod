@@ -88,8 +88,9 @@ static _Atomic unsigned arrange_mode,arrange_minimized,arrange_armed,arrange_exi
 static struct sample_record_config arrange_capture;
 static unsigned arrange_tracks[3],arrange_track_count,arrange_group_tracks[3];
 static int input_mix(void){return sample_record_ui_arranging()&&mix.source_split&&arrange_input_mix;}
+static unsigned synth_midi(void);
 static void arrange_target_track(unsigned i,unsigned track){
- if(!i&&sample_record_ui_pads_requested()){return;}arrange_tracks[i]=track;if(i&&input_mix())arrange_tracks[1]=arrange_tracks[2]=track;}
+ if(!i&&sample_record_ui_arranging()&&synth_midi()){return;}arrange_tracks[i]=track;if(i&&input_mix())arrange_tracks[1]=arrange_tracks[2]=track;}
 static void arrange_target_pad(unsigned i,unsigned pad){arrange_pads[i]=pad;if(i&&input_mix())arrange_pads[1]=arrange_pads[2]=pad;}
 static void arrange_mix_mode(unsigned enabled){
  unsigned was=arrange_input_mix;arrange_input_mix=enabled;
@@ -412,6 +413,7 @@ int sample_record_ui_joint_routes(void){
  return 1;
 }
 unsigned sample_record_ui_midi_lane(void){return arrange_tracks[0];}
+void sample_record_ui_midi_destination(unsigned lane){if(lane<32)arrange_tracks[0]=lane;}
 int sample_record_ui_reserved(uint64_t mask[2]){
  if(!mask)return 0;
  mask[0]=mask[1]=0;int capturing=busy();struct sample_record_config take=capturing?arrange_capture:plan();
@@ -497,7 +499,7 @@ int sample_record_ui_control(unsigned cc,unsigned value,unsigned shift){
   else if(cc==0x12){unsigned i=slot(row);if(sample_record_ui_arranging()){if(shift){if(free_record_pad(value))arrange_target_pad(i,1+value);}else arrange_target_track(i,value*(arrange_track_count+3<32?arrange_track_count+3:32)/128);}else if(free_record_pad(value))set_target(value);}
   return 1;
  }
- if(cc==0x12&&sample_record_ui_arranging()&&slot(row)==0&&synth_midi()&&atomic_load(&midi_pads))return 1;
+ if(cc==0x12&&sample_record_ui_arranging()&&slot(row)==0&&synth_midi())return 1;
  if(cc==0x12&&!sample_record_ui_arranging()){set_start_button(value>=64);return 1;}
  if(cc==0x64){int delta=value>64?(int)value-128:value==64?0:(int)value;
   if(settings&&setting_edit){if(!busy()){int maximum=setting_maximum(setting_row);int next=(int)setting_value+delta;setting_value=(unsigned)(next<0?0:next>maximum?maximum:next);}return 1;}
@@ -591,7 +593,7 @@ static void route_paint(const struct resample_painter*p){
  const char*detail=slot(row)==0&&synth_midi()?"MIDI notes: Seq Rec + Play / edit in Roll":take.tap==SAMPLE_RECORD_TRACK_FX?"Track FX: entire Mixer bus incl. other sounds":take.tap==SAMPLE_RECORD_DRY?"Dry: source before FX; Level / Pan included":"Source FX: source FX + Level / Pan";
  text(p,detail,10,154,300,16,10,AMBER,0);
  text(p,*notice?notice:pending?"Applying Mixer output...":sample_record_ui_arranging()?"Shift+K3: pad / reset: Auto; DATA: source":"K3: free pad / reset: Auto; DATA: source",10,174,300,19,10,GREY,0);
- unsigned i=slot(row);output_name(out,sizeof out,take.row[i].output);knob(p,0,"Mixer output",out);if(!i&&synth_midi()){knob(p,1,sample_record_ui_arranging()?"MIDI Quantize":"Synth record",sample_record_ui_arranging()?midi_grid_names[midi_quantize]:"MIDI");if(sample_record_ui_arranging()){if(sample_record_ui_pads_requested())knob(p,2,"Destination","Auto track");else{track_name(pad,sizeof pad,arrange_tracks[0]);knob(p,2,"MIDI track",pad);}}else knob(p,2,"Destination","Sequence");return;}knob(p,1,"Record tap (all)",tap_name(take.tap));
+ unsigned i=slot(row);output_name(out,sizeof out,take.row[i].output);knob(p,0,"Mixer output",out);if(!i&&synth_midi()){knob(p,1,sample_record_ui_arranging()?"MIDI Quantize":"Synth record",sample_record_ui_arranging()?midi_grid_names[midi_quantize]:"MIDI");if(sample_record_ui_arranging()){knob(p,2,"Destination","Auto track");}else knob(p,2,"Destination","Sequence");return;}knob(p,1,"Record tap (all)",tap_name(take.tap));
  if(sample_record_ui_arranging()){track_name(lane,sizeof lane,arrange_tracks[i]);if(capturing)pad_name(pad,take.row[i].pad);else if(arrange_pads[i])pad_name(pad,arrange_pads[i]-1);else snprintf(pad,sizeof pad,"Auto");snprintf(value,sizeof value,"%s / %s",lane,pad);knob(p,2,"Lane / Shift: Pad",value);}
  else{if(capturing)pad_name(pad,take.row[i].pad);else if((valid_targets&(1u<<i))&&(manual_targets&(1u<<i)))pad_name(pad,config.row[i].pad);else snprintf(pad,sizeof pad,"Auto");knob(p,2,"Recording pad",pad);}
 }
@@ -628,7 +630,7 @@ void sample_record_ui_paint(const struct resample_painter*p){
    float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f",db);else snprintf(value,sizeof value,"Off");text(p,value,187,y+1,64,18,12,WHITE,1);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"C");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);text(p,value,254,y+1,48,18,12,GREY,1);
    float peaks[2];source_channel_peaks(id,peaks);for(unsigned ch=0;ch<2;++ch){float dbfs=peaks[ch]>0?20*log10f(peaks[ch]):-60;int width=(int)lroundf(fmaxf(0,fminf(1,(dbfs+60)/60))*286);rect(p,14,y+22+(int)ch*4,286,3,0xff343434u);rect(p,14,y+22+(int)ch*4,width,3,dbfs>=0?RED:0xff1fd8a0u);}
   }
-  unsigned id=source(row);float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f dB",db);else snprintf(value,sizeof value,"Off");knob(p,0,"Level / Out",value);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);knob(p,1,id>=2?"Pan":"Balance",value);if(sample_record_ui_arranging())track_name(value,sizeof value,arrange_tracks[slot(row)]);else if(valid_targets&(1u<<slot(row)))pad_name(value,config.row[slot(row)].pad);else snprintf(value,sizeof value,"Auto");if(sample_record_ui_arranging()){if(!slot(row)&&sample_record_ui_pads_requested())knob(p,2,"Destination","Auto track");else knob(p,2,"Track",value);}else knob(p,2,"Start mode",start_button?"Button":"Auto");
+  unsigned id=source(row);float db=mix.source[id].mix.level_db,pan=mix.source[id].mix.pan;if(isfinite(db))snprintf(value,sizeof value,"%+.1f dB",db);else snprintf(value,sizeof value,"Off");knob(p,0,"Level / Out",value);if(fabsf(pan)<.005f)snprintf(value,sizeof value,"Centre");else snprintf(value,sizeof value,"%c%.0f",pan<0?'L':'R',fabsf(pan)*100);knob(p,1,id>=2?"Pan":"Balance",value);if(sample_record_ui_arranging())track_name(value,sizeof value,arrange_tracks[slot(row)]);else if(valid_targets&(1u<<slot(row)))pad_name(value,config.row[slot(row)].pad);else snprintf(value,sizeof value,"Auto");if(sample_record_ui_arranging()){if(!slot(row)&&synth_midi())knob(p,2,"Destination","Auto track");else knob(p,2,"Track",value);}else knob(p,2,"Start mode",start_button?"Button":"Auto");
  }
  char summary[96];struct sample_record_config take=plan();take.to_seq=0;unsigned pads[3],groups=sample_record_groups(&take,pads),inputs=0;for(unsigned i=0;i<3;++i)inputs+=take.row[i].enabled!=0;
  if(sample_record_ui_arranging()){groups=0;unsigned destinations[3];for(unsigned i=0;i<3;++i)if(take.row[i].enabled){unsigned g=0;while(g<groups&&destinations[g]!=arrange_tracks[i])++g;if(g==groups)destinations[groups++]=arrange_tracks[i];}snprintf(summary,sizeof summary,busy()?"Recording: Stop / Seq Rec ends the take":sample_record_ui_armed()?"Armed: Play / Shift+Play starts recording":!settings&&slot(row)==0?"DATA: Pads/Synth / Shift+DATA: enable":"%u inputs > %u tracks  Seq Rec arms",inputs,groups);}

@@ -12,7 +12,7 @@ static void*current_context;
 static unsigned char muted_sample[0x80];
 static int test_program;
 static void *sample_lookup(void *program,int pad){assert(program==&test_program);return pad==18?muted_sample:NULL;}
-static int sequence_only,project_open,repeat_open,knob_open;
+static int sequence_only,project_open,repeat_open,knob_open,repeat_triplets;
 static unsigned char knob_screen[0x300],config_screen[0x300];
 static int config_open,compressor_overlay;
 int compressor_ui_active(void){return compressor_overlay;}
@@ -49,7 +49,7 @@ const char*project_exit_message(void){return "";}
 const char*project_exit_path(void){return "";}
 void*workflow_project_services(void){return NULL;}
 void resample_ui_prime_eq(void){++primes;}
-static int shown(void*p){if(p==config_screen)return config_open;if(p==knob_screen)return knob_open;if(p==repeat_screen)return repeat_open;if(p>=(void*)repeat_screen&&p<(void*)(repeat_screen+sizeof(repeat_screen)))return ((char*)p-(char*)repeat_screen-0x1c0)%0x440==0;assert(p==screen||p==sequence_screen||p==project_screen);if(p==project_screen)return project_open;return p==sequence_screen?sequence_only:!sequence_only;}
+static int shown(void*p){if(p==config_screen)return config_open;if(p==knob_screen)return knob_open;if(p==repeat_screen)return repeat_open;if(p>=(void*)repeat_screen&&p<(void*)(repeat_screen+sizeof(repeat_screen)))return ((char*)p-(char*)repeat_screen-0x1c0)%0x440==(repeat_triplets?0x220:0);assert(p==screen||p==sequence_screen||p==project_screen);if(p==project_screen)return project_open;return p==sequence_screen?sequence_only:!sequence_only;}
 static int blocked(void*p){assert(p==screen||p==sequence_screen||p==project_screen||p==repeat_screen||p==knob_screen||p==config_screen);return 0;}
 static int enabled(void*p){assert(p==screen+0xe50||p==fx_header);return p!=fx_header||!header_disabled;}
 static void ui_repaint(void*p,uint64_t a,uint64_t b){assert((p==screen||p==sequence_screen||p==project_screen)&&!a&&!b);++repaints;}
@@ -187,6 +187,11 @@ int main(int argc,char**argv){
  assert(draws==before_hidden&&!music_ui_repeat_active()); /* queued hidden paint must not reclaim the header */
  music_ui_destroyed(repeat_screen);music_ui_tick();
  assert(strstr(captions,"1/8\n")&&strstr(captions,"1/16\n")&&strstr(captions,"1/32\n")&&!strstr(captions,"1/8T"));
+ const unsigned native_repeat_ticks[]={480,320,240,160,120,80};
+ repeat_open=1;
+ for(unsigned i=0;i<6;++i){repeat_triplets=i%2;music_ui_requested(0x31,repeat_triplets);for(unsigned j=0;j<6;++j)value_source[j][1]=j==i;((void(*)(void*,void*))rvt[0xd8/8])(repeat_screen,screen);assert(music_ui_repeat_ticks()==native_repeat_ticks[i]);}
+ repeat_open=repeat_triplets=0;music_ui_requested(0x31,0);music_ui_tick();
+ puts("PASS native Repeat rates: straight and Shift triplets, including 1/32T = 80 ticks");
  puts("PASS Repeat header38px amber with only visible native divisions, no white focus arms or footer clearing; Knob FX background saturated amber startup patch");
  F(sequence_screen,0,uintptr_t)=base+0x6e23e38;F(current_things,0x1c8,void*)=sequence_model;F(sequence_model,0x480,int)=11;current_context=current_things;
  uintptr_t*vt=F(sequence_screen,0,uintptr_t*);void(*paint_sequence)(void*,void*)=(void(*)(void*,void*))vt[0xd8/8];
