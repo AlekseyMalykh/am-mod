@@ -37,7 +37,7 @@ uint32_t music_relation_rgb(unsigned role);
 /* Default text input in naming/search windows: 1 Pads (default), 0 Encoder. Card-wide. */
 unsigned music_text_input(void);
 int music_set_text_input(unsigned pads);
-unsigned music_fx_view(void);
+unsigned music_fx_view(void); /* always Illustrated (1); legacy Classic preferences ignored */
 int music_set_fx_view(unsigned view);
 unsigned music_fx_mode(void);        /* sole backend: always Am MOD (1) */
 unsigned music_fx_mode_active(void); /* always Am MOD (1), including legacy Stock preferences */

@@ -42,8 +42,8 @@ static _Atomic unsigned led_vivid=1;
 unsigned music_led_vivid(void){return atomic_load(&led_vivid);}
 static _Atomic unsigned text_input=1; /* 1 Pads (default), 0 Encoder; card file .am-mod-text-input */
 unsigned music_text_input(void){return atomic_load(&text_input);}
-static _Atomic unsigned fx_view=1; /* 1 Illustrated (default), 0 Classic; card file .am-mod-fx-view */
-unsigned music_fx_view(void){return atomic_load(&fx_view);}
+/* Illustrated animated effects are the only presentation. */
+unsigned music_fx_view(void){return 1;}
 /* FX mode: 0 Stock (mixer off, stock FX Select/Knob FX), 1 Am MOD (default). Saved on the
  * card (.am-mod-fx-mode); the value in force is latched at start-up, so a change
  * applies after a restart. */
@@ -245,12 +245,6 @@ int music_lighting_preferences_open(const char *directory){
   }
   close(fd);
  }
- unsigned view=1;
- {int vf=openat(dir,".am-mod-fx-view",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
-  if(vf>=0){char t[16]={0};struct stat vs;ssize_t vn=read(vf,t,sizeof(t)-1);
-   if(!fstat(vf,&vs)&&S_ISREG(vs.st_mode)&&vn==12&&!memcmp(t,"AM_FXVIEW ",10)&&(t[10]=='0'||t[10]=='1')&&t[11]=='\n')view=(unsigned)(t[10]-'0');
-   close(vf);}}
- atomic_store(&fx_view,view);
  {unsigned mode=0;int uf=openat(dir,".am-mod-usb-audio",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if(uf>=0){char t[20]={0};struct stat us;ssize_t un=read(uf,t,sizeof(t)-1);
    if(!fstat(uf,&us)&&S_ISREG(us.st_mode)&&un==14&&!memcmp(t,"AM_USBAUDIO ",12)&&(t[12]=='0'||t[12]=='1')&&t[13]=='\n')mode=(unsigned)(t[12]-'0');
@@ -470,10 +464,10 @@ int music_set_text_input(unsigned pads){
  atomic_store(&text_input,pads);return 1;
 }
 int music_set_fx_view(unsigned view){
- if(view>1)return 0;
+ if(view!=1)return 0;
  char text[13];snprintf(text,sizeof(text),"AM_FXVIEW %u\n",view);
  if(!save_preference(".am-mod-fx-view",text,12))return 0;
- atomic_store(&fx_view,view);return 1;
+ return 1;
 }
 int music_pad_colour_locked(void){return atomic_load(&pad_colour_source)&&music_pad_lighting_mode()&&music_fx_mode_active()==1;}
 unsigned music_pad_colour_source(void){return atomic_load(&pad_colour_source);}

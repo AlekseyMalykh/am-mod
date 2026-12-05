@@ -276,7 +276,7 @@ int main(int argc,char**argv){
  puts("PASS Project Screen Mirror defaults off; DATA toggles on, B3 toggles off; return to Mod Settings");
 #endif
  knob(0x64,63);captions[0]=0;music_ui_project(project_screen,screen);
- assert(strstr(captions,"Text input")&&strstr(captions,"USB audio")&&strstr(captions,"SD files via USB")&&!strstr(captions,"FX mode")&&!strstr(captions,"Stock"));
+ assert(strstr(captions,"Text input")&&strstr(captions,"USB audio")&&strstr(captions,"SD files via USB")&&!strstr(captions,"FX view")&&!strstr(captions,"Classic")&&!strstr(captions,"FX mode")&&!strstr(captions,"Stock"));
  knob(0x64,65);
  puts("PASS sole Am MOD backend: Quick has no Stock/FX mode row; Text input, USB audio and SD files stay contiguous");
  knob(0x10,0);assert(music_pad_lighting_mode()==MUSIC_LIGHTING_STANDARD);
