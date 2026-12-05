@@ -41,7 +41,7 @@ static void turn(unsigned cc,unsigned value,int shifted){unsigned char e[16]={0}
 static void action(unsigned id){press(B3,1);assert(arrange_menu==1);unsigned pick=0;while(pick<(unsigned)ARRANGE_ORDER_COUNT&&arrange_order[pick]!=(int)id)++pick;assert(pick<(unsigned)ARRANGE_ORDER_COUNT);if(pick)turn(DATA_ENCODER,pick,0);press(B3,0);}
 static void shot(void){paint(screen_obj,(void*)0x10);}
 static int64_t fake_tick=-1;
-int64_t step_native_clock_ticks(uint64_t*serial,unsigned*running){if(serial)*serial=1;if(running)*running=fake_tick>=0;return fake_tick<0?0:fake_tick;}
+int64_t step_native_arrange_clock_ticks(uint64_t*serial,unsigned*running){if(serial)*serial=1;if(running)*running=fake_tick>=0;return fake_tick<0?0:fake_tick;}
 static void mark(const char*name){if(draw_trace)fprintf(draw_trace,"# %s\n",name);}
 static uint64_t capture(const char*name,int64_t length,const int*pads,const int64_t*times,unsigned n){
     int mapping[128],outputs[128];for(int i=0;i<128;++i){mapping[i]=i;outputs[i]=0;}

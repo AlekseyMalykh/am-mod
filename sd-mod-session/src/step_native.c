@@ -1171,6 +1171,12 @@ int64_t step_native_clock_ticks(uint64_t *serial,unsigned *running)
     if(running)*running=atomic_load(&clock_running)&&atomic_load(&clock_valid);
     return (int64_t)atomic_load(&clock_tick);
 }
+int64_t step_native_arrange_clock_ticks(uint64_t *serial,unsigned *running){
+    if(serial)*serial=atomic_load(&clock_serial);
+    unsigned valid=atomic_load(&clock_valid)&&clock_sequence==127&&clock_local_tick>=0;
+    if(running)*running=valid&&atomic_load(&clock_running);
+    return valid?clock_local_tick:-1;
+}
 void step_native_transport_view(struct step_transport_view*out){
     if(!out)return;
     out->state=step_native_transport_state();out->song=clock_song;
@@ -1509,6 +1515,7 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
         void *context=FIELD(c,0x240,void*),*manager=context?FIELD(context,0x60,void*):NULL;
         ok=step_set_bars(base,manager,seq,bars);
     }
+    if(ok)ok=arrangement_native_playback_length(base,seq,bars,render_to>render_from?song:0);
     length=FN(0x29571f0,int64_t(*)(void*))(seq);
     if(ok&&length<song)ok=0;
     if(ok){struct add_context ac={0};ac.bulk=1;ac.bulk_removed=render_removed;ac.bulk_removed_count=removed;

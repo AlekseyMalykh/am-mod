@@ -19,7 +19,7 @@ unsigned step_native_transport_state(void){return transport_state;}
 static int transport_sequence=127;
 void step_native_transport_view(struct step_transport_view*out){*out=(struct step_transport_view){transport_state,1,transport_sequence,0,0,960};}
 static int64_t transport_ticks;
-int64_t step_native_clock_ticks(uint64_t*serial,unsigned*running){if(serial)*serial=1;if(running)*running=(transport_state&3u)==3u;return transport_ticks;}
+int64_t step_native_arrange_clock_ticks(uint64_t*serial,unsigned*running){if(serial)*serial=1;if(running)*running=(transport_state&3u)==3u;return transport_ticks;}
 /* Song handoff fixture. The real reused editor is tested with poisoned
  * Events pointers in check_pattern_ui_native.c, not duplicated here. */
 static void transition_insert(void**ctx,void*song,long step,int seq,int rep){

@@ -44,6 +44,8 @@ int step_pattern_bank(void); /* numeric snapshot: physical sound bank 0..7, -1 o
 int step_native_playback_pitches(int *out,int max);
 /* Last engine tick seen by the native transport timer (960 per quarter). */
 int64_t step_native_clock_ticks(uint64_t *serial,unsigned *running);
+/* UI thread: Seq 128 clock before native Song-repeat offset; -1 for another source. */
+int64_t step_native_arrange_clock_ticks(uint64_t *serial,unsigned *running);
 /* UI-owned native engine snapshot, independent of the selected editor sequence.
  * sequence = -1 when unavailable; bar/beat are zero-based, -1 if unavailable. */
 struct step_transport_view {unsigned state,song;int sequence,bar,beat;int64_t tick;};

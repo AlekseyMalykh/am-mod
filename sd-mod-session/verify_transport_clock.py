@@ -5,9 +5,9 @@ R=Path(__file__).resolve().parent;O=R/'build/transport-clock';O.mkdir(parents=Tr
 p=argparse.ArgumentParser();p.add_argument('--stock',required=True,type=Path);a=p.parse_args()
 assert hashlib.sha256(a.stock.read_bytes()).hexdigest()=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 sources=['check_transport_clock.c','check_steps.c','src/step_native.c','src/step_native.h','src/music_settings.c','src/piano_roll.c','src/seq_mutes.c','src/seq_mutes.h','check_steps_support.cc','check_steps_support.S','src/step_abi.S','src/step_exceptions.cc','src/step_mute.cc',Path(__file__).name]
-sources+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc']
+sources+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc','src/arrange_transport.h','src/arrange_transport_native.inc','src/arrangement_timing.h']
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in sources}
-before=digest();checks=[]
+before=digest();checks=[];(O/'verification.json').unlink(missing_ok=True)
 for name,extra in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
     flags=['-O1','-g','-Wall','-Wextra','-Werror','-Ibuild','-ffunction-sections','-fdata-sections',*extra];objects=[]
     for s in ['check_steps_support.cc','src/step_exceptions.cc','src/step_mute.cc']:

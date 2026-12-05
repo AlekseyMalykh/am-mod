@@ -35,7 +35,7 @@ int workflow_synth_record_ensure(void){return 1;}
 int am_synth_archive_snapshot(struct am_synth_binding*b,uint64_t*r,unsigned*m){memset(b,0,sizeof *b);strcpy(b->program_key,"program");b->carrier=15;*r=1;*m=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
 unsigned step_native_transport_state(void){return tr;}
 unsigned step_native_transport_playing(void){return tr==3;}
-int64_t step_native_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
+int64_t step_native_arrange_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
 static int64_t requested_render_from,requested_render_to;
 void step_native_set_render_from(int64_t from){requested_render_from=from;}
 void step_native_set_render_range(int64_t from,int64_t to){assert(from>=0&&(to==0||to>from));requested_render_from=from;requested_render_to=to;}

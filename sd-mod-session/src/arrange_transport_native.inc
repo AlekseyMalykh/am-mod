@@ -1,7 +1,7 @@
 /* First backend: preserve the existing asynchronous Song/Seq128 lifecycle.
  * Only this adapter supplies native clock callbacks to Arrange consumers. */
 static unsigned arrange_transport_native_state(void*user){(void)user;return step_native_transport_state?step_native_transport_state():0;}
-static int64_t arrange_transport_native_clock(void*user,uint64_t*serial,unsigned*running){(void)user;return step_native_clock_ticks?step_native_clock_ticks(serial,running):-1;}
+static int64_t arrange_transport_native_clock(void*user,uint64_t*serial,unsigned*running){(void)user;return step_native_arrange_clock_ticks?step_native_arrange_clock_ticks(serial,running):-1;}
 static void arrange_transport_native_play(void*user,int64_t from){(void)user;arrange_play_start(from);}
 static void arrange_transport_native_stop(void*user,int signal){(void)user;arrange_play_stop(signal);}
 static const struct am_arrange_transport_backend arrange_transport_backend={AM_ARRANGE_TRANSPORT_NATIVE_SEQUENCE,

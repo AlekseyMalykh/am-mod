@@ -104,7 +104,7 @@ static uint64_t arrange_render_confirm_until;
  * playback or leaving Arrange restore the user's steps and row. UI thread only. */
 #define ARRANGE_SLOT 127
 #include "arrange_transport.h"
-extern int64_t step_native_clock_ticks(uint64_t*,unsigned*) __attribute__((weak));
+extern int64_t step_native_arrange_clock_ticks(uint64_t*,unsigned*) __attribute__((weak));
 static void arrange_play_start(int64_t);
 static void arrange_play_stop(int);
 #include "arrange_transport_native.inc"
