@@ -552,6 +552,9 @@ static void remember_repeat_rate(const char*title){
     for(unsigned i=0;i<6;++i)if(!strcmp(t,native_names[i])){atomic_store(&repeat_ticks,native_ticks[i]);break;}
     for(int i=0;i<6;++i)if(!strcmp(t,names[i])){atomic_store(&repeat_rate,i);return;}
 }
+int music_ui_repeat_select(unsigned division){
+ static const char*const names[]={"1/8","1/8T","1/16","1/16T","1/32","1/32T"};if(division>=6)return 0;remember_repeat_rate(names[division]);return 1;
+}
 unsigned music_ui_repeat_ticks(void){return atomic_load(&repeat_ticks);}
 int music_ui_repeat_rate(void){return atomic_load(&repeat_rate);}
 static void repeat_paint(void*p,void*g){

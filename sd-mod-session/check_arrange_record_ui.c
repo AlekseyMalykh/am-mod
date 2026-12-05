@@ -11,6 +11,10 @@ static struct mixer_project record_mix;
 static unsigned native_starts,synth_mode,native_cancels,defer_play_clock;
 static unsigned repeat_surface_test;
 int music_ui_repeat_active(void){return (int)repeat_surface_test;}
+int music_ui_repeat_held(void){return (int)repeat_surface_test;}
+static unsigned test_repeat_ticks=240;
+unsigned music_ui_repeat_ticks(void){return test_repeat_ticks;}
+int music_ui_repeat_select(unsigned division){static const unsigned ticks[]={480,320,240,160,120,80};if(division>=6)return 0;test_repeat_ticks=ticks[division];return 1;}
 static unsigned keys_enabled,pad_keys_enabled,pad_keys_value;
 int am_synth_keys_get(void){return keys_enabled!=0;}
 void am_synth_keys_set(int enabled){keys_enabled=enabled!=0;}
@@ -70,11 +74,12 @@ int sample_record_native_take_info(struct sample_record_take_info*out){*out=fini
 int step_native_insert_pad_note_at(unsigned pad,int64_t tick,uintptr_t seq){(void)pad;(void)tick;(void)seq;assert(0);return 0;}
 void source_channel_peaks(unsigned id,float out[2]){assert(id<4);out[0]=.1f;out[1]=.2f;}
 uint32_t music_led_correct(uint32_t x){return x;}int music_pad_colour(unsigned x){(void)x;return 0;}
+static unsigned preview_repeat_shutters,preview_repeat_labels;
 static FILE*preview_trace;static uint32_t preview_ink;static float preview_font;static unsigned preview_meters,preview_clips;static int preview_record_width;
 static void preview_colour(void*g,uint32_t ink){(void)g;preview_ink=ink;}
-static void preview_rect(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(h==1&&w&&preview_ink==0xff1fd8a0u)++preview_meters;if(preview_ink==0xff542626u){++preview_clips;preview_record_width=w;}if(preview_trace&&w&&h)fprintf(preview_trace,"R %d %d %d %d %08x\n",x,y,w,h,preview_ink);}
+static void preview_rect(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(x==0&&y==4&&w==320&&h==34&&preview_ink==0xffffc247u)++preview_repeat_shutters;if(h==1&&w&&preview_ink==0xff1fd8a0u)++preview_meters;if(preview_ink==0xff542626u){++preview_clips;preview_record_width=w;}if(preview_trace&&w&&h)fprintf(preview_trace,"R %d %d %d %d %08x\n",x,y,w,h,preview_ink);}
 static void preview_make_font(uint64_t*f,int face,float size){(void)face;*f=0;preview_font=size;}
-static void preview_label(void*g,const uint64_t*s,int x,int y,int w,int h,int align,int lines,float scale){(void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(preview_trace)fprintf(preview_trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,(unsigned)preview_font,preview_ink,align==0x24,drawn);}
+static void preview_label(void*g,const uint64_t*s,int x,int y,int w,int h,int align,int lines,float scale){(void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(y==6&&preview_ink==0xff000000u&&(!strcmp(drawn,"1/8")||!strcmp(drawn,"1/8T")||!strcmp(drawn,"1/16")||!strcmp(drawn,"1/16T")||!strcmp(drawn,"1/32")||!strcmp(drawn,"1/32T")))++preview_repeat_labels;if(preview_trace)fprintf(preview_trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,(unsigned)preview_font,preview_ink,align==0x24,drawn);}
 static void press_record(unsigned code,int shifted){unsigned char e[16]={0};e[8]=(unsigned char)code;e[9]=1;assert(song_ui_owns(PHONE_BUTTON,code,shifted,1));assert(song_ui_button(e,shifted));e[9]=0;assert(song_ui_button(e,shifted));assert(!song_ui_owns(PHONE_BUTTON,code,0,0));}
 static void record_insert(void**ctx,void*song,long step,int seq,int rep){FIELD(controller_obj,0x292,unsigned char)=1;FIELD(controller_obj,0x294,int)=(int)step;op_insert(ctx,song,step,seq,rep);}
 static void wait_state(unsigned state){for(unsigned i=0;i<2000;++i){if(sample_record_state()==state)return;usleep(1000);}assert(0);}

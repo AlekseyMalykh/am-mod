@@ -13,6 +13,8 @@ int music_ui_chords_available(void);
 int music_ui_repeat_rate(void);
 /* Selected native division at 960 PPQ, including Shift 1/32T. */
 unsigned music_ui_repeat_ticks(void);
+/* Arrange picker: native divisions 1/8,1/8T,1/16,1/16T,1/32,1/32T. */
+int music_ui_repeat_select(unsigned division);
 int music_ui_shift_active(void);
 int music_ui_repeat_active(void);
 int music_ui_repeat_held(void);

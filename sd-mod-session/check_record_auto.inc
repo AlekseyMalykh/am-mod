@@ -5,6 +5,18 @@ static void check_record_auto(void){
  /* Saved Overdub mode plus a cursor outside the selected block becomes a new take. */
  arrange_row=1;tick_record=1920;assert(arrange_midi_start(1920)&&!arrange_midi_mode&&!arrange_midi_track&&arrange_midi_lane==2);arrange_midi_tick();arrange_midi_finish();assert(pt_arr_info(&a)&&a.tracks==2&&a.clips==2); /* Silent cancelled take has no orphan row. */
  arrange_play_state=0;tr=2;arrange_record_take=0;arrange_menu=arrange_editing=0;arrange_row=1;arrange_track_focus=1;keys_enabled=pad_keys_enabled=1;sample_record_ui_minimize(1);unsigned old_keys=pad_keys_value;before=pt_serial();uint64_t mix=pt_arr_mix_serial();assert(arrange_control(0x10,127,0)&&arrange_control(0x11,0,0)&&arrange_control(0x12,127,0));struct pt_arr_track row;assert(pt_arr_track_at(1,&row)&&row.level==60&&row.pan==-50&&row.out==8&&pad_keys_value==old_keys&&pt_serial()==before&&pt_arr_mix_serial()==mix+3);struct pt_track_synth synths[8];assert(pt_arr_synths(synths,8)==1&&synths[0].output==8&&synths[0].level==60&&synths[0].pan==-50);
- keys_enabled=pad_keys_enabled=0;arrange_track_focus=0;arrange_tick();assert(song_ui_arrange_repeat_enabled());unsigned char event[16]={0};event[8]=0x0b;event[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(event,0)==0&&(arrange_forwarded&16)&&!arrange_nr_edit&&!arrange_track_moving);repeat_surface_test=1;assert(!song_ui_owns(PHONE_CONTROLLER,0x10,0,1)&&!song_ui_owns(PHONE_BUTTON,B3,0,1));repeat_surface_test=0;event[9]=0;assert(song_ui_button(event,0)==0&&!(arrange_forwarded&16));event[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,1,1)&&song_ui_button(event,1)==0&&(arrange_forwarded&16));event[9]=0;assert(song_ui_button(event,1)==0&&!(arrange_forwarded&16));sample_record_arrange_close();arrange_tick();assert(!song_ui_arrange_repeat_enabled());
- puts("PASS automatic record and Synth mix UI: unsuitable Pads row and stale Overdub -> new Synth take, atomic setup and one Undo, silent cancel no orphan row; 16 Levels cannot steal Level/Pan/Out; live mix keeps record receipt; Recorder-only Note Repeat forwards matched native edges and rate controls");
+ keys_enabled=pad_keys_enabled=0;arrange_track_focus=0;arrange_tick();assert(song_ui_arrange_repeat_enabled());
+ unsigned char event[16]={0};event[8]=0x0b;event[9]=1;
+ assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(event,0)==1&&!(arrange_forwarded&16)&&!arrange_nr_edit&&!arrange_track_moving&&arrange_repeat_visible());
+ assert(song_ui_owns(PHONE_CONTROLLER,0x10,0,1));
+ for(unsigned mini=0;mini<2;++mini){sample_record_ui_minimize(mini);for(unsigned shifted=0;shifted<2;++shifted){atomic_store(&export_shift,shifted);unsigned shutters=preview_repeat_shutters,labels=preview_repeat_labels;paint(screen_obj,(void*)0x10);assert(preview_repeat_shutters==shutters+1&&preview_repeat_labels==labels+3);}}atomic_store(&export_shift,0);
+
+ static const unsigned ticks[]={480,320,240,160,120,80};
+ for(unsigned i=0;i<6;++i){press_record(B1+i/2,i%2);assert(music_ui_repeat_ticks()==ticks[i]&&!arrange_track_focus&&!arrange_menu&&sample_record_ui_arranging());}
+ /* Arrival under Note Repeat owns the rate choice even if NR-up is dispatched first. */
+ assert(song_ui_owns(PHONE_BUTTON,B1,0,1));event[9]=0;assert(song_ui_button(event,0)==1&&!arrange_repeat_visible());
+ event[8]=B1;event[9]=1;assert(song_ui_button(event,0)==1&&music_ui_repeat_ticks()==480&&!arrange_track_focus);event[9]=0;assert(song_ui_button(event,0)==1);
+ event[8]=0x0b;event[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,1,1)&&song_ui_button(event,1)==1&&arrange_repeat_visible());
+ event[9]=0;assert(song_ui_button(event,1)==1&&!arrange_repeat_visible());sample_record_arrange_close();arrange_tick();assert(!song_ui_arrange_repeat_enabled());
+ puts("PASS automatic record and Synth mix UI: unsuitable Pads row and stale Overdub -> new Synth take, atomic setup and one Undo, silent cancel no orphan row; 16 Levels cannot steal Level/Pan/Out; live mix keeps record receipt; Recorder-only Note Repeat owns its shutter, six rate choices and matched releases; queued rate cannot toggle focus");
 }

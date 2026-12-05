@@ -113,7 +113,7 @@ int main(int argc,char**argv){
     transport_state=2;song_ui_tick();paint(screen_obj,(void*)0x10);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active)&&song_menu_items()==export_items());
     stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
     draw_trace=fopen(argv[2],"w");assert(draw_trace);shot();
-    assert(!strcmp(b_labels[0],"Mixer")&&strstr(b_labels[1],"Follow")&&!strcmp(b_labels[2],"Actions"));
+    assert(!strcmp(b_labels[0],"Tracks")&&strstr(b_labels[1],"Follow")&&!strcmp(b_labels[2],"Actions"));
     atomic_store(&export_shift,1);shot();assert(!strcmp(b_labels[0],"Export")&&strstr(b_labels[1],"Range")&&!strcmp(b_labels[2],"New block"));atomic_store(&export_shift,0);
     press(B3,0);assert(arrange_menu==1);press(B1,1);assert(!arrange_menu&&atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));
     puts("PASS Song B buttons: Mixer/Follow/Actions, Shift Export/Range/New block, menu Shift+B1 cancels without exporting");
@@ -196,7 +196,7 @@ int main(int argc,char**argv){
     phase="Play/Record held locally; Stop stays native; Shift B1 toggles Arrange";
     press(0x52,0);press(0x50,0);assert(!song_ui_owns(PHONE_BUTTON,0x51,0,1));
     assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
-    uint64_t old_ticket=song_ui_ticket();unsigned requests=mixer_requests;press(B1,0);assert(atomic_load(&arrangement_active)&&mixer_requests==requests+1&&song_ui_ticket()==old_ticket);
+    uint64_t old_ticket=song_ui_ticket();unsigned requests=mixer_requests;press(B1,0);assert(atomic_load(&arrangement_active)&&mixer_requests==requests&&arrange_track_focus&&song_ui_ticket()==old_ticket);
     transport_state=3;press(B1,1);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));transport_state=2;
     arrange_close();arrange_open();
     unsigned char stale[16]={0};stale[8]=K1;stale[9]=127;
@@ -226,7 +226,7 @@ int main(int argc,char**argv){
     uint64_t copied_pattern=copied.pattern;action(15);assert(pt_count()==4&&arrange_clip(copied.id,&copied)&&copied.pattern!=copied_pattern);press(MINUS,1);assert(pt_count()==3&&arrange_clip(copied.id,&copied)&&copied.pattern==copied_pattern);
     assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
     FILE*direct_trace=draw_trace;char separate_path[4096];snprintf(separate_path,sizeof separate_path,"%s-separate.txt",argv[2]);draw_trace=fopen(separate_path,"w");assert(draw_trace);
-    press(B1,0);arrange_selected=0;arrange_range=0;arrange_multi_count=0;arrange_cursor=7680;shot();action(13);assert(atomic_load(&arrangement_editor)&&bridge_clip==fresh.id&&bridge_separated);
+    arrange_track_focus=0;arrange_selected=0;arrange_range=0;arrange_multi_count=0;arrange_cursor=7680;shot();action(13);assert(atomic_load(&arrangement_editor)&&bridge_clip==fresh.id&&bridge_separated);
     int part_index=pt_pattern_index(fresh.pattern);struct pt_entry part_entry;assert(part_index>=0&&pt_info((unsigned)part_index,&part_entry));
     struct step_event two[2]={notes[0].event,notes[0].event};two[0].time=0;two[0].data[32]=0;two[1].time=960;two[1].data[32]=1;
     struct pr_plan addition={0};addition.revision=part_entry.revision;addition.added=two;addition.added_count=2;assert(pt_commit((unsigned)part_index,&addition));
@@ -234,7 +234,7 @@ int main(int argc,char**argv){
     assert(pt_arr_separate(fresh.id,fresh.pattern,pt_serial(),selection,2,0,&child));bridge_active=0;bridge_separated(child);
     struct pt_arr_clip part;struct pt_arr_track part_row;assert(!atomic_load(&arrangement_editor)&&arrange_selected==child&&pt_arr_clip_by_id(child,&part)&&pt_arr_track_at((unsigned)arrange_row,&part_row)&&part_row.id==part.track&&arrange_cursor==part.start);shot();
     fclose(draw_trace);draw_trace=direct_trace;
-    press(B1,0);arrange_cursor=15360;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1));unsigned char held[16]={0};held[8]=0x6f;held[9]=1;assert(song_ui_button(held,0));turn(DATA_ENCODER,1,0);assert(arrange_range&&arrange_data_held);
+    arrange_track_focus=0;arrange_cursor=15360;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1));unsigned char held[16]={0};held[8]=0x6f;held[9]=1;assert(song_ui_button(held,0));turn(DATA_ENCODER,1,0);assert(arrange_range&&arrange_data_held);
     old_ticket=song_ui_ticket();pt_reset();arrange_tick();held[9]=0;assert(song_ui_button_ticket(held,0,old_ticket)&&!arrange_data_held&&!arrange_selected);
     fclose(draw_trace);draw_trace=legacy_trace;
     fclose(draw_trace);draw_trace=NULL;

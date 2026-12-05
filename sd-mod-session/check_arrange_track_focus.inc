@@ -1,18 +1,18 @@
-static void focus_chord(void){
- unsigned char e[16]={0};e[8]=0x0b;e[9]=1;
- assert(song_ui_owns(PHONE_BUTTON,0x0b,1,1)&&song_ui_button(e,1));
- unsigned focus=arrange_track_focus;assert(arrange_focus_nr&&!arrange_ss_held&&!arrange_nr_edit&&!arrange_nr_multi);
- assert(song_ui_button(e,1)&&arrange_track_focus==focus); /* duplicate down */
- e[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(e,0)); /* Shift released first */
- assert(!arrange_focus_nr&&!arrange_editing&&!song_ui_owns(PHONE_BUTTON,0x0b,0,0));
+static void focus_button(void){
+ unsigned char e[16]={0};e[8]=B1;e[9]=1;
+ assert(song_ui_owns(PHONE_BUTTON,B1,0,1)&&song_ui_button(e,0));
+ unsigned focus=arrange_track_focus;assert(arrange_focus_button&&!arrange_ss_held&&!arrange_nr_edit&&!arrange_nr_multi);
+ assert(song_ui_button(e,0)&&arrange_track_focus==focus); /* duplicate down */
+ e[9]=0;assert(song_ui_owns(PHONE_BUTTON,B1,0,0)&&song_ui_button(e,0)); /* Shift released first */
+ assert(!arrange_focus_button&&!arrange_editing&&!song_ui_owns(PHONE_BUTTON,B1,0,0));
 }
 static void check_track_focus(void){
- phase="Shift+Note Repeat focus and scoped track deletion";
+ phase="B1 focus and scoped track deletion";
  pt_reset();pt_expect_epoch(0);uint64_t block,empty;
  assert(pt_arr_new_pattern(0,0,0,3840,&block)&&pt_arr_add_track("Empty",&empty));
  arrange_epoch=pt_epoch();
  screen=screen_obj;atomic_store(&shown,1);atomic_store(&arrangement_editor,0);arrange_detached=0;atomic_store(&arrangement_active,0);arrange_open();assert(!arrange_track_focus);
- arrange_row=0;arrange_cursor=0;arrange_selected=block;assert(!song_ui_owns(PHONE_BUTTON,0x23,0,1)&&!song_ui_owns(PHONE_BUTTON,0x23,1,1));focus_chord();
+ arrange_row=0;arrange_cursor=0;arrange_selected=block;assert(!song_ui_owns(PHONE_BUTTON,0x23,0,1)&&!song_ui_owns(PHONE_BUTTON,0x23,1,1));focus_button();
  assert(arrange_track_focus&&!arrange_selected&&!arrange_multi_count);
  struct pt_arr_clip c;assert(!arrange_target(&c));int64_t cursor=arrange_cursor;
  turn(DATA_ENCODER,1,0);assert(arrange_row==1&&arrange_cursor==cursor);
@@ -28,20 +28,21 @@ static void check_track_focus(void){
  arrange_row=0;turn(DATA_ENCODER,4,0);assert(arrange_row==4);press(0x6f,0);assert(pt_arr_info(&a)&&a.tracks==3&&pt_arr_track_at(2,&added)&&!strncmp(added.name,"Audio",5)&&pt_arr_instrument(added.id,&instrument)&&!instrument.synth);press(MINUS,1);assert(pt_arr_info(&a)&&a.tracks==2);
  action(23);assert(pt_arr_info(&a)&&a.tracks==3&&pt_arr_track_at(2,&added)&&!strncmp(added.name,"Audio",5));press(MINUS,1);assert(pt_arr_info(&a)&&a.tracks==2);arrange_row=0;
  puts("PASS Tracks creation rows: Pads MIDI, Synth with independent instrument, Audio; Actions Audio; each one Undo with original rows intact");
- focus_chord();assert(!arrange_track_focus);
+ focus_button();assert(!arrange_track_focus);
  turn(DATA_ENCODER,1,0);assert(arrange_cursor==cursor+arrange_grid);
  /* The unmodified Note Repeat gesture still moves a block only on release. */
  arrange_row=0;arrange_cursor=0;arrange_selected=block;unsigned char nr[16]={0};nr[8]=0x0b;nr[9]=1;
  assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(nr,0)&&arrange_nr_edit&&arrange_editing);
  uint64_t before=pt_serial();turn(DATA_ENCODER,1,0);assert(pt_serial()==before);nr[9]=0;assert(song_ui_button(nr,0));
  assert(pt_arr_clip_by_id(block,&c)&&c.start==arrange_grid&&!arrange_editing);assert(pt_history(-1));
+ arrange_cursor=0;arrange_selected=block;press(0x0b,1);assert(!arrange_track_focus&&!arrange_focus_button&&!arrange_editing);
  arrange_cursor=0;arrange_selected=block;press(0x6f,1);assert(atomic_load(&arrangement_editor)&&bridge_active&&!arrange_track_focus);
  unsigned old=bridge_down;press(0x0b,1);assert(bridge_down==old+1&&!arrange_track_focus);press(B1,0);assert(!atomic_load(&arrangement_editor));
  /* A focus chord owns its up even if an editor appeared while it was held. */
- nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,1,1)&&song_ui_button(nr,1)&&arrange_focus_nr);
+ nr[8]=B1;nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,B1,0,1)&&song_ui_button(nr,0)&&arrange_focus_button);
  atomic_store(&arrangement_editor,1);bridge_active=1;old=bridge_up;nr[9]=0;
- assert(song_ui_button(nr,0)&&!arrange_focus_nr&&bridge_up==old);atomic_store(&arrangement_editor,0);bridge_active=0;
+ assert(song_ui_button(nr,0)&&!arrange_focus_button&&bridge_up==old);atomic_store(&arrangement_editor,0);bridge_active=0;
  assert(arrange_track_focus);arrange_open();assert(!arrange_track_focus);
  pt_reset();pt_expect_epoch(0);
- puts("PASS Arrange track focus: Shift+Note Repeat toggles once with paired release after Shift-up, Pad Bank stays native, ordinary Note Repeat still moves, Shift+DATA still opens, editor Note Repeat unaffected, DATA selects track without moving time, Erase immediately deletes a whole track without a modal, Undo restores it, Blocks focus on entry");
+ puts("PASS Arrange track focus: B1 toggles once with paired release after Shift-up, Pad Bank stays native, ordinary Note Repeat still moves, Shift+DATA still opens, editor Note Repeat unaffected, DATA selects track without moving time, Erase immediately deletes a whole track without a modal, Undo restores it, Blocks focus on entry");
 }

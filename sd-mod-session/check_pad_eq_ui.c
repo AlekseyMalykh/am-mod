@@ -188,6 +188,7 @@ int main(int argc,char**argv){
  music_ui_destroyed(repeat_screen);music_ui_tick();
  assert(strstr(captions,"1/8\n")&&strstr(captions,"1/16\n")&&strstr(captions,"1/32\n")&&!strstr(captions,"1/8T"));
  const unsigned native_repeat_ticks[]={480,320,240,160,120,80};
+ for(unsigned i=0;i<6;++i){assert(music_ui_repeat_select(i));assert(music_ui_repeat_ticks()==native_repeat_ticks[i]);}assert(!music_ui_repeat_select(6)&&music_ui_repeat_ticks()==80);
  repeat_open=1;
  for(unsigned i=0;i<6;++i){repeat_triplets=i%2;music_ui_requested(0x31,repeat_triplets);for(unsigned j=0;j<6;++j)value_source[j][1]=j==i;((void(*)(void*,void*))rvt[0xd8/8])(repeat_screen,screen);assert(music_ui_repeat_ticks()==native_repeat_ticks[i]);}
  repeat_open=repeat_triplets=0;music_ui_requested(0x31,0);music_ui_tick();
