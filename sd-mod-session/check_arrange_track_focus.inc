@@ -1,7 +1,7 @@
 static void focus_button(void){
  unsigned char e[16]={0};e[8]=B1;e[9]=1;
  assert(song_ui_owns(PHONE_BUTTON,B1,0,1)&&song_ui_button(e,0));
- unsigned focus=arrange_track_focus;assert(arrange_focus_button&&!arrange_ss_held&&!arrange_nr_edit&&!arrange_nr_multi);
+ unsigned focus=arrange_track_focus;assert(arrange_focus_button&&!arrange_ss_held&&!arrange_nr_multi);
  assert(song_ui_button(e,0)&&arrange_track_focus==focus); /* duplicate down */
  e[9]=0;assert(song_ui_owns(PHONE_BUTTON,B1,0,0)&&song_ui_button(e,0)); /* Shift released first */
  assert(!arrange_focus_button&&!arrange_editing&&!song_ui_owns(PHONE_BUTTON,B1,0,0));
@@ -32,9 +32,18 @@ static void check_track_focus(void){
  turn(DATA_ENCODER,1,0);assert(arrange_cursor==cursor+arrange_grid);
  /* The unmodified Note Repeat gesture still moves a block only on release. */
  arrange_row=0;arrange_cursor=0;arrange_selected=block;unsigned char nr[16]={0};nr[8]=0x0b;nr[9]=1;
- assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(nr,0)&&arrange_nr_edit&&arrange_editing);
+ assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(nr,0)&&arrange_nr_multi&&!arrange_editing);
  uint64_t before=pt_serial();turn(DATA_ENCODER,1,0);assert(pt_serial()==before);nr[9]=0;assert(song_ui_button(nr,0));
  assert(pt_arr_clip_by_id(block,&c)&&c.start==arrange_grid&&!arrange_editing);assert(pt_history(-1));
+ /* Audio and MIDI use the same release gesture; no-op has no Undo entry. */
+ arrange_multi_count=0;arrange_selected=block;before=pt_serial();nr[9]=1;assert(song_ui_button(nr,0));nr[9]=0;assert(song_ui_button(nr,0)&&pt_serial()==before&&!arrange_nr_multi&&!arrange_editing);
+ /* A conflicting placement rolls back immediately, without an Apply modal. */
+ uint64_t obstacle;assert(pt_arr_new_pattern(c.track,0,3840,3840,&obstacle));
+ arrange_multi_count=0;arrange_selected=block;before=pt_serial();nr[9]=1;assert(song_ui_button(nr,0));turn(DATA_ENCODER,4,0);nr[9]=0;assert(song_ui_button(nr,0));
+ assert(pt_serial()==before&&!arrange_editing&&!arrange_nr_multi&&pt_arr_clip_by_id(block,&c)&&!c.start);
+ /* A Store change during a gesture cannot move a newer selection. */
+ arrange_multi_count=0;arrange_selected=block;nr[9]=1;assert(song_ui_button(nr,0));turn(DATA_ENCODER,1,0);assert(pt_arr_rename_track(c.track,"Renamed"));before=pt_serial();nr[9]=0;assert(song_ui_button(nr,0));assert(pt_serial()==before&&!arrange_nr_multi&&!arrange_editing&&pt_arr_clip_by_id(block,&c)&&!c.start);
+ assert(pt_history(-1)&&pt_history(-1));arrange_multi_count=0;
  arrange_cursor=0;arrange_selected=block;press(0x0b,1);assert(!arrange_track_focus&&!arrange_focus_button&&!arrange_editing);
  arrange_cursor=0;arrange_selected=block;press(0x6f,1);assert(atomic_load(&arrangement_editor)&&bridge_active&&!arrange_track_focus);
  unsigned old=bridge_down;press(0x0b,1);assert(bridge_down==old+1&&!arrange_track_focus);press(B1,0);assert(!atomic_load(&arrangement_editor));

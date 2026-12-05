@@ -102,7 +102,7 @@ static const struct arrange_notes*arrange_notes_for(uint64_t pattern){
 }
 static void arrange_draw_notes(void*g,const struct pt_arr_clip*c,int x,int end,int y,int bh,uint32_t rgb){
     const struct arrange_notes*n=arrange_notes_for(c->pattern);if(!n||!n->count||bh<8)return;
-    int top=y+(bh>20?11:2),height=y+bh-2-top;if(height<3)return;
+    int top=y+2,height=y+bh-2-top;if(height<3)return;
     unsigned span=n->high>n->low?(unsigned)(n->high-n->low):1;
     uint64_t muted[2]={0,0};int pattern=pt_pattern_index(c->pattern);if(pattern>=0)pt_pattern_mutes_get((unsigned)pattern,muted);
     for(int64_t loop=(c->offset/n->length)*n->length;loop<c->offset+c->length;loop+=n->length)

@@ -883,6 +883,10 @@ static void roll_paint(void*g){
   char position[40];snprintf(position,sizeof position,"Actions %d / %d",roll_action_pick+1,count);colour(g,GREY);left_text(g,position,6,200,308,16,11);
   colour(g,AMBER);left_text(g,"DATA choose / B3 open / Shift - Undo / + Redo",6,218,308,17,11);return;
  }
+ /* The current row is visible across the entire workspace, beneath grid,
+  * notes, ranges and edit previews. Both native and Arrange hosts use this. */
+ if(roll.cursor_row>=roll.top&&roll.cursor_row<roll.top+roll.rows_visible)
+  roll_rect(g,70,roll_y(roll.cursor_row),240,roll.row_height,0xff24221bu);
  int64_t unit=roll.grid==10?60:pr_grid_ticks(roll.grid);while(roll.span/unit>48)unit*=2;
  for(int64_t t=(roll.left/unit)*unit;t<=roll.left+roll.span;t+=unit){int x=roll_x(t);if(x>=70&&x<310){
   colour(g,0xff292929);rect(g,x,70,1,120);

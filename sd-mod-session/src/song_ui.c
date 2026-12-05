@@ -206,6 +206,7 @@ static void repaint(void *p)
 { if (p) FN(0x1149880,void(*)(void*,uint64_t,uint64_t))(p,0,FIELD(p,0x28,uint64_t)); }
 static unsigned button_bit(unsigned code)
 {
+    if(code==0x6f)return 256u; /* DATA also confirms the export chooser. */
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(code==0x51)return 65536u;
     if(code==0x49)return 131072u; /* Sample Record in Arrange: the Arrange recorder, not the Sample screen */
@@ -214,7 +215,6 @@ static unsigned button_bit(unsigned code)
     if(code==0x4b)return 32u;
     if(code==0x52)return 64u;
     if(code==0x50)return 128u;
-    if(code==0x6f)return 256u;
     if(code==0x00)return 512u;
     if(code==0x28)return 1024u;
     if(code==0x09)return 2048u;
@@ -406,6 +406,14 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     unsigned bit=button_bit(code);
     if(!bit) return 0;
     if(!down) return (atomic_load(&owned_buttons)&bit)!=0;
+    /* DATA click belongs to the chooser before the Arrange-only bit filter.
+     * Otherwise it leaks into the native Song name character picker. */
+    if(atomic_load(&export_menu_active)&&(code==0x6f||code==B1||code==B2||code==B3||code==PLUS||code==MINUS)){
+        atomic_fetch_or(&owned_buttons,bit);return 1;
+    }
+#ifndef MPC_PATTERN_TOOLS_TRIAL
+    if(code==0x6f)return 0;
+#endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if((code==0x51||code==0x52)&&arrange_mixer_transport()){
         atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_mixer_buttons,bit);return 1;
@@ -723,6 +731,7 @@ int song_ui_button(void *e,int shift)
         return 1;
     }
     if(atomic_load(&export_menu_active)){
+        if(code==0x6f)code=B3; /* DATA click and B3 confirm the same choice. */
         if(code==B1){
             atomic_store(&export_menu_active,0u);
             repaint(screen);

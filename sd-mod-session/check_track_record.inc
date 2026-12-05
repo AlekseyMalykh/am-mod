@@ -1,0 +1,37 @@
+static void check_track_record(void){
+ sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();
+ arrange_track_focus=1;arrange_loop=arrange_play_looping=0;arrange_selected=arrange_multi_count=0;assert(record_count_in_set(0));
+ struct pt_arr_track pads,other,synth,audio;
+ assert(arrange_create_track(0)&&pt_arr_track_at(0,&pads));assert(arrange_create_track(0)&&pt_arr_track_at(1,&other));
+ assert(arrange_create_track(1)&&pt_arr_track_at(2,&synth));assert(arrange_create_track(2)&&pt_arr_track_at(3,&audio));
+ arrange_row=0;uint64_t before=pt_serial();press_record(0x49,0);
+ assert(arrange_arm_midi==pads.id&&!arrange_arm_audio&&arrange_arm_owned&&sample_record_ui_minimized()&&!sample_record_ui_armed()&&sample_record_ui_pads_requested()&&pt_serial()==before);
+ /* Browse another row; the prepared destination still records the first row. */
+ arrange_row=1;tick_record=0;arrange_play_forward_until=0;press_record(0x50,0);assert(sample_record_ui_armed());press_record(0x52,0);
+ arrange_play_ready_at=0;arrange_play_tick();arrange_midi_tick();assert(atomic_load(&arrange_midi_phase)==2&&arrange_midi_track==pads.id&&arrange_midi_lane==0);
+ struct step_event note={.type=3};note.data[32]=36;note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);
+ tick_record=120;assert(song_ui_arrange_midi_input(0,&note));tick_record=480;press_record(0x51,0);
+ assert(!atomic_load(&arrange_midi_phase)&&arrange_arm_midi==pads.id&&!sample_record_ui_armed()&&pt_serial()==before+1);
+ struct pt_arr_clip clip;assert(pt_arr_clip_by_id(arrange_selected,&clip)&&clip.track==pads.id);
+ assert(pt_history(-1));arrange_play_stop(0);tr=2;arrange_selected=arrange_multi_count=0;arrange_track_focus=1;
+ arrange_row=1;press_record(0x49,0);assert(arrange_arm_midi==other.id); /* replaces first MIDI arm */
+ assert(pt_arr_track_move(other.id,0));arrange_row=3;assert(arrange_track_record_prepare()&&sample_record_ui_midi_lane()==0&&arrange_arm_midi==other.id);
+ arrange_row=0;press_record(0x49,0);assert(!arrange_arm_midi&&!sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested());
+ press_record(0x50,0);assert(!sample_record_ui_armed()); /* no accidental empty capture */
+ arrange_row=2;press_record(0x49,0);assert(arrange_arm_midi==synth.id&&!sample_record_ui_pads_requested());
+ arrange_row=3;press_record(0x49,0);assert(arrange_arm_midi==synth.id&&arrange_arm_audio==audio.id&&sample_record_ui_midi_requested()&&sample_record_ui_audio_requested());
+ struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==3);
+ /* Physical audio keeps its explicit destination even when the row has audio. */
+ uint64_t audio_clip;struct pt_arrangement a;assert(pt_arr_info(&a));struct pt_arr_audio_take take={.track=3,.pad=9,.sources=2,.tap=1,.rate=44100,.frames=44100,.start=0,.length=1920};strcpy(take.asset,"RecordInputs-test/Audio.wav");unsigned resolved[3];assert(pt_arr_add_audio(&take,1,pt_epoch(),a.revision,&audio_clip,resolved));
+ arrange_record_retarget(0);sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==3);
+ /* Source settings open on the selected row, B3 prepares it on return. */
+ arrange_row=2;press_record(0x49,1);assert(!sample_record_ui_minimized()&&arrange_arm_setup==synth.id);press_record(B3,0);arrange_tick();assert(!arrange_arm_setup&&sample_record_ui_minimized()&&arrange_arm_midi==synth.id);
+ /* The minimized recorder must not steal a selected block's move gesture. */
+ arrange_track_focus=0;arrange_row=3;arrange_selected=audio_clip;arrange_multi_count=0;arrange_tick();assert(!song_ui_arrange_repeat_enabled());
+ unsigned char nr[16]={0};nr[8]=0x0b;nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(nr,0)&&arrange_nr_multi&&!arrange_editing);
+ before=pt_serial();assert(arrange_control(DATA_ENCODER,1,0)&&pt_serial()==before);nr[9]=0;assert(song_ui_button(nr,0)&&!arrange_nr_multi&&!arrange_editing&&pt_serial()==before+1);assert(pt_arr_clip_by_id(audio_clip,&clip)&&clip.start==arrange_grid);assert(pt_history(-1));
+ /* Deletion clears preparation; Undo does not silently rearm. */
+ assert(pt_arr_remove_track(synth.id));arrange_tick();assert(!arrange_arm_midi&&arrange_arm_audio==audio.id);assert(pt_history(-1));arrange_tick();assert(!arrange_arm_midi);
+ sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();arrange_tick();assert(!arrange_arm_midi&&!arrange_arm_audio&&!arrange_arm_owned);
+ puts("PASS track record preparation: Sample Rec toggles stable IDs, browse/reorder keep the MIDI destination, real note recording and one Undo, Stop keeps preparation, one MIDI plus existing Synth/audio, explicit audio routing, Shift source and B3 return, selected Audio moves on NR release with retained MIDI recorder, deletion/Undo and project change clear arms");
+}

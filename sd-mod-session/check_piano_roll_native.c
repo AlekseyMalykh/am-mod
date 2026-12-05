@@ -14,9 +14,11 @@ static void*roll_instrument(void *p,int pad){assert(p==program);return instrumen
 static unsigned rendered_events;static int a01_y=-1,a02_y=-1,h16_y=-1;
 static int names_separator,playback_end,shift_actions,shift_follow,bar_x;
 static unsigned row_mute_marks,roll_sm_marks,grid_footer;
+static unsigned current_row_highlights;static int current_row_y;
 static int capture_edit_pixels;static uint32_t edit_pixels[240][320];
 static void roll_draw_rect(void*g,int x,int y,int w,int h){
  (void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
+ if(draw_ink==0xff24221bu){assert(x==70&&w==240&&y>=70&&y+h<=190);++current_row_highlights;current_row_y=y;}
  if(capture_edit_pixels)for(int py=y;py<y+h;++py)for(int px=x;px<x+w;++px)edit_pixels[py][px]=draw_ink;
  if(x>=70&&x<310&&y>=57&&y<190&&h>2)++rendered_events;
  if(x==68&&y==70&&w==1&&h==120&&draw_ink==WHITE)names_separator=1;
@@ -130,6 +132,7 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  draw_file=fopen(argv[2],"w");assert(draw_file);stub(0x102d5e0,draw_colour);stub(0x102e000,roll_draw_rect);
  stub(0x1082810,draw_font_make);stub(0x102dca0,draw_font_use);stub(0x1070d60,draw_font_end);stub(0x10817b0,roll_draw_text);
  assert(!music_piano_roll_colour());pr_cursor(&roll,480,0);roll_paint((void*)1);fclose(draw_file);draw_file=NULL;
+ assert(current_row_highlights&&current_row_y==roll_y(roll.cursor_row));
  assert(rendered_events&&a01_y>a02_y&&a02_y>h16_y&&h16_y>=57);
  draw_file=fopen("/dev/null","w");assert(draw_file);
  /* Verify final pixels from the production painter, with an overlapping white

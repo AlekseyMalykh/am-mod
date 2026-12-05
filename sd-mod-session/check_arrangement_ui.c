@@ -46,6 +46,7 @@ static unsigned char grid_positions[320];
 static int grid_value_seen,swatch_probe,swatches_drawn;
 static unsigned preview_note_probe,preview_note_count;static int preview_note_y[16],preview_note_w[16];
 static unsigned missing_labels;
+static unsigned title_probe,title_count;
 static char b_labels[3][40];
 static unsigned loop_probe,loop_fills;static unsigned char loop_boundaries[320];
 static void ink(void*g,uint32_t c){(void)g;trace_ink=c;}
@@ -53,6 +54,7 @@ static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&
 static void font_make(uint64_t*f,int face,float size){(void)face;*f=0;trace_size=size;}
 static void label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
     (void)g;(void)s;(void)lines;(void)scale;if(!strcmp(drawn,"No audio"))++missing_labels;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
+    if(title_probe&&(!strcmp(drawn,"Guitar phrase")||!strcmp(drawn,"Audio"))){assert(flags==0x24&&h==11&&x>=74);++title_count;}
     if(y==4&&h==25&&(x==0||x==107||x==214))snprintf(b_labels[x==0?0:x==107?1:2],40,"%.39s",drawn);
     if((x==11||x==25)&&y>=62&&y<194&&h==22)++drawn_menu_rows;
     if(x==110&&y==226&&!strcmp(drawn,"0.25 beat"))grid_value_seen=1;
@@ -359,6 +361,7 @@ int main(int argc,char**argv){
     assert(pt_history(-1)&&pt_arr_new_pattern(0,0,0,3840,&cache_empty)&&pt_arr_clip_by_id(cache_empty,&cache_clip)&&cache_clip.pattern==cached_pattern);cached=arrange_notes_for(cached_pattern);assert(cached&&!cached->count);
     puts("PASS empty thumbnail after Undo/id reuse: cached notes do not leak into a new empty pattern");
     #include "check_arrange_library.inc"
+    #include "check_block_titles.inc"
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

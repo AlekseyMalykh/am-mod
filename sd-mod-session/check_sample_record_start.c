@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 static unsigned engine,stops,mode_auto,mode_button,start_grey,start_white,stop_red;
+static unsigned synth_audio_labels;
 static const char*engine_directory;
 int rear_native_threshold(float*db){*db=-120.f;return 1;}
 int sample_record_native_start(const struct sample_record_config*c,unsigned mask){
@@ -21,6 +22,7 @@ void sample_record_native_cancel(void){if(engine)sample_record_cancel();legacy_n
 void rear_native_stop(void){++stops;if(engine)sample_record_stop();else legacy_native_stop();}
 static void mode_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){
  t(u,s,x,y,w,h,size,colour,centre);
+ if(!strcmp(s,"Synth Audio"))++synth_audio_labels;
  if(x==212&&y==3){start_grey+=!strcmp(s,"Arm")&&colour==0xffffffffu;start_white+=!strcmp(s,"Start")&&colour==0xffffffffu;stop_red+=!strcmp(s,"Stop")&&colour==0xffff4040u;}
  if(x==216&&y==214){mode_auto+=!strcmp(s,"Auto");mode_button+=!strcmp(s,"Button");}
 }
@@ -68,5 +70,15 @@ int main(int argc,char**argv){
  button(0x51);assert(!record_count_in_active()&&starts==before);button(0x0e);sample_record_ui_tick(1);assert(record_count_in_active()==RCI_SAMPLE&&starts==before);
  test_count_now+=1500;sample_record_ui_tick(1);assert(starts==before+1&&!record_count_in_active());wait_record(SAMPLE_RECORD_WAITING);audio(.2f);button(0x0e);save_take();assert(record_count_in_set(0)&&record_count_in_meter_set(0));
  puts("PASS Sample audio count-in: shared 3/4 meter, no backend/WAV before count end, Stop cancels, resume starts once and records audio");
+ /* Regression: an Arrange/Seq MIDI preference must not hide Synth Audio. */
+ synth_record_mode=0;sample_record_ui_tick(0);sample_record_ui_tick(1);sample_record_ui_paint(&painter);assert(synth_audio_labels);
+ for(unsigned i=0;i<4;++i)sample_record_ui_control(0x64,127,0);
+ button(0x6f);sample_record_ui_tick(1);assert(synth_record_mode==1&&sample_record_ui_synth_enabled());
+ sample_record_ui_control(0x12,127,0);sample_record_ui_pad(13,1);button(0x0e);wait_record(SAMPLE_RECORD_WAITING);
+ assert(started.row[0].enabled&&!started.row[1].enabled&&!started.row[2].enabled&&started.row[0].source==0);
+ audio(.2f);button(0x0e);wait_record(SAMPLE_RECORD_READY);
+ FILE*wav=fopen(sample_record_file(0),"rb");assert(wav);unsigned char pcm[44+64*6];assert(fread(pcm,1,sizeof pcm,wav)==sizeof pcm&&!memcmp(pcm,"RIFF",4)&&pcm[34]==24);fclose(wav);
+ const unsigned char*frame=pcm+44+16*6;unsigned recorded=frame[0]|((unsigned)frame[1]<<8)|((unsigned)frame[2]<<16);assert(fabsf(recorded/8388607.f-.2f)<.00001f);save_take();
+ puts("PASS Sample Synth Audio: source stays visible after MIDI preference, DATA enables Audio, real source-0 PCM in its own WAV with physical inputs disabled");
  puts("PASS Sample Start modes: entry has no selected pads or overwrite, manual selection and explicit Arm are supported, Auto waits for signal even with native Threshold Off, silence and subthreshold input remain WAITING after first selection and handoff, configured threshold survives handoff, Button captures silence, blinking red pad and default resets");return 0;
 }

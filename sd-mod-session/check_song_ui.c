@@ -38,6 +38,18 @@ static unsigned char sequences[16][0x490];
 static _Alignas(8) unsigned char export_obj[0xd80];
 static void *songs[1];
 static int ops,last_op,last_step,last_seq,last_rep;
+static unsigned export_native_edges;
+static void export_forward_probe(void*event){assert(FIELD(event,8,unsigned char)==B1);++export_native_edges;}
+#ifdef MPC_MIDI_TOOLS
+static unsigned export_midi_calls;
+unsigned step_native_transport_state(void){return 2;}
+void*note_native_context(void){return controller_obj;}
+int am_midi_file_export(uintptr_t image,void*project,void*things,void*sequence,void*song,char path[512],char error[96]){
+ assert(image==elf_image&&project==sequencer_obj&&things==controller_obj);
+ assert((sequence&&!song)||(!sequence&&song==song_obj));++export_midi_calls;
+ strcpy(path,"/tmp/Export.mid");error[0]=0;return 1;
+}
+#endif
 static void sync_song(void)
 { FIELD(song_obj,0x30,char*)=(char*)steps; FIELD(song_obj,0x38,char*)=(char*)steps+8*step_count; }
 static void check_ctx(void **ctx,void *song){ assert(*ctx==sequencer_obj&&song==song_obj); }
@@ -253,6 +265,24 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     button(B3,1);button(B3,0);
     assert(atomic_load(&export_menu_active)&&!export_route_stage);
     step_count=saved_steps;sync_song();
+    /* Regression: DATA click confirms choices rather than reaching Song's
+     * native name picker. Its release stays owned after the chooser closes. */
+    void(*saved_forward)(void*)=forward_native;forward_native=export_forward_probe;
+    for(unsigned choice=0;choice<export_items();++choice){
+        atomic_store(&export_choice,choice);atomic_store(&export_menu_active,1);export_route_stage=0;
+        FIELD(controller_obj,0x1dc,int)=2;
+        unsigned edges=export_native_edges;
+        unsigned char click[16]={0};click[8]=0x6f;click[9]=1;
+        assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(click,0)&&!atomic_load(&export_menu_active));
+        if(choice<4)assert(export_route_stage==1&&export_route_choice==choice&&export_native_edges==edges+2);
+#ifdef MPC_MIDI_TOOLS
+        else assert(export_midi_calls==choice-3&&!export_route_stage&&export_native_edges==edges);
+#endif
+        click[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,0)&&song_ui_button(click,0)&&!song_ui_owns(PHONE_BUTTON,0x6f,0,0));
+        export_route_stage=0;
+    }
+    forward_native=saved_forward;atomic_store(&export_choice,0);
+    puts("PASS Export DATA click: owned Down/Up, every available Mixdown/Sequence/Stems/MIDI choice confirms through the same action as B3; no native name-picker input");
     atomic_store(&export_menu_active,0);
 
     phase="Song Export binds its name editor before TextEditor paint";

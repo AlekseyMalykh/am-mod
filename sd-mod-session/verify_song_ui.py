@@ -11,7 +11,7 @@ out=R/'build/song-ui';out.mkdir(parents=True,exist_ok=True)
 sources=['check_song_ui.c','src/song_ui.c','src/song_repeats.inc','src/song_ui.h','check_fx_native.c','verify_song_ui.py']
 hashes={n:sha(R/n) for n in sources}
 checks=[]
-for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
+for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all']),('midi',['-DMPC_MIDI_TOOLS=1']),('midi-ubsan',['-DMPC_MIDI_TOOLS=1','-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
     target=out/name
     subprocess.run(['aarch64-linux-gnu-gcc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-mbranch-protection=standard',
                     *flags,'check_song_ui.c','-ldl','-lm','-pthread','-o',str(target)],cwd=R,check=True)

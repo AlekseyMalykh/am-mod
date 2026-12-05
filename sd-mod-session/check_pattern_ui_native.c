@@ -106,7 +106,7 @@ int main(int argc,char**argv){
  assert(step_pattern_open(host_entry.id,240,host_redraw));fallback_controller=previous_fallback;
  host_press(0x6f,0);assert(!roll_data_held); /* both physical DATA edges reach the host */
  for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=0;
- assert(!step_native_tick()&&step_pattern_active());assert(step_pattern_paint((void*)1,0));
+ unsigned highlights_before=current_row_highlights;assert(!step_native_tick()&&step_pattern_active());assert(step_pattern_paint((void*)1,0)&&current_row_highlights==highlights_before+1&&current_row_y==roll_y(roll.cursor_row));
  uint64_t host_light=0;assert(!step_native_ticket()&&step_pattern_light((unsigned)host_sound%16,&host_light)&&host_light==atomic_load(&lights[host_sound%16]));
  assert(!step_pattern_light(16,&host_light)&&!step_pattern_light(0,NULL));
  host_press(BUTTON_LEVELS,0);assert(roll.layer==PR_TUNE);assert(step_pattern_paint((void*)1,0));
