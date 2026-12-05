@@ -154,6 +154,7 @@ void sample_record_ui_arm(int armed){atomic_store(&arrange_armed,armed&&sample_r
 int sample_record_ui_exit_requested(void){return atomic_exchange(&arrange_exit,0)!=0;}
 void sample_record_ui_minimize(int minimized){if(sample_record_ui_arranging()){setting_edit=0;atomic_store(&arrange_minimized,minimized!=0);}}
 int sample_record_ui_arranging(void){return atomic_load(&arrange_mode)!=0;}
+void sample_record_ui_performance_show(void){if(sample_record_ui_arranging()&&!confirm){settings=routes=setting_edit=0;}}
 static void track_name(char*s,size_t size,unsigned track){if(track<arrange_track_count)snprintf(s,size,"T%02u",track+1);else snprintf(s,size,"New%u",track-arrange_track_count+1);}
 
 static unsigned synth_midi(void){return am_synth_record_mode_get?am_synth_record_mode_get()==0:!synth_enabled;}

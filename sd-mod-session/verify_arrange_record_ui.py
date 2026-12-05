@@ -18,7 +18,7 @@ tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
 tracked+=['src/arrange_audio_asset.h', 'src/ui_choice_arrows.h']
 tracked+=['check_record_auto.inc']
 tracked+=['src/pattern_manager.inc','src/arrange_library_ui.inc','src/pattern_library.h']
-tracked+=['src/arrange_track_record.inc','check_track_record.inc']
+tracked+=['src/arrange_track_record.inc','check_track_record.inc','check_record_levels.inc']
 before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
 for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  objects=[]

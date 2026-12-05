@@ -50,6 +50,7 @@ static int arrange_repeat_visible(void);
 extern int phone_native_arrange_mixer(void) __attribute__((weak));
 static int arrange_mixer_transport(void);
 static _Atomic unsigned arrange_naming; /* Arrange rename: pads type letters */
+static _Atomic unsigned arrange_layout_request;
 static void arrange_open(void),arrange_close(void),arrange_paint(void*),arrange_tick(void);
 static unsigned arrange_transport_state(void);
 static int arrange_button(unsigned,int),arrange_control(unsigned,unsigned,int),arrange_forwarded_release(unsigned);
@@ -341,6 +342,11 @@ int song_ui_arrange_pads_monitoring(void){
  return 0;
 #endif
 }
+void song_ui_arrange_layout_requested(void){
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+ atomic_store(&arrange_layout_request,1);
+#endif
+}
 int song_ui_arrange_recording(void){
 #ifdef MPC_MULTI_INPUT_STAGE4
  return song_ui_arrange_midi_status(NULL)==2||(sample_record_ui_arranging()&&sample_record_state()==SAMPLE_RECORD_RUNNING);
@@ -426,6 +432,7 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
         if(arrange_repeat_visible()&&code>=B1&&code<=B3){atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_repeat_buttons,bit);return 1;}
         if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
         if(code==0x49){if(atomic_load(&arrangement_editor))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if(code==0x28&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif
         if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&code!=0x2b&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;

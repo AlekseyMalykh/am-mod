@@ -80,6 +80,7 @@ int pt_arr_multi(const uint64_t*ids,unsigned n,int64_t dt,int drow,int mode);
 int pt_rename(uint64_t pattern,const char*name);
 int pt_arr_rename_track(uint64_t track,const char*name);
 int pt_arr_track_state(uint64_t,int,int);
+int pt_arr_tracks_clear(int solo); /* 0 unmute all, 1 unsolo all; one Undo. */
 /* Row mix (out 0 Master, 1-8 A-H, 255 pad route; level dB*10, -600 off; pan -50..50): live, no Undo/serial. */
 int pt_arr_track_mix(uint64_t,unsigned,int,int);
 /* Reorder rows: one Undo step. */

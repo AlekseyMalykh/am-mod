@@ -129,12 +129,15 @@ void workflow_synth_record_stop(void){
 void workflow_synth_record_disarm(void){
  workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;
 }
-void workflow_synth_record_tick(void){
+static void synth_input_validate(void){
  if(pads_record_keys&&!workflow_pads_record_valid())workflow_synth_record_stop();
  if(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO&&synth_record_enabled)workflow_synth_record_disarm();
  if(synth_record_enabled&&(current_program()!=synth_record_program||am_synth_archive_loading()||synth_record_generation!=am_synth_archive_generation())){
   workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;
  }
+}
+void workflow_synth_record_tick(void){
+ synth_input_validate();
  synth_binding_tick();
  if(synth_record_stopping){
   void*c=(void*)atomic_load(&copy_context);
@@ -262,9 +265,19 @@ static int synth_repeat_step(void){
  return held&&synth_repeat.held;
 }
 static void synth_repeat_noop(void*p){(void)p;}
-static void synth_repeat_callback(void*p){(void)p;if(!synth_repeat_step()&&repeat_timer_running){FN(0xff99b0,void(*)(void*,int))(&repeat_timer,0);repeat_timer_running=0;}}
+static int synth_input_fast_needed(void){
+ return (song_ui_arrange_midi_monitoring&&song_ui_arrange_midi_monitoring())||synth_record_keys||pads_record_keys||synth_arrange_keys||atomic_load_explicit(&synth_input_read,memory_order_relaxed)!=atomic_load_explicit(&synth_input_write,memory_order_acquire);
+}
+static void synth_repeat_callback(void*p){
+ (void)p;
+ /* The same UI owner handles physical edges every 4ms, without the 50ms
+  * screen redraw/archive poll. Native references still cross only through
+  * the existing validated music-worker queue, never the input receiver. */
+ synth_input_validate();synth_input_drain();int repeating=synth_repeat_step();
+ if(!repeating&&!synth_input_fast_needed()&&repeat_timer_running){FN(0xff99b0,void(*)(void*,int))(&repeat_timer,0);repeat_timer_running=0;}
+}
 static void synth_repeat_poll(void){
- if(!synth_repeat_step())return;
+ int repeating=synth_repeat_step();if(!repeating&&!synth_input_fast_needed())return;
  if(!repeat_timer_created){FN(0xff1a00,void(*)(void*))(&repeat_timer);repeat_vtable[0]=repeat_vtable[1]=(uintptr_t)synth_repeat_noop;repeat_vtable[2]=(uintptr_t)synth_repeat_callback;repeat_timer.vtable=repeat_vtable;repeat_timer_created=1;}
  if(!repeat_timer_running){FN(0xff9370,void(*)(void*,int))(&repeat_timer,4);repeat_timer_running=1;}
 }

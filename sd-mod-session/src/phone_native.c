@@ -2965,7 +2965,12 @@ static void buttons(void *event)
 #endif
     /* 16 Levels on the Sample Record screen toggles the synth pad keyboard (no MIDI keyboard needed). */
     if(native_code==0x28&&am_synth_keys_set&&am_synth_keys_get&&sample_synth_surface()&&!sample_pads_surface()){
-        if(native_down&&sample_synth_input())synth_keys_toggle_on_screen();
+        if(native_down&&sample_synth_input()){
+            synth_keys_toggle_on_screen();
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
+            if(am_synth_keys_get()&&sample_record_ui_arranging())song_ui_arrange_layout_requested();
+#endif
+        }
         return; /* without Synth as the source the button does nothing on Sample Record */
     }
     if(tuner_button(native_code,native_down))return;

@@ -43,6 +43,7 @@ void sample_record_ui_midi_destination(unsigned lane);
 /* UI owner, idle Arrange only. source: 0 Pads, 1 Synth, 2 no MIDI;
  * lane 32 disables that destination. Physical input selection/tap stay intact. */
 int sample_record_ui_track_setup(unsigned source,unsigned midi_lane,unsigned audio_lane);
+void sample_record_ui_performance_show(void); /* Reveal layout knobs; keep capture/minimize state. */
 int64_t sample_record_ui_midi_grid(void); /* UI owner: Off = 0; captured at take start. */
 void sample_record_ui_paint(const struct resample_painter*);
 int sample_record_ui_owns(unsigned kind,unsigned code);

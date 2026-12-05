@@ -51,7 +51,18 @@ static void check_track_focus(void){
  nr[8]=B1;nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,B1,0,1)&&song_ui_button(nr,0)&&arrange_focus_button);
  atomic_store(&arrangement_editor,1);bridge_active=1;old=bridge_up;nr[9]=0;
  assert(song_ui_button(nr,0)&&!arrange_focus_button&&bridge_up==old);atomic_store(&arrangement_editor,0);bridge_active=0;
- assert(arrange_track_focus);arrange_open();assert(!arrange_track_focus);
+ assert(arrange_track_focus);
+ {struct pt_arr_track first,second;assert(pt_arr_track_at(0,&first)&&pt_arr_track_at(1,&second));arrange_row=0;
+  assert(pt_arr_track_state(first.id,1,1)&&pt_arr_track_state(second.id,1,1));track_mute_red=track_solo_green=0;paint(screen_obj,(void*)0x10);assert(track_mute_red==2&&track_solo_green==2&&!strcmp(b_labels[1],"Solo On"));
+  press(B2,0);assert(pt_arr_track_at(0,&first)&&!first.solo&&first.muted);press(B2,0);assert(pt_arr_track_at(0,&first)&&first.solo);
+  uint64_t receipt=pt_serial();press(B2,1);assert(pt_serial()==receipt+1&&pt_arr_track_at(0,&first)&&pt_arr_track_at(1,&second)&&!first.solo&&!second.solo&&first.muted&&second.muted);
+  assert(pt_history(-1)&&pt_arr_track_at(0,&first)&&pt_arr_track_at(1,&second)&&first.solo&&second.solo);assert(pt_history(1));
+  receipt=pt_serial();press(0x2b,1);assert(pt_serial()==receipt+1&&pt_arr_track_at(0,&first)&&pt_arr_track_at(1,&second)&&!first.muted&&!second.muted&&!first.solo&&!second.solo);
+  assert(pt_history(-1)&&pt_arr_track_at(0,&first)&&pt_arr_track_at(1,&second)&&first.muted&&second.muted);assert(pt_history(1));receipt=pt_serial();press(0x2b,1);press(B2,1);assert(pt_serial()==receipt);
+  paint(screen_obj,(void*)0x10);assert(!strcmp(b_labels[1],"Solo"));atomic_store(&export_shift,1);paint(screen_obj,(void*)0x10);assert(!strcmp(b_labels[1],"Unsolo all"));atomic_store(&export_shift,0);
+  puts("PASS Tracks Solo/Unsolo all and Mute/Unmute all: B2/Shift+B2, Shift+Mute, flags preserved independently, one Undo per bulk change, no-op has no history, red M and green S, context labels");
+ }
+ arrange_open();assert(!arrange_track_focus);
  pt_reset();pt_expect_epoch(0);
  puts("PASS Arrange track focus: B1 toggles once with paired release after Shift-up, Pad Bank stays native, ordinary Note Repeat still moves, Shift+DATA still opens, editor Note Repeat unaffected, DATA selects track without moving time, Erase immediately deletes a whole track without a modal, Undo restores it, Blocks focus on entry");
 }

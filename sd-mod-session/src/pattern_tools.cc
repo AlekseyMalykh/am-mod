@@ -332,6 +332,11 @@ extern "C" int pt_arr_audition_target(uint64_t clip,unsigned original,const char
  try{auto s=snapshot();for(const auto&c:s->song.clips)if(c.id==clip&&!c.pattern)return 0;else if(c.id==clip){for(const auto&t:s->song.tracks)if(t.id==c.track){if(t.instrument.synth){unsigned slot;if(!am_synth_track_slot||!am_synth_track_slot(t.id,epoch.load(),&slot))return 0;*out=slot;return 3;}if(t.instrument.program_key.empty()){*out=original;return 2;}if(t.instrument.program_key!=program)return 0;*out=t.instrument.pad;return 1;}}}catch(...){}return 0;
 }
 extern "C" int pt_arr_track_state(uint64_t id,int muted,int solo){if((muted!=0&&muted!=1)||(solo!=0&&solo!=1))return 0;return arrange([&](Arrangement&a,const Library&l){return a.track_state(id,muted!=0,solo!=0,l);});}
+extern "C" int pt_arr_tracks_clear(int solo){
+ if(solo!=0&&solo!=1)return 0;
+ try{auto s=snapshot();bool any=false;for(const auto&t:s->song.tracks)any|=solo?t.solo:t.muted;if(!any)return 1;}catch(...){return 0;}
+ return arrange([&](Arrangement&a,const Library&l){if(a.revision==UINT64_MAX)return Result::limit;for(auto&t:a.tracks){if(solo)t.solo=false;else t.muted=false;}++a.revision;return a.validate(l);});
+}
 extern "C" int pt_arr_length(int64_t length){return arrange([&](Arrangement&a,const Library&l){return a.song_length(length,l);});}
 extern "C" int pt_pattern_assigned(unsigned index){try{auto s=snapshot();if(index>=s->library.entries.size())return 0;const auto&r=s->library.entries[index].pattern.routes();if(r.empty())return 0;for(const auto&t:r)if(t.program_key==unassigned_program_key)return 0;return 1;}catch(...){return 0;}}
 extern "C" int pt_pattern_pad_matches(unsigned index,unsigned pad,const char*program){try{

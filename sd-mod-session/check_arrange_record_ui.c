@@ -16,6 +16,11 @@ static unsigned test_repeat_ticks=240;
 unsigned music_ui_repeat_ticks(void){return test_repeat_ticks;}
 int music_ui_repeat_select(unsigned division){static const unsigned ticks[]={480,320,240,160,120,80};if(division>=6)return 0;test_repeat_ticks=ticks[division];return 1;}
 static unsigned keys_enabled,pad_keys_enabled,pad_keys_value;
+static unsigned pad_layout_paints,synth_layout_paints,synth_layout_controls;
+void rear_ui_pad_keys_paint(const struct resample_painter*p,unsigned compact){(void)p;(void)compact;++pad_layout_paints;}
+void rear_ui_keys_paint(const struct resample_painter*p){(void)p;++synth_layout_paints;}
+void rear_ui_keys_paint_compact(const struct resample_painter*p){(void)p;++synth_layout_paints;}
+int rear_ui_keys_control(unsigned cc,unsigned value,unsigned shift){(void)value;(void)shift;if(!keys_enabled||cc<0x10||cc>0x12)return 0;++synth_layout_controls;return 1;}
 int am_synth_keys_get(void){return keys_enabled!=0;}
 void am_synth_keys_set(int enabled){keys_enabled=enabled!=0;}
 int rear_ui_pad_keys_active(void){return pad_keys_enabled!=0;}
@@ -108,6 +113,7 @@ static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_c
 #include "check_record_capacity.inc"
 #include "check_record_auto.inc"
 #include "check_track_record.inc"
+#include "check_record_levels.inc"
 int main(int argc,char**argv){
  record_count_in_set(0);record_count_in_arrange_set(0); /* fixtures start without Count-in; Arrange default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  unsigned led=99;assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
@@ -262,5 +268,6 @@ int main(int argc,char**argv){
  check_record_capacity();
  check_record_auto();
  check_track_record();
+ check_record_levels();
  assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Stop ends take while playback continues; transport Stop restores Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

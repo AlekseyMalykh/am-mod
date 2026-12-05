@@ -33,6 +33,7 @@ int song_ui_arrange_service_active(void); /* atomic playback ownership snapshot 
 unsigned song_ui_arrange_midi_status(unsigned*notes);
 int song_ui_arrange_recording(void); /* Audio-safe recording state for native metronome gating. */
 int song_ui_arrange_pads_monitoring(void);
+void song_ui_arrange_layout_requested(void); /* Physical receiver: request only, UI owns the view. */
 int song_ui_arrange_repeat_enabled(void); /* Numeric UI-published Recorder context. */
 int64_t song_ui_arrange_repeat_clock(void);
 int song_ui_arrange_midi_input_tick(unsigned,const struct step_event*,int64_t);
