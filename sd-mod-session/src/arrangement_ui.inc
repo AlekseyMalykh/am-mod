@@ -68,8 +68,8 @@ static const int arrange_group_from[]={0,3,15,22,ARRANGE_ORDER_COUNT};
 static unsigned arrange_groups_open;
 static _Atomic unsigned arrange_wave_dirty;
 /* Visible rows: -1-g = group header, >= 0 = position in arrange_order. */
-static int arrange_action_rows(int*out){int n=0;out[n++]=2;
-    for(int g=0;g<4;++g){out[n++]=-1-g;if(arrange_groups_open&(1u<<g))for(int i=arrange_group_from[g];i<arrange_group_from[g+1];++i)if(i!=2)out[n++]=i;}
+static int arrange_action_rows(int*out){int n=0;
+    for(int g=0;g<4;++g){out[n++]=-1-g;if(arrange_groups_open&(1u<<g))for(int i=arrange_group_from[g];i<arrange_group_from[g+1];++i)out[n++]=i;}
     return n;}
 static int arrange_action_count(void){int rows[ARRANGE_ORDER_COUNT+4];return arrange_action_rows(rows);}
 static uint64_t arrange_multi[512];static unsigned arrange_multi_count;static int arrange_anchor_row;
@@ -1549,7 +1549,7 @@ static void arrange_paint(void*g){
             colour(g,0xffffc247u);text_at(g,value[k],x+4,226,97,12,11,0x21);}
     }else{
         colour(g,0xffaaaaaau);text_at(g,arrange_menu==7||arrange_menu>=11?"":"DATA / Fader: choose",6,199,308,15,11,0x21);
-        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu>=11?"DATA choose / B2 actions / B3 select":arrange_menu==7?"Rename: Mod text input":arrange_menu==10?"K1 value / DATA edit / B3 save / B1 cancel":arrange_menu==9?(arrange_pick==0?"Own Synth for this track / B3: edit":arrange_pick==1?"Keep each pattern instrument":"MIDI uses this pad sound and Mixer route"):"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
+        colour(g,0xffffc247u);text_at(g,toast_until&&now_ms()<toast_until?toast:arrange_menu>=11?"B2 actions / Erase delete / B3 select":arrange_menu==7?"Rename: Mod text input":arrange_menu==10?"K1 value / DATA edit / B3 save / B1 cancel":arrange_menu==9?(arrange_pick==0?"Own Synth for this track / B3: edit":arrange_pick==1?"Keep each pattern instrument":"MIDI uses this pad sound and Mixer route"):"B1 Back / B3 or click: Choose",6,215,308,19,11,0x21);
     }
 #ifdef MPC_MULTI_INPUT_STAGE4
     extern void rear_ui_keys_paint_compact(const struct resample_painter*) __attribute__((weak));
