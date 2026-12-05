@@ -1,8 +1,8 @@
 """r29l: installed native FX isolation, production input and Stock stems gate."""
 from pathlib import Path
-import hashlib,json,subprocess,resource
+import hashlib,json,subprocess,resource,os
 R=Path(__file__).resolve().parent;O=R/'build/mixer-fx-policy';O.mkdir(exist_ok=True)
-stock=R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample'
+stock=Path(os.environ.get('MPC_STOCK_APP',str(R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample')))
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 core=['src/mixer_route_native.c','src/mixer_buses.c','src/mixer_model.c','src/mixer_meters.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c']
