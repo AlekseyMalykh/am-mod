@@ -569,7 +569,7 @@ static void arrange_record_open(void){
  struct pt_arrangement a;if(arrange_menu||arrange_editing||(arrange_play_state&&arrange_play_state!=2)||!pt_arr_info(&a)||a.read_only){say("Arrange busy: try again");return;}
  if(rear_native_busy()){say("Finish other recording first");return;}
  unsigned first=(unsigned)arrange_row;struct pt_arr_track track;if(!sample_record_ui_midi_mode()&&pt_arr_track_at(first,&track)){for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.track==track.id&&c.start<=arrange_cursor&&c.start+c.length>arrange_cursor){first=a.tracks;break;}}}
- arrange_record_mini_was=0;sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);if(!arrange_play_state)sample_record_ui_arm(!sample_record_ui_midi_mode());say(arrange_play_state?"Arrange Record: Seq Rec records now":(sample_record_ui_midi_mode()?"Destination Auto; Seq Rec arms":"Arrange Record armed: Play / Shift+Play"));repaint(screen);
+ arrange_record_mini_was=1;sample_record_ui_arrange(1,first,a.tracks);sample_record_ui_tick(1);sample_record_ui_arm(0);sample_record_ui_minimize(1);repaint(screen);
 }
 static unsigned arrange_lane_track_count(unsigned existing){
  if(atomic_load(&arrange_midi_phase)&&arrange_midi_lane>=existing)existing=arrange_midi_lane+1;
@@ -921,8 +921,7 @@ static void arrange_name_save(void){
     if(ok&&saved){arrange_name_return=11;arrange_pick=pt_pattern_index(saved);arrange_library_receipt=pt_serial();}
     if(ok)arrange_name_end();
     arrange_result(ok);}
-/* Track removal is immediate and remains one Store Undo transaction.
- * No B3 confirmation can compete with the minimized Recorder's B3 return. */
+/* Track removal is immediate and remains one Store Undo transaction. */
 static void arrange_delete_track(void){
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase)){say("Finish recording before deleting tracks");return;}
@@ -1048,16 +1047,28 @@ static int arrange_button(unsigned code,int shifted){
         say("Loop bounds: K1 Start / K3 End / B3 Apply");repaint(screen);return 1;
     }
 #ifdef MPC_MULTI_INPUT_STAGE4
-    /* 5i (device report): Sample Record in Arrange opened the Sample Record screen and Stop there
-     * went on to Sample. In Arrange it opens (or unfolds) the Arrange recorder instead, unarmed. */
+    /* Workspace Sample Rec only prepares rows; Shift opens settings without
+     * changing a running take. Seq Rec initializes the hidden recorder and the
+     * same press below arms/punches it, without exposing a settings pane. */
     if(code==0x49){
-        if(atomic_load(&arrange_midi_phase)){arrange_midi_finish();sample_record_ui_arm(0);repaint(screen);return 1;}
-        if(rear_native_busy()&&arrange_record_take){arrange_record_stop_capture();repaint(screen);return 1;}
-        if(!atomic_load(&arrangement_editor)&&!arrange_menu&&!arrange_editing&&
-           (shifted||(arrange_track_focus&&(!sample_record_ui_arranging()||sample_record_ui_minimized()))))return arrange_track_record_button((unsigned)shifted);
-        if(sample_record_ui_arranging()){if(sample_record_ui_minimized()){sample_record_ui_minimize(0);repaint(screen);}}
-        else{arrange_record_open();if(sample_record_ui_arranging()){sample_record_ui_arm(0);say("Arrange Record: Seq Rec arms");}}
-        return 1;}
+        if(!shifted){
+            if(!arrange_menu&&!arrange_editing&&arrange_track_focus&&
+               (!sample_record_ui_arranging()||sample_record_ui_minimized())&&
+               !rear_native_busy()&&!atomic_load(&arrange_midi_phase))return arrange_track_record_button(0);
+            return 1;
+        }
+        if(sample_record_ui_arranging()&&!sample_record_ui_minimized()){
+            sample_record_ui_minimize(1);arrange_track_record_tick();repaint(screen);return 1;
+        }
+        if(!arrange_menu&&!arrange_editing&&arrange_track_focus&&
+           !sample_record_ui_armed()&&!rear_native_busy()&&!atomic_load(&arrange_midi_phase)){
+            struct pt_arr_track t;if(pt_arr_track_at((unsigned)arrange_row,&t))return arrange_track_record_button(1);
+        }
+        if(!sample_record_ui_arranging())arrange_record_open();
+        if(sample_record_ui_arranging()){sample_record_ui_minimize(0);repaint(screen);}
+        return 1;
+    }
+    if(code==0x50&&!atomic_load(&arrangement_editor)&&!sample_record_ui_arranging())arrange_record_open();
     if(sample_record_ui_arranging()&&!atomic_load(&arrangement_editor)){
         if((code==0x50||(code==0x52&&sample_record_ui_armed()))&&(arrange_arm_owned||arrange_arm_setup)&&!arrange_record_take&&!atomic_load(&arrange_midi_phase)&&!arrange_midi_audio){
             if(!arrange_track_record_prepare()){repaint(screen);return 1;}
@@ -1109,10 +1120,9 @@ static int arrange_button(unsigned code,int shifted){
             arrange_record_start_at=-1;repaint(screen);return 1;}
         if(code==0x52&&busy_rec&&!(now_ms()<arrange_play_forward_until)){say("Recording: Stop or Seq Rec ends the take");return 1;}
         if(sample_record_ui_minimized()&&arrange_menu!=9&&arrange_menu!=10&&arrange_menu<11){
-            if(code==B3&&!shifted){sample_record_ui_minimize(0);repaint(screen);return 1;}
-            if(code==B2&&!shifted){arrange_follow^=1;say(arrange_follow?"Follow playhead on":"Follow playhead off");repaint(screen);return 1;}
+            if(code==B2&&!shifted&&!arrange_track_focus&&!arrange_menu&&!arrange_editing){arrange_follow^=1;say(arrange_follow?"Follow playhead on":"Follow playhead off");repaint(screen);return 1;}
             if(code==B1&&shifted){if(busy_rec){say("Stop recording before Export");repaint(screen);return 1;}sample_record_arrange_close_keep();}
-            if(busy_rec&&!(code==0x52&&now_ms()<arrange_play_forward_until)&&code!=0x51&&!((code==PLUS||code==MINUS)&&!shifted)){say("Recording: B3 opens controls / Stop finishes");return 1;}
+            if(busy_rec&&!(code==0x52&&now_ms()<arrange_play_forward_until)&&code!=0x51&&!((code==PLUS||code==MINUS)&&!shifted)){say("Shift+Sample Rec: settings / Stop finishes");return 1;}
         }else if(code!=0x52&&code!=0x51){
             if(code==B1&&!shifted&&busy_rec){say("Recording: Stop finishes first");return 1;}
             if(sample_record_ui_button_at(code,1,(unsigned)shifted)){repaint(screen);return 1;}
@@ -1169,9 +1179,7 @@ static int arrange_button(unsigned code,int shifted){
     if(code==0x51&&arrange_play_state==2){arrange_restart_at=0;arrange_play_state=3;arrange_play_deadline=now_ms()+2000;arrange_forwarded|=2u;return 0;} /* stock Stop, restore when stopped */
     if(code==0x51){arrange_forwarded|=2u;return 0;} /* second Stop: stock (stops every sound); also our injected Stop */
     if(code==0x50){
-#ifdef MPC_MULTI_INPUT_STAGE4
-        arrange_record_open();
-#else
+#ifndef MPC_MULTI_INPUT_STAGE4
         say("Arrange record not connected yet");
 #endif
         return 1;}
@@ -1452,13 +1460,7 @@ static void arrange_paint(void*g){
     char track_solo_label[20]="Solo";if(arrange_track_focus&&!arrange_menu&&!arrange_editing&&!arrange_loop_edit){struct pt_arr_track t;if(atomic_load(&export_shift))snprintf(track_solo_label,sizeof track_solo_label,"Unsolo all");else if(pt_arr_track_at((unsigned)arrange_row,&t)&&t.solo)snprintf(track_solo_label,sizeof track_solo_label,"Solo On");}
     text(g,
     arrange_track_focus&&!arrange_menu&&!arrange_editing&&!arrange_loop_edit?track_solo_label:
-#ifdef MPC_MULTI_INPUT_STAGE4
-    mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?(arrange_follow?"Follow On":"Follow Off"):
-#endif
     arrange_loop_edit?"Selection":arrange_menu==11?"Actions":arrange_menu>=12?"":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
-#ifdef MPC_MULTI_INPUT_STAGE4
-    mini&&!arrange_loop_edit&&!atomic_load(&export_shift)?"Recorder":
-#endif
     arrange_loop_edit?"Apply":arrange_menu==13?"Delete one":arrange_menu==14?(arrange_library_cleanup_all?"Delete all":"Clean"):arrange_menu==16?"Import":arrange_menu==11&&(unsigned)arrange_pick<pt_count()?"Insert copy":arrange_menu==7||arrange_menu==10?"Save":arrange_editing?"Apply":arrange_menu==3||arrange_menu==6?"Delete":arrange_menu?"Choose":atomic_load(&export_shift)?"New block":"Actions",214,4,106,25,13);(void)have_under;
     text_at(g,arrange_menu==12?"Library actions":arrange_menu==13?"Delete selected pattern":arrange_menu==14?(arrange_library_cleanup_all?"Delete all unused":"Clean working patterns"):arrange_menu>=11?"Pattern library":arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?"Track Synth":arrange_menu==9?"MIDI instrument":arrange_menu==7?(arrange_name_kind==3?"Save block to library":arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
     if(!arrange_menu){ /* 5i: playhead (or cursor) position and tempo in the title row */
@@ -1600,10 +1602,10 @@ static void arrange_paint(void*g){
         if(index>=0&&pt_info((unsigned)index,&selected_pattern))snprintf(status,sizeof status,"Bar %s / Block %.2f bars / Pattern %.2f bars",now_at,selected_clip.length/3840.,selected_pattern.length/3840.);
     }
 #ifdef MPC_MULTI_INPUT_STAGE4
-    if(mini)snprintf(status,sizeof status,"%s %.1fs / %u tracks / B3: Recorder",arrange_record_take?"REC":sample_record_ui_armed()?"ARMED":"Seq Rec arms",(double)preview.frames/44100.,preview.count);
+    if(mini)snprintf(status,sizeof status,"%s %.1fs / %u tracks / Shift+Sample Rec: settings",arrange_record_take?"REC":sample_record_ui_armed()?"ARMED":"Seq Rec arms",(double)preview.frames/44100.,preview.count);
 #endif
 #ifdef MPC_MULTI_INPUT_STAGE4
-    if(atomic_load(&arrange_midi_phase)==2){if(arrange_midi_mode==3)snprintf(status,sizeof status,"Loop pass %u/64 / %u notes / Shift-minus: Undo",arrange_loop_clock.pass+1,arrange_midi.count);else snprintf(status,sizeof status,"REC MIDI %u notes / Quantize %s / B3: Recorder",arrange_midi.count,arrange_midi.grid?"On":"Off");}
+    if(atomic_load(&arrange_midi_phase)==2){if(arrange_midi_mode==3)snprintf(status,sizeof status,"Loop pass %u/64 / %u notes / Shift-minus: Undo",arrange_loop_clock.pass+1,arrange_midi.count);else snprintf(status,sizeof status,"REC MIDI %u notes / Quantize %s / Shift+Sample Rec: settings",arrange_midi.count,arrange_midi.grid?"On":"Off");}
     if(arrange_audio_loop){unsigned state=sample_record_state();snprintf(status,sizeof status,state==SAMPLE_RECORD_RUNNING?"REC Audio Loop %u / Stop: save now":state==SAMPLE_RECORD_WAITING?"ARM Audio Loop / waiting for next loop edge":"Saving Loop WAV / playback continues",sample_record_loop_pass());}
 #endif
     if(arrange_missing_count)snprintf(status,sizeof status,"Missing audio: %u blocks skipped",arrange_missing_count);

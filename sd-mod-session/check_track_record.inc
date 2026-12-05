@@ -24,8 +24,8 @@ static void check_track_record(void){
  /* Physical audio keeps its explicit destination even when the row has audio. */
  uint64_t audio_clip;struct pt_arrangement a;assert(pt_arr_info(&a));struct pt_arr_audio_take take={.track=3,.pad=9,.sources=2,.tap=1,.rate=44100,.frames=44100,.start=0,.length=1920};strcpy(take.asset,"RecordInputs-test/Audio.wav");unsigned resolved[3];assert(pt_arr_add_audio(&take,1,pt_epoch(),a.revision,&audio_clip,resolved));
  arrange_record_retarget(0);sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==3);
- /* Source settings open on the selected row, B3 prepares it on return. */
- arrange_row=2;press_record(0x49,1);assert(!sample_record_ui_minimized()&&arrange_arm_setup==synth.id);press_record(B3,0);arrange_tick();assert(!arrange_arm_setup&&sample_record_ui_minimized()&&arrange_arm_midi==synth.id);
+ /* Only Shift opens settings; the same chord prepares the row on return. */
+ arrange_row=2;press_record(0x49,1);assert(!sample_record_ui_minimized()&&arrange_arm_setup==synth.id);press_record(0x49,1);arrange_tick();assert(!arrange_arm_setup&&sample_record_ui_minimized()&&arrange_arm_midi==synth.id);
  /* The minimized recorder must not steal a selected block's move gesture. */
  arrange_track_focus=0;arrange_row=3;arrange_selected=audio_clip;arrange_multi_count=0;arrange_tick();assert(!song_ui_arrange_repeat_enabled());
  unsigned char nr[16]={0};nr[8]=0x0b;nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(nr,0)&&arrange_nr_multi&&!arrange_editing);
@@ -33,5 +33,12 @@ static void check_track_record(void){
  /* Deletion clears preparation; Undo does not silently rearm. */
  assert(pt_arr_remove_track(synth.id));arrange_tick();assert(!arrange_arm_midi&&arrange_arm_audio==audio.id);assert(pt_history(-1));arrange_tick();assert(!arrange_arm_midi);
  sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();arrange_tick();assert(!arrange_arm_midi&&!arrange_arm_audio&&!arrange_arm_owned);
- puts("PASS track record preparation: Sample Rec toggles stable IDs, browse/reorder keep the MIDI destination, real note recording and one Undo, Stop keeps preparation, one MIDI plus existing Synth/audio, explicit audio routing, Shift source and B3 return, selected Audio moves on NR release with retained MIDI recorder, deletion/Undo and project change clear arms");
+ /* Empty workspace: only Shift opens settings, B3 retains Arrange Actions. */
+ arrange_track_focus=0;press_record(0x49,0);assert(!sample_record_ui_arranging());
+ press_record(0x49,1);assert(sample_record_ui_arranging()&&!sample_record_ui_minimized()&&!sample_record_ui_armed());
+ press_record(0x49,1);assert(sample_record_ui_minimized());
+ press_record(B3,0);assert(arrange_menu==1&&sample_record_ui_minimized());press_record(B1,0);assert(!arrange_menu);
+ press_record(0x50,0);assert(sample_record_ui_armed()&&sample_record_ui_minimized());press_record(0x50,0);assert(!sample_record_ui_armed()&&sample_record_ui_minimized());
+ sample_record_arrange_close();arrange_tick();
+ puts("PASS track record preparation: Sample Rec toggles stable IDs, browse/reorder keep the MIDI destination, real note recording and one Undo, Stop keeps preparation, one MIDI plus existing Synth/audio, explicit audio routing, Shift source and Shift return, selected Audio moves on NR release with retained MIDI recorder, deletion/Undo and project change clear arms");
 }

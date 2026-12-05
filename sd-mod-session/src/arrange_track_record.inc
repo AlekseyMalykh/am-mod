@@ -14,7 +14,7 @@ static unsigned arrange_track_record_kind(uint64_t id){
  return 0; /* empty/ambiguous old row: ask for its source in the recorder */
 }
 static int arrange_track_record_prepare(void){
- if(arrange_arm_setup){say("B3: finish source setup before recording");return 0;}
+ if(arrange_arm_setup){say("Close source settings before recording");return 0;}
  int midi=arrange_track_index(arrange_arm_midi),audio=arrange_track_index(arrange_arm_audio);
  if(!arrange_arm_owned)return 1;
  if(midi<0&&audio<0){sample_record_ui_arm(0);say("Prepare a track with Sample Rec first");return 0;}
@@ -59,13 +59,14 @@ static int arrange_track_record_button(unsigned settings){
  struct pt_arr_track t;struct pt_arrangement a;
  if(!pt_arr_info(&a)||a.read_only||!pt_arr_track_at((unsigned)arrange_row,&t)){say("Select an existing track first");return 1;}
  unsigned kind=arrange_track_record_kind(t.id);
- if(settings||!kind){
+ if(!settings&&!kind){say("Shift+Sample Rec: choose track source");return 1;}
+ if(settings){
   if(!sample_record_ui_arranging())arrange_record_open();
   if(!sample_record_ui_arranging())return 1;
   sample_record_ui_arm(0);
   if(kind&&!sample_record_ui_track_setup(kind==1?0:kind==2?1:2,kind==3?32:(unsigned)arrange_row,kind==3?(unsigned)arrange_row:32)){say("Wait for recorder settings");return 1;}
   sample_record_ui_minimize(0);arrange_arm_setup=t.id;
-  say("Choose source / B3: prepare track");repaint(screen);return 1;
+  say("Choose source / Shift+Sample Rec: prepare track");repaint(screen);return 1;
  }
  if(t.id==arrange_arm_midi||t.id==arrange_arm_audio){
   if(t.id==arrange_arm_midi)arrange_arm_midi=0;

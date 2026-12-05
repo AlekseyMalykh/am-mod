@@ -11,6 +11,9 @@ static void check_record_levels(void){
   arrange_tick();assert(!arrange_track_focus&&sample_record_ui_minimized()==(int)mini&&atomic_load(&arrange_midi_phase)==2&&pt_serial()==before);
   unsigned drawn_layout=pads?pad_layout_paints:synth_layout_paints;paint(screen_obj,(void*)0x10);assert((pads?pad_layout_paints:synth_layout_paints)==drawn_layout+1);
   unsigned controls=synth_layout_controls;assert(arrange_control(0x12,79,0));if(pads)assert(pad_keys_value==79);else assert(synth_layout_controls==controls+1);
+  press_record(0x49,0);assert(atomic_load(&arrange_midi_phase)==2&&sample_record_ui_minimized()==(int)mini);
+  press_record(0x49,1);assert(atomic_load(&arrange_midi_phase)==2&&sample_record_ui_minimized()!=(int)mini&&pt_serial()==before);
+  press_record(0x49,1);assert(atomic_load(&arrange_midi_phase)==2&&sample_record_ui_minimized()==(int)mini&&pt_serial()==before);
   tick_record=480;arrange_midi_finish();assert(pt_serial()==before);arrange_play_stop(0);tr=2;keys_enabled=pad_keys_enabled=0;
  }
  sample_record_arrange_close();
