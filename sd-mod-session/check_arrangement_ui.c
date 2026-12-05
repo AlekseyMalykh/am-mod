@@ -87,7 +87,7 @@ int step_native_arrange_instrument(unsigned pad,struct pt_track_instrument*out,c
 }
 static void shot(void);
 static void check_track_instrument(void){
- char first_label[96];arrange_instrument_label(0,first_label,sizeof first_label);assert(!strncmp(first_label,"Independent Synth",17));arrange_instrument_label(2,first_label,sizeof first_label);assert(!strncmp(first_label,"A01",3));arrange_instrument_label(129,first_label,sizeof first_label);assert(!strncmp(first_label,"H16",3));
+ char first_label[96];arrange_instrument_label(0,first_label,sizeof first_label);assert(!strncmp(first_label,"Synth / create or edit",22));arrange_instrument_label(2,first_label,sizeof first_label);assert(!strncmp(first_label,"A01",3));arrange_instrument_label(129,first_label,sizeof first_label);assert(!strncmp(first_label,"H16",3));
  phase="track instrument routing";pt_reset();pt_expect_epoch(0);uint64_t row;assert(pt_arr_add_track("Keys",&row));
  arrange_epoch=pt_epoch();screen=screen_obj;atomic_store(&shown,1);atomic_store(&arrangement_editor,0);arrange_detached=0;atomic_store(&arrangement_active,0);arrange_open();arrange_row=0;
  uint64_t before=pt_serial();action(22);assert(arrange_menu==9&&arrange_pick==1);turn(DATA_ENCODER,17,0);assert(arrange_pick==18&&pt_serial()==before);shot();press(B1,0);assert(!arrange_menu&&pt_serial()==before);
@@ -365,6 +365,8 @@ int main(int argc,char**argv){
     puts("PASS empty thumbnail after Undo/id reuse: cached notes do not leak into a new empty pattern");
     #include "check_arrange_library.inc"
     #include "check_block_titles.inc"
+    #include "check_block_instrument_ui.inc"
+    #include "check_arrange_zoom.inc"
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

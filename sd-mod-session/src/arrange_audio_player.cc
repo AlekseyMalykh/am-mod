@@ -25,7 +25,7 @@ Control&control(){static Control*c=new Control;return *c;}
 std::atomic<const Graph*>active{nullptr};std::atomic<unsigned>readers{0};std::atomic<bool>enabled{false};
 static_assert(ATOMIC_POINTER_LOCK_FREE==2,"Audio graph pointer must be lock free");
 static float left[capacity],right[capacity]; /* single native audio owner */
-constexpr unsigned mix_slots=32;
+constexpr unsigned mix_slots=ARRANGE_AUDIO_WINDOWS;
 struct MixSlot {std::atomic<uint64_t>track{0};std::atomic<uint32_t>out{255};std::atomic<float>gl{1},gr{1};};
 MixSlot mix_table[mix_slots];std::atomic<unsigned>mix_count{0},mix_version{0};
 /* Audio owner only: last consistent copy and the gains already applied per row. */
@@ -85,7 +85,7 @@ void*worker(void*ptr){auto&j=*(Job*)ptr;try{size_t bytes=0;
  j.done.store(true,std::memory_order_release);return nullptr;}
 bool matches(const Graph&g,const arrange_audio_window*w,const char assets[][128],unsigned n,const char*dir,uint64_t epoch,uint64_t receipt,int64_t length,int looping){
  if(g.epoch!=epoch||g.receipt!=receipt||g.length!=length||g.directory!=dir||g.clips.size()!=n||g.looping!=(looping!=0))return false;
- for(unsigned i=0;i<n;++i){const auto&a=g.clips[i].window;const auto&b=w[i];if(!std::memchr(assets[i],0,128)||g.assets[i]!=assets[i]||a.clip!=b.clip||a.track!=b.track||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length)return false;}return true;
+ for(unsigned i=0;i<n;++i){const auto&a=g.clips[i].window;const auto&b=w[i];if(!std::memchr(assets[i],0,128)||g.assets[i]!=assets[i]||a.clip!=b.clip||a.mix!=b.mix||a.track!=b.track||a.source!=b.source||a.frames!=b.frames||a.first!=b.first||a.end!=b.end||a.start!=b.start||a.length!=b.length)return false;}return true;
 }
 bool availability_matches(const Graph&g){for(size_t i=0;i<g.clips.size();++i){
  if(arrange_audio_asset_missing(g.directory.c_str(),g.assets[i].c_str())!=!g.clips[i].audio)return false;}
@@ -154,10 +154,10 @@ extern "C" int arrange_audio_player_render(double tick,double step,unsigned fram
   }
   if(!sound)continue;
   /* Row level/pan, ramped over the block from the gain applied last time; Out of the row. */
-  const MixCopy*m=w.track?mix_find(w.track):nullptr;unsigned out=m?m->out:255u;float gl=m?m->gl:1.f,gr=m?m->gr:1.f;
-  MixRamp*ramp=ramp_find(w.track,gl,gr);float sl=ramp->gl,sr=ramp->gr;
+  uint64_t mix=w.mix?w.mix:w.track;const MixCopy*m=mix?mix_find(mix):nullptr;unsigned out=m?m->out:255u;float gl=m?m->gl:1.f,gr=m?m->gr:1.f;
+  MixRamp*ramp=ramp_find(mix,gl,gr);float sl=ramp->gl,sr=ramp->gr;
   if(sl!=gl||sr!=gr||gl!=1.f||gr!=1.f)for(unsigned i=0;i<frames;++i){float k=float(i+1)/float(frames);left[i]*=sl+(gl-sl)*k;right[i]*=sr+(gr-sr)*k;}
-  bool seen=false;for(unsigned j=0;j<touched_count;++j)seen|=touched[j]==w.track;if(!seen&&touched_count<mix_slots){touched[touched_count]=w.track;target_l[touched_count]=gl;target_r[touched_count]=gr;++touched_count;}
+  bool seen=false;for(unsigned j=0;j<touched_count;++j)seen|=touched[j]==mix;if(!seen&&touched_count<mix_slots){touched[touched_count]=mix;target_l[touched_count]=gl;target_r[touched_count]=gr;++touched_count;}
   if(!emit(user,w.source,out,left,right,frames)){result=-1;break;}
  }
   for(unsigned j=0;j<touched_count;++j){MixRamp*ramp=ramp_find(touched[j],target_l[j],target_r[j]);ramp->gl=target_l[j];ramp->gr=target_r[j];}

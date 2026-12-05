@@ -1,6 +1,7 @@
 /* Store/library operations only; archive writer is an explicit receiver. */
 #include "src/pattern_tools.h"
 #include "src/pattern_library.h"
+#include "src/block_instruments.h"
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -45,7 +46,7 @@ int main(){
  for(const auto&n:chosen)assert(n.sound==0);
  for(const auto&n:rest)assert(n.sound!=0);
  assert(music()==sounding);pt_arr_track row;assert(pt_arr_track_at(1,&row)&&row.id==selected.track);assert(pt_arr_track_at(2,&row)&&row.id==f.other);
- auto encoded=saved();Library decoded;Arrangement decoded_song;assert(library_decode(encoded.first,nullptr,decoded)==Result::ok&&arrangement_decode(encoded.second,decoded,decoded_song)==Result::ok);
+ auto encoded=saved();Library decoded;InstrumentArrangement decoded_song;assert(library_decode(encoded.first,nullptr,decoded)==Result::ok&&block_instruments_decode(encoded.second,decoded,decoded_song)==Result::ok);
  for(const auto&e:decoded.entries)if(e.pattern.id()!=f.source){assert(e.pattern.parent()==f.source&&e.pattern.length()==7680&&e.pattern.routes().size()==128);for(const auto&n:e.pattern.events()){const auto&old=decoded.entries[0].pattern.events()[n.id-1];assert(n.source_snapshot==old.source_snapshot&&n.source_event==old.source_event&&!std::memcmp(&n.native,&old.native,sizeof n.native));}}
  assert(pt_history(-1)&&saved()==before&&pt_serial()!=receipt);assert(pt_history(1)&&saved()==encoded);assert(pt_history(-1));
  result=99;assert(!pt_arr_separate(f.right,f.source,receipt,input.data(),input.size(),0,&result)&&result==99&&saved()==before);

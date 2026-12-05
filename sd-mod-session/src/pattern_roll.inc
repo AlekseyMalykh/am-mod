@@ -8,7 +8,7 @@ static void roll_pattern_open_view(int64_t phase){
  roll_pattern_melodic=0;
  if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
   pad=pt_pattern_synth_pad((unsigned)roll_pattern_index,binding.program_key,binding.carrier);
- if(pattern_host_clip){struct pt_arr_clip clip;struct pt_track_instrument instrument;if(pt_arr_clip_by_id(pattern_host_clip,&clip)&&pt_arr_instrument(clip.track,&instrument)&&instrument.synth){int source=roll.count?roll.notes[0].sound:roll.rows[0];int same=1;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound!=source)same=0;if(same)pad=source;}}
+ if(pattern_host_clip){struct pt_arr_clip clip;struct pt_track_instrument instrument;if(pt_arr_clip_by_id(pattern_host_clip,&clip)&&pt_arr_clip_instrument(clip.id,&instrument)&&instrument.synth){int source=roll.count?roll.notes[0].sound:roll.rows[0];int same=1;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound!=source)same=0;if(same)pad=source;}}
  if(pad<0){roll_open_view(phase,roll.rows[0],0);return;}
  roll_pattern_melodic=1;roll_open_view(phase,pad,1);
 }

@@ -71,5 +71,13 @@ int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[
   assert(arrange_audio_player_render(0,1,6,grab,&cl)==1&&cl.n==2);
   assert(std::fabs(cl.l[0][1]-.125f)<1e-5f&&std::fabs(cl.l[0][2]-.25f)<1e-5f&&std::fabs(cl.l[0][3]-.375f*0.70710678f)<1e-4f);
   assert(std::fabs(cl.l[1][2])<1e-6f&&std::fabs(cl.l[1][3]-.125f*0.70710678f)<1e-4f&&std::fabs(cl.l[1][4]-.25f)<1e-5f&&std::fabs(cl.l[1][5]-.375f)<1e-5f);}
+ // The same row can contain blocks with different preserved mixes.
+ {struct PerBlock{unsigned count=0,out[2]{};float sample[2]{};}o;
+  arrange_audio_emit capture=[](void*p,unsigned,unsigned out,const float*l,const float*,unsigned n)->int{auto&v=*(PerBlock*)p;assert(v.count<2&&n==4);v.out[v.count]=out;v.sample[v.count]=l[v.count?2:0];++v.count;return 1;};
+  arrange_audio_window clips[2]={w,w};clips[0].track=clips[1].track=9;clips[0].clip=clips[0].mix=101;clips[1].clip=clips[1].mix=102;clips[0].start=1;clips[0].length=2;clips[0].first=2;clips[0].end=4;clips[1].start=3;clips[1].length=2;clips[1].first=4;clips[1].end=6;
+  char assets[2][128]={"take.wav","take.wav"};assert(prepare(clips,assets,2,argv[1],3,11)==1);
+  arrange_audio_player_mix_begin();arrange_audio_player_mix(0,101,2,-6.0206f,0);arrange_audio_player_mix(1,102,6,0,0);arrange_audio_player_mix_end(2);
+  assert(arrange_audio_player_render(1,1,4,capture,&o)==1&&o.count==2&&o.out[0]==2&&o.out[1]==6&&std::fabs(o.sample[0]-.125f)<1e-5f&&std::fabs(o.sample[1]-.5f)<1e-5f);
+ }
  puts("PASS Arrange PCM: exact trim/seek, mono and signed stereo24, commit boundary, overlapping regions, block-boundary loop, live mute/move/window changes, failure preserves old graph, project epoch reload, stop, real mixer output/level/mute, bounded callback; no Extract or pad APIs linked");
 }

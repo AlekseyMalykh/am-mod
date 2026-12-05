@@ -3113,6 +3113,21 @@ void phone_native_play_continue(void){
     if(!held_shift||!atomic_load(&native_shift_requested)){event[8]=0x31;event[9]=0;forward_buttons(event);}
     if(released_shift)atomic_store(&gesture_released[0x31],released_shift);
 }
+/* Arrange already renders from its chosen song cursor into native tick zero.
+ * A held physical Shift must not turn this delayed Play into stock Continue
+ * at the previous native tick (which would add a second, stale offset). */
+void phone_native_play_from_start(void){
+    unsigned char event[16]={0};
+    if(atomic_load(&button_template_ready))memcpy(event,button_template,16);
+    unsigned held_shift=atomic_load(&native_buttons_down[0x31]);
+    unsigned released_shift=atomic_exchange(&gesture_released[0x31],0);
+    if(held_shift){event[8]=0x31;event[9]=0;forward_buttons(event);}
+    unsigned replay=native_count_replay;native_count_replay=1;
+    event[8]=0x52;event[9]=1;forward_buttons(event);event[9]=0;forward_buttons(event);
+    native_count_replay=replay;
+    if(held_shift&&atomic_load(&native_shift_requested)){event[8]=0x31;event[9]=1;forward_buttons(event);}
+    if(released_shift)atomic_store(&gesture_released[0x31],released_shift);
+}
 
 static void pad_event(void *event)
 {

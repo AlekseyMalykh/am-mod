@@ -21,7 +21,7 @@
  std::memcpy(&gate,out[0].event.data+24,8);assert(gate==600); /* Replace preserves a gate starting before punch. */
  assert(pt_history(-1)&&pt_notes((unsigned)pt_pattern_index(changed.pattern),out,8,nullptr)==4);assert(pt_history(1));
  /* The other reference repeats with a nonzero offset. Only its visible window is detached. */
- pt_arr_clip repeated=other;repeated.length=1920;repeated.offset=240;uint64_t looped=0;assert(pt_arr_paste(&repeated,other.track,3840,&looped));
+ assert(pt_arr_clip_by_id(reference,&other));pt_arr_clip repeated=other;repeated.length=1920;repeated.offset=240;uint64_t looped=0;assert(pt_arr_paste(&repeated,other.track,3840,&looped));
  assert(pt_arr_record_into(looped,4800,5280,nullptr,0,nullptr,nullptr,1,pt_epoch(),pt_serial()));
  assert(pt_arr_clip_by_id(looped,&changed)&&!changed.offset&&changed.length==1920);
  assert(pt_notes((unsigned)pt_pattern_index(changed.pattern),out,8,nullptr)==4&&out[0].event.time==0&&out[1].event.time==240&&out[2].event.time==720&&out[3].event.time==1680);

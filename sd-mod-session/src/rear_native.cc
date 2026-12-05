@@ -52,6 +52,10 @@ uintptr_t image;
 struct Session;
 std::atomic<Session *> session{nullptr};
 std::atomic<unsigned> input_active{0}, monitor_active{0};
+extern "C" int song_ui_arrange_audio_monitoring(void) __attribute__((weak));
+static bool external_monitor_allowed(int mode,int record_visible){
+    return mode==2||(mode==1&&(record_visible||(song_ui_arrange_audio_monitoring&&song_ui_arrange_audio_monitoring())));
+}
 std::atomic<unsigned> external_monitor_audible{1};
 std::atomic<float> synth_main_gain{1.f}; /* master volume for the synth's direct output (unknown reads as full) */
 float synth_current_gain = 1.f;
@@ -792,7 +796,8 @@ extern "C" void rear_native_tick(int visible) {
     if (!properties) return;
     int source = FIELD(properties,0x24,int), monitor = FIELD(properties,0x98,int);
     s->source.store(source); s->monitor.store(monitor);
-    external_monitor_audible.store(monitor==2||(monitor==1&&visible),std::memory_order_relaxed);
+    bool audible=external_monitor_allowed(monitor,visible);
+    external_monitor_audible.store(audible,std::memory_order_relaxed);
     {float db = FIELD(properties,0x44,float);
      hit_threshold.store(!std::isfinite(db) || db <= -96.f ? 0.f : std::pow(10.f,db/20.f),std::memory_order_relaxed);}
     bool rear = source == 1;
@@ -820,7 +825,7 @@ extern "C" void rear_native_tick(int visible) {
             void *previous = monitor_feedback_blocked;
             monitor_feedback_blocked = properties;
             native<void(*)(void *,int)>(0x13904f0)(static_cast<char *>(recorder)+0x190,
-                !suppress && (monitor==2 || (monitor==1 && visible)));
+                !suppress && audible);
             monitor_feedback_blocked = previous;
         }
         s->monitor_suppressed = suppress;
@@ -829,7 +834,7 @@ extern "C" void rear_native_tick(int visible) {
     bool custom_monitor = false; /* Rear monitoring is native now (see rear_native_process) */
     {float gm = workflow_main_output_gain(); synth_main_gain.store(gm < 0.f ? 1.f : gm, std::memory_order_relaxed);}
     monitor_active.store(custom_monitor,std::memory_order_release);
-    {static int last_log=-1;int key=(source&7)|((monitor&3)<<3)|(enabled?32:0)|(custom_monitor?64:0)|(have_monitor?128:0)|(visible?256:0)|(s->monitor_suppressed?512:0);
+    {static int last_log=-1;int key=(source&7)|((monitor&3)<<3)|(enabled?32:0)|(custom_monitor?64:0)|(have_monitor?128:0)|(visible?256:0)|(s->monitor_suppressed?512:0)|(audible?1024:0);
      if(key!=last_log){last_log=key;std::fprintf(stderr,"REAR_MONITOR source=%d monitor=%d enabled=%d have_native_monitor=%d visible=%d custom=%d suppress_native=%d\n",source,monitor,enabled?1:0,have_monitor?1:0,visible?1:0,custom_monitor?1:0,s->monitor_suppressed?1:0);}}
     unsigned state = rear_record_state();
 #ifdef MPC_MULTI_INPUT_STAGE3

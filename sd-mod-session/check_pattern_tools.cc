@@ -22,9 +22,16 @@ static unsigned pad_mapping_probe;
 extern "C" int workflow_pads_mapping(char*key,unsigned capacity,int notes[128]){
  if(!pad_mapping_probe){return 0;}assert(capacity>=128);std::snprintf(key,capacity,"%s",pad_mapping_probe==2?"other":"program");std::fill(notes,notes+128,-1);notes[0]=pad_mapping_probe==3?37:36;notes[1]=pad_mapping_probe==4?36:42;return 1;
 }
+struct CapturedMix {uint64_t id;unsigned out;float db,pan;};
+static CapturedMix captured_mixes[512];static unsigned captured_mix_count;
+extern "C" void arrange_audio_player_mix_begin(void){captured_mix_count=0;}
+extern "C" void arrange_audio_player_mix(unsigned slot,uint64_t id,unsigned out,float db,float pan){assert(slot<512);captured_mixes[slot]={id,out,db,pan};}
+extern "C" void arrange_audio_player_mix_end(unsigned n){captured_mix_count=n;}
+static unsigned synth_binding_probe;
+extern "C" int am_synth_track_slot(uint64_t id,uint64_t epoch,unsigned*out){if(!synth_binding_probe||!epoch||!id||!out)return 0;*out=unsigned(id%8+1);return 1;}
 static int fail_after=-1;
 void*operator new(std::size_t size){if(fail_after==0){fail_after=-1;throw std::bad_alloc();}if(fail_after>0)--fail_after;void*p=std::malloc(size?size:1);if(!p)throw std::bad_alloc();return p;}
-void operator delete(void*p)noexcept{std::free(p);}
+__attribute__((noinline)) void operator delete(void*p)noexcept{std::free(p);}
 void*operator new(std::size_t size,const std::nothrow_t&)noexcept{try{return ::operator new(size);}catch(...){return nullptr;}}
 void operator delete(void*p,const std::nothrow_t&)noexcept{::operator delete(p);}
 template<class T>void put(void*p,unsigned at,T value){std::memcpy(static_cast<char*>(p)+at,&value,sizeof value);}
@@ -124,7 +131,7 @@ int main(){
     auto wrong_destination=native_destination;wrong_destination.playing=true;assert(!pt_prepare_native_plan(wrong_destination,native_plan)&&native_plan.notes.size()==4&&!pt_native_plan_current(native_plan,wrong_destination));
     assert(pt_arr_cut(block,3840,&right)&&!pt_prepared_current(ready));assert(pt_arr_join(block,right));
     assert(!pt_native_plan_current(native_plan,native_destination));
-    pt_archive_save(nullptr,nullptr,original);std::string library_saved=written,song_saved=arrangement_written;assert(song_saved.compare(0,5,"AAR6 ")==0);
+    pt_archive_save(nullptr,nullptr,original);std::string library_saved=written,song_saved=arrangement_written;assert(song_saved.compare(0,5,"AAI2 ")==0);
     Input combined(library_saved);combined.song(song_saved);char swap[48];std::memcpy(swap,combined.members,48);std::memcpy(combined.members,combined.members+48,48);std::memcpy(combined.members+48,swap,48);
     pt_reset();pt_expect_epoch(0);read(combined);assert(pt_arr_info(&info)&&info.clips==1&&pt_count()==2);assert(pt_prepare_song(ready));
     auto loaded_epoch=pt_epoch();success=0;read(combined);success=1;assert(pt_epoch()==loaded_epoch&&pt_prepared_current(ready));

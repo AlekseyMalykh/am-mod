@@ -9,6 +9,9 @@ uint64_t record_count_in_now_ms(void){return test_count_now;}
 #include <string.h>
 #include <math.h>
 static struct mixer_project model;
+static unsigned monitor_mode;
+int rear_native_monitor(void){return (int)monitor_mode;}
+int rear_native_monitor_set(unsigned mode){if(mode>2)return 0;monitor_mode=mode;return 1;}
 static unsigned synth_record_mode;
 unsigned am_synth_record_mode_get(void){return synth_record_mode;}
 int am_synth_record_mode_set(unsigned mode){if(mode>1)return 0;synth_record_mode=mode;return 1;}
@@ -113,7 +116,7 @@ int main(int argc,char**argv){
  for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
  sample_record_ui_control(0x64,1,0);shifted(0x6f);sample_record_ui_control(0x64,1,0);shifted(0x6f);
  bank_probe=1;bank_used[0]=65535;bank_used[2]=32767;bank_used[3]=65531;reserved_pads[0]=reserved_pads[1]=0;
- button(0x0d);for(unsigned i=0;i<12;++i)sample_record_ui_control(0x64,1,0);button(0x6f);
+ button(0x0d);for(unsigned i=0;i<12;++i)sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x64,127,0);button(0x6f);
  for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,1,0);
  button(0x6f);sample_record_ui_paint(&painter);button(0x0d);
  assert(sample_record_ui_start_take()&&started.row[0].enabled&&started.row[1].enabled&&started.row[2].enabled);
@@ -136,5 +139,12 @@ int main(int argc,char**argv){
  native_busy=0;button(0x0c);button(0x0d);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,127,0);button(0x6f);sample_record_ui_tick(1);button(0x0d);
  assert(sample_record_ui_start_take()&&started.row[1].pad!=started.row[2].pad);
  puts("PASS Arrange L+R Mix selector: two physical sources share one WAV destination; K3 track and manual pad changes from either row stay linked; Split restores separate targets");
+ native_busy=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);
+ button(0x0d);for(unsigned n=0;n<20;++n)sample_record_ui_control(0x64,1,0);
+ monitor_mode=0;button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);assert(monitor_mode==1);
+ button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);assert(monitor_mode==2);
+ button(0x6f);sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,127,0);button(0x6f);assert(monitor_mode==0);
+ sample_record_ui_paint(&choice_painter);
+ puts("PASS Arrange monitor setting: real Settings navigation and staged DATA editing select Off/Auto/On without changing audio routes");
  puts("PASS Sample/Arrange routing: shared Mixer outputs, Dry/Source FX/Track FX, per-source Auto/manual pads, occupied and Arrange-reference exclusion, manual reservations before Auto, shared-pad sum, cross-lane conflict refusal, frozen routes during capture, deliberate Auto arm; bounded painter");return 0;
 }

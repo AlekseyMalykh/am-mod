@@ -74,11 +74,12 @@ static void arrange_draw_wave(void*g,const struct pt_arr_clip*c,int x,int end,in
 #define ARRANGE_NOTE_MAX 384
 struct arrange_notes {uint64_t pattern,revision,epoch,serial,used;unsigned melodic;int64_t length;unsigned count;unsigned char low,high;int64_t time[ARRANGE_NOTE_MAX],duration[ARRANGE_NOTE_MAX];unsigned char pad[ARRANGE_NOTE_MAX],source_pad[ARRANGE_NOTE_MAX];};
 static struct arrange_notes arrange_note_cache[ARRANGE_NOTE_SLOTS];
-static const struct arrange_notes*arrange_notes_for(uint64_t pattern){
+static const struct arrange_notes*arrange_notes_for_binding(uint64_t pattern,int synth){
     int p=pt_pattern_index(pattern);struct pt_entry e;if(p<0||!pt_info((unsigned)p,&e)||e.length<=0)return NULL;
     struct am_synth_binding binding;uint64_t binding_revision=0;unsigned mode=0,melodic=0;
     if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&binding,&binding_revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)
         melodic=pt_pattern_synth_pad((unsigned)p,binding.program_key,binding.carrier)>=0;
+    if(synth>=0)melodic=(unsigned)synth;
     uint64_t epoch=pt_epoch(),serial=pt_serial();
     static uint64_t tick;++tick;struct arrange_notes*slot=arrange_note_cache;
     for(unsigned i=0;i<ARRANGE_NOTE_SLOTS;++i){struct arrange_notes*n=arrange_note_cache+i;
@@ -100,8 +101,10 @@ static const struct arrange_notes*arrange_notes_for(uint64_t pattern){
     }
     return slot;
 }
+static const struct arrange_notes*arrange_notes_for(uint64_t pattern){return arrange_notes_for_binding(pattern,-1);}
 static void arrange_draw_notes(void*g,const struct pt_arr_clip*c,int x,int end,int y,int bh,uint32_t rgb){
-    const struct arrange_notes*n=arrange_notes_for(c->pattern);if(!n||!n->count||bh<8)return;
+    struct pt_track_instrument instrument;int synth=pt_arr_clip_instrument(c->id,&instrument)&&instrument.synth?1:-1;
+    const struct arrange_notes*n=synth<0?arrange_notes_for(c->pattern):arrange_notes_for_binding(c->pattern,synth);if(!n||!n->count||bh<8)return;
     int top=y+2,height=y+bh-2-top;if(height<3)return;
     unsigned span=n->high>n->low?(unsigned)(n->high-n->low):1;
     uint64_t muted[2]={0,0};int pattern=pt_pattern_index(c->pattern);if(pattern>=0)pt_pattern_mutes_get((unsigned)pattern,muted);

@@ -5,7 +5,7 @@ from pathlib import Path
 import argparse,os,subprocess,sys
 p=argparse.ArgumentParser();p.add_argument('--stock',required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--no-png',action='store_true');a=p.parse_args()
 R=Path(__file__).resolve().parent;O=R/'build/arrange-screens';O.mkdir(parents=True,exist_ok=True);a.out.mkdir(parents=True,exist_ok=True)
-core=['src/pattern_tools.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c','src/arrangement_native_material.cc']
+core=['src/pattern_tools.cc','src/block_instruments.cc','src/block_instruments_codec.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c','src/arrangement_native_material.cc']
 objects=[]
 for source in core+['check_arrange_screens.c']:
     cpp=source.endswith('.cc');obj=O/(Path(source).name+'.o');objects.append(str(obj))

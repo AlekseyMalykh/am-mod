@@ -9,6 +9,8 @@
 #include <thread>
 static unsigned mod=1,mode=1,mic_muted=1,calls;
 static bool throw_render;
+static unsigned arrange_prepared;
+extern "C" int song_ui_arrange_audio_monitoring(void){return arrange_prepared!=0;}
 static float adc[4][512];
 static source_mixer*rack;
 static mixer_buses*destination;
@@ -50,6 +52,12 @@ int main(int argc,char**argv){
   assert(rear_native_process(nullptr,nullptr,buffer,stock_monitor)==buffer);wait_state(SAMPLE_RECORD_READY);
   float expected=.125f+((source!=0&&monitor)?.25f*(source==5?3:1):0);assert(std::fabs(pcm[0][511]-expected)<1e-6f);assert(std::fabs(wav(sample_record_file(0),127,0)-.125f)<2e-7f);assert(std::fabs(wav(sample_record_file(1),127,0)-.25f*(source==5?3:1))<2e-7f);sample_record_release(0);
   if(source==0&&monitor){mic_muted=0;fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.375f)<1e-6f);
+   for(unsigned mode=0;mode<3;++mode)for(unsigned prepared=0;prepared<2;++prepared){
+    arrange_prepared=prepared;external_monitor_audible.store(external_monitor_allowed((int)mode,0));
+    fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);
+    float expected=(mode==2||(mode==1&&prepared))?.375f:.125f;assert(std::fabs(pcm[0][511]-expected)<1e-6f);
+   }
+   arrange_prepared=0;
    external_monitor_audible.store(0);fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.125f)<1e-6f);
    external_monitor_audible.store(1);fill(buffer,channels);rear_native_process(nullptr,nullptr,buffer,stock_monitor);assert(std::fabs(pcm[0][511]-.375f)<1e-6f);
   }

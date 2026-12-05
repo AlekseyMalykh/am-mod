@@ -48,7 +48,9 @@ int pt_encode(unsigned,const struct pr_note*,struct step_event*);
 int pt_commit(unsigned,const struct pr_plan*);
 struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,read_only;};
 struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;};
-struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;};
+struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;
+    /* Clipboard-owned route survives deleting its source block, within this project. */
+    uint64_t instrument,epoch;unsigned bound,pad;char program[128];};
 int pt_arr_duplicate(const uint64_t*,unsigned,uint64_t*); /* One transaction, with new tracks on overlap. */
 uint32_t pt_pattern_colour(unsigned); /* Zero: automatic colour. */
 int pt_arr_colours(const uint64_t*,unsigned,uint32_t);
@@ -88,13 +90,20 @@ int pt_arr_track_move(uint64_t,unsigned);
 /* Push every row mix to the Arrange audio player (control owner). */
 void pt_arr_mix_sync(void);
 uint64_t pt_arr_mix_serial(void); /* Separate from edit/record receipt. */
-struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];};
+struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];uint64_t id;};
 int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
 struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];};
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
+/* Row source for the next take; existing blocks have their own binding. */
 int pt_arr_instrument(uint64_t,struct pt_track_instrument*);
+int pt_arr_clip_instrument(uint64_t,struct pt_track_instrument*);
+int pt_arr_set_clip_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);
+int pt_arr_assign_synth(uint64_t clip,uint64_t instrument,uint64_t epoch,uint64_t serial);
+int pt_arr_copy_synth(uint64_t instrument,const char*name,uint64_t epoch,uint64_t serial,uint64_t*out);
+int pt_arr_delete_synth(uint64_t instrument,uint64_t epoch,uint64_t serial);
+int pt_arr_source_synth(uint64_t row,uint64_t instrument,uint64_t epoch,uint64_t serial);
 int pt_arr_set_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);
-/* Resolves a clip track override. 1 explicit / 2 inherited / 0 stale or mismatched. */
+/* Block route: 1 explicit pad / 2 pattern routes / 3 Synth slot / 0 unavailable. */
 int pt_arr_audition_target(uint64_t clip,unsigned original_pad,const char*program,unsigned*out);
 int pt_arr_length(int64_t);
 /* One Store/history transaction. track=0 creates a track; template=0 makes

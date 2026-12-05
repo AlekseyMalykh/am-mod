@@ -86,11 +86,12 @@ static void receive_bank_light(void *sender,unsigned value,unsigned code)
     assert(sender==(void*)0x4000&&code<128);
     bank_led[code]=value;
 }
-static unsigned continue_play_checked;
+static unsigned continue_play_checked,start_play_checked;
 static void receive_button(void *e)
 {
     unsigned code=FIELD(e,8,unsigned char);
     if(continue_play_checked&&code==0x52&&FIELD(e,9,unsigned char))assert(atomic_load(&native_buttons_down[0x31]));
+    if(start_play_checked&&code==0x52&&FIELD(e,9,unsigned char))assert(!atomic_load(&native_buttons_down[0x31]));
     if (FIELD(e,9,unsigned char)) ++stock_down[code];
     else ++stock_up[code];
 }
@@ -154,6 +155,12 @@ int main(void)
         atomic_store(&native_buttons_down[0x31],physical);atomic_store(&native_shift_requested,physical);
         unsigned before=stock_down[0x52];continue_play_checked=1;phone_native_play_continue();continue_play_checked=0;
         assert(stock_down[0x52]==before+1&&atomic_load(&native_buttons_down[0x31])==physical&&atomic_load(&native_shift_requested)==physical);
+    }
+    for(unsigned physical=0;physical<2;++physical){
+        atomic_store(&native_buttons_down[0x31],physical);atomic_store(&native_shift_requested,physical);atomic_store(&gesture_released[0x31],1);
+        unsigned before=stock_down[0x52];start_play_checked=1;phone_native_play_from_start();start_play_checked=0;
+        assert(stock_down[0x52]==before+1&&atomic_load(&native_buttons_down[0x31])==physical&&atomic_load(&native_shift_requested)==physical&&atomic_load(&gesture_released[0x31])==1);
+        atomic_store(&gesture_released[0x31],0);
     }
     atomic_store(&native_buttons_down[0x31],0);atomic_store(&native_shift_requested,0);
 

@@ -2,10 +2,10 @@ from pathlib import Path
 import os,subprocess,hashlib,json
 R=Path(__file__).resolve().parent;O=R/'build/arrange-record-ui';O.mkdir(parents=True,exist_ok=True)
 stock=Path(os.environ['MPC_STOCK_APP']);assert hashlib.sha256(stock.read_bytes()).hexdigest()=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
-core=['src/pattern_tools.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
+core=['src/pattern_tools.cc','src/block_instruments.cc','src/block_instruments_codec.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
 core+=['src/arrangement_native_material.cc']
 core+=['src/record_count_in.c','src/sample_record_ui.c','src/sample_record.cc','src/mixer_model.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c','check_arrange_record_ui.c','check_arrange_record_colours.c']
-tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/arrangement.h','src/pattern_tools.h','src/sample_record.h','src/sample_record_ui.h','src/sample_record_native.h','check_song_ui.c','check_fx_native.c',Path(__file__).name]
+tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/arrangement.h','src/block_instruments.h','src/pattern_instruments.inc','src/pattern_tools.h','src/sample_record.h','src/sample_record_ui.h','src/sample_record_native.h','check_song_ui.c','check_fx_native.c',Path(__file__).name]
 tracked+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc','src/synth_archive.h']
 tracked+=['src/record_count_in.h','check_joint_record.inc','check_recorder_track_delete.inc','src/arrange_preview.inc','src/phone_input.h']
 tracked+=['src/record_count_in.h','src/native_meter.h']
@@ -18,7 +18,7 @@ tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
 tracked+=['src/arrange_audio_asset.h', 'src/ui_choice_arrows.h']
 tracked+=['check_record_auto.inc']
 tracked+=['src/pattern_manager.inc','src/arrange_library_ui.inc','src/pattern_library.h']
-tracked+=['src/arrange_track_record.inc','check_track_record.inc','check_record_levels.inc']
+tracked+=['src/arrange_track_record.inc','check_track_record.inc','check_record_levels.inc','check_audio_over_midi.inc']
 before={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked};checks=[]
 for mode,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  objects=[]

@@ -5,9 +5,9 @@ p=argparse.ArgumentParser();p.add_argument('--stock',required=True);a=p.parse_ar
 R=Path(__file__).resolve().parent;O=R/'build/arrangement-ui';O.mkdir(parents=True,exist_ok=True)
 stock=Path(a.stock);sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
-core=['src/pattern_tools.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
+core=['src/pattern_tools.cc','src/block_instruments.cc','src/block_instruments_codec.cc','src/arrangement.cc','src/arrangement_codec.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/pattern_codec.cc','src/piano_roll.c','src/midi_event.c','src/phone_input.c']
 core+=['src/arrangement_native_material.cc']
-tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/pattern_tools.h','src/arrangement.h','src/arrangement_native_plan.h','src/pattern_model.h','src/pattern_library.h','src/piano_roll.h','src/step_native.h','src/midi_event.h','src/phone_events.h','src/music_settings.h','src/startup_project.h','src/mixer_stems.h','src/phone_native.c','build_mixer_r27r.py','build/phone_hooks.h','check_arrangement_ui.c','check_song_ui.c','check_fx_native.c','verify_arrangement_ui.py']
+tracked=core+['src/song_ui.c','src/song_ui.h','src/arrangement_ui.inc','src/pattern_tools.h','src/arrangement.h','src/block_instruments.h','src/pattern_instruments.inc','src/arrangement_native_plan.h','src/pattern_model.h','src/pattern_library.h','src/piano_roll.h','src/step_native.h','src/midi_event.h','src/phone_events.h','src/music_settings.h','src/startup_project.h','src/mixer_stems.h','src/phone_native.c','build_mixer_r27r.py','build/phone_hooks.h','check_arrangement_ui.c','check_song_ui.c','check_fx_native.c','verify_arrangement_ui.py']
 tracked+=['src/ui_list_geometry.h','src/arrange_preview.inc','src/synth_archive.h','src/synth_binding.h','check_arrange_pitch_preview.inc','check_arrange_track_focus.inc']
 tracked+=['src/song_repeats.inc']
 tracked+=['src/arrangement_native_material.h']
@@ -21,7 +21,7 @@ tracked+=['src/synth_values.h','src/synth_tracks.h']
 tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
 tracked+=['src/arrange_audio_asset.h']
 tracked+=['src/pattern_manager.inc', 'src/arrange_library_ui.inc', 'check_arrange_library.inc']
-tracked+=['src/arrange_track_record.inc','check_block_titles.inc']
+tracked+=['src/arrange_track_record.inc','check_block_titles.inc','check_block_instrument_ui.inc','check_arrange_zoom.inc']
 digest=lambda:{s:sha(R/s) for s in tracked};before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808');checks=[]
 def run(args):subprocess.run(args,cwd=R,check=True)

@@ -2,7 +2,7 @@ from pathlib import Path
 import hashlib,json,os,subprocess
 R=Path(__file__).resolve().parent;O=R/'build/arrange-audio-player';O.mkdir(parents=True,exist_ok=True)
 c_sources=['src/mixer_buses.c','src/mixer_model.c','src/mixer_meters.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c']
-sources=['src/arrange_audio_player.cc','src/arrange_audio_player.h','src/arrange_audio_asset.h','check_arrange_audio_player.cc',*c_sources];before={f:hashlib.sha256((R/f).read_bytes()).hexdigest() for f in sources};checks=[]
+sources=['src/arrange_audio_player.cc','src/arrange_audio_player.h','src/arrange_audio_window.h','src/arrange_audio_asset.h','check_arrange_audio_player.cc',*c_sources];before={f:hashlib.sha256((R/f).read_bytes()).hexdigest() for f in sources};checks=[]
 for name,cc,flags,runner in [('host','g++',[],[]),('host-asan','g++',['-fsanitize=address,undefined','-fno-sanitize-recover=all'],[]),('arm','aarch64-linux-gnu-g++',[],['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808']),('arm-ubsan','aarch64-linux-gnu-g++',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'],['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808'])]:
  binary=O/name;directory=O/(name+'-assets');directory.mkdir(exist_ok=True)
  objects=[]
