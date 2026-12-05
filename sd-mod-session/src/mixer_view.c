@@ -1561,7 +1561,7 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
     unsigned page=s->synth_cursor%MIXER_SYNTH_PAGES,mod=mixer_view_synth_module(page);
     rect(p,0,0,320,240,BLACK);
     rect(p,2,2,102,26,0xff242424u);text(p,"Back",2,2,102,25,13,WHITE,1);
-    rect(p,108,2,102,26,page==MIXER_SYNTH_KEYS_PAGE?0xff4a3a10u:0xff242424u);text(p,s->synth_shift?(am_synth_record_mode_get&&am_synth_record_mode_get()?"Use MIDI":"Use Audio"):"16 Levels",108,2,102,25,13,s->synth_keys||s->synth_shift?AMBER:WHITE,1);
+    rect(p,108,2,102,26,s->synth_keys_setup?0xff4a3a10u:0xff242424u);text(p,s->synth_shift?(am_synth_record_mode_get&&am_synth_record_mode_get()?"Use MIDI":"Use Audio"):s->synth_keys_setup?"Hide setup":"Key setup",108,2,102,25,13,s->synth_keys||s->synth_shift?AMBER:WHITE,1);
     {char hold[16]="Hold note";
     if(s->synth_hold){static const char*const nn[12]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         unsigned n=s->synth_hold_note;snprintf(hold,sizeof(hold),"Hold %s%d",nn[n%12],(int)(n/12)-1);}
@@ -1594,10 +1594,10 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
     /* bottom: one row of K panels as everywhere; Shift shows the hidden parameter of each knob */
     for(unsigned k=0;k<3;++k){
         int x=(int)k*106,w=k==2?108:106;
-        int idd=mixer_view_synth_slot(s->synth_keys?MIXER_SYNTH_KEYS_PAGE:page,k,0),ids=mixer_view_synth_slot(s->synth_keys?MIXER_SYNTH_KEYS_PAGE:page,k,1);
+        int idd=mixer_view_synth_slot(mixer_view_synth_knob_page(s),k,0),ids=mixer_view_synth_slot(mixer_view_synth_knob_page(s),k,1);
         int id=s->synth_shift?ids:idd;
         char nn[24],vv[16];synth_text(s,id,nn,sizeof nn,vv,sizeof vv);
-        rect(p,x+2,198,w-4,40,s->synth_keys?0xff153e48u:0xff202020u);rect(p,x+2,198,w-4,1,s->synth_shift&&ids>=0?0xffff4747u:LINE);
+        rect(p,x+2,198,w-4,40,s->synth_keys_setup?0xff153e48u:0xff202020u);rect(p,x+2,198,w-4,1,s->synth_shift&&ids>=0?0xffff4747u:LINE);
         text(p,id>=0&&nn[0]?nn:"",x+4,200,ids>=0?w-22:w-8,12,strlen(nn)>14?9:strlen(nn)>11?10:12,GREY,1);
         if(ids>=0)SHIFT_BADGE_COLOURED(p->rect,p->user,x+94,200,s->synth_shift?0xffff4747u:WHITE);
         text(p,id>=0?vv:"-",x+4,214,w-8,19,16,id>=0?AMBER:GREY,1);

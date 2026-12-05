@@ -49,9 +49,10 @@ struct mixer_view_state {
     unsigned input_edit; /* ROUTE: the selected row is being edited with the encoder */
     unsigned input_value; /* Source ROUTE draft, applied by the second DATA click. */
     unsigned input_tuner; /* Input: the full-screen tuner window is open */
-    unsigned synth_pick,synth_prev,synth_transpose,synth_colour,synth_role; unsigned char synth_cols[6]; /* project colour slots: tonic, scale, other, original, V, IV */ /* transpose 0..24 = -12..+12; colour index; prev: page before the 16 Levels settings (B2) */
+    unsigned synth_pick,synth_prev,synth_transpose,synth_colour,synth_role; unsigned char synth_cols[6]; /* project colour slots: tonic, scale, other, original, V, IV */ /* transpose 0..24 = -12..+12; colour index; prev: synth knob page underneath the Keys module */
      /* Loop held: pads 1-3 jump between synth pages */
     unsigned synth_hold,synth_hold_note,synth_page,synth_shift,synth_cursor,synth_keys,synth_layout,synth_root,synth_scale,synth_octave; /* synth_keys: 16 Levels keyboard on pads */ /* trial synth window (Mixer pad 13) */
+    unsigned synth_keys_setup; /* K-only layout overlay; independent of keyboard and open module. */
     double rate;
 };
 /* Loop + pad: synth modules sit on pads 13-16 (bottom row) and 9 (0-based 12..15, 8); -1 for other pads.
@@ -65,6 +66,12 @@ static inline unsigned mixer_view_synth_first_page(unsigned module){static const
 static inline unsigned mixer_view_synth_sibling(unsigned page){static const unsigned char n[MIXER_SYNTH_PAGES]={1,0,3,2,4,6,5,8,7};return n[page%MIXER_SYNTH_PAGES];}
 /* synth param id (0-9), key setting (10-16) or Filter/LFO/Voices id (17-27 = engine param id-6) on a K knob, -1 none */
 float mixer_view_synth_frac(const struct mixer_view_state*s,int id); /* 0..1 position of a synth slot, for K takeover */
+/* Hiding layout knobs keeps the graphic/module and the pad keyboard intact. */
+static inline unsigned mixer_view_synth_knob_page(const struct mixer_view_state*s){
+    if(s->synth_keys_setup)return MIXER_SYNTH_KEYS_PAGE;
+    unsigned page=s->synth_cursor%MIXER_SYNTH_PAGES;
+    return page==MIXER_SYNTH_KEYS_PAGE?(s->synth_prev<MIXER_SYNTH_PAGES&&s->synth_prev!=MIXER_SYNTH_KEYS_PAGE?s->synth_prev:0):page;
+}
 static inline int mixer_view_synth_slot(unsigned page,unsigned knob,unsigned shift)
 {
     /* ids: 0-9 synth, 10-16 keys, 17-27 filter/lfo/voices, 28-41 oscillators/filter env/extras. Often-used on the knob, rarely-used on Shift. */

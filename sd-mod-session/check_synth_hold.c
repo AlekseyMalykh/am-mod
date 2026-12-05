@@ -22,6 +22,21 @@ int main(void){
  assert(!am_synth_keys_get()&&!view(c).synth_page&&!view(c).synth_keys);
  am_synth_param_set(2,0);am_synth_param_set(3,0);am_synth_param_set(4,127);am_synth_param_set(5,0);am_synth_param_set(6,127);am_synth_param_set(1,127);am_synth_param_set(8,0);
  pad(c,8,1);pad(c,8,0);button(c,MIXER_LEVELS);assert(view(c).synth_page&&view(c).synth_keys);
+ assert(view(c).synth_cursor==0&&view(c).synth_keys_setup);
+ pad(c,0,1);assert(render(30)>.1f);
+ button(c,MIXER_B2);assert(view(c).synth_keys&&am_synth_keys_get()&&view(c).synth_cursor==0&&!view(c).synth_keys_setup&&render(10)>.1f);
+ unsigned layout,root,scale,octave,transpose;am_synth_keys_get_cfg(&layout,&root,&scale,&octave,&transpose,NULL);
+ cc(c,0x10,96);assert(am_synth_param_get(0)==3&&view(c).synth_transpose==transpose&&view(c).synth_layout==layout);
+ assert(mixer_control_reset(c,0x10,0,mixer_control_ticket(c))&&am_synth_param_get(0)==0&&view(c).synth_transpose==transpose);
+ uint64_t setup_ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,setup_ticket);cc(c,0x10,96);
+ assert(am_synth_param_get(22)==3&&view(c).synth_layout==layout);assert(mixer_control_reset(c,0x10,1,setup_ticket)&&am_synth_param_get(22)==0);mixer_control_button(c,MIXER_SHIFT,0,setup_ticket);
+ button(c,MIXER_B2);assert(view(c).synth_cursor==0&&view(c).synth_keys_setup&&view(c).synth_keys&&render(10)>.1f);
+ cc(c,0x10,127);assert(view(c).synth_transpose==48&&am_synth_param_get(0)==0);assert(mixer_control_reset(c,0x10,0,setup_ticket)&&view(c).synth_transpose==24);
+ button(c,MIXER_B2);button(c,MIXER_BANK_NEXT);assert(view(c).synth_cursor==2&&view(c).synth_keys);cc(c,0x10,30);assert(am_synth_param_get(2)==30);
+ button(c,MIXER_B2);button(c,MIXER_B2);assert(view(c).synth_cursor==2&&view(c).synth_keys&&render(10)>.1f);
+ pad(c,0,0);assert(render(40)<1e-6f);am_synth_param_set(2,0);
+ button(c,MIXER_LEVELS);assert(!am_synth_keys_get());button(c,MIXER_LEVELS);assert(am_synth_keys_get()&&view(c).synth_cursor==2&&view(c).synth_keys_setup);button(c,MIXER_B2);assert(view(c).synth_cursor==2);
+ puts("PASS Synth key setup: B2 changes only K overlay, keeps module, real DSP and held pads alive; visible knobs own K/Shift K and defaults; physical 16 Levels still switches keyboard");
  pad(c,0,1);assert(render(30)>.1f);button(c,MIXER_B3);pad(c,0,0);assert(view(c).synth_hold&&render(40)>.1f);
  for(unsigned n=0;n<5;++n){pad(c,0,1);pad(c,0,0);assert(render(30)>.1f&&view(c).synth_hold);}
  am_synth_note(48,100,1);assert(render(10)>.1f);am_synth_note(48,0,0);assert(render(40)>.1f&&view(c).synth_hold); /* External MIDI Note Off at the held pitch. */

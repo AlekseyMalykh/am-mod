@@ -10,6 +10,9 @@
 static unsigned fixture_input_mode;
 unsigned rear_setting(unsigned ch,unsigned field){return field==REAR_MODE?fixture_input_mode:legacy_view_rear_setting(ch,field);}
 static unsigned mix_labels,choice_probe,choice_left,choice_right;
+static unsigned keys_probe,keys_hide,keys_show,keys_transpose,keys_wave;
+static uint64_t keys_body_hash;
+static void key_hash(uint64_t v){keys_body_hash=(keys_body_hash^v)*UINT64_C(1099511628211); }
 static int selected_input=1;
 int rear_native_source(void){return selected_input;}
 static unsigned compare_strip;
@@ -17,9 +20,11 @@ static uint64_t strip_hash;
 static void hash_number(uint64_t value){strip_hash=(strip_hash^value)*UINT64_C(1099511628211);}
 static void hash_geometry(int x,int y,int w,int h,uint32_t colour){hash_number((unsigned)x);hash_number((unsigned)y);hash_number((unsigned)w);hash_number((unsigned)h);hash_number(colour);}
 static unsigned input_spectrum,source_layout_probe,left_rail,right_meter,pan_knob,output_knob;
-static void source_rect(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==112){if(x==160)++choice_left;if(x==298)++choice_right;}if(compare_strip&&x<80&&y>=36&&y<198){hash_number(1);hash_geometry(x,y,w,h,colour);}if(colour==0xff386477u)++input_spectrum;if(source_layout_probe){if(x==20&&y==106&&w==5&&h==86)++left_rail;if(x==111&&w==156&&h==12)++right_meter;}r(u,x,y,w,h,colour);}
+static void source_rect(void*u,int x,int y,int w,int h,uint32_t colour){if(keys_probe&&y>=32&&y<198){key_hash(1);key_hash(x);key_hash(y);key_hash(w);key_hash(h);key_hash(colour);}if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==112){if(x==160)++choice_left;if(x==298)++choice_right;}if(compare_strip&&x<80&&y>=36&&y<198){hash_number(1);hash_geometry(x,y,w,h,colour);}if(colour==0xff386477u)++input_spectrum;if(source_layout_probe){if(x==20&&y==106&&w==5&&h==86)++left_rail;if(x==111&&w==156&&h==12)++right_meter;}r(u,x,y,w,h,colour);}
 static void source_text(void*u,const char*text,int x,int y,int w,int h,unsigned size,uint32_t ink,int centre){
  if(!strcmp(text,"L+R Mix"))++mix_labels;
+ if(keys_probe&&y>=32&&y<198){key_hash(2);key_hash(x);key_hash(y);key_hash(w);key_hash(h);key_hash(ink);key_hash(size);for(const char*q=text;*q;++q)key_hash((unsigned char)*q);}
+ if(keys_probe){keys_hide+=!strcmp(text,"Hide setup");keys_show+=!strcmp(text,"Key setup");if(y==200){keys_transpose+=!strcmp(text,"Transpose16");keys_wave+=!strcmp(text,"Wave");}}
  if(compare_strip&&x<80&&y>=36&&y<198){hash_number(2);hash_geometry(x,y,w,h,ink);hash_number(size);hash_number((unsigned)centre);for(const char*q=text;*q;++q)hash_number((unsigned char)*q);hash_number(0);}
  if(source_layout_probe&&y==200){if(x<106&&(!strcmp(text,"Balance")||!strcmp(text,"Pan")))++pan_knob;if(x>=106&&x<213&&!strcmp(text,"Output"))++output_knob;}
  t(u,text,x,y,w,h,size,ink,centre);
@@ -45,6 +50,10 @@ int main(int argc,char**argv){
  s.source_page=2;s.source_tab=2;s.page=MIXER_OVERVIEW;s.master=0;s.fx_parameters=0;s.cursor=1;
  choice_probe=1;for(unsigned value=0;value<=2;++value){s.input_edit=1;s.input_value=value;choice_left=choice_right=0;mixer_view_paint(&s,&painter);assert(choice_left==(value>0)&&choice_right==(value<2));}
  s.input_edit=0;choice_left=choice_right=0;mixer_view_paint(&s,&painter);assert(!choice_left&&!choice_right);choice_probe=0;
+ s.source_page=0;s.synth_page=1;s.synth_keys=1;s.synth_shift=0;s.synth_cursor=0;s.synth_keys_setup=0;keys_probe=1;
+ keys_body_hash=0;keys_hide=keys_show=keys_transpose=keys_wave=0;paint_trace(argv[1],"synth-playing-setup-hidden",&s,&painter);assert(keys_show==1&&!keys_hide&&keys_wave==1&&!keys_transpose);
+ uint64_t unchanged_body=keys_body_hash;keys_body_hash=0;s.synth_keys_setup=1;keys_hide=keys_show=keys_transpose=keys_wave=0;paint_trace(argv[1],"synth-playing-setup-visible",&s,&painter);assert(keys_hide==1&&!keys_show&&keys_transpose==1&&!keys_wave&&keys_body_hash==unchanged_body);keys_probe=0;
+ puts("PASS Synth painter: playing keys with hidden setup shows synth knobs; visible setup shows key knobs and B2 Hide setup; main module drawing remains identical");
  puts("PASS finite choice painter: first/right, middle/both, last/left, inactive/none; bounded text");
  puts("PASS source MIX/FX/Route and EQ painter fit 320x240; quiet right-only Input FX EQ draws an input spectrum, including bypass");return 0;
 }
