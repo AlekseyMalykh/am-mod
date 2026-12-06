@@ -74,6 +74,15 @@ extern uint64_t am_synth_pad_info(unsigned,unsigned*) __attribute__((weak));
 extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
 extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+static int sample_synth_keyboard_midi(void){
+#ifdef MPC_MULTI_INPUT_STAGE3
+    /* Sample captures source-0 audio even when Arrange/Seq prefers MIDI. */
+    if(sample_record_ui_active()&&!sample_record_ui_arranging())return 0;
+#endif
+    return am_synth_record_mode_get&&!am_synth_record_mode_get();
+}
+#endif
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
     if(sample_record_ui_pads_source())return 0;
@@ -3181,7 +3190,7 @@ static void pad_event(void *event)
     }
 #endif
     /* Capture paired releases even after leaving the keyboard or changing record type. */
-    if((sample_synth_midi_pads&bit)||(synth_keys_on_screen()&&am_synth_record_mode_get&&!am_synth_record_mode_get())){
+    if((sample_synth_midi_pads&bit)||(synth_keys_on_screen()&&sample_synth_keyboard_midi())){
         unsigned pitch=60;if(am_synth_pad_info)am_synth_pad_info(pad,&pitch);
         if(down){unsigned velocity=FIELD(msg,2,unsigned char)&127u;workflow_synth_pad_queue(pad,pitch,velocity?velocity:100,1);sample_synth_midi_pads|=bit;}
         if(up){workflow_synth_pad_queue(pad,pitch,0,0);sample_synth_midi_pads&=~bit;}

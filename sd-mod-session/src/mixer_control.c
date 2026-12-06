@@ -39,6 +39,9 @@ extern void am_synth_keys_set(int) __attribute__((weak));
 extern unsigned rear_setting(unsigned,unsigned) __attribute__((weak));
 extern int rear_set_setting(unsigned,unsigned,unsigned) __attribute__((weak));
 extern int sample_record_mix_set(unsigned,unsigned,float) __attribute__((weak));
+extern int sample_record_mix_snapshot(struct mixer_project*,int*) __attribute__((weak));
+extern unsigned sample_record_ui_record_tap(void) __attribute__((weak));
+extern int sample_record_ui_record_tap_set(unsigned) __attribute__((weak));
 extern int rear_native_source(void) __attribute__((weak));
 extern unsigned input_fx_mode(void) __attribute__((weak));
 extern void input_fx_set_mode(unsigned) __attribute__((weak));
@@ -506,7 +509,9 @@ static int source_mode_apply(struct mixer_control*c,unsigned mode){
  source_mode(c,mode!=0);return 1;
 }
 static unsigned source_route_value(const struct mixer_control*c,unsigned id){
- unsigned row=c->view.cursor;
+ unsigned row=mixer_view_source_route_row(c->view.cursor,c->view.source_page==1);
+ if(row==4){float db=-96;return rear_native_threshold&&rear_native_threshold(&db)&&db> -96?(unsigned)lroundf(fmaxf(0,fminf(60,db+60)))+1:0;}
+ if(row==5)return sample_record_ui_record_tap?sample_record_ui_record_tap():1;
  if(!row)return c->desired.source_output[id];
  if(c->view.source_page!=1&&row==1)return source_mode_choice(c);
  if(row==3)return source_input_choice(rear_native_source?rear_native_source():-1);
@@ -514,8 +519,10 @@ static unsigned source_route_value(const struct mixer_control*c,unsigned id){
  return id==SOURCE_SYNTH?c->desired.source_monitor[id]!=0:monitor>=0?(unsigned)monitor:c->desired.source_monitor[id]?2u:0u;
 }
 static int source_route_apply(struct mixer_control*c,unsigned id){
- unsigned row=c->view.cursor,value=c->view.input_value;
+ unsigned row=mixer_view_source_route_row(c->view.cursor,c->view.source_page==1),value=c->view.input_value;
  if(value==c->source_original)return 1;
+ if(row==4)return rear_native_threshold_set&&rear_native_threshold_set(value?(float)value-61:-96);
+ if(row==5)return sample_record_ui_record_tap_set&&sample_record_ui_record_tap_set(value);
  if(!row){c->desired.source_output[id]=(unsigned char)value;changed(c);}
  else if(c->view.source_page!=1&&row==1)return source_mode_apply(c,value);
  else if(row==3){if(!rear_native_source_set||!rear_native_source_set(source_input_id(value))){c->message="Stop recording to change input";return 0;}if(input_fx_set_mode)input_fx_set_mode(1);}
@@ -566,9 +573,9 @@ static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset
         else source_monitor_set(c,id,reset?1:value>=64);
     }else if(cc==0x64&&!reset){int delta=value>64?(int)value-128:value==64?0:(int)value;
         if(c->view.source_tab==2){if(c->view.input_edit){
-            unsigned maximum=!c->view.cursor?8:c->view.source_page==1?1:2;
+            unsigned maximum=mixer_view_source_route_max(c->view.cursor,c->view.source_page==1);
             int next=(int)c->view.input_value+delta;c->view.input_value=(unsigned)(next<0?0:next>(int)maximum?(int)maximum:next);
-        }else{int row=(int)c->view.cursor+(delta>0?1:delta<0?-1:0),last=c->view.source_page==1?1:3;c->view.cursor=(unsigned)(row<0?0:row>last?last:row);}}
+        }else{int row=(int)c->view.cursor+(delta>0?1:delta<0?-1:0),last=c->view.source_page==1?1:5;c->view.cursor=(unsigned)(row<0?0:row>last?last:row);}}
         else if(c->view.cursor==PARAM_PAN){m->pan=fmaxf(-1,fminf(1,m->pan+delta*.02f));changed(c);}
         else {m->level_db=step_level(m->level_db,delta);changed(c);}
     }
@@ -1103,6 +1110,18 @@ static void rear_custom_monitor_on(void){
 }
 const char*mixer_input_row_apply(unsigned row,int delta,int mode,unsigned value)
 {
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(row==4){unsigned cur=sample_record_ui_record_tap?sample_record_ui_record_tap():1;int next=mode==2?1:mode==1?(int)(value*3/128):(int)cur+delta;next=next<0?0:next>2?2:next;return sample_record_ui_record_tap_set&&sample_record_ui_record_tap_set((unsigned)next)?NULL:"Stop recording to change Record tap";}
+#endif
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(row==6){struct mixer_project p;int pending=0;if(!sample_record_mix_snapshot||!sample_record_mix_snapshot(&p,&pending)||pending)return "Wait for Mixer settings";
+        int cur=p.source_split?(rear_setting&&rear_setting(0,REAR_MODE)==REAR_MIX?2:1):0;
+        int next=mode==2?0:mode==1?(int)(value*3/128):cur+delta;next=next<0?0:next>2?2:next;
+        if(rear_native_busy&&rear_native_busy())return "Stop recording to change input mode";
+        if(rear_set_setting&&!rear_set_setting(0,REAR_MODE,next==2?REAR_MIX:next?REAR_DUAL:REAR_STEREO))return "Input mode unavailable";
+        return sample_record_mix_set&&sample_record_mix_set(0,3,next!=0)?NULL:"Input mode unavailable";
+    }
+#endif
     if(row>=9&&row<=14){
         if(input_kind()!=1||!rear_setting||!rear_set_setting)return "Select Rear input";
         unsigned ch=(row-9)/3,column=(row-9)%3;
@@ -1122,6 +1141,10 @@ const char*mixer_input_row_apply(unsigned row,int delta,int mode,unsigned value)
     if(row==7){
         float cur=-40.f;if(!rear_native_threshold||!rear_native_threshold(&cur)||!rear_native_threshold_set)return "Threshold: not available";
         float next=mode==2?-40.f:mode==1?-60.f+(float)value*60.f/127.f:cur+(float)delta;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        int choice=cur<=-96?0:(int)lroundf(fmaxf(0,fminf(60,cur+60)))+1;
+        choice=mode==2?21:mode==1?(int)(value*62/128):choice+delta;choice=choice<0?0:choice>61?61:choice;next=choice?(float)choice-61:-96;
+#endif
         return rear_native_threshold_set(next)?NULL:"Threshold: not available";
     }
     if(row==3&&music_rec_get&&music_rec_get(0)!=1)return "Record track: set Record via to Track";
@@ -1140,15 +1163,19 @@ const char*mixer_input_row_apply(unsigned row,int delta,int mode,unsigned value)
         else if(mode==1)next=value*n/128;
         else{int v=(int)cur+delta;next=(unsigned)(v<0?0:v>(int)n-1?(int)n-1:v);}
         music_rec_set(f,next);
-    }else if(row==5){
+    }else if(row==5||row==15){
         /* Source: Mic, Rear, USB, Resample (stock Input Config) and Synth, in one list. */
         if(!input_fx_set_mode||!input_fx_mode||!rear_native_source)return NULL;
         static const int native_src[4]={0,1,5,4};
         int src=rear_native_source(),fxm=(int)input_fx_mode(),cur=-1;
         if(fxm==2)cur=4;else if(src==6||src==7)cur=2;else for(int i=0;i<4;++i)if(native_src[i]==src)cur=i;
         if(cur<0)cur=0;
-        int next=mode==2?0:mode==1?(int)(value*5/128):cur+delta;
-        next=next<0?0:next>4?4:next;
+        int maximum=4;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        if(row==5){maximum=2;cur=(int)source_input_choice(src);}
+#endif
+        int next=mode==2?0:mode==1?(int)(value*(unsigned)(maximum+1)/128):cur+delta;
+        next=next<0?0:next>maximum?maximum:next;
         if(next==4){if(!rear_native_use_synth||!rear_native_use_synth())return "Source: stop recording first";}
         else{
             int want=native_src[next];if(want==5&&(src==6||src==7))want=src; /* keep the USB L/R choice */

@@ -1112,6 +1112,8 @@ static void route_connections(const struct mixer_view_state*s,const struct resam
          8,185,304,12,10,s->message&&*s->message?AMBER:GREY,0);
 }
 extern unsigned music_rec_get(unsigned field) __attribute__((weak));
+extern unsigned sample_record_ui_record_tap(void) __attribute__((weak));
+extern int sample_record_mix_snapshot(struct mixer_project*,int*) __attribute__((weak));
 static void rec_values(unsigned*point,unsigned*track,unsigned*wet)
 {
     *point=music_rec_get?music_rec_get(0):0;*track=music_rec_get?music_rec_get(1):0;*wet=music_rec_get?music_rec_get(2):1;
@@ -1157,12 +1159,23 @@ static void route_row(const struct mixer_view_state*s,unsigned row,char*lab,unsi
     case 2:snprintf(lab,labn,"Record via");snprintf(val,valn,"%s",via[point]);break;
     case 3:snprintf(lab,labn,"Record track");
         if(point==1)snprintf(val,valn,"Track %c",'A'+track);else snprintf(val,valn,"-");break;
-    case 4:snprintf(lab,labn,"Record FX");snprintf(val,valn,"%s",wet?"Wet":"Dry");break;
-    case 5:{unsigned m=input_fx_mode?input_fx_mode():1;int src=rear_native_source?rear_native_source():-1;snprintf(lab,labn,"Source");
+    case 4:
+#ifdef MPC_MULTI_INPUT_STAGE3
+        {static const char*names[]={"Dry","Source FX","Track FX"};unsigned tap=sample_record_ui_record_tap?sample_record_ui_record_tap():1;snprintf(lab,labn,"Record tap");snprintf(val,valn,"%s",names[tap<3?tap:1]);break;}
+#else
+        snprintf(lab,labn,"Record FX");snprintf(val,valn,"%s",wet?"Wet":"Dry");break;
+#endif
+    case 15:case 5:{unsigned m=input_fx_mode?input_fx_mode():1;int src=rear_native_source?rear_native_source():-1;snprintf(lab,labn,row==15?"Native source":"Input");
         snprintf(val,valn,"%s",m==2?"Synth":src==0?"Mic":src==1?"Rear":(src==5||src==6||src==7)?"USB":src==4?"Resample":"?");if(m!=2&&src!=0&&src!=1&&src!=5&&src!=4&&src!=6&&src!=7)snprintf(val,valn,"Src #%d",src);break;}
     case 8:snprintf(lab,labn,"MIDI In >");val[0]=0;break;
     case 7:{float db;snprintf(lab,labn,"Threshold");if(rear_native_threshold&&rear_native_threshold(&db))snprintf(val,valn,"%.0f dB",(double)db);else snprintf(val,valn,"--");break;}
-    default:{int us=rear_native_source?rear_native_source():-1;
+    default:{
+#ifdef MPC_MULTI_INPUT_STAGE3
+        struct mixer_project p;int wait=0;static const char*names[]={"Stereo","L+R Split","L+R Mix"};unsigned common_mode=0;
+        if(sample_record_mix_snapshot&&sample_record_mix_snapshot(&p,&wait))common_mode=p.source_split?(rear_setting&&rear_setting(0,REAR_MODE)==REAR_MIX?2:1):0;
+        snprintf(lab,labn,"Input mode");snprintf(val,valn,"%s",names[common_mode]);break;
+#endif
+        int us=rear_native_source?rear_native_source():-1;
         if(us==5||us==6||us==7){snprintf(lab,labn,"USB mode");snprintf(val,valn,"%s",us==6?"Left":us==7?"Right":"Stereo");break;}
         unsigned mode=rear_setting?rear_setting(0,REAR_MODE):0;if(mode>REAR_MIX)mode=0;
         snprintf(lab,labn,"Rear mode");snprintf(val,valn,"%s",modes[mode]);}
@@ -1200,9 +1213,21 @@ static void input_route_rows(const struct mixer_view_state*s,const struct resamp
         if(edit&&!locked){int current=0,maximum=0;
             if(id==1){current=rear_native_monitor?rear_native_monitor():0;maximum=2;}
             else if(id>=2&&id<=4){current=id==2?(int)point:id==3?(int)track:(int)wet;maximum=id==2?2:id==3?7:1;}
-            else if(id==5){int src=rear_native_source?rear_native_source():0;current=input_fx_mode&&input_fx_mode()==2?4:src==1?1:src==5||src==6||src==7?2:src==4?3:0;maximum=4;}
+            else if(id==5||id==15){int src=rear_native_source?rear_native_source():0;current=input_fx_mode&&input_fx_mode()==2?4:src==1?1:src==5||src==6||src==7?2:src==4?3:0;maximum=4;
+#ifdef MPC_MULTI_INPUT_STAGE3
+                if(id==5){current=(int)source_input_choice(src);maximum=2;}
+#endif
+            }
             else if(id==6){int src=rear_native_source?rear_native_source():0;current=kind==2?(src==6?1:src==7?2:0):(int)(rear_setting?rear_setting(0,REAR_MODE):0);maximum=kind==2?2:4;}
-            else if(id==7){float db=-60;if(rear_native_threshold)rear_native_threshold(&db);current=(int)lroundf(db)+60;maximum=60;}
+#ifdef MPC_MULTI_INPUT_STAGE3
+            if(id==6){struct mixer_project p;int wait=0;current=0;if(sample_record_mix_snapshot&&sample_record_mix_snapshot(&p,&wait))current=p.source_split?(rear_setting&&rear_setting(0,REAR_MODE)==REAR_MIX?2:1):0;maximum=2;}
+            if(id==4){current=sample_record_ui_record_tap?(int)sample_record_ui_record_tap():1;maximum=2;}
+#endif
+            else if(id==7){float db=-60;if(rear_native_threshold)rear_native_threshold(&db);current=(int)lroundf(db)+60;maximum=60;
+#ifdef MPC_MULTI_INPUT_STAGE3
+                current=db<=-96?0:(int)lroundf(fmaxf(0,fminf(60,db+60)))+1;maximum=61;
+#endif
+            }
             else if(id>=9&&id<=14){unsigned field=(id-9)%3;current=(int)(rear_setting?rear_setting((id-9)/3,field==0?REAR_LEVEL:field==1?REAR_PAN:REAR_MONITOR):0);maximum=field==2?1:100;}
             ui_choice_arrows(p,196,y,rw-111,rh,ui_choice_directions(current,0,maximum),AMBER);
         }
@@ -1644,16 +1669,18 @@ static void source_channel_view(const struct mixer_view_state*s,const struct res
 #endif
     text(p,id>=SOURCE_REAR_L?"MONO":"STEREO",239,46,69,17,11,GREY,1);
 #ifdef MPC_MULTI_INPUT_STAGE2
-    if(s->source_tab==2){unsigned rows=s->source_page==1?2:4;
-        for(unsigned row=0;row<rows;++row){int y=77+(int)row*23;rect(p,10,y,300,22,row==s->cursor?SELECTED:PANEL);
-            const char*label=row==0?"Output":rows==4&&row==1?"Input mode":row==3?"Source (L+R)":"Monitor";
+    if(s->source_tab==2){unsigned rows=s->source_page==1?2:6;
+        for(unsigned row=0;row<rows;++row){unsigned field=mixer_view_source_route_row(row,s->source_page==1);int h=rows>2?18:23,y=77+(int)row*h;rect(p,10,y,300,h-1,row==s->cursor?SELECTED:PANEL);
+            const char*label=field==0?"Output":field==1&&rows>2?"Input mode":field==3?"Input":field==4?"Threshold":field==5?"Record tap":"Monitor";
             unsigned editing=s->input_edit&&row==s->cursor;
-            if(row==0){unsigned dest=editing?s->input_value:s->project->source_output[id];if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");}
-            else if(rows==4&&row==1){static const char*const modes[]={"Stereo","L+R Split","L+R Mix"};unsigned mode=editing?s->input_value:!s->project->source_split?0:rear_setting(0,REAR_MODE)==REAR_MIX?2:1;snprintf(value,sizeof value,"%s",modes[mode<3?mode:0]);}
-            else if(row==3)snprintf(value,sizeof value,"%s",source_input_name(editing?source_input_id(s->input_value):rear_native_source?rear_native_source():-1));
+            if(field==0){unsigned dest=editing?s->input_value:s->project->source_output[id];if(dest)snprintf(value,sizeof value,"Track %c",'A'+dest-1);else snprintf(value,sizeof value,"Master");}
+            else if(rows>2&&field==1){static const char*const modes[]={"Stereo","L+R Split","L+R Mix"};unsigned mode=editing?s->input_value:!s->project->source_split?0:rear_setting(0,REAR_MODE)==REAR_MIX?2:1;snprintf(value,sizeof value,"%s",modes[mode<3?mode:0]);}
+            else if(field==3)snprintf(value,sizeof value,"%s",source_input_name(editing?source_input_id(s->input_value):rear_native_source?rear_native_source():-1));
+            else if(field==4){float db=-96;unsigned choice=editing?s->input_value:rear_native_threshold&&rear_native_threshold(&db)&&db> -96?(unsigned)lroundf(fmaxf(0,fminf(60,db+60)))+1:0;if(choice)snprintf(value,sizeof value,"%d dB",(int)choice-61);else snprintf(value,sizeof value,"Off");}
+            else if(field==5){static const char*const taps[]={"Dry","Source FX","Track FX"};unsigned tap=editing?s->input_value:sample_record_ui_record_tap?sample_record_ui_record_tap():1;snprintf(value,sizeof value,"%s",taps[tap<3?tap:1]);}
             else if(editing)snprintf(value,sizeof value,"%s",s->source_page==1?(s->input_value?"On":"Off"):s->input_value==2?"On":s->input_value?"Auto":"Off");else snprintf(value,sizeof value,"%s",monitor_name);
-            text(p,label,17,y+2,135,21,14,WHITE,0);text(p,value,157+(editing?10:0),y+2,145-(editing?20:0),21,14,editing?AMBER:WHITE,1);
-            if(editing)ui_choice_arrows(p,157,y+2,145,21,ui_choice_directions((int)s->input_value,0,!row?8:s->source_page==1?1:2),AMBER);
+            text(p,label,17,y+1,135,h-2,12,WHITE,0);text(p,value,157+(editing?10:0),y+1,145-(editing?20:0),h-2,12,editing?AMBER:WHITE,1);
+            if(editing)ui_choice_arrows(p,157,y+1,145,h-2,ui_choice_directions((int)s->input_value,0,(int)mixer_view_source_route_max(row,s->source_page==1)),AMBER);
         }
     }else {
 #endif

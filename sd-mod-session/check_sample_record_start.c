@@ -13,7 +13,9 @@
 static unsigned engine,stops,mode_auto,mode_button,start_grey,start_white,stop_red;
 static unsigned synth_audio_labels;
 static const char*engine_directory;
-int rear_native_threshold(float*db){*db=-120.f;return 1;}
+static float threshold_db=-120.f;
+int rear_native_threshold(float*db){*db=threshold_db;return 1;}
+int rear_native_threshold_set(float db){threshold_db=db;return 1;}
 int sample_record_native_start(const struct sample_record_config*c,unsigned mask){
  if(engine){if(!sample_record_begin(engine_directory,c))return 0;}
  return legacy_native_start(c,mask);
@@ -50,7 +52,7 @@ int main(int argc,char**argv){
  audio(0);audio(.000001f);assert(sample_record_state()==SAMPLE_RECORD_WAITING&&!sample_record_frames());audio(.01f);assert(sample_record_state()==SAMPLE_RECORD_RUNNING&&sample_record_frames()==48);
  sample_record_ui_paint(&painter);assert(stop_red);button(0x0e);save_take();assert(starts==2);
  /* Explicit Threshold is retained across another selected pad, including after a handoff. */
- sample_record_ui_control(0x12,127,0);button(0x0c);for(unsigned i=0;i<4;++i)sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,41,0);button(0x6f);button(0x0c);
+ sample_record_ui_control(0x12,127,0);button(0x0c);choose_setting("Threshold");button(0x6f);sample_record_ui_control(0x64,41,0);button(0x6f);button(0x0c);
  sample_record_ui_reset(2,0);sample_record_ui_tick(1);assert(starts==2);sample_record_ui_pad(7,1);sample_record_ui_tick(1);wait_record(SAMPLE_RECORD_WAITING);assert(starts==3&&fabsf(started.threshold-.1f)<.00001f);
  audio(.01f);assert(sample_record_state()==SAMPLE_RECORD_WAITING&&!sample_record_frames());audio(.2f);sample_record_ui_pad(8,1);finish_handoff();assert(starts==4&&fabsf(started.threshold-.1f)<.00001f&&started.row[1].pad==8);
  audio(0);audio(.01f);assert(sample_record_state()==SAMPLE_RECORD_WAITING&&!sample_record_frames());audio(.2f);button(0x0e);save_take();
@@ -58,7 +60,7 @@ int main(int argc,char**argv){
  sample_record_ui_control(0x12,127,0);sample_record_ui_tick(0);sample_record_ui_tick(1);unsigned before=starts;assert(!native_busy);
  sample_record_ui_pad(9,1);sample_record_ui_paint(&painter);assert(mode_button&&start_white);button(0x0e);assert(starts==before+1&&started.threshold==0);wait_record(SAMPLE_RECORD_WAITING);audio(0);assert(sample_record_state()==SAMPLE_RECORD_RUNNING&&sample_record_frames()==64);button(0x0e);save_take();
  /* Three sources: choose every destination before Auto can arm. */
- button(0x0c);for(unsigned i=0;i<5;++i)sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_tick(1);assert(model.source_split);
+ button(0x0c);choose_setting("Input mode");button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_tick(1);assert(model.source_split);
  sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);button(0x0c);assert(sample_record_ui_synth_enabled());
  sample_record_ui_tick(0);sample_record_ui_tick(1);sample_record_ui_reset(2,0);before=starts;sample_record_ui_tick(1);assert(starts==before);
  sample_record_ui_pad(10,1);sample_record_ui_tick(1);assert(starts==before);sample_record_ui_pad(11,1);sample_record_ui_tick(1);assert(starts==before);sample_record_ui_pad(12,1);sample_record_ui_tick(1);assert(starts==before+1&&started.row[0].pad==10&&started.row[1].pad==11&&started.row[2].pad==12);wait_record(SAMPLE_RECORD_WAITING);
@@ -72,8 +74,9 @@ int main(int argc,char**argv){
  puts("PASS Sample audio count-in: shared 3/4 meter, no backend/WAV before count end, Stop cancels, resume starts once and records audio");
  /* Regression: an Arrange/Seq MIDI preference must not hide Synth Audio. */
  synth_record_mode=0;sample_record_ui_tick(0);sample_record_ui_tick(1);sample_record_ui_paint(&painter);assert(synth_audio_labels);
+ button(0x0c);choose_setting("Synth audio");button(0x6f);sample_record_ui_control(0x64,127,0);button(0x6f);button(0x0c);
  for(unsigned i=0;i<4;++i)sample_record_ui_control(0x64,127,0);
- button(0x6f);sample_record_ui_tick(1);assert(synth_record_mode==1&&sample_record_ui_synth_enabled());
+ button(0x6f);sample_record_ui_tick(1);assert(synth_record_mode==0&&sample_record_ui_synth_enabled());
  sample_record_ui_control(0x12,127,0);sample_record_ui_pad(13,1);button(0x0e);wait_record(SAMPLE_RECORD_WAITING);
  assert(started.row[0].enabled&&!started.row[1].enabled&&!started.row[2].enabled&&started.row[0].source==0);
  audio(.2f);button(0x0e);wait_record(SAMPLE_RECORD_READY);

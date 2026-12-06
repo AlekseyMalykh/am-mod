@@ -56,6 +56,23 @@ static void r(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&c
 static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strcmp(s,"To Seq");recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
 static void button(unsigned code){assert(sample_record_ui_button(code,1));assert(sample_record_ui_button(code,0));}
 static void shifted(unsigned code){assert(sample_record_ui_button_at(code,1,1));assert(sample_record_ui_button_at(code,0,1));}
+/* Navigate by the visible label rather than a stale menu row number. */
+static char selected_setting[40];static int selected_setting_y=-1;
+static void setting_rect(void*u,int x,int y,int w,int h,uint32_t colour){r(u,x,y,w,h,colour);if(x==8&&colour==0xff283440u)selected_setting_y=y;}
+static void setting_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){t(u,s,x,y,w,h,size,colour,centre);if(x==15&&y==selected_setting_y)snprintf(selected_setting,sizeof selected_setting,"%s",s);}
+static void choose_setting(const char*label){
+ struct resample_painter painter={NULL,setting_rect,setting_text};
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<16;++i){selected_setting[0]=0;selected_setting_y=-1;sample_record_ui_paint(&painter);if(!strcmp(selected_setting,label))return;sample_record_ui_control(0x64,1,0);}
+ fprintf(stderr,"Missing recorder setting: %s\n",label);assert(0);
+}
+static void arrange_enable_all(void){
+ for(unsigned i=0;i<5;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<3;++i){struct sample_record_arrange_preview p;sample_record_ui_preview(&p);unsigned sources=0;for(unsigned g=0;g<p.count;++g)sources|=p.group[g].sources;
+  if(!(sources&(1u<<(i?i+1:0))))shifted(0x6f);
+  if(i<2)sample_record_ui_control(0x64,1,0);
+ }
+}
 static uint64_t reserved_pads[2];
 int pt_arr_audio_reserved(uint64_t out[2]){out[0]=reserved_pads[0];out[1]=reserved_pads[1];return 1;}
 static void finish_fixture(void){native_busy=0;done=1;sample_record_ui_tick(1);}
@@ -72,7 +89,7 @@ int main(int argc,char**argv){
  sample_record_ui_control(0x64,127,0);button(0x6f);button(0x0c);choice_probe=0;
  puts("PASS Recorder choice arrows follow real encoder: first/right, middle/both, last/left");
  /* Enable split inputs and Synth using the real staged settings. */
- button(0x0c);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_tick(1);
+ button(0x0c);choose_setting("Input mode");button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_tick(1);
  sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);button(0x0c);assert(sample_record_ui_synth_enabled()&&model.source_split);
  sample_record_ui_tick(0);sample_record_ui_tick(1);
  /* MIDI adds a virtual Synth route row. Leaving that page must clamp the row before a pad press. */
@@ -89,7 +106,7 @@ int main(int argc,char**argv){
  sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x12,7,0);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,7,0);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,7,0);button(0x0e);assert(sample_record_groups(&started,(unsigned[3]){0})==1);finish_fixture();
  sample_record_ui_reset(2,0);button(0x0c);sample_record_ui_tick(0);sample_record_ui_tick(1);
  /* Arrange: pads independent of lanes; reject occupied/reserved pads and cross-lane pad aliasing. */
- sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);shifted(0x0d);sample_record_ui_control(0x12,2,1);assert(strstr(sample_record_ui_notice(),"occupied"));
+ synth_record_mode=1;sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);shifted(0x0d);sample_record_ui_control(0x12,2,1);assert(strstr(sample_record_ui_notice(),"occupied"));
  sample_record_ui_control(0x12,12,1);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,12,1);unsigned before=starts;assert(!sample_record_ui_start_take()&&starts==before&&strstr(sample_record_ui_notice(),"Separate"));
  sample_record_ui_reset(2,1);assert(sample_record_ui_start_take());assert(started.row[0].pad==12&&started.row[1].pad!=12&&started.row[2].pad!=12&&started.to_arrange);sample_record_ui_paint(&painter);native_busy=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);
  /* Explicit Auto Arm needs a deliberate B3 press and waits for input. */
@@ -113,10 +130,9 @@ int main(int argc,char**argv){
   sample_record_ui_paint(&painter);assert(keyboard_controls==controls+3&&keyboard_paints==paints+1&&!memcmp(&model,&unchanged,sizeof model));assert(sample_record_ui_reset(0,0));keys=0;}
  /* The real Settings selector controls actual audio allocation, not only the preview. */
  native_busy=0;synth_record_mode=1;model.source_split=1;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);
- for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
- sample_record_ui_control(0x64,1,0);shifted(0x6f);sample_record_ui_control(0x64,1,0);shifted(0x6f);
+ arrange_enable_all();
  bank_probe=1;bank_used[0]=65535;bank_used[2]=32767;bank_used[3]=65531;reserved_pads[0]=reserved_pads[1]=0;
- button(0x0d);for(unsigned i=0;i<12;++i)sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x64,127,0);button(0x6f);
+ button(0x0d);choose_setting("Record bank");button(0x6f);
  for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,1,0);
  button(0x6f);sample_record_ui_paint(&painter);button(0x0d);
  assert(sample_record_ui_start_take()&&started.row[0].enabled&&started.row[1].enabled&&started.row[2].enabled);
@@ -130,17 +146,17 @@ int main(int argc,char**argv){
  bank_used[1]&=~(7u<<7);before=starts;assert(!sample_record_ui_start_take()&&starts==before&&strstr(sample_record_ui_notice(),"free"));
  puts("PASS Arrange Record bank: actual Settings C onward -> C16/D03/E01, occupied/reserved pads skipped, subsequent takes advance, explicit B06 wins, lower banks untouched and no free onward pads refuses without overwrite");
  native_busy=0;bank_probe=0;occupied=0;reserved_pads[0]=reserved_pads[1]=0;button(0x0c); /* leave Routes */
- button(0x0d);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,1,0);button(0x6f);
+ button(0x0d);choose_setting("Input mode");button(0x6f);
  for(unsigned i=0;i<5;++i){sample_record_ui_control(0x64,1,0);}button(0x6f);sample_record_ui_tick(1);button(0x0d);
  for(unsigned i=0;i<5;++i){sample_record_ui_control(0x64,127,0);}shifted(0x6f); /* disable Synth Audio */
  sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,64,0);
  assert(sample_record_ui_start_take()&&started.row[1].enabled&&started.row[2].enabled&&!started.row[0].enabled&&started.row[1].source==2&&started.row[2].source==3&&started.row[1].pad==started.row[2].pad);
  native_busy=0;shifted(0x0d);sample_record_ui_control(0x64,1,0);sample_record_ui_control(0x12,51,1);assert(sample_record_ui_start_take()&&started.row[1].pad==51&&started.row[2].pad==51);
- native_busy=0;button(0x0c);button(0x0d);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,127,0);button(0x6f);sample_record_ui_tick(1);button(0x0d);
+ native_busy=0;button(0x0c);button(0x0d);choose_setting("Input mode");button(0x6f);sample_record_ui_control(0x64,127,0);button(0x6f);sample_record_ui_tick(1);button(0x0d);
  assert(sample_record_ui_start_take()&&started.row[1].pad!=started.row[2].pad);
  puts("PASS Arrange L+R Mix selector: two physical sources share one WAV destination; K3 track and manual pad changes from either row stay linked; Split restores separate targets");
  native_busy=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);
- button(0x0d);for(unsigned n=0;n<20;++n)sample_record_ui_control(0x64,1,0);
+ button(0x0d);choose_setting("Monitor");
  monitor_mode=0;button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);assert(monitor_mode==1);
  button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);assert(monitor_mode==2);
  button(0x6f);sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,127,0);button(0x6f);assert(monitor_mode==0);

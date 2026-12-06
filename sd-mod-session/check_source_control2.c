@@ -9,6 +9,10 @@ int rear_native_source_set(int value){if(rear_busy)return 0;rear_source=(unsigne
 static unsigned external_monitor=2;
 static struct mixer_control*input_owner;
 int sample_record_mix_set(unsigned source,unsigned field,float value){return mixer_control_source_set(input_owner,source,field,value);}
+int sample_record_mix_snapshot(struct mixer_project*out,int*pending){*pending=0;if(!input_owner)return 0;*out=*view(input_owner).project;return 1;}
+static unsigned shared_tap=1;
+unsigned sample_record_ui_record_tap(void){return shared_tap;}
+int sample_record_ui_record_tap_set(unsigned tap){if(rear_busy||tap>2)return 0;shared_tap=tap;return 1;}
 int rear_native_monitor(void){return (int)external_monitor;}
 int rear_native_monitor_set(unsigned mode){if(mode>2)return 0;external_monitor=mode;return 1;}
 int main(void){
@@ -27,11 +31,11 @@ int main(void){
  cc(c,0x11,127);ack(c);assert(accepted.source_output[0]==8);
  button(c,MIXER_SELECT);cc(c,0x64,127);assert(accepted.source_output[0]==8&&view(c).input_value==7);button(c,MIXER_SELECT);ack(c);assert(accepted.source_output[0]==7);
  cc(c,0x64,1);button(c,MIXER_SELECT);assert(accepted.source_monitor[0]);cc(c,0x64,127);assert(accepted.source_monitor[0]);button(c,MIXER_SELECT);ack(c);assert(!accepted.source_monitor[0]);button(c,MIXER_MUTE);ack(c);assert(accepted.source[0].mix.mute);
- pad(c,9,1);pad(c,9,0);assert(view(c).source_page==2&&rear_source==5);button(c,MIXER_B2);cc(c,0x64,1);assert(view(c).cursor==1);
+ pad(c,9,1);pad(c,9,0);assert(view(c).source_page==2&&rear_source==5);button(c,MIXER_B2);cc(c,0x64,1);cc(c,0x64,1);assert(view(c).cursor==2);
  rear_busy=1;button(c,MIXER_SELECT);cc(c,0x64,1);button(c,MIXER_SELECT);assert(view(c).input_edit&&!view(c).project->source_split);rear_busy=0;button(c,MIXER_SELECT);ack(c);assert(accepted.source_split&&rear_values[0][REAR_MODE]==REAR_DUAL);
  button(c,MIXER_SELECT);cc(c,0x64,1);assert(rear_values[0][REAR_MODE]==REAR_DUAL);button(c,MIXER_SELECT);ack(c);assert(rear_values[0][REAR_MODE]==REAR_MIX);
  button(c,MIXER_SELECT);cc(c,0x64,127);button(c,MIXER_SELECT);ack(c);assert(rear_values[0][REAR_MODE]==REAR_DUAL);
- cc(c,0x64,1);cc(c,0x64,1);assert(view(c).cursor==3);button(c,MIXER_SELECT);
+ cc(c,0x64,127);cc(c,0x64,127);assert(view(c).cursor==0);button(c,MIXER_SELECT);
  rear_busy=1;cc(c,0x64,127);button(c,MIXER_SELECT);assert(rear_source==5&&view(c).input_edit);rear_busy=0;button(c,MIXER_SELECT);assert(rear_source==1);button(c,MIXER_SELECT);cc(c,0x64,127);assert(rear_source==1);button(c,MIXER_SELECT);assert(rear_source==0);
  button(c,MIXER_KNOB);button(c,MIXER_SELECT);button(c,MIXER_SELECT);ack(c);assert(accepted.source[2].fx.count==1);button(c,MIXER_SELECT);
  mixer_control_fx_monitor(c,&packet,1000);mixer_control_view(c,1001,&s);assert(!s.fx_signal);

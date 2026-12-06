@@ -45,7 +45,7 @@ int main(int argc,char**argv){
  record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */
  assert(argc==2);directory=argv[1];mixer_defaults(&model);sample_record_ui_tick(1);assert(!starts);
  /* Enable split Input and Synth through the real settings controls. */
- button(0x0c);sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);pump(1);
+ button(0x0c);choose_setting("Input mode");button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);pump(1);
  sample_record_ui_control(0x64,1,0);button(0x6f);sample_record_ui_control(0x64,1,0);button(0x6f);button(0x0c);assert(model.source_split&&sample_record_ui_synth_enabled());
  sample_record_ui_pad(4,1);sample_record_ui_pad(5,1);sample_record_ui_pad(4,1);pump(1);wait_state(0,SAMPLE_RECORD_WAITING);wait_state(1,SAMPLE_RECORD_WAITING);assert(count_groups==2&&group_rows[0]==5);
  feed(0,0,0);assert(!frames(0)&&!frames(1));feed(.1f,.2f,.15f);pump(1);assert(frames(0)==64&&frames(1)==64);

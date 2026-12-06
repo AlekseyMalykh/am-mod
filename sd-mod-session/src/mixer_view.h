@@ -89,12 +89,26 @@ static inline int mixer_view_synth_slot(unsigned page,unsigned knob,unsigned shi
 }
 /* 16 Levels colour roles per layout (as the project Lights page): Mono/Piano: Original; Scale: Tonic, Scale, Other, Original; Degrees: I, Key notes, IV, V, Original */
 /* Input ROUTE tab order: Source, Mode (Rear/USB only), Monitor, Threshold, Record via, Record track, Record FX, Tuner, MIDI In; ids as route_row. */
-static inline unsigned mixer_view_input_rows(int rear){return rear==1?15u:rear?9u:8u;}
-static inline unsigned mixer_view_input_row(unsigned pos,int rear){
-    static const unsigned char n[8]={5,1,7,2,3,4,0,8},u[9]={5,6,1,7,2,3,4,0,8},
-        r[15]={5,6,1,9,10,11,12,13,14,7,2,3,4,0,8};
-    return rear==1?r[pos%15u]:rear?u[pos%9u]:n[pos&7u];
+static inline unsigned mixer_view_input_rows(int rear){
+#ifdef MPC_MULTI_INPUT_STAGE3
+    (void)rear;return 8;
+#else
+    return rear==1?15u:rear?9u:8u;
+#endif
 }
+static inline unsigned mixer_view_input_row(unsigned pos,int rear){
+#ifdef MPC_MULTI_INPUT_STAGE3
+    (void)rear;static const unsigned char rows[8]={5,1,6,7,4,0,8,15};return rows[pos%8];
+#else
+    static const unsigned char n[8]={5,1,7,2,3,4,0,8},u[9]={5,1,6,7,2,3,4,0,8},
+        r[15]={5,1,6,7,9,10,11,12,13,14,2,3,4,0,8};
+    return rear==1?r[pos%15u]:rear?u[pos%9u]:n[pos&7u];
+#endif
+}
+/* Physical input routes share Input, Monitor, Input mode, Threshold,
+ * Record tap, then their Mixer destination. Synth keeps its short route. */
+static inline unsigned mixer_view_source_route_row(unsigned pos,int synth){static const unsigned char ids[6]={3,2,1,4,5,0};return synth?pos:ids[pos%6];}
+static inline unsigned mixer_view_source_route_max(unsigned pos,int synth){unsigned id=mixer_view_source_route_row(pos,synth);return id==0?8:id==4?61:synth?1:2;}
 static inline unsigned mixer_view_synth_roles(unsigned layout){static const unsigned char n[4]={1,1,4,5};return n[layout%4];}
 /* index into synth_cols for role r of a layout */
 static inline unsigned mixer_view_synth_field(unsigned layout,unsigned r)

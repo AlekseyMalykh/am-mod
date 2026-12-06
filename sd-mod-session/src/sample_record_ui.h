@@ -6,6 +6,8 @@
 extern "C" {
 #endif
 void sample_record_ui_tick(int visible);
+unsigned sample_record_ui_record_tap(void);
+int sample_record_ui_record_tap_set(unsigned);
 int sample_record_ui_sample_open(void); /* Native Sample/Seq entry; a running Arrange take retains ownership. */
 int sample_record_ui_keys_mode(void);
 void sample_record_ui_arrange_visible(int visible); /* UI owner: hidden Arrange keeps capture, releases controls. */
