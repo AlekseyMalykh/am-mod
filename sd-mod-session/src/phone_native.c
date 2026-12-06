@@ -1405,11 +1405,24 @@ static void stop(void)
     /* consumed survives: release of a typing pad must not reach the engine. */
 }
 
+#if defined(MPC_PAD_MIDI_RECORDING_TRIAL) && defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+/* UI owner publishes only value snapshots; physical input never borrows CurrentThings. */
+static _Atomic unsigned arrange_pad_tones[16];
+static int arrange_pad_voice_queue(unsigned key,unsigned pad,unsigned velocity,int down){
+ return am_arrange_pad_voice(atomic_load_explicit(arrange_pad_tones+key,memory_order_acquire),key,pad,velocity,down,workflow_pads_record_queue,workflow_pads_record_tuned_queue);
+}
+#endif
 static void levels_state_tick(void)
 {
     unsigned enabled=0,mode=0,origin=0;
     int found=music_lighting_levels_state(&enabled,&mode,&origin);
     step_native_levels_state(enabled,mode,origin);
+#if defined(MPC_PAD_MIDI_RECORDING_TRIAL) && defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+    unsigned selected=128;int tune=found&&enabled&&mode==1&&origin<16&&note_native_pad_index(&selected)&&selected<128;
+    uint64_t layout=music_published();
+    for(unsigned key=0;key<16;++key){int semitones=(int)key-(int)origin;if(tune)music_layout_pad_pitch(layout,key,(int)origin,&semitones);
+        atomic_store_explicit(arrange_pad_tones+key,tune?am_arrange_pad_tone(selected,semitones):found&&enabled&&mode==1?0x20000u:0,memory_order_release);}
+#endif
     static unsigned previous=~0u,reports;
     unsigned current=enabled|(mode<<8)|(origin<<16)|((unsigned)found<<24);
     if(current!=previous){previous=current;if(reports++<32)
@@ -1559,7 +1572,6 @@ static void tick(void *unused)
     }
     power_control_tick();
 #endif
-    levels_state_tick();
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
     {static unsigned disarm_was;unsigned disarm=atomic_load(&synth_record_disarm_serial);
      if(disarm!=disarm_was){workflow_synth_record_disarm();if(am_synth_keys_set)am_synth_keys_set(0);}
@@ -1569,6 +1581,7 @@ static void tick(void *unused)
      synth_stop_was=synth_stop;}
 #endif
     int note_running=note_native_tick();
+    levels_state_tick();
     note_native_mix_shift_tick();
     int music_running=music_ui_tick();
     int tuner_running=tuner_tick();
@@ -3186,7 +3199,7 @@ static void pad_event(void *event)
     {static struct am_arrange_pad_capture capture;
      int active=song_ui_arrange_pads_monitoring()&&!atomic_load(&naming_active)&&sample_synth_surface();
      if((capture.owned&bit)||active)
-      if(am_arrange_pad_capture(&capture,pad,step_native_browser_bank(-1),down,up,active,FIELD(msg,2,unsigned char)&127u,workflow_pads_record_queue))return;
+      if(am_arrange_pad_capture(&capture,pad,step_native_browser_bank(-1),down,up,active,FIELD(msg,2,unsigned char)&127u,arrange_pad_voice_queue))return;
     }
 #endif
     /* Capture paired releases even after leaving the keyboard or changing record type. */

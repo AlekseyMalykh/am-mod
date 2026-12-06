@@ -6,22 +6,22 @@ int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]){
 }
 int workflow_pads_record_valid(void){return (int)pads_program_valid;}
 static void select_pads_source(unsigned enabled){
- for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
  press_record(0x6f,0); /* First source row: direct Record source selector. */
- for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
  if(!enabled)sample_record_ui_control(0x64,1,0);
  press_record(0x6f,0);
  press_record(B2,0);assert(sample_record_ui_pads_requested()==(int)enabled);
  /* The full Settings path remains available, with the same selected value. */
  press_record(B2,0);
- for(unsigned i=0;i<9;++i)sample_record_ui_control(0x64,127,0);
- for(unsigned i=0;i<2;++i)sample_record_ui_control(0x64,1,0);
- press_record(0x6f,0);for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);if(!enabled)sample_record_ui_control(0x64,1,0);press_record(0x6f,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);if(!enabled)sample_record_ui_control(0x64,1,0);press_record(0x6f,0);
  press_record(B2,0);assert(sample_record_ui_pads_requested()==(int)enabled);
 }
 static void check_pads_record(void){
  tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
- sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested());
+ sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);assert(sample_record_ui_track_setup(1,0,32));assert(sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested());
  synth_mode=1;select_pads_source(1);assert(!synth_mode&&sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested()&&song_ui_arrange_pads_monitoring());
  unsigned old_occupied=occupied;occupied=0x8001;sample_record_ui_tick(1);uint64_t pad_colour=0,empty_colour=1;
  atomic_store(&pads_shown,1);assert(!song_ui_pads_active()&&!song_ui_pattern_pads());

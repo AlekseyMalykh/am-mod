@@ -15,4 +15,12 @@ static inline int am_arrange_pad_capture(struct am_arrange_pad_capture*s,unsigne
  if(up&&(s->owned&bit)){queue(key,s->absolute[key],0,0);s->owned&=~bit;}
  return 1;
 }
+/* One atomic UI-published word freezes source and Tune together for a Down.
+ * Releases always use the physical key's existing voice ownership. */
+static inline unsigned am_arrange_pad_tone(unsigned source,int semitones){return source<128&&semitones>=-60&&semitones<=67?0x10000u|source|((unsigned)(semitones+60)<<7):0;}
+static inline int am_arrange_pad_voice(unsigned word,unsigned key,unsigned pad,unsigned velocity,int down,
+ int(*plain)(unsigned,unsigned,unsigned,int),int(*tuned)(unsigned,unsigned,unsigned,unsigned,int)){
+ if(down&&(word&0x20000u))return tuned(key,0,velocity,128,down);
+ return down&&(word&0x10000u)?tuned(key,word&127u,velocity,word>>7&127u,down):plain(key,pad,velocity,down);
+}
 #endif

@@ -165,7 +165,7 @@ int main(int argc,char**argv){
  sample_record_ui_control(0x11,64,0);assert(sample_record_ui_midi_grid()==240);
  press_record(B1,0);assert(sample_record_ui_midi_only());
  /* Settings has a sixth MIDI-only row, committed with DATA. */
- press_record(B2,0);for(unsigned i=0;i<7;++i)sample_record_ui_control(0x64,1,0);
+ press_record(B2,0);for(unsigned i=0;i<8;++i)sample_record_ui_control(0x64,1,0);
  press_record(0x6f,0);sample_record_ui_control(0x64,1,0);assert(sample_record_ui_midi_grid()==240);
  press_record(0x6f,0);assert(sample_record_ui_midi_grid()==160);
  press_record(0x6f,0);sample_record_ui_control(0x64,127,0);press_record(0x6f,0);assert(sample_record_ui_midi_grid()==240);

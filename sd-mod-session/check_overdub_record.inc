@@ -1,10 +1,10 @@
 static void select_midi_mode(unsigned mode){
  sample_record_ui_minimize(0);press_record(B2,0);
- for(unsigned i=0;i<10;++i)sample_record_ui_control(0x64,127,0);
- for(unsigned i=0;i<9;++i)sample_record_ui_control(0x64,1,0);
- press_record(0x6f,0);for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<10;++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
  for(unsigned i=0;i<mode;++i)sample_record_ui_control(0x64,1,0);
- press_record(0x6f,0);press_record(B2,0);assert(sample_record_ui_midi_mode()==mode&&!sample_record_ui_armed());
+ press_record(0x6f,0);press_record(B2,0);if(sample_record_ui_midi_mode()!=mode)fprintf(stderr,"MODE_FIXTURE wanted=%u actual=%u global=%u requested=%d audio=%d arranging=%d notice=%s\n",mode,sample_record_ui_midi_mode(),synth_mode,sample_record_ui_midi_requested(),sample_record_ui_audio_requested(),sample_record_ui_arranging(),sample_record_ui_notice());assert(sample_record_ui_midi_mode()==mode&&!sample_record_ui_armed());
 }
 static void check_overdub_record(void){
  tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
@@ -37,7 +37,7 @@ static void check_overdub_record(void){
  tr=2;arrange_play_stop(0);sample_record_ui_minimize(0);select_midi_mode(0);select_pads_source(0);arrange_midi_mode=0;
  /* Project Synth uses the same transaction, with its native Tune payload. */
  sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();assert(pt_arr_info(&a));input.data[32]=15;input.time=0;
- assert(pt_arr_record_synth(0,0,1920,&input,1,"program",15,pt_epoch(),a.revision,&id));arrange_selected=id;sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);select_midi_mode(1);
+ assert(pt_arr_record_synth(0,0,1920,&input,1,"program",15,pt_epoch(),a.revision,&id));arrange_selected=id;sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);assert(sample_record_ui_track_setup(1,0,32));select_midi_mode(1);
  arrange_play_from=0;arrange_play_state=2;tr=3;tick_record=240;assert(arrange_midi_start(240));arrange_midi_tick();assert(song_ui_arrange_midi_input(0,&input));tick_record=480;arrange_midi_finish();
  assert(pt_arr_clip_by_id(id,&c)&&pt_notes((unsigned)pt_pattern_index(c.pattern),out,8,NULL)==2);
  tr=2;arrange_play_stop(0);synth_mode=1;assert(sample_record_ui_midi_mode()==0);synth_mode=0;assert(sample_record_ui_midi_mode()==1);select_midi_mode(0);arrange_midi_mode=0;

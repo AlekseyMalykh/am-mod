@@ -3,7 +3,14 @@
 #include <stdio.h>
 static unsigned count,pad,key,velocity,down;
 static int queue(unsigned k,unsigned p,unsigned v,int d){++count;key=k;pad=p;velocity=v;down=(unsigned)d;return 1;}
+static unsigned tuned_pitch;
+static int tuned(unsigned k,unsigned p,unsigned v,unsigned pitch,int d){tuned_pitch=pitch;return queue(k,p,v,d);}
 int main(void){
+ assert(am_arrange_pad_voice(am_arrange_pad_tone(71,12),2,18,93,1,queue,tuned)&&pad==71&&tuned_pitch==72&&key==2);
+ assert(am_arrange_pad_voice(am_arrange_pad_tone(99,-7),2,18,0,0,queue,tuned)&&pad==18&&!down);
+ assert(am_arrange_pad_voice(0x20000u,2,18,93,1,queue,tuned)&&tuned_pitch==128);
+ assert(!am_arrange_pad_tone(128,0)&&!am_arrange_pad_tone(1,68));count=0;
+
  struct am_arrange_pad_capture state={0};
  assert(!am_arrange_pad_capture(&state,0,0,1,0,0,90,queue)&&!count);
  assert(am_arrange_pad_capture(&state,1,1,1,0,1,73,queue)&&count==1&&pad==17&&key==1&&velocity==73&&down);

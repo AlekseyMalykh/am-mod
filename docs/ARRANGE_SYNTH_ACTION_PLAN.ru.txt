@@ -1,6 +1,11 @@
 СВОДНЫЙ ПЛАН И СТАТУС AM MOD
 Обновлено: 6 декабря 2026 года
 
+ЛОКАЛЬНЫЙ КАНДИДАТ r32d-padtune1 — 16 LEVELS TUNE В ARRANGE
+- Прямой Pads MIDI capture использует выбранный сэмпл и Tune раскладки, фиксирует source/pitch/velocity на Down; парный Off остаётся за физической клавишей. UI публикует атомарные снимки после обновления Sample, физический producer не читает CurrentThings. Note Repeat сохраняет снимок.
+- Содержит предыдущие правки Sample Record/общих Input/Monitor/Threshold/Record tap и освобождения неиспользуемых новых MIDI-дублей с recorded/AMK2. Инструкция docs/PADS_TUNE1.ru.md. Это Tune, не аппаратное подтверждение всех режимов 16 Levels.
+- Пройдены 25 актуальных профильных отчётов и полная ARM compile/preload = 26 проверок кандидата; повторно проверены изменённые UI/Store/codec и запись Arrange/Overdub/Loop/joint после согласования меню. Library SHA256 918e87289d6f77ae566754268a560ca71eb1f1ad80dc6a2066ba326bb958ce36. На карте остаётся synthchan2, новой установки и аппаратной пробы нет.
+
 ПЭДЫ: ПРОГРАММНАЯ ПРАВКА НАКОПЛЕНИЯ — 6 декабря
 - Реализован recorded/AMK2 для новых MIDI-дублей: освобождение неиспользуемых незакреплённых дублей при нехватке места, без удаления старых непомеченных данных. Пройдён полный актуальный verify_pattern_tools, включая 65 записей/удалений, Undo, codec roundtrip, host/ASan/ARM/UBSan и native UI. Подробности docs/PADS_RECORD_CAPACITY.ru.md. Полная сборка после этой правки и выпуск впереди; на карте synthchan2.
 

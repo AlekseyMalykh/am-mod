@@ -33,10 +33,10 @@ int batch_piano_synth_input(uintptr_t b,void*c,void*p,const void*e,unsigned key,
  assert(allow_input&&b==base&&c==context&&key<16&&occurrence);if(reject_input)return 0;if(e){assert(p==program);const struct step_event*note=e;float velocity;memcpy(&velocity,note->data,4);last_velocity=(unsigned)(velocity*127.f+.5f);++input_ons;}else ++input_offs;return 1;
 }
 void workflow_synth_record_stop(void);
-static unsigned pads_ons,pads_offs,pads_source,pads_velocity;
+static unsigned pads_ons,pads_offs,pads_source,pads_velocity;static int pads_tune;
 int batch_piano_input(uintptr_t b,void*c,void*p,const void*event,unsigned key){
  assert(b==base&&c==context&&key<16);if(reject_input)return 0;
- if(event){assert(p==program);const struct step_event*n=event;assert(n->data[34]==100);pads_source=n->data[32];float v;memcpy(&v,n->data,4);pads_velocity=(unsigned)(v*127+.5f);++pads_ons;}else ++pads_offs;return 1;
+ if(event){assert(p==program);const struct step_event*n=event;assert(n->data[34]==100);pads_source=n->data[32];pads_tune=get_choice((void*)(n->data+4),0,0);float v;memcpy(&v,n->data,4);pads_velocity=(unsigned)(v*127+.5f);++pads_ons;}else ++pads_offs;return 1;
 }
 #include "src/synth_pad_record.inc"
 int song_ui_arrange_repeat_enabled(void){return (int)repeat_allowed_test;}
@@ -121,6 +121,14 @@ void am_synth_ui_binding_probe(void){
  /* Repeat the same physical receiver path used by Arrange, not playback events. */
  repeat_allowed_test=repeat_held_test=1;repeat_clock_test=scheduled_last=0;scheduled_ons=scheduled_offs=0;arrange_monitor=1;selected_bank=0;assert(workflow_synth_record_ensure()>0);assert(workflow_synth_pad_queue(4,64,73,1));workflow_synth_record_tick();assert(repeat_timer_test&&synth_arrange_keys==(1u<<4));repeat_clock_test=120;synth_repeat_callback(NULL);repeat_clock_test=240;synth_repeat_callback(NULL);repeat_clock_test=360;synth_repeat_callback(NULL);repeat_clock_test=480;synth_repeat_callback(NULL);assert(scheduled_ons==2&&scheduled_offs==2);assert(workflow_synth_pad_queue(4,64,0,0));workflow_synth_record_tick();synth_repeat_callback(NULL);assert(repeat_timer_test&&!synth_record_keys&&!synth_repeat.held);arrange_monitor=0;synth_repeat_callback(NULL);assert(!repeat_timer_test);
  workflow_synth_record_disarm();repeat_clock_test=scheduled_last=0;scheduled_ons=scheduled_offs=0;arrange_monitor=0;assert(workflow_pads_record_prepare(name,sizeof name,map));unsigned pad_before=pads_ons;assert(workflow_pads_record_queue(1,17,93,1));workflow_synth_record_tick();repeat_clock_test=240;synth_repeat_callback(NULL);assert(pads_ons==pad_before+2&&pads_source==17&&pads_velocity==93&&scheduled_ons==1&&scheduled_offs==1);repeat_allowed_test=0;synth_repeat_callback(NULL);assert(!repeat_timer_test&&!pads_record_keys&&!synth_repeat.held);repeat_held_test=0;
+ /* Tune is captured on Down; two physical keys play one chosen sample. */
+ repeat_allowed_test=repeat_held_test=0;assert(workflow_pads_record_prepare(name,sizeof name,map));
+ assert(workflow_pads_record_tuned_queue(2,17,91,65,1));workflow_synth_record_tick();assert(pads_source==17&&pads_tune==5&&pads_velocity==91);
+ assert(workflow_pads_record_tuned_queue(3,17,77,53,1));workflow_synth_record_tick();assert(pads_source==17&&pads_tune==-7&&pads_velocity==77&&pads_record_keys==12);
+ assert(workflow_pads_record_queue(2,99,0,0));workflow_synth_record_tick();assert(pads_record_keys==8);
+ assert(workflow_pads_record_queue(3,100,0,0));workflow_synth_record_tick();assert(!pads_record_keys);
+ before_fault=workflow_synth_record_fault_serial();pad_before=pads_ons;assert(workflow_pads_record_tuned_queue(2,0,91,128,1));workflow_synth_record_tick();assert(pads_ons==pad_before&&workflow_synth_record_fault_serial()!=before_fault);
+ puts("PASS Pads Tune: queued source/pitch/velocity snapshots, overlapping keys share sample with distinct Tune, Off keeps original key owner after source changes");
  puts("PASS Recorder Note Repeat: production physical Synth and Pads queue, native timer, DSP handle gates, recorded edges, captured bank/velocity, source close stops voices, no playback feedback");
  /* The 4ms input service runs before the next 50ms workflow/redraw tick. */
  arrange_monitor=1;repeat_allowed_test=repeat_held_test=0;assert(workflow_pads_record_prepare(name,sizeof name,map));workflow_synth_record_tick();assert(repeat_timer_test);

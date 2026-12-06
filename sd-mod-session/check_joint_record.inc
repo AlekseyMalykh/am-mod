@@ -4,7 +4,7 @@ static void check_joint_record(void){
   arrange_play_state=arrange_record_take=arrange_midi_audio=arrange_midi_pending=0;occupied=0;memset(&finished,0,sizeof finished);
   uint64_t existing=0;if(!scenario)assert(pt_arr_add_track("Existing MIDI",&existing));
   record_mix.source_split=split;arrange_open();arrange_cursor=0;arrange_play_forward_until=0;tick_record=0;missing_record_audio=0;
-  sample_record_ui_arrange(1,0,existing?1:0);sample_record_ui_tick(1);
+  sample_record_ui_arrange(1,0,existing?1:0);sample_record_ui_tick(1);assert(sample_record_ui_track_setup(1,0,32));
   press_record(B2,1);for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,127,0);
   sample_record_ui_control(0x64,1,0);
   if(!sample_record_ui_audio_requested())press_record(0x6f,1);
