@@ -14,7 +14,7 @@ int main(void){
  assert(!am_arrange_pad_chops(128,1)&&!am_arrange_pad_chops(1,0)&&!am_arrange_pad_chops(1,129));
  unsigned unchanged=count;assert(am_arrange_pad_voice(am_arrange_pad_chops(71,4),2,18,93,1,queue,tuned,tuned)&&count==unchanged);
  unchanged=count;assert(am_arrange_pad_voice(0x80000u,2,18,93,1,queue,tuned,tuned)&&count==unchanged);
- assert(!am_arrange_pad_tone(128,0)&&!am_arrange_pad_tone(1,68));count=0;
+ assert(am_arrange_pad_tone(128,0)==0x20000u&&am_arrange_pad_tone(1,68)==0x20000u);count=0;
 
  struct am_arrange_pad_capture state={0};
  assert(!am_arrange_pad_capture(&state,0,0,1,0,0,90,queue)&&!count);
