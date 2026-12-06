@@ -1,3 +1,5 @@
+> The authoritative full roadmap was updated on 6 December 2026 in [the consolidated Russian plan](ARRANGE_SYNTH_ACTION_PLAN.ru.txt). Installed: padtune3. Guitar effects are ten separate Mixer FX; Amp Sim/Cab already exists. The older queues below are historical and do not override the new route.
+
 # After r32c
 
 Updated 4 December 2026. [Consolidated status and action plan (Russian)](ARRANGE_SYNTH_ACTION_PLAN.ru.txt).
