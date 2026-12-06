@@ -1409,7 +1409,7 @@ static void stop(void)
 /* UI owner publishes only value snapshots; physical input never borrows CurrentThings. */
 static _Atomic unsigned arrange_pad_tones[16];
 static int arrange_pad_voice_queue(unsigned key,unsigned pad,unsigned velocity,int down){
- return am_arrange_pad_voice(atomic_load_explicit(arrange_pad_tones+key,memory_order_acquire),key,pad,velocity,down,workflow_pads_record_queue,workflow_pads_record_tuned_queue);
+ return am_arrange_pad_voice(atomic_load_explicit(arrange_pad_tones+key,memory_order_acquire),key,pad,velocity,down,workflow_pads_record_queue,workflow_pads_record_tuned_queue,workflow_pads_record_chopped_queue);
 }
 #endif
 static void levels_state_tick(void)
@@ -1419,9 +1419,11 @@ static void levels_state_tick(void)
     step_native_levels_state(enabled,mode,origin);
 #if defined(MPC_PAD_MIDI_RECORDING_TRIAL) && defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
     unsigned selected=128;int tune=found&&enabled&&mode==1&&origin<16&&note_native_pad_index(&selected)&&selected<128;
+    int chop=found&&enabled&&mode==8&&note_native_pad_index(&selected)&&selected<128;
+    unsigned slices=chop?note_native_chop_count():0;
     uint64_t layout=music_published();
     for(unsigned key=0;key<16;++key){int semitones=(int)key-(int)origin;if(tune)music_layout_pad_pitch(layout,key,(int)origin,&semitones);
-        atomic_store_explicit(arrange_pad_tones+key,tune?am_arrange_pad_tone(selected,semitones):found&&enabled&&mode==1?0x20000u:0,memory_order_release);}
+        atomic_store_explicit(arrange_pad_tones+key,tune?am_arrange_pad_tone(selected,semitones):chop?(slices?am_arrange_pad_chops(selected,slices):0x80000u):found&&enabled&&(mode==1||mode==8)?0x20000u:0,memory_order_release);}
 #endif
     static unsigned previous=~0u,reports;
     unsigned current=enabled|(mode<<8)|(origin<<16)|((unsigned)found<<24);
@@ -1435,6 +1437,14 @@ static void levels_state_tick(void)
 void phone_native_levels_changed(void){
     /* Explicit UI toggle publishes before the next physical key, not after
      * the following redraw timer. It never toggles the Synth keyboard. */
+    static int chop_return_bank=-1;
+#if defined(MPC_PAD_MIDI_RECORDING_TRIAL)
+    static uint64_t chop_generation;uint64_t generation=am_synth_archive_generation();
+    if(generation!=chop_generation){chop_return_bank=-1;chop_generation=generation;}
+#endif
+    unsigned on=0,mode=0,origin=0;music_lighting_levels_state(&on,&mode,&origin);
+    if(on&&mode==8){if(chop_return_bank<0)chop_return_bank=step_native_browser_bank(-1);step_native_browser_bank(0);}
+    else if(chop_return_bank>=0){step_native_browser_bank(chop_return_bank);chop_return_bank=-1;}
     note_native_tick();levels_state_tick();
 }
 #ifdef MPC_SONG_UI
@@ -2995,7 +3005,7 @@ static void buttons(void *event)
         return;
     }
 #if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
-    if(native_code==0x28&&!native_down&&song_ui_owns(PHONE_BUTTON,0x28,0,0)){
+    if((native_code==0x28||native_code==0x4b)&&song_ui_owns(PHONE_BUTTON,native_code,0,0)){
         queue_native(event,PHONE_BUTTON);return;
     }
 #endif

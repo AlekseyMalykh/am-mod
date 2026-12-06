@@ -13,6 +13,7 @@ int sample_record_ui_keys_mode(void);
 void sample_record_ui_arrange_visible(int visible); /* UI owner: hidden Arrange keeps capture, releases controls. */
 void sample_record_ui_arrange(int enabled,unsigned first_track,unsigned track_count);
 int sample_record_ui_arranging(void);
+unsigned sample_record_ui_loop_once(void); /* Loop record: 0 Cycle, 1 One pass. */
 int sample_record_ui_minimized(void);
 int sample_record_ui_armed(void);
 void sample_record_ui_arm(int);

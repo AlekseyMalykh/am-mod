@@ -23,7 +23,7 @@ extern int song_ui_arrange_midi_monitoring(void) __attribute__((weak));
 static uint64_t synth_record_generation,synth_applied_generation,synth_applied_revision;
 extern int pt_arr_audio_reserved(uint64_t[2]) __attribute__((weak));
 extern int sample_record_ui_reserved(uint64_t[2]) __attribute__((weak));
-struct synth_input_event{unsigned key,pitch,velocity,down,epoch,pads;uint64_t generation,at;unsigned tune;};
+struct synth_input_event{unsigned key,pitch,velocity,down,epoch,pads;uint64_t generation,at;unsigned modifier;};
 static struct synth_input_event synth_inputs[64];
 static _Atomic unsigned synth_input_write,synth_input_read,synth_input_fault;
 static _Atomic unsigned synth_input_epoch;
@@ -77,15 +77,17 @@ int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int d
  synth_inputs[write%64]=(struct synth_input_event){key,pitch,velocity,down!=0,atomic_load(&synth_input_epoch),0,am_synth_archive_generation(),synth_input_now(),0};
  atomic_store_explicit(&synth_input_write,write+1,memory_order_release);return 1;
 }
-static int pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down,unsigned tune){
- if(key>=16||pad>=128||velocity>=128||tune>128)return 0;
+static int pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down,unsigned modifier){
+ if(key>=16||pad>=128||velocity>=128||modifier>256)return 0;
  unsigned write=atomic_load_explicit(&synth_input_write,memory_order_relaxed),read=atomic_load_explicit(&synth_input_read,memory_order_acquire);
  if(write-read>=64){atomic_store(&synth_input_fault,1);synth_input_failed(-5);return 1;}
- synth_inputs[write%64]=(struct synth_input_event){key,pad,velocity,down!=0,atomic_load(&synth_input_epoch),1,am_synth_archive_generation(),synth_input_now(),tune};
+ synth_inputs[write%64]=(struct synth_input_event){key,pad,velocity,down!=0,atomic_load(&synth_input_epoch),1,am_synth_archive_generation(),synth_input_now(),modifier};
  atomic_store_explicit(&synth_input_write,write+1,memory_order_release);return 1;
 }
 int workflow_pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down){return pads_record_queue(key,pad,velocity,down,0);}
 int workflow_pads_record_tuned_queue(unsigned key,unsigned pad,unsigned velocity,unsigned pitch,int down){if(pitch>=128){synth_input_failed(-7);return 1;}return pads_record_queue(key,pad,velocity,down,pitch+1);}
+/* modifier 1..128 = MIDI pitch + 1; 129..256 = native Slice 1..128. */
+int workflow_pads_record_chopped_queue(unsigned key,unsigned pad,unsigned velocity,unsigned slice,int down){if(!slice||slice>128){synth_input_failed(-7);return 1;}return pads_record_queue(key,pad,velocity,down,128+slice);}
 int workflow_synth_record_error(void){return atomic_load(&synth_input_error);}
 /* A later successful On may clear the displayed error, but cannot repair a lost
  * event in an active take. Include music-worker rejections before UI polling. */
@@ -197,9 +199,13 @@ static void synth_input_apply(struct synth_input_event e){
     int source=FIELD(pads_record_program,0x12a8+e.pitch*4,int);
     if(source<0||source>=128||FIELD(pads_record_program,0x14a8+(unsigned)source*4,int)!=(int)e.pitch){synth_input_failed(-7);return;}
     struct step_event note=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)source,0,0,100,0,(float)e.velocity/127.f);
-    if(e.tune&&!am_pad_midi_note_make((unsigned)source,e.tune-1,e.velocity,0,
+    if(e.modifier&&e.modifier<=128&&!am_pad_midi_note_make((unsigned)source,e.modifier-1,e.velocity,0,
       FN(0x27e54d0,am_pad_note_factory),FN(0x27e4400,am_pad_note_choice_set),
       FN(0x27e4230,am_midi_choice_get),&note)){synth_input_failed(-7);return;}
+    if(e.modifier>128){unsigned slice=e.modifier-128;
+     FN(0x27e4400,am_pad_note_choice_set)(note.data+4,15,0,(int)slice);
+     if(FN(0x27e4230,am_midi_choice_get)(note.data+4,15,0)!=(int)slice){synth_input_failed(-7);return;}
+    }
     if(!batch_piano_input(base,c,pads_record_program,&note,e.key)){synth_input_failed(-7);return;}
     pads_record_keys|=bit;synth_input_at=e.at;synth_record_note(e.key,&note);synth_input_at=0;
    }else if(pads_record_keys&bit){

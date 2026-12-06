@@ -1,3 +1,4 @@
+extern int music_lighting_chop_toggle(void) __attribute__((weak));
 extern void phone_native_levels_changed(void) __attribute__((weak));
 extern int music_lighting_levels_tune_toggle(void) __attribute__((weak));
 extern int step_native_arrange_audio_export(void) __attribute__((weak));
@@ -195,7 +196,8 @@ static uint64_t arrange_undo_forward_until,arrange_resync_at;
 static int arrange_forwarded_release(unsigned code){
     /* 2 means consume the focus chord's release even if the visible owner
      * changed after its down; 1 forwards an original transport release. */
-    if(code==0x28&&arrange_levels_owned){arrange_levels_owned=0;return 2;}
+    unsigned layout_bit=code==0x28?1u:code==0x4b?2u:0u;
+    if(arrange_levels_owned&layout_bit){arrange_levels_owned&=~layout_bit;return 2;}
     if(code==B1&&arrange_focus_button){arrange_focus_button=0;return 2;}
     unsigned bit=code==0x52?1u:code==0x51?2u:code==MINUS?4u:code==PLUS?8u:code==0x0b?16u:code==0x28?32u:0u;
     if(!bit||!(arrange_forwarded&bit))return 0;
@@ -239,6 +241,7 @@ static struct am_synth_binding arrange_midi_binding;
 static void arrange_midi_finish(void);
 static unsigned arrange_record_take,arrange_record_mini_was;
 static int64_t arrange_record_loop_from,arrange_record_loop_to;
+static unsigned arrange_audio_once_pending,arrange_audio_once;
 static unsigned arrange_audio_loop_pending,arrange_audio_loop,arrange_audio_loop_commits,arrange_audio_loop_running;
 static int64_t arrange_audio_loop_from,arrange_audio_loop_to;
 static uint64_t arrange_audio_loop_receipt;
@@ -536,27 +539,28 @@ void sample_record_arrange_close(void){
  arrange_record_take=0;sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);repaint(screen);
 }
 int sample_record_arrange_prepare(struct sample_record_config*c){
- arrange_audio_loop_pending=0;
+ arrange_audio_loop_pending=arrange_audio_once_pending=0;
  if(c)c->arrange_punch=sample_record_ui_arranging()&&arrange_play_state==2&&!arrange_play_looping;
  /* 4 Dec 2026: Resample (Input Config) is not an Arrange input; Bounce will cover it. */
  if(c&&sample_record_ui_arranging()&&(c->row[1].enabled||c->row[2].enabled)){int src=rear_native_source();if(!(src==0||src==1||(src>=5&&src<=7))){say("Resample is not an Arrange input: Settings > Input");return 0;}}if(!c||!sample_record_ui_arranging()||(!arrange_loop&&!arrange_play_looping))return 1;
+ if(sample_record_ui_loop_once()&&arrange_play_state){say("Stop playback before One pass recording");return 0;}
  struct pt_arrangement a;if(!pt_arr_info(&a)||a.read_only||atomic_load(&arrange_midi_phase)||c->row[0].enabled){say("Loop audio: disable Synth/MIDI row; select Rear inputs");return 0;}
  if(arrange_play_state&&!arrange_play_looping){say("Stop playback before starting an audio loop");return 0;}
  int64_t from,to;if(arrange_play_state){from=arrange_play_from;to=arrange_play_to;}else arrange_loop_bounds(&from,&to);
  float bpm=record_count_in_tempo?record_count_in_tempo():120.f;
  if(from<0||to<=from||to>a.length||bpm<20||bpm>999||(to-from)*60000./(bpm*960.)<400||a.tracks>=32||a.clips>=512){say("Loop range / free track unavailable");return 0;}
  unsigned pads[3],count=sample_record_groups(c,pads);if(!count)return 0;
- c->loop_count=32-a.tracks;if(c->loop_count>SAMPLE_RECORD_LOOP_PASSES)c->loop_count=SAMPLE_RECORD_LOOP_PASSES;
+ c->loop_count=sample_record_ui_loop_once()?1:32-a.tracks;if(c->loop_count>SAMPLE_RECORD_LOOP_PASSES)c->loop_count=SAMPLE_RECORD_LOOP_PASSES;
  c->loop_wait_wrap=arrange_play_state==2;c->loop_ticks=to-from;c->loop_bpm=bpm;c->threshold=0;
  /* One mixed input WAV per lap; source FX / dedicated Mixer buses remain independent before this sum. */
  for(unsigned i=0;i<3;++i)if(c->row[i].enabled)c->row[i].pad=pads[0];
- arrange_audio_loop_from=from;arrange_audio_loop_to=to;arrange_audio_loop_pending=1;return 1;
+ arrange_audio_once_pending=sample_record_ui_loop_once();arrange_audio_loop_from=from;arrange_audio_loop_to=to;arrange_audio_loop_pending=1;return 1;
 }
 int sample_record_arrange_begin(void){
  if(!sample_record_ui_arranging()||arrange_epoch!=pt_epoch())return 0;
  struct pt_arrangement a;if(!pt_arr_info(&a)||a.read_only)return 0;
  if(arrange_audio_loop_pending){
-  arrange_audio_loop=1;arrange_audio_loop_pending=0;arrange_audio_loop_commits=0;arrange_audio_loop_receipt=pt_serial();
+  arrange_audio_loop=1;arrange_audio_once=arrange_audio_once_pending;arrange_audio_loop_pending=0;arrange_audio_loop_commits=0;arrange_audio_loop_receipt=pt_serial();
   arrange_audio_loop_running=(arrange_transport_state()&1u)!=0;
   arrange_record_loop_from=arrange_audio_loop_from;arrange_record_loop_to=arrange_audio_loop_to;
   arrange_record_take=1;arrange_record_epoch=pt_epoch();arrange_record_revision=a.revision;arrange_record_from=arrange_audio_loop_from;
@@ -565,7 +569,7 @@ int sample_record_arrange_begin(void){
   /* The last saved pass becomes selected and can be shorter than the loop.
    * Keep the accepted recording window after transport Stop and on next Play. */
   arrange_loop_start=arrange_audio_loop_from;arrange_loop_end=arrange_audio_loop_to;arrange_loop_explicit=1;
-  sample_record_ui_minimize(1);say("REC audio loop: new track per lap / Stop saves now");return 1;
+  sample_record_ui_minimize(1);say(arrange_audio_once?"REC One pass: Loop range / auto Stop":"REC audio loop: new track per lap / Stop saves now");return 1;
  }
  if(arrange_play_state==2){ /* punch-in: playback goes on, the take starts at the current position */
   if(arrange_play_looping)return 0;
@@ -586,7 +590,9 @@ int sample_record_arrange_complete(const struct sample_record_take_info*info,con
   struct pt_arr_audio_take take={0};take.track=a.tracks;take.pad=info->pads[0];take.sources=info->sources[0];take.tap=info->tap;take.rate=info->rate;take.frames=info->frames;take.start=arrange_audio_loop_from;take.length=info->end-info->start;snprintf(take.asset,sizeof take.asset,"%s",info->assets[0]);
   pt_expect_epoch(arrange_record_epoch);uint64_t first=0;unsigned resolved[3];int ok=pt_arr_add_audio(&take,1,arrange_record_epoch,a.revision,&first,resolved);
   if(ok){arrange_audio_loop_receipt=pt_serial();if(arrange_audio_loop_commits<4)++arrange_audio_loop_commits;arrange_selected=first;sample_record_ui_arrange_track_count(a.tracks+1);arrange_live_retry_after=arrange_live_failed_serial=0;say(sample_record_state()==SAMPLE_RECORD_RUNNING?"Loop pass added on a new track; recording continues":"Loop take saved on a new track");}
-  else{sample_record_native_cancel();say("Loop block not added; WAV retained");}repaint(screen);return ok;
+  else{sample_record_native_cancel();say("Loop block not added; WAV retained");}
+  if(arrange_audio_once){sample_record_ui_arm(0);arrange_record_take=0;if(arrange_play_state)arrange_transport_stop(1);if(ok)say("One pass finished; audio saved");}
+  repaint(screen);return ok;
  }
  arrange_record_take=0;
  if(pt_epoch()!=arrange_record_epoch||!info->count||info->count>3||info->start<0||info->end<=info->start)return 0;
@@ -1033,16 +1039,18 @@ static int arrange_track_switch(unsigned code,int shifted){
  arrange_result(pt_arr_track_state(t.id,code==0x2b?!t.muted:t.muted,code==B2?!t.solo:t.solo));return 1;
 }
 static int arrange_button(unsigned code,int shifted){
+    if((code==0x28&&(arrange_levels_owned&1u))||(code==0x4b&&(arrange_levels_owned&2u)))return 1; /* repeated Down keeps its original owner */
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
     pt_expect_epoch(arrange_epoch);
     if(!atomic_load(&arrangement_editor)&&arrange_track_switch(code,shifted))return 1;
 #ifdef MPC_MULTI_INPUT_STAGE4
     /* Pads use the real native 16 Levels toggle, including its paired Up.
      * The recorder must not consume this as an unrelated modal button. */
-    if(code==0x28&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)&&!arrange_menu&&!arrange_editing){
-        if(arrange_levels_owned)return 1;
-        arrange_track_focus=0;sample_record_ui_performance_show();arrange_levels_owned=1;
-        if(!music_lighting_levels_tune_toggle||!music_lighting_levels_tune_toggle())say("Sample Tune unavailable: select a sample first");
+    if((code==0x28||code==0x4b)&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)&&!arrange_menu&&!arrange_editing){
+        unsigned bit=code==0x28?1u:2u;if(arrange_levels_owned&bit)return 1;
+        arrange_track_focus=0;sample_record_ui_performance_show();arrange_levels_owned|=bit;
+        int ok=code==0x28?(music_lighting_levels_tune_toggle&&music_lighting_levels_tune_toggle()):(music_lighting_chop_toggle&&music_lighting_chop_toggle());
+        if(!ok)say("Sample layout unavailable: select a sample first");
         else if(phone_native_levels_changed)phone_native_levels_changed();
         repaint(screen);return 1;
     }

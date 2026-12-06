@@ -9,6 +9,7 @@ extern "C" {
 #define PR_MAX_EVENTS 8192u
 enum pr_layer { PR_PADS, PR_TUNE, PR_CHOP };
 enum pr_snap { PR_SNAP_START, PR_SNAP_END, PR_SNAP_BOTH };
+/* flags: bit0 = C (Chop), bit1 = L (16 Levels), same in native and pattern views. */
 struct pr_note {struct step_event event;int sound,tune,slice;unsigned flags,selected;};
 struct pr_plan {
  struct step_event *removed,*added;

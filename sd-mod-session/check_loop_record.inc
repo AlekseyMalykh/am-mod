@@ -1,3 +1,10 @@
+static void select_loop_once(unsigned once){
+ sample_record_ui_minimize(0);press_record(B2,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<(synth_mode?9u:12u);++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);sample_record_ui_control(0x64,once?1:127,0);press_record(0x6f,0);press_record(B2,0);
+ assert(sample_record_ui_loop_once()==once);
+}
 static void check_loop_record(void){
  tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
  struct pt_arrangement a;assert(pt_arr_info(&a));struct step_event base_note={0};base_note.type=3;base_note.data[32]=36;base_note.data[34]=100;float velocity=.72f;memcpy(base_note.data,&velocity,4);int64_t gate=120;memcpy(base_note.data+24,&gate,8);
@@ -36,4 +43,23 @@ static void check_loop_record(void){
  live_render_result=-1;arrange_live_retry_after=arrange_live_failed_serial=0;arrange_live_update();assert(!song_ui_arrange_midi_status(NULL)&&pt_serial()==receipt);live_render_result=0;
  tr=2;arrange_play_stop(0);select_midi_mode(0);select_pads_source(0);arrange_midi_mode=0;arrange_loop=arrange_play_looping=0;arrange_record_loop_to=0;
  puts("PASS Loop Overdub Recorder: re-arm by Seq Rec while the loop plays (auto Loop mode), fixed block loop, cumulative clock, per-lap additions and one Undo, live rerender without Play restart, held boundary/late Off, current-lap clear, empty laps, partial Stop, rollback preserves completed passes and zero WAV starts");
+}
+
+static void check_one_pass_midi(void){
+ for(unsigned pads=0;pads<2;++pads){
+  tr=2;arrange_play_stop(0);sample_record_arrange_close();arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
+  sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);select_pads_source(pads);assert(sample_record_ui_track_setup(pads?0:1,0,32));select_midi_mode(0);select_loop_once(1);
+  arrange_loop=arrange_loop_explicit=1;arrange_loop_start=3840;arrange_loop_end=5760;arrange_selected=0;arrange_row=0;arrange_play_forward_until=0;assert(record_count_in_set(0));
+  uint64_t before=pt_serial();press_record(0x50,0);press_record(0x52,0);
+  assert(arrange_midi_once&&arrange_midi_mode==3&&requested_render_from==3840&&requested_render_to==5760);
+  arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();assert(atomic_load(&arrange_midi_phase)==2);
+  struct step_event note={0};note.type=3;note.data[32]=(unsigned char)(pads?36:15);note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);
+  tick_record=240;assert(song_ui_arrange_midi_input(0,&note));tick_record=1800;arrange_midi_tick();tick_record=1920;arrange_midi_tick();
+  struct pt_arrangement a;struct pt_arr_clip clip;struct pr_note notes[2];assert(!atomic_load(&arrange_midi_phase)&&!arrange_play_state&&!sample_record_ui_armed());
+  assert(pt_serial()==before+1&&pt_arr_info(&a)&&a.clips==1&&pt_arr_clip_at(0,&clip)&&clip.start==3840&&clip.length==1920);
+  assert(pt_notes((unsigned)pt_pattern_index(clip.pattern),notes,2,NULL)==1&&notes[0].event.time==240);int64_t gate;memcpy(&gate,notes[0].event.data+24,8);assert(gate==1680);
+  tick_record=2160;assert(!song_ui_arrange_midi_input(0,NULL)&&pt_serial()==before+1);assert(pt_history(-1)&&pt_arr_info(&a)&&!a.clips);assert(pt_history(1));
+  select_loop_once(0);arrange_loop=arrange_loop_explicit=0;sample_record_arrange_close();
+ }
+ puts("PASS One pass Pads/Synth: exact nonzero Loop range, one commit, held gate clipped at right edge, auto Stop/disarm, no second pass, late Off ignored, one Undo/Redo");
 }

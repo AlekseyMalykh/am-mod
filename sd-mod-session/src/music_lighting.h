@@ -10,5 +10,6 @@ void music_lighting_tick(void);
 void music_lighting_request_refresh(void);
 /* UI owner: live native state, independent of lighting refresh callbacks. */
 int music_lighting_levels_state(unsigned *enabled,unsigned *mode,unsigned *origin);
+int music_lighting_chop_toggle(void);
 int music_lighting_levels_tune_toggle(void); /* UI owner: native properties, independent of active screen. */
 #endif

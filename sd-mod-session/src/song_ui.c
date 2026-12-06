@@ -412,6 +412,7 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     unsigned bit=button_bit(code);
     if(!bit) return 0;
     if(!down) return (atomic_load(&owned_buttons)&bit)!=0;
+    if((code==0x28||code==0x4b)&&(atomic_load(&owned_buttons)&bit))return 1; /* repeated layout Down retains the original Song owner */
     /* DATA click belongs to the chooser before the Arrange-only bit filter.
      * Otherwise it leaks into the native Song name character picker. */
     if(atomic_load(&export_menu_active)&&(code==0x6f||code==B1||code==B2||code==B3||code==PLUS||code==MINUS)){
@@ -432,7 +433,7 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
         if(arrange_repeat_visible()&&code>=B1&&code<=B3){atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_repeat_buttons,bit);return 1;}
         if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
         if(code==0x49){if(atomic_load(&arrangement_editor))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
-        if(code==0x28&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if((code==0x28||code==0x4b)&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif
         if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&code!=0x2b&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;

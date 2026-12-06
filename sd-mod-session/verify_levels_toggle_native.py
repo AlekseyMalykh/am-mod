@@ -11,4 +11,4 @@ for name,flags in [('native',[]),('native-ubsan',['-fsanitize=undefined','-stati
  subprocess.run(['aarch64-linux-gnu-gcc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-ffunction-sections','-fdata-sections',*flags,*sources,'-Wl,--gc-sections','-ldl','-lm','-o',str(binary)],cwd=R,check=True)
  p=subprocess.run(['qemu-aarch64','-L',root,str(binary),str(stock)],cwd=R,text=True,capture_output=True,timeout=45);(O/(name+'.log')).write_text(p.stdout+p.stderr);print(name,p.stdout+p.stderr,flush=True);p.check_returncode();assert 'PASS actual native observable setters' in p.stdout;checks.append(name)
 assert before=={f:sha(R/f) for f in tracked}
-(O/'verification.json').write_text(json.dumps(dict(passed=True,checks=checks,sources_sha256=before,hardware_tested=False,native_observable_property_setters=True,native_tune_processor=True),indent=2)+'\n')
+(O/'verification.json').write_text(json.dumps(dict(passed=True,checks=checks,sources_sha256=before,hardware_tested=False,native_observable_property_setters=True,native_tune_processor=True,native_chop_processor_128=True),indent=2)+'\n')

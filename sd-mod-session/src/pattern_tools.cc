@@ -151,7 +151,11 @@ extern "C" int pt_notes(unsigned index,pr_note*out,unsigned capacity,unsigned ch
     if(p.events().size()>capacity||(!out&&!p.events().empty()))return -1;
     if(loaded)std::memset(loaded,0,128);
     unsigned i=0;for(const auto&e:p.events()){am_midi_event decoded{};if(!am_midi_event_copy(&e.native,getter(),AM_MIDI_EVENT_NOTE_ON,&decoded))return -1;
-        auto&n=out[i++];std::memset(&n,0,sizeof n);n.event=e.native;n.sound=p.routes()[e.route].pad;n.tune=decoded.tune;n.slice=decoded.slice;unsigned mask=e.native.data[4]|unsigned(e.native.data[5])<<8;n.flags=(mask&1?1:0)|(mask&0x8000?2:0);}
+        auto&n=out[i++];std::memset(&n,0,sizeof n);n.event=e.native;n.sound=p.routes()[e.route].pad;n.tune=decoded.tune;n.slice=decoded.slice;/* Match native Events/Piano Roll: bit0 Chop, bit1 Levels. These
+         * are derived view flags, not persisted event type IDs. */
+        unsigned mask=e.native.data[4]|unsigned(e.native.data[5])<<8;
+        const unsigned levels=(1u<<0)|(1u<<2)|(1u<<7)|(1u<<8)|(1u<<14);
+        n.flags=(mask&0x8000?1u:0u)|((mask&levels)||e.native.data[0x22]!=100||(e.native.data[0x24]&7)||e.native.data[0x23]<128?2u:0u);}
     if(loaded)for(const auto&e:p.events())loaded[p.routes()[e.route].pad]=1;
     return int(i);
 }catch(...){return -1;}}

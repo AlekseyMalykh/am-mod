@@ -58,7 +58,7 @@ int music_lighting_levels_state(unsigned *enabled,unsigned *mode,unsigned *origi
     pthread_mutex_unlock(&mutex);
     return found;
 }
-int music_lighting_levels_tune_toggle(void){
+static int layout_toggle(unsigned mode){
     void *properties=NULL;unsigned best=0;uint64_t newest=0;
     pthread_mutex_lock(&mutex);
     for(unsigned i=0;i<MAX_LAYERS;++i){void*p=layers[i].layer;if(!p||FIELD(p,0,uintptr_t)!=base+0x6e10a60)continue;
@@ -70,17 +70,19 @@ int music_lighting_levels_tune_toggle(void){
     }
     pthread_mutex_unlock(&mutex);
     if(!properties||!base)return 0;
-    unsigned on=!(best&&FIELD(properties,0x88,int)==1);
+    unsigned on=!(best&&FIELD(properties,0x88,int)==(int)mode);
     /* Native observable Property<int>/Property<bool> setters, not raw writes.
      * +0x50 holds the value in each property. Both notify native listeners. */
     if(on){int origin=FIELD(properties,0x228,int);if(origin<0||origin>15)origin=3;
-        FN(0x15636c0,void(*)(void*,int))((char*)properties+0x38,1);
+        FN(0x15636c0,void(*)(void*,int))((char*)properties+0x38,(int)mode);
         FN(0x15636c0,void(*)(void*,int))((char*)properties+0x1d8,origin);
     }
     FN(0x13904f0,void(*)(void*,unsigned))((char*)properties+0x2a8,on);
     music_lighting_request_refresh();
-    return ((FIELD(properties,0x2f8,unsigned char)&1)==on)&&(!on||FIELD(properties,0x88,int)==1);
+    return ((FIELD(properties,0x2f8,unsigned char)&1)==on)&&(!on||FIELD(properties,0x88,int)==(int)mode);
 }
+int music_lighting_levels_tune_toggle(void){return layout_toggle(1);}
+int music_lighting_chop_toggle(void){return layout_toggle(8);}
 void music_lighting_destroyed(void *p)
 {
     /* Acquire before native destruction changes its vtable or frees fields.

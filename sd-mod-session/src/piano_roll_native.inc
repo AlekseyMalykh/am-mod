@@ -125,25 +125,40 @@ static int roll_native_synth_pad(int pad){
  struct am_synth_binding b;uint64_t revision;unsigned mode;if(!controller||!am_synth_archive_snapshot||!am_synth_archive_snapshot(&b,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN||b.carrier!=pad)return 0;
  void*things=FIELD(controller,0x248,void*),*program=things?FIELD(things,0xb8,void*):NULL;const char*key=program?FIELD(program,0xdc8,const char*):NULL;return key&&strnlen(key,128)<128&&!strcmp(key,b.program_key);
 }
+extern void *note_native_context(void) __attribute__((weak));
 static int roll_sample_settings(int pad,int *chops,struct music_sample *settings,int *tuning){
  if(chops)*chops=0;
- if(!controller||pad<0||pad>=128)return -1;
- void *things=FIELD(controller,0x248,void*),*program=things?FIELD(things,0xb8,void*):NULL;
+ if(pad<0||pad>=128)return -1;
+ void *things=NULL,*program=NULL;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+ if(roll_pattern_index>=0){uintptr_t a=note_native_context?(uintptr_t)note_native_context():0,b=0,key=0,probe=0;
+  /* A Pattern host need not have an Events screen. Borrow readable Sample
+   * context only when its Program matches this persisted instrument route. */
+  if(!a&&controller)(void)safe_word((uintptr_t)controller+0x248,&a);
+  if(!a||!safe_word(a+0xb8,&b)||!b||!safe_word(b+0xdc8,&key)||!key||!safe_word(key,&probe)||
+     !pt_pattern_pad_matches((unsigned)roll_pattern_index,(unsigned)pad,(const char*)key))return -1;
+  things=(void*)a;program=(void*)b;
+ }else
+#endif
+ {if(!controller)return -1;things=FIELD(controller,0x248,void*);program=things?FIELD(things,0xb8,void*):NULL;}
  void *instrument=program?FN(0x286bbe0,void*(*)(void*,int))(program,pad):NULL;
  if(!instrument||!FIELD(instrument,0x22e8,void*))return -1;
  uintptr_t sample[2]={0};step_layer_sample(instrument,0,sample,base+0x2803b90);int root_note=-1;
  if(sample[0]){const char *name=FIELD((void*)sample[0],0xa8,const char*);
-  if(name&&strnlen(name,513)>0&&strnlen(name,513)<513){struct music_sample s;music_get_sample(name,&s);root_note=s.root;if(settings)*settings=s;}
+  if(name&&strnlen(name,513)>0&&strnlen(name,513)<513){struct music_sample v;music_get_sample(name,&v);root_note=v.root;if(settings)*settings=v;}
  }
  if(tuning)*tuning=FIELD(instrument,0xb98,int8_t)+FIELD(FIELD(instrument,0x22e8,void*),0x60,int8_t);
+ if(chops&&sample[0]&&FIELD(instrument,0x22e8,void*)!=FIELD(instrument,0x22f0,void*)&&FIELD((void*)sample[0],0x130,void*)){
+  void*v=FN(0x2941ff0,void*(*)(void*))((void*)sample[0]);uintptr_t a=FIELD(v,0x60,uintptr_t),b=FIELD(v,0x68,uintptr_t);
+  if(a&&b>=a&&(b-a)%8==0&&b-a<=128*8)*chops=(int)((b-a)/8);
+ }
  if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);
- if(chops){struct step_event e={0};e.type=3;FIELD(&e,0x10,float)=1.f;e.data[32]=(unsigned char)FN(0x157f800,int(*)(void*,int))(controller,pad);*chops=event_slices(&e);}
  return root_note;
 }
 static int roll_sample_meta(int pad,int *chops){return roll_sample_settings(pad,chops,NULL,NULL);}
 static int roll_layer_open(int layer,int pad){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
- if(roll_pattern_index>=0){roll_reference_note=60;roll.chop_count=128;roll_pad_page=0;pr_view_layer(&roll,layer,pad);roll_layout_update();return 1;}
+ if(roll_pattern_index>=0){int chops=0,original=roll_pattern_melodic?-1:roll_sample_meta(pad,&chops);roll_reference_note=original>=0?original:60;roll.chop_count=chops>0?chops:128;roll_pad_page=0;pr_view_layer(&roll,layer,pad);roll_layout_update();return 1;}
 #endif
  if(roll_native_synth_pad(pad)){if(layer==PR_CHOP){say("Synth has note rows, not sample chops");return 0;}roll_reference_note=60;roll.chop_count=128;roll_pad_page=0;pr_view_layer(&roll,layer,pad);roll_layout_update();return 1;}
  int chops=0,original=roll_sample_meta(pad,&chops);
@@ -155,7 +170,7 @@ static int roll_layer_open(int layer,int pad){
 static void roll_layout_update(void){
  if(roll.layer==PR_PADS)return;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
- if(roll_pattern_index>=0){int lo=roll.layer==PR_TUNE?108:0;lo+=roll_pad_page*16;for(int i=0;i<16;++i)roll_pad_rows[i]=lo+i;pr_layout_range(&roll,lo,lo+15);return;}
+ if(roll_pattern_index>=0&&(roll_pattern_melodic||roll_sample_meta(roll.sound,NULL)<0)){int lo=roll.layer==PR_TUNE?108:0;lo+=roll_pad_page*16;for(int i=0;i<16;++i)roll_pad_rows[i]=lo+i;pr_layout_range(&roll,lo,lo+15);return;}
 #endif
  if(roll_native_synth_pad(roll.sound)){int lo=108+roll_pad_page*16;for(int i=0;i<16;++i)roll_pad_rows[i]=lo+i;pr_layout_range(&roll,lo,lo+15);return;}
  struct music_sample settings={0};int tuning=0;
@@ -405,7 +420,7 @@ static unsigned roll_categories(int pad){unsigned flags=0;for(unsigned i=0;i<rol
 static void roll_enter(void){
  int pad=roll.layer==PR_PADS?roll.rows[roll.cursor_row]:roll.sound;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
- if(roll_pattern_index>=0){roll_layer_open((roll_categories(pad)&2)?PR_CHOP:PR_TUNE,pad);roll_editing=0;repaint();return;}
+ if(roll_pattern_index>=0){roll_layer_open((roll_categories(pad)&1)&&!(roll_categories(pad)&2)?PR_CHOP:PR_TUNE,pad);roll_editing=0;repaint();return;}
 #endif
  unsigned flags=roll_categories(pad);int chops=0,original=roll_sample_meta(pad,&chops);
  int layer=original>=0&&(!(flags&1)||(flags&2))?PR_TUNE:chops>=2?PR_CHOP:PR_TUNE;

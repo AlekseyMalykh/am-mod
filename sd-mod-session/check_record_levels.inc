@@ -1,4 +1,5 @@
-static unsigned sample_toggles;
+static unsigned sample_toggles,chop_toggles;
+int music_lighting_chop_toggle(void){++chop_toggles;return 1;}
 int music_lighting_levels_tune_toggle(void){++sample_toggles;pad_keys_enabled^=1;return 1;}
 static void check_record_levels(void){
  unsigned initial_sample_toggles=sample_toggles;
@@ -10,7 +11,11 @@ static void check_record_levels(void){
   if(pads){unsigned char levels[16]={0};levels[8]=0x28;levels[9]=1;
    unsigned toggles=sample_toggles,synth_before=keys_enabled;assert(song_ui_owns(PHONE_BUTTON,0x28,0,1)&&song_ui_button(levels,0)==1&&arrange_levels_owned&&sample_toggles==toggles+1&&!keys_enabled&&!synth_before);
    assert(song_ui_button(levels,0)==1&&sample_toggles==toggles+1); /* repeated Down */
-   synth_mode=1;levels[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x28,0,0)&&song_ui_button(levels,0)==1&&!arrange_levels_owned&&sample_toggles==toggles+1&&!keys_enabled);synth_mode=0;
+   synth_mode=1;assert(song_ui_owns(PHONE_BUTTON,0x28,0,1)&&song_ui_button(levels,0)==1&&sample_toggles==toggles+1&&!keys_enabled);levels[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x28,0,0)&&song_ui_button(levels,0)==1&&!arrange_levels_owned&&sample_toggles==toggles+1&&!keys_enabled);synth_mode=0;
+   unsigned chops=chop_toggles;levels[8]=0x4b;levels[9]=1;
+   assert(song_ui_owns(PHONE_BUTTON,0x4b,0,1)&&song_ui_button(levels,0)==1&&arrange_levels_owned==2&&chop_toggles==chops+1&&!keys_enabled);
+   assert(song_ui_button(levels,0)==1&&chop_toggles==chops+1);
+   synth_mode=1;assert(song_ui_owns(PHONE_BUTTON,0x4b,0,1)&&song_ui_button(levels,0)==1&&chop_toggles==chops+1&&!keys_enabled);levels[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x4b,0,0)&&song_ui_button(levels,0)==1&&!arrange_levels_owned&&chop_toggles==chops+1&&!keys_enabled);synth_mode=0;
   }else{assert(sample_toggles==initial_sample_toggles);keys_enabled=1;song_ui_arrange_layout_requested();}
   arrange_tick();assert(!arrange_track_focus&&sample_record_ui_minimized()==(int)mini&&atomic_load(&arrange_midi_phase)==2&&pt_serial()==before);
   unsigned drawn_layout=pads?pad_layout_paints:synth_layout_paints;paint(screen_obj,(void*)0x10);assert((pads?pad_layout_paints:synth_layout_paints)==drawn_layout+1);

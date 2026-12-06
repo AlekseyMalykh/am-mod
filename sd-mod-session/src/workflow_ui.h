@@ -38,6 +38,7 @@ int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]);
 int workflow_pads_record_valid(void);
 int workflow_pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down);
 int workflow_pads_record_tuned_queue(unsigned key,unsigned pad,unsigned velocity,unsigned pitch,int down);
+int workflow_pads_record_chopped_queue(unsigned key,unsigned pad,unsigned velocity,unsigned slice,int down);
 int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down);
 void workflow_synth_pad_queue_cancel(void); /* producer-safe Stop/context invalidation */
 int workflow_synth_record_error(void); /* atomic status; no native access on producer. */

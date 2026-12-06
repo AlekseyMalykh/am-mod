@@ -68,3 +68,18 @@ static void check_audio_loop_bounds_after_stop(void){
  puts("PASS audio Loop bounds persist after partial REC Stop, transport Stop and next Play; selected short WAV does not shrink the original range");
 }
 static void check_song_audio_loop(void){for(unsigned key=0;key<2;++key)check_song_audio_loop_stop(key==0?0x50:0x51);check_audio_loop_bounds_after_stop();}
+
+static void check_one_pass_audio(void){
+ tr=2;arrange_play_stop(0);sample_record_arrange_close();arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
+ record_mix.source_split=1;synth_mode=1;sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);
+ for(unsigned n=0;n<3;++n)sample_record_ui_control(0x64,127,0);
+ press_record(0x6f,1);sample_record_ui_control(0x64,1,0);press_record(0x6f,1);
+ select_loop_once(1);arrange_loop=arrange_loop_explicit=1;arrange_loop_start=3840;arrange_loop_end=4800;arrange_play_forward_until=0;assert(record_count_in_set(0));
+ press_record(0x50,0);press_record(0x52,0);assert(busy_record&&arrange_audio_once&&captured.loop_count==1&&captured.loop_ticks==960);
+ wait_state(SAMPLE_RECORD_WAITING);arrange_play_ready_at=0;arrange_play_tick();loop_audio_feed(0,22050);wait_state(SAMPLE_RECORD_READY);loop_wait_clips(1);sample_record_ui_tick(1);arrange_tick();
+ struct pt_arr_clip clip;assert(pt_arr_clip_at(0,&clip)&&clip.audio&&clip.start==3840&&clip.length==960&&clip.audio_frames==22050);
+ assert(!busy_record&&!arrange_play_state&&!sample_record_ui_armed()&&!sample_record_audio_begin(256,44100));
+ select_loop_once(0);tr=2;arrange_play_stop(0);arrange_loop=arrange_loop_explicit=0;captured.loop_count=0;synth_mode=0;
+ sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);select_pads_source(0);select_midi_mode(0);sample_record_arrange_close();
+ puts("PASS One pass audio: nonzero Loop start, exact 22050-frame / 960-tick WAV, one clip, no second capture, transport auto Stop/disarm");
+}

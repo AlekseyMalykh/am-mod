@@ -6,9 +6,14 @@ static int queue(unsigned k,unsigned p,unsigned v,int d){++count;key=k;pad=p;vel
 static unsigned tuned_pitch;
 static int tuned(unsigned k,unsigned p,unsigned v,unsigned pitch,int d){tuned_pitch=pitch;return queue(k,p,v,d);}
 int main(void){
- assert(am_arrange_pad_voice(am_arrange_pad_tone(71,12),2,18,93,1,queue,tuned)&&pad==71&&tuned_pitch==72&&key==2);
- assert(am_arrange_pad_voice(am_arrange_pad_tone(99,-7),2,18,0,0,queue,tuned)&&pad==18&&!down);
- assert(am_arrange_pad_voice(0x20000u,2,18,93,1,queue,tuned)&&tuned_pitch==128);
+ assert(am_arrange_pad_voice(am_arrange_pad_tone(71,12),2,18,93,1,queue,tuned,tuned)&&pad==71&&tuned_pitch==72&&key==2);
+ assert(am_arrange_pad_voice(am_arrange_pad_tone(99,-7),2,18,0,0,queue,tuned,tuned)&&pad==18&&!down);
+ assert(am_arrange_pad_voice(0x20000u,2,18,93,1,queue,tuned,tuned)&&tuned_pitch==128);
+ assert(am_arrange_pad_voice(am_arrange_pad_chops(71,48),6,22,93,1,queue,tuned,tuned)&&pad==71&&tuned_pitch==23&&key==6);
+ assert(am_arrange_pad_voice(am_arrange_pad_chops(71,23),2,99,0,0,queue,tuned,tuned)&&pad==99&&!down);
+ assert(!am_arrange_pad_chops(128,1)&&!am_arrange_pad_chops(1,0)&&!am_arrange_pad_chops(1,129));
+ unsigned unchanged=count;assert(am_arrange_pad_voice(am_arrange_pad_chops(71,4),2,18,93,1,queue,tuned,tuned)&&count==unchanged);
+ unchanged=count;assert(am_arrange_pad_voice(0x80000u,2,18,93,1,queue,tuned,tuned)&&count==unchanged);
  assert(!am_arrange_pad_tone(128,0)&&!am_arrange_pad_tone(1,68));count=0;
 
  struct am_arrange_pad_capture state={0};

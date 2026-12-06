@@ -240,6 +240,18 @@ int note_native_pad_index(unsigned*out){
     if(pad>=128)return 0;
     *out=pad;return 1;
 }
+unsigned note_native_chop_count(void){
+ unsigned pad=128;void *instrument=selection_instrument(&pad);
+ if(!instrument||!FIELD(instrument,0x22e8,void*)||FIELD(instrument,0x22e8,void*)==FIELD(instrument,0x22f0,void*))return 0;
+ uintptr_t sample[2]={0};step_layer_sample(instrument,0,sample,base+0x2803b90);unsigned count=0;
+ if(sample[0]&&FIELD((void*)sample[0],0x130,void*)){
+  void*s=FN(0x2941ff0,void*(*)(void*))((void*)sample[0]);
+  uintptr_t a=FIELD(s,0x60,uintptr_t),b=FIELD(s,0x68,uintptr_t);
+  if(a&&b>=a&&(b-a)%8==0&&b-a<=128*8)count=(unsigned)((b-a)/8);
+ }
+ if(sample[1])FN(0x123bca0,void(*)(void*))((void*)sample[1]);
+ return count;
+}
 void *note_native_context(void)
 {
     if (atomic_exchange(&destroyed,0)) forget();

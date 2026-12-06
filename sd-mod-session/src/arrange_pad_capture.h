@@ -18,9 +18,12 @@ static inline int am_arrange_pad_capture(struct am_arrange_pad_capture*s,unsigne
 /* One atomic UI-published word freezes source and Tune together for a Down.
  * Releases always use the physical key's existing voice ownership. */
 static inline unsigned am_arrange_pad_tone(unsigned source,int semitones){return source<128&&semitones>=-60&&semitones<=67?0x10000u|source|((unsigned)(semitones+60)<<7):0;}
+static inline unsigned am_arrange_pad_chops(unsigned source,unsigned count){return source<128&&count>=1&&count<=128?0x40000u|source|((count-1)<<7):0;}
 static inline int am_arrange_pad_voice(unsigned word,unsigned key,unsigned pad,unsigned velocity,int down,
- int(*plain)(unsigned,unsigned,unsigned,int),int(*tuned)(unsigned,unsigned,unsigned,unsigned,int)){
+ int(*plain)(unsigned,unsigned,unsigned,int),int(*tuned)(unsigned,unsigned,unsigned,unsigned,int),int(*chopped)(unsigned,unsigned,unsigned,unsigned,int)){
+ if(down&&(word&0x80000u))return 1; /* unavailable Slice: a dark key, no event */
  if(down&&(word&0x20000u))return tuned(key,0,velocity,128,down);
+ if(down&&(word&0x40000u)){unsigned count=(word>>7&127u)+1;return pad<count?chopped(key,word&127u,velocity,pad+1,down):1;}
  return down&&(word&0x10000u)?tuned(key,word&127u,velocity,word>>7&127u,down):plain(key,pad,velocity,down);
 }
 #endif

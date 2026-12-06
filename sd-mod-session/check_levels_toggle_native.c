@@ -22,6 +22,10 @@ int main(int argc,char**argv){
  assert(((int(*)(void*,int,int))(base+0x27e4230))(event+0x14,0,0)==4);
  assert(music_lighting_levels_tune_toggle());assert(music_lighting_levels_state(&on,&mode,&origin)&&!on);
  assert(music_lighting_levels_tune_toggle());assert(music_lighting_levels_state(&on,&mode,&origin)&&on);
+ assert(music_lighting_chop_toggle());assert(music_lighting_levels_state(&on,&mode,&origin)&&on&&mode==8);
+ for(unsigned k=0;k<128;++k){memset(event,0,sizeof event);((void(*)(void*,int,void*))(base+0x21472f0))(props,(int)k,event);
+  assert(((int(*)(void*,int,int))(base+0x27e4230))(event+0x14,15,0)==(int)k+1);}
+ assert(music_lighting_chop_toggle());assert(music_lighting_levels_state(&on,&mode,&origin)&&!on);
  music_lighting_destroyed(layer);memset(layer,0xa5,sizeof layer);assert(!music_lighting_levels_tune_toggle());
- puts("PASS actual native observable setters toggle Tune without Sample screen: Off/On/Off/On, default reference, real processor pitch, destroyed layer rejected");
+ puts("PASS actual native observable setters toggle Tune without Sample screen: Off/On/Off/On, default reference, real processor pitch and 128 Chop values, destroyed layer rejected");
 }

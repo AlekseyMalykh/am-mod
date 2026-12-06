@@ -6,7 +6,7 @@ extern int workflow_pads_record_prepare(char*,unsigned,int[128]) __attribute__((
 extern int workflow_pads_record_valid(void) __attribute__((weak));
 static struct pt_track_instrument arrange_midi_instrument;static uint64_t arrange_midi_source_track;
 static unsigned arrange_midi_pads;static int arrange_midi_pad_notes[128];
-static unsigned arrange_midi_mode;static struct pt_arr_clip arrange_midi_target;
+static unsigned arrange_midi_mode,arrange_midi_once;static struct pt_arr_clip arrange_midi_target;
 static uint64_t arrange_midi_receipt;
 #include "arrange_loop_clock.h"
 static struct am_arrange_loop_clock arrange_loop_clock;
@@ -73,6 +73,9 @@ static int arrange_midi_start(int64_t from){
  /* 4 Dec 2026: with Loop on, Seq Rec records loop passes without choosing a MIDI mode,
   * and can be switched on again while the loop keeps playing. */
  int playing_loop=arrange_play_state==2&&arrange_play_looping&&arrange_play_to>arrange_play_from;
+ arrange_midi_once=sample_record_ui_loop_once()&&(arrange_loop||playing_loop);
+ if(arrange_midi_once&&arrange_play_state){say("Stop playback before One pass recording");return 0;}
+ if(arrange_midi_once)arrange_midi_mode=3;
  if(arrange_midi_mode!=3&&arrange_midi_mode!=2&&(arrange_loop||arrange_play_looping)&&!sample_record_ui_audio_requested())arrange_midi_mode=3;
  if(arrange_midi_mode!=3&&(arrange_loop||arrange_play_looping)){say("Loop on: Settings > MIDI mode > Loop Overdub");return 0;}
  if(arrange_midi_mode==3&&arrange_play_state&&!playing_loop){say("Turn Loop on, then Seq Rec records loop passes");return 0;}
@@ -145,7 +148,7 @@ static int arrange_midi_start(int64_t from){
   if(!ok){atomic_store(&arrange_midi_phase,0);arrange_midi_audio=0;say(sample_record_ui_notice()[0]?sample_record_ui_notice():"Audio recorder unavailable");return 0;}
  }else if(!arrange_play_state)arrange_transport_play(from);
  if(!arrange_play_state&&!joint){atomic_store(&arrange_midi_phase,0);say("Could not start MIDI transport");return 0;}
- say(arrange_midi_mode==3?"Loop Overdub: add notes / Shift-minus undoes pass":arrange_midi_mode==1?"Overdub: Stop adds this take":arrange_midi_mode==2?"Replace: Stop replaces recorded range":arrange_midi_pads?"Pads MIDI take: play pads / Stop saves notes":"MIDI take: 16 Levels keys / Stop saves notes");return 1;
+ say(arrange_midi_once?"One pass: record the Loop range / auto Stop":arrange_midi_mode==3?"Loop Overdub: add notes / Shift-minus undoes pass":arrange_midi_mode==1?"Overdub: Stop adds this take":arrange_midi_mode==2?"Replace: Stop replaces recorded range":arrange_midi_pads?"Pads MIDI take: play pads / Stop saves notes":"MIDI take: 16 Levels keys / Stop saves notes");return 1;
 }
 static int arrange_midi_commit_target(int64_t end){
  int map[128];if(arrange_midi_pads)memcpy(map,arrange_midi_pad_notes,sizeof map);else{for(unsigned i=0;i<128;++i)map[i]=-1;map[arrange_midi_binding.carrier]=arrange_midi.count?arrange_midi.events[0].data[32]:0;}
@@ -178,6 +181,8 @@ static void arrange_midi_publish(void){
 static void arrange_midi_finish(void){
  if(arrange_midi_mode==3&&atomic_load(&arrange_midi_phase)==2&&!arrange_midi.fault)(void)arrange_loop_sync();
  unsigned phase=atomic_exchange(&arrange_midi_phase,0);if(!phase)return;
+ unsigned once_complete=arrange_midi_once&&arrange_midi_mode==3&&arrange_loop_limit&&!arrange_midi.fault;
+ if(once_complete){sample_record_ui_arm(0);if(arrange_play_state)arrange_transport_stop(1);}
  arrange_record_loop_to=0;
  arrange_midi_early_keys=arrange_midi_buffer_count=0;
  if(record_count_in_active&&record_count_in_active())record_count_in_cancel();
@@ -195,7 +200,7 @@ static void arrange_midi_finish(void){
  if(arrange_midi_pending){int64_t limit=arrange_midi_mode?end:limits.length;am_arrange_midi_quantize(&arrange_midi,limit);}
  if(arrange_midi_audio){if(rear_native_busy())rear_native_stop();say("Saving audio + MIDI take");return;}
  if(!valid){say("MIDI input / project / clock error: take not saved");return;}
- if(!arrange_midi_pending){say(arrange_midi_mode==3?"Loop finished; completed passes kept":"No MIDI notes played; nothing changed");return;}
+ if(!arrange_midi_pending){say(once_complete?"One pass finished; take saved":arrange_midi_mode==3?"Loop finished; completed passes kept":"No MIDI notes played; nothing changed");return;}
  arrange_midi_publish();
 }
 static int arrange_joint_complete(const struct sample_record_take_info*info,const unsigned*tracks){
@@ -221,7 +226,7 @@ static void arrange_midi_tick(void){
  if(arrange_midi.epoch!=pt_epoch()){arrange_midi.active=0;atomic_store(&arrange_midi_phase,0);arrange_midi_audio=arrange_midi_pending=0;return;}
  int64_t tick=arrange_midi_clock();
  arrange_midi_check_input();if(phase==2&&arrange_midi_mode!=3)arrange_midi_check_clock(tick);
- if(phase==2&&arrange_midi_mode==3){int r=arrange_loop_sync();if(r<0||r==2||!arrange_play_state||(arrange_transport_state()&3u)!=3u){arrange_midi_finish();if(r==2)say("64 loop passes finished");}return;}
+ if(phase==2&&arrange_midi_mode==3){int r=arrange_loop_sync();if(r<0||r==2||!arrange_play_state||(arrange_transport_state()&3u)!=3u){arrange_midi_finish();if(r==2)say(arrange_midi_once?"One pass finished; take saved":"64 loop passes finished");}return;}
  if(phase==1){
   if(arrange_midi_audio&&!arrange_record_take)return;
   if(arrange_play_state==2&&tick>=arrange_midi.from){

@@ -13,12 +13,13 @@ static ssize_t pattern_fixture_readv(pid_t,const struct iovec*,unsigned long,con
 static ssize_t pattern_fixture_readv(pid_t pid,const struct iovec*local,unsigned long lc,const struct iovec*remote,unsigned long rc,unsigned long flags){
  if(pid!=getpid()||lc!=1||rc!=1||flags||local[0].iov_len!=8||remote[0].iov_len!=8){errno=EFAULT;return -1;}
  uintptr_t address=(uintptr_t)remote[0].iov_base;
- const struct {const void*p;size_t n;} areas[]={{control,sizeof control},{things,sizeof things},{program,sizeof program},{seq,sizeof seq},{(void*)(base+0x71e3dc8),8}};
+ const struct {const void*p;size_t n;} areas[]={{control,sizeof control},{things,sizeof things},{program,sizeof program},{seq,sizeof seq},{(void*)(base+0x71e3dc8),8},{FIELD(program,0xdc8,const char*),128}};
  for(unsigned i=0;i<sizeof areas/sizeof areas[0];++i)if(address>=(uintptr_t)areas[i].p&&address-(uintptr_t)areas[i].p<=areas[i].n-8){memcpy(local[0].iov_base,(const void*)address,8);return 8;}
  errno=EFAULT;return -1;
 }
 
-static int synth_view_bound;
+static int synth_view_bound,sample_context_available;
+void *note_native_context(void){return sample_context_available?things:NULL;}
 int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){
  if(native_roll_synth_fixture){memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
  if(!synth_view_bound)return 0;
@@ -49,7 +50,12 @@ int main(int argc,char**argv){
  draw_file=fopen(argv[2],"w");assert(draw_file);
  roll_action=18;roll_action_run();assert(roll_patterns_state==1);
  roll_patterns_button(0x0d,0);assert(roll_patterns_state==2);roll_patterns_action=0;roll_patterns_button(0x0e,0);
- assert(pt_count()>0&&roll_patterns_state==1&&roll.count==count);roll_patterns_paint((void*)1);
+ assert(pt_count()>0&&roll_patterns_state==1&&roll.count==count);
+ /* Sequence -> Pattern derives identical C/L labels and button lights from
+  * the packed native payload; source bytes and row identity stay intact. */
+ for(unsigned index=0;index<pt_count();++index){struct pr_note copied[PR_MAX_EVENTS];int n=pt_notes(index,copied,PR_MAX_EVENTS,NULL);assert(n>=0);
+  for(int j=0;j<n;++j)assert(copied[j].flags==event_categories(&copied[j].event));}
+roll_patterns_paint((void*)1);
  roll_patterns_button(0x0d,0);assert(roll_patterns_state==2);
  roll_patterns_control(0x14,127,0);assert(roll_patterns_action==0);roll_patterns_control(0x14,0,0);assert(roll_patterns_action==7);
  roll_patterns_control(0x10,0,0);assert(roll_patterns_action==0);roll_patterns_button(0x0d,0);
@@ -229,6 +235,33 @@ int main(int argc,char**argv){
  assert(roll_sequence_mutes(muted_rows)&&((muted_rows[seq_pad/64]>>(seq_pad%64))&1));
  host_press(BUTTON_MUTE,0);assert(!music_sequence_pad_muted(5,(unsigned)seq_pad));step_pattern_close();pt_reset();
  puts("PASS Arrange rows: paired velocity audition via validated instrument, release/close cleanup, standalone Pattern row mute and linked Seq source mute preserve notes");
+ /* Separate Tune-only and Chop-only source rows: labels, physical lights,
+  * default entry and explicit editor buttons must agree after Seq import. */
+ struct step_event kinds[2]={make_note(0,0,.8f),make_note(1,960,.8f)};
+ event_choice_set(kinds,0,7);event_choice_set(kinds+1,15,3);
+ pt_expect_epoch(pt_epoch());uint64_t kind_clip=0;assert(pt_arr_add_link(0,0,6,kinds,2,3840,"kind-ui",seq_map,&kind_clip));
+ assert(step_pattern_open_clip(kind_clip,0,host_redraw,host_separated)&&roll.layer==PR_PADS&&roll.row_count==2);
+ for(unsigned k=0;k<2;++k){
+  assert(roll.notes[k].sound==(int)k&&roll.notes[k].flags==(k?1u:2u));
+  pr_view_layer(&roll,PR_PADS,(int)k);roll_palette();unsigned light=99;
+  assert(step_native_button_light(BUTTON_LEVELS,&light)&&light==(k?0u:2u));
+  assert(step_native_button_light(BUTTON_CHOP,&light)&&light==(k?2u:0u));
+  roll_enter();assert(roll.layer==(k?PR_CHOP:PR_TUNE));
+  pr_view_layer(&roll,PR_PADS,(int)k);host_press(k?BUTTON_CHOP:BUTTON_LEVELS,0);assert(roll.layer==(k?PR_CHOP:PR_TUNE));
+ }
+ step_pattern_close();pt_reset();
+ puts("PASS imported C/L: same source rows, Tune-only L/Levels light/note editor, Chop-only C/Chop light/slice editor; native event payload unchanged");
+ /* Same saved Sample layout in the Arrange Pattern note editor. */
+ sample_context_available=1;controller=(void*)1;pt_expect_epoch(pt_epoch());
+ struct step_event saved_layout=make_note(1,0,.8f);event_choice_set(&saved_layout,0,5);
+ uint64_t layout_clip=0;assert(pt_arr_add_link(0,0,7,&saved_layout,1,3840,"pattern-ui-program",seq_map,&layout_clip));
+ assert(music_set_sample("Roll keys",MUSIC_MODE,MUSIC_DEGREES)&&music_set_sample("Roll keys",MUSIC_TRANSPOSE,2));
+ step_native_levels_state(1,1,3);assert(step_pattern_open_clip(layout_clip,0,host_redraw,host_separated));host_press(BUTTON_LEVELS,0);
+ assert(roll.layer==PR_TUNE&&roll_reference_note==0);
+ struct music_sample saved_cfg;assert(music_get_sample("Roll keys",&saved_cfg));uint64_t saved_light=music_light_snapshot(&saved_cfg,0);
+ for(unsigned k=0;k<16;++k){int pitch=(int)k-3;assert(music_layout_pad_pitch(saved_light,k,3,&pitch));assert(roll_pad_rows[k]==pitch+120);}
+ step_pattern_close();pt_reset();sample_context_available=0;assert(music_set_sample("Roll keys",MUSIC_MODE,MUSIC_MONO)&&music_set_sample("Roll keys",MUSIC_TRANSPOSE,0));
+ puts("PASS Arrange Sample layout: matched source Program/sample restores saved Degrees/Transpose; unknown or poisoned host retains safe fallback; Synth keeps its keyboard");
  root=old_root;controller=old_controller;sequence=old_sequence;event_list=old_list;
  unsigned native_ordinal=0;for(void*n=tree()->left;n!=&tree()->colour;n=FN(0xb51738,void*(*)(void*))(n))assert(!memcmp((char*)n+0x20,source+native_ordinal++,sizeof(struct step_event)));assert(native_ordinal==count);
  free(saved_patterns);saved_patterns=NULL;fclose(draw_file);draw_file=NULL;

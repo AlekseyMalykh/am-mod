@@ -272,5 +272,7 @@ int main(int argc,char**argv){
  check_track_record();
  check_record_levels();
  check_audio_over_midi();
+ check_one_pass_midi();
+ check_one_pass_audio();
  assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Stop ends take while playback continues; transport Stop restores Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

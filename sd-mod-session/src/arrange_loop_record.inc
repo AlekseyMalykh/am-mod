@@ -25,7 +25,7 @@ static int arrange_loop_sync(void){
    arrange_live_retry_after=arrange_live_failed_serial=0;
   }
   arrange_loop_new_pass(arrange_loop_from+arrange_loop_clock.phase);
-  if(arrange_loop_clock.pass>=64){arrange_loop_limit=1;return 2;}
+  if(arrange_midi_once||arrange_loop_clock.pass>=64){arrange_loop_limit=1;return 2;}
   char text[80];snprintf(text,sizeof text,"Loop pass %u / Shift-minus: Undo pass",arrange_loop_clock.pass+1);say(text);
  }
  arrange_midi.last=arrange_loop_from+arrange_loop_clock.phase;return edge;

@@ -19,8 +19,8 @@ static void*current_program(void){return selected;}
 static void*get_instrument(void*p,int pad){assert(p==program&&pad>=0&&pad<128);instrument[0]=(unsigned char)pad;return instrument;}
 static int has_sample(void*p){assert(p==instrument);return occupied||instrument[0]!=empty_carrier;}
 static struct step_event make_note(unsigned source,int64_t tick,int64_t length,unsigned probability,unsigned channel,float velocity){struct step_event e={0};e.time=tick;e.type=3|(channel<<12);memcpy(e.data,&velocity,4);memcpy(e.data+24,&length,8);e.data[32]=(unsigned char)source;e.data[34]=(unsigned char)probability;return e;}
-static void set_choice(void*p,int index,int kind,int value){assert(!index&&!kind);unsigned short mask=1;short tune=(short)value;memcpy(p,&mask,2);memcpy((char*)p+2,&tune,2);}
-static int get_choice(void*p,int index,int fallback){(void)fallback;assert(!index);short tune;memcpy(&tune,(char*)p+2,2);return tune;}
+static void set_choice(void*p,int index,int kind,int value){assert((index==0||index==15)&&!kind);unsigned short mask=1u<<index;short tune=(short)value;memcpy(p,&mask,2);memcpy((char*)p+2,&tune,2);}
+static int get_choice(void*p,int index,int fallback){unsigned short mask;memcpy(&mask,p,2);assert(index==0||index==15);if(!(mask&(1u<<index)))return fallback;short tune;memcpy(&tune,(char*)p+2,2);return tune;}
 static unsigned repeat_allowed_test,repeat_held_test,repeat_timer_test;static int64_t repeat_clock_test;
 static void timer_construct(void*p){memset(p,0,24);}static void timer_start(void*p,int interval){(void)p;assert(interval==4);repeat_timer_test=1;}static void timer_stop(void*p,int stop){(void)p;assert(!stop);repeat_timer_test=0;}
 static void*native_api(unsigned offset){if(offset==0xff1a00)return timer_construct;if(offset==0xff9370)return timer_start;if(offset==0xff99b0)return timer_stop;if(offset==0x27e54d0)return make_note;if(offset==0x27e4400)return set_choice;if(offset==0x27e4230)return get_choice;if(offset==0x286bbe0)return get_instrument;if(offset==0x2804760)return has_sample;assert(!"unexpected native call");return NULL;}
@@ -33,10 +33,10 @@ int batch_piano_synth_input(uintptr_t b,void*c,void*p,const void*e,unsigned key,
  assert(allow_input&&b==base&&c==context&&key<16&&occurrence);if(reject_input)return 0;if(e){assert(p==program);const struct step_event*note=e;float velocity;memcpy(&velocity,note->data,4);last_velocity=(unsigned)(velocity*127.f+.5f);++input_ons;}else ++input_offs;return 1;
 }
 void workflow_synth_record_stop(void);
-static unsigned pads_ons,pads_offs,pads_source,pads_velocity;static int pads_tune;
+static unsigned pads_ons,pads_offs,pads_source,pads_velocity;static int pads_tune,pads_slice;
 int batch_piano_input(uintptr_t b,void*c,void*p,const void*event,unsigned key){
  assert(b==base&&c==context&&key<16);if(reject_input)return 0;
- if(event){assert(p==program);const struct step_event*n=event;assert(n->data[34]==100);pads_source=n->data[32];pads_tune=get_choice((void*)(n->data+4),0,0);float v;memcpy(&v,n->data,4);pads_velocity=(unsigned)(v*127+.5f);++pads_ons;}else ++pads_offs;return 1;
+ if(event){assert(p==program);const struct step_event*n=event;assert(n->data[34]==100);pads_source=n->data[32];pads_tune=get_choice((void*)(n->data+4),0,0);pads_slice=get_choice((void*)(n->data+4),15,0);float v;memcpy(&v,n->data,4);pads_velocity=(unsigned)(v*127+.5f);++pads_ons;}else ++pads_offs;return 1;
 }
 #include "src/synth_pad_record.inc"
 int song_ui_arrange_repeat_enabled(void){return (int)repeat_allowed_test;}
@@ -128,6 +128,11 @@ void am_synth_ui_binding_probe(void){
  assert(workflow_pads_record_queue(2,99,0,0));workflow_synth_record_tick();assert(pads_record_keys==8);
  assert(workflow_pads_record_queue(3,100,0,0));workflow_synth_record_tick();assert(!pads_record_keys);
  before_fault=workflow_synth_record_fault_serial();pad_before=pads_ons;assert(workflow_pads_record_tuned_queue(2,0,91,128,1));workflow_synth_record_tick();assert(pads_ons==pad_before&&workflow_synth_record_fault_serial()!=before_fault);
+ assert(workflow_pads_record_chopped_queue(2,17,91,23,1));workflow_synth_record_tick();assert(pads_source==17&&pads_slice==23&&!pads_tune&&pads_velocity==91);
+ assert(workflow_pads_record_chopped_queue(3,17,77,4,1));workflow_synth_record_tick();assert(pads_source==17&&pads_slice==4&&pads_record_keys==12);
+ assert(workflow_pads_record_queue(2,99,0,0)&&workflow_pads_record_queue(3,100,0,0));workflow_synth_record_tick();assert(!pads_record_keys);
+ before_fault=workflow_synth_record_fault_serial();pad_before=pads_ons;assert(workflow_pads_record_chopped_queue(2,17,91,0,1));workflow_synth_record_tick();assert(pads_ons==pad_before&&workflow_synth_record_fault_serial()!=before_fault);
+ puts("PASS Pads Chop: same source row, queued Slice/velocity, overlapping keys, physical Off ownership, invalid Slice rejected");
  puts("PASS Pads Tune: queued source/pitch/velocity snapshots, overlapping keys share sample with distinct Tune, Off keeps original key owner after source changes");
  puts("PASS Recorder Note Repeat: production physical Synth and Pads queue, native timer, DSP handle gates, recorded edges, captured bank/velocity, source close stops voices, no playback feedback");
  /* The 4ms input service runs before the next 50ms workflow/redraw tick. */
