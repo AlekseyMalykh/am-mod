@@ -1,4 +1,6 @@
-# Am MOD r32d-padfix1 — локальный кандидат
+# Am MOD r32d-padfix1 — установлен на карту
+
+- Записан SampleBoot D:\autorun\mods\AM-Mod-Rows3; 93 файлов сверены SHA256, другие autorun (225) и XPJ (29) неизменны, метаданные 2338 файлов вне autorun сохранены. Backup: C:\Users\Алексей\AM-Mod-Backups\20261206-185626. Library SHA256 8d7e9fe45ca49445f8efc084944ded2fb6cf3554b8862411d4210c6e5a0c9b7a. Отчёт releases/r32d-padfix1/card-verification.json.
 
 Исправления замечаний после установленного r32d-padtune3. Аппаратная проверка впереди; треск пока не объявляется исправленным.
 
