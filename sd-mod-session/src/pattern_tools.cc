@@ -454,7 +454,7 @@ static Result record_synth(State&s,uint64_t track,int64_t start,int64_t length,c
   std::vector<PatternEvent>events;events.reserve(count);
   std::size_t total=count;for(const auto&e:s.library.entries)total+=e.pattern.events().size();if(total>max_events)return Result::limit;
   for(unsigned i=0;i<count;++i){if(notes[i].data[32]!=route.source_note)return Result::invalid;PatternEvent e;e.id=i+1;e.native=notes[i];events.push_back(e);}
-  LibraryEntry entry;entry.name="Synth MIDI";
+  LibraryEntry entry;entry.name="Synth MIDI";entry.recorded=true;
   auto result=Pattern::restore(s.library.next,0,1,length,{route},events,getter(),entry.pattern);if(result!=Result::ok)return result;
   s.library.entries.push_back(std::move(entry));Id pattern=s.library.next++;++s.library.revision;
   if(start+length>s.song.length){result=s.song.song_length(start+length,s.library);if(result!=Result::ok)return result;}
@@ -494,7 +494,7 @@ extern "C" int pt_arr_record_pads(uint64_t track,int64_t start,int64_t length,co
   std::size_t total=count;for(const auto&e:s.library.entries)total+=e.pattern.events().size();if(total>max_events)return Result::limit;
   for(unsigned i=0;i<count;++i){unsigned n=notes[i].data[32];if(n>=128||pad_for[n]<0)return Result::invalid;
    PatternEvent e;e.id=i+1;e.native=notes[i];e.route=route_index[n];events.push_back(e);}
-  LibraryEntry entry;entry.name="Pads MIDI";auto result=Pattern::restore(s.library.next,0,1,length,routes,events,getter(),entry.pattern);if(result!=Result::ok)return result;
+  LibraryEntry entry;entry.name="Pads MIDI";entry.recorded=true;auto result=Pattern::restore(s.library.next,0,1,length,routes,events,getter(),entry.pattern);if(result!=Result::ok)return result;
   s.library.entries.push_back(std::move(entry));Id pattern=s.library.next++;++s.library.revision;
   if(start+length>s.song.length){result=s.song.song_length(start+length,s.library);if(result!=Result::ok)return result;}
   Id row=track;if(!row){result=s.song.add_track("Pads MIDI",s.library,row);if(result!=Result::ok)return result;}
@@ -626,7 +626,7 @@ void make_room(State&s,unsigned needed){
                 for(auto&c:t.song.clips)if(c.audio_asset.empty()&&c.pattern==from)c.pattern=keep;
                 t.library.entries.erase(t.library.entries.begin()+j);changed=true;}else ++j;}}
     for(std::size_t i=0;i<t.library.entries.size();){const auto&e=t.library.entries[i];
-        if(!e.keep&&(e.link>=0||(e.pattern.events().empty()&&!e.part))&&!used(t.song,e.pattern.id())){ /* unused Seq entry or empty pattern */t.library.entries.erase(t.library.entries.begin()+i);changed=true;}else ++i;}
+        if(!e.keep&&(e.recorded||e.link>=0||(e.pattern.events().empty()&&!e.part))&&!used(t.song,e.pattern.id())){ /* unused Seq entry or empty pattern */t.library.entries.erase(t.library.entries.begin()+i);changed=true;}else ++i;}
     if(!changed||t.library.revision==UINT64_MAX||t.song.revision==UINT64_MAX)return;
     ++t.library.revision;++t.song.revision;
     if(t.song.validate(t.library)!=Result::ok)return;

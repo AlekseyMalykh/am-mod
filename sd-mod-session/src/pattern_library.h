@@ -9,7 +9,7 @@ constexpr std::int64_t library_tick_limit=INT64_C(960)*128*64;
  * keep: explicit project template, protected from automatic/bulk cleanup.
  * setup: bounded single-track AAR value archive (instrument and mix).
  * link<0: independent Pattern; mask is its persistent pad-row mute state. */
-struct LibraryEntry {Pattern pattern;std::string name;bool part=false;bool keep=false;std::string setup;int link=-1;std::uint32_t colour=0;std::array<unsigned char,16>mask{};std::array<std::uint64_t,2>source_mutes{}; /* derived project state, not archive data */};
+struct LibraryEntry {Pattern pattern;std::string name;bool part=false;bool keep=false;bool recorded=false;std::string setup;int link=-1;std::uint32_t colour=0;std::array<unsigned char,16>mask{};std::array<std::uint64_t,2>source_mutes{}; /* derived project state, not archive data */};
 struct Library {
     Id next=1;std::uint64_t revision=1;std::vector<LibraryEntry>entries;
     Result split(std::shared_ptr<const Snapshot>,const std::vector<Id>*,SplitBy,am_midi_choice_get);

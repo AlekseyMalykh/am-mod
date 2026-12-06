@@ -200,6 +200,15 @@ int main(){
         assert(!pt_arr_add_link(0,0,0,ev,3,7680,"program",map,&id)&&!std::strcmp(pt_error(),"Arrange: 32 rows max")&&pt_count()==1);
         pt_reset();pt_expect_epoch(0);
         std::cout<<"PASS seq link reuse: one entry per sequence, live refresh, full-library message, unused Seq entries pruned, Undo\n";
+        { /* Unused recorded takes free capacity without guessing names. */
+          pt_reset();pt_expect_epoch(0);assert(pt_arr_add_track("Takes",&lane));
+          for(unsigned k=0;k<65;++k){assert(pt_arr_info(&info));assert(pt_arr_record_pads(lane,0,7680,ev,3,"program",map,pt_epoch(),info.revision,&id));assert(pt_arr_remove(id));}
+          pt_archive_save(nullptr,nullptr,original);Library take_archive;assert(written.compare(0,5,"AMK2 ")==0&&library_decode(written,nullptr,take_archive)==Result::ok);
+          assert(!take_archive.entries.empty());for(const auto&e:take_archive.entries)assert(e.recorded&&!e.keep);
+          assert(pt_count()<=library_limit&&pt_arr_info(&info)&&!info.clips);
+          assert(pt_history(-1)&&pt_arr_info(&info)&&info.clips==1);
+          pt_reset();pt_expect_epoch(0);
+        }
         { /* 4 Dec 2026 row mix and order: live mix without Undo/serial, kept by Undo; move is one Undo step. */
         pt_reset();pt_expect_epoch(0);uint64_t r1=0,r2=0;assert(pt_arr_add_track("Mix A",&r1)&&pt_arr_add_track("Mix B",&r2));
         pt_arr_track mt;assert(pt_arr_track_at(0,&mt)&&mt.id==r1&&mt.out==0&&!mt.level&&!mt.pan);
