@@ -1048,7 +1048,7 @@ static int arrange_button(unsigned code,int shifted){
      * The recorder must not consume this as an unrelated modal button. */
     if((code==0x28||code==0x4b)&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)&&!arrange_menu&&!arrange_editing){
         unsigned bit=code==0x28?1u:2u;if(arrange_levels_owned&bit)return 1;
-        arrange_track_focus=0;sample_record_ui_performance_show();arrange_levels_owned|=bit;
+        arrange_track_focus=arrange_loop_edit=0;sample_record_ui_performance_show();arrange_levels_owned|=bit;
         int ok=code==0x28?(music_lighting_levels_tune_toggle&&music_lighting_levels_tune_toggle()):(music_lighting_chop_toggle&&music_lighting_chop_toggle());
         if(!ok)say("Sample layout unavailable: select a sample first");
         else if(phone_native_levels_changed)phone_native_levels_changed();

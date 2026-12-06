@@ -3,6 +3,32 @@
 #undef main
 #include "src/music_lighting.h"
 #include <pthread.h>
+#include "src/resample_view.h"
+#include "src/music_settings.h"
+static unsigned panel_shift,panel_labels,panel_rects;
+int music_ui_shift_active(void){return (int)panel_shift;}
+int note_native_current(char*name,size_t size){return snprintf(name,size,"Panel Sample")>0;}
+int note_native_tick(void){struct music_sample v;music_get_sample("Panel Sample",&v);music_publish(&v,0);return 1;}
+extern void rear_ui_pad_keys_paint(const struct resample_painter*,unsigned);
+extern int rear_ui_pad_keys_control(unsigned,unsigned,unsigned);
+static void panel_rect(void*u,int x,int y,int w,int h,uint32_t c){(void)u;(void)c;assert(x>=0&&y>=198&&w>0&&h>0&&x+w<=320&&y+h<=240);++panel_rects;}
+static void panel_text(void*u,const char*t,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){(void)u;(void)x;(void)y;(void)w;(void)h;(void)size;(void)c;(void)centre;
+ if(!strcmp(t,"Transpose"))panel_labels|=1;
+ if(!strcmp(t,"Key"))panel_labels|=2;
+ if(!strcmp(t,"Scale"))panel_labels|=4;
+ if(!strcmp(t,"Layout"))panel_labels|=8;
+ if(!strcmp(t,"Degrees"))panel_labels|=16;}
+static void check_sample_panel(void){
+ assert(music_set_sample("Panel Sample",MUSIC_ROOT,0)&&music_set_sample("Panel Sample",MUSIC_MODE,MUSIC_DEGREES)&&music_set_sample("Panel Sample",MUSIC_TRANSPOSE,2));
+ struct music_sample other,before;music_get_sample("Other Sample",&before);struct resample_painter p={NULL,panel_rect,panel_text};
+ panel_shift=0;panel_labels=panel_rects=0;rear_ui_pad_keys_paint(&p,1);assert(panel_labels==7&&panel_rects==3);
+ panel_shift=1;panel_labels=panel_rects=0;rear_ui_pad_keys_paint(&p,0);assert(panel_labels==24&&panel_rects==3);
+ assert(rear_ui_pad_keys_control(0x10,80,1));struct music_sample v;music_get_sample("Panel Sample",&v);assert(v.mode==music_mode_from_ui_index(80*MUSIC_LAYOUT_CHOICES/128));
+ assert(rear_ui_pad_keys_control(0x10,127,0)&&rear_ui_pad_keys_control(0x11,0,0)&&rear_ui_pad_keys_control(0x12,127,0));
+ music_get_sample("Panel Sample",&v);assert(v.transpose==24&&v.tonic==-1&&v.scale==7);
+ music_get_sample("Other Sample",&other);assert(!memcmp(&other,&before,sizeof other));panel_shift=0;
+ puts("PASS actual Sample layout panel after Levels: compact/open render, Transpose/Key/Scale, Shift Layout with saved Degrees, real controls edit only selected Sample");
+}
 static void property(void*p){
  memset(p,0,0x58);*(void**)((char*)p+8)=(char*)p+8;*(void**)((char*)p+16)=(char*)p+8;
  assert(!pthread_mutex_init((pthread_mutex_t*)((char*)p+0x20),NULL));
@@ -26,6 +52,7 @@ int main(int argc,char**argv){
  for(unsigned k=0;k<128;++k){memset(event,0,sizeof event);((void(*)(void*,int,void*))(base+0x21472f0))(props,(int)k,event);
   assert(((int(*)(void*,int,int))(base+0x27e4230))(event+0x14,15,0)==(int)k+1);}
  assert(music_lighting_chop_toggle());assert(music_lighting_levels_state(&on,&mode,&origin)&&!on);
+ assert(music_lighting_levels_tune_toggle());check_sample_panel();
  music_lighting_destroyed(layer);memset(layer,0xa5,sizeof layer);assert(!music_lighting_levels_tune_toggle());
  puts("PASS actual native observable setters toggle Tune without Sample screen: Off/On/Off/On, default reference, real processor pitch and 128 Chop values, destroyed layer rejected");
 }
