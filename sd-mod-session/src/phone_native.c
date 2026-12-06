@@ -1434,6 +1434,16 @@ static void levels_state_tick(void)
      if(state!=old){old=state;fprintf(stderr,"PERFORMANCE_KEYS recorder=%s source=%s midi_enabled=%u synth_keys=%u panel=%s native_levels=%u/%u\n",state&1?(state&2?"minimized":"open"):"closed",state&4?"Pads":"Synth",!!(state&8),!!(state&16),state&64?"Sample":state&32?"Synth":"Arrange",enabled,mode);}}
 #endif
 }
+unsigned phone_native_arrange_pad_lights(unsigned bank,uint64_t lights[16]){
+#if defined(MPC_PAD_MIDI_RECORDING_TRIAL) && defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI) && defined(MPC_PATTERN_TOOLS_TRIAL)
+ unsigned source=128,on=0,mode=0,origin=0;music_lighting_levels_state(&on,&mode,&origin);
+ if(!on||(mode!=1&&mode!=8))return 0;
+ if(!note_native_pad_index(&source))source=128;
+ return music_lighting_sample_palette(source,bank,mode==8?note_native_chop_count():0,lights);
+#else
+ (void)bank;(void)lights;return 0;
+#endif
+}
 void phone_native_levels_changed(void){
     /* Explicit UI toggle publishes before the next physical key, not after
      * the following redraw timer. It never toggles the Synth keyboard. */
@@ -1446,6 +1456,9 @@ void phone_native_levels_changed(void){
     if(on&&mode==8){if(chop_return_bank<0)chop_return_bank=step_native_browser_bank(-1);step_native_browser_bank(0);}
     else if(chop_return_bank>=0){step_native_browser_bank(chop_return_bank);chop_return_bank=-1;}
     note_native_tick();levels_state_tick();
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
+    sample_record_ui_performance_refresh();
+#endif
 }
 #ifdef MPC_SONG_UI
 static void activate(void *p,size_t editor_offset);
@@ -4388,6 +4401,7 @@ static void synth_keys_button_refresh(void)
     if(!s)return;
     unsigned v=atomic_load(&native_button_lights[0x28]);
     if(sample_synth_surface()&&!sample_pads_surface())v=sample_synth_input()?(synth_keys_on_screen()?2u:1u):0u;
+    unsigned own;if(song_ui_button_light&&song_ui_button_light(0x28,&own))v=own;
     ORIG(H_BUTTON_LIGHT,void(*)(void*,unsigned,unsigned))((void*)s,v,0x28);
 }
 static void button_light(void *s,unsigned value,unsigned code)

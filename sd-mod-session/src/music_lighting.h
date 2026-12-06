@@ -10,6 +10,9 @@ void music_lighting_tick(void);
 void music_lighting_request_refresh(void);
 /* UI owner: live native state, independent of lighting refresh callbacks. */
 int music_lighting_levels_state(unsigned *enabled,unsigned *mode,unsigned *origin);
+/* UI owner only: Sample-matching Tune palette or only existing Chop slices.
+ * Returns native mode1/8; zero when no performance layout owns the pads. */
+unsigned music_lighting_sample_palette(unsigned source,unsigned bank,unsigned slices,uint64_t lights[16]);
 int music_lighting_chop_toggle(void);
 int music_lighting_levels_tune_toggle(void); /* UI owner: native properties, independent of active screen. */
 #endif

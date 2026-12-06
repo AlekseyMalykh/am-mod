@@ -259,7 +259,7 @@ static int roll_commit(void *user,const struct pr_plan *plan){
 }
 static void roll_close(void){
  for(unsigned key=0;key<16;++key)roll_synth_release(key);
- cursor_play_cancel();
+ if(!cursor_play_arrange)cursor_play_cancel();
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  atomic_store(&pattern_lights_active,0);
  int external=pattern_host;

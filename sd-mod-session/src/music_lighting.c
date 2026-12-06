@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "music_lighting.h"
 #include "music_settings.h"
+#include "pad_palette.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -57,6 +58,20 @@ int music_lighting_levels_state(unsigned *enabled,unsigned *mode,unsigned *origi
     }
     pthread_mutex_unlock(&mutex);
     return found;
+}
+unsigned music_lighting_sample_palette(unsigned source,unsigned bank,unsigned slices,uint64_t lights[16]){
+ unsigned on=0,mode=0,origin=0;if(!lights||!music_lighting_levels_state(&on,&mode,&origin)||!on||(mode!=1&&mode!=8))return 0;
+ uint64_t snapshot=music_published();
+ for(unsigned i=0;i<16;++i){uint64_t light=pad_light(0,0);
+  if(source<128){
+   if(mode==8){if(bank<8&&bank*16+i<slices)light=pad_light(music_pad_rgb(source),PAD_BRIGHT_CONTENT);}
+   else{int replace=0;light=music_pad_light(snapshot,i,(int)origin,&replace);
+    if(!replace){uint32_t rgb=base?FN(0x1a4c9d0,uint32_t(*)(uint32_t,float))(0xa000ffu,(float)i/16.f):0;light=pad_light(rgb,1.f);}
+   }
+  }
+  lights[i]=light;
+ }
+ return mode;
 }
 static int layout_toggle(unsigned mode){
     void *properties=NULL;unsigned best=0;uint64_t newest=0;

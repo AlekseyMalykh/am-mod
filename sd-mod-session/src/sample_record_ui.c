@@ -123,7 +123,20 @@ extern void rear_ui_keys_paint(const struct resample_painter*) __attribute__((we
 extern int rear_ui_pad_keys_active(void) __attribute__((weak));
 extern int rear_ui_pad_keys_control(unsigned,unsigned,unsigned) __attribute__((weak));
 extern void rear_ui_pad_keys_paint(const struct resample_painter*,unsigned) __attribute__((weak));
-void sample_record_ui_arrange_visible(int visible){atomic_store(&arrange_visible,visible!=0);}
+extern unsigned phone_native_arrange_pad_lights(unsigned,uint64_t[16]) __attribute__((weak));
+static _Atomic unsigned pad_layout_mode;
+unsigned sample_record_ui_pad_layout_mode(void){return atomic_load_explicit(&pad_layout_mode,memory_order_acquire);}
+static void performance_lights(unsigned bank,unsigned occupied){
+ uint64_t palette[16];unsigned mode=phone_native_arrange_pad_lights?phone_native_arrange_pad_lights(bank,palette):0;
+ for(unsigned i=0;i<16;++i)atomic_store(&lights[i],mode?palette[i]:pad_workflow_colour(bank*16+i,(occupied&(1u<<i))!=0,0,0,0,0));
+ atomic_store_explicit(&pad_layout_mode,mode,memory_order_release);
+}
+void sample_record_ui_performance_refresh(void){
+ if(!sample_record_ui_pads_requested()){atomic_store(&pad_layout_mode,0);return;}
+ int bank=step_native_browser_bank(-1);if(bank<0||bank>7)bank=0;
+ performance_lights((unsigned)bank,rear_native_bank_occupied((unsigned)bank));
+}
+void sample_record_ui_arrange_visible(int visible){atomic_store(&arrange_visible,visible!=0);if(!visible)atomic_store(&pad_layout_mode,0);}
 void sample_record_ui_arrange(int enabled,unsigned first,unsigned count){
  if(enabled&&!sample_record_ui_arranging()&&initialized){sample_sources=0;for(unsigned i=0;i<3;++i)if(config.row[i].enabled&&(i||synth_enabled))sample_sources|=1u<<i;}
  if(!enabled&&sample_record_ui_arranging()&&initialized){for(unsigned i=0;i<3;++i)config.row[i].enabled=!!(sample_sources&(1u<<i));synth_enabled=!!(sample_sources&1u);}
@@ -412,9 +425,10 @@ void sample_record_ui_tick(int visible){
   if(any&&all){auto_pending=0;start(0);}
  }
  struct timespec blink_time;timespec_get(&blink_time,TIME_UTC);int blink=(blink_time.tv_nsec/250000000)%2;
+ if(sample_record_ui_pads_requested()){performance_lights((unsigned)bank,occupied);return;}
+ atomic_store(&pad_layout_mode,0);
  unsigned recording=busy()&&capture_state()==SAMPLE_RECORD_RUNNING;
  for(unsigned i=0;i<16;++i){unsigned target=(unsigned)bank*16+i;uint64_t colour=pad_target_colour(target,(occupied&(1u<<i))!=0,0,0,0);
-  if(sample_record_ui_pads_requested()){atomic_store(&lights[i],pad_workflow_colour(target,(occupied&(1u<<i))!=0,0,0,0,0));continue;}
   for(unsigned source_row=0;source_row<rows();++source_row){unsigned i=slot(source_row);if(config.row[i].enabled&&(valid_targets&(1u<<i))&&config.row[i].pad==target)colour=pad_light(0x1fd8a0,.60f);}
   if((valid_targets&(1u<<slot(row)))&&config.row[slot(row)].pad==target)colour=pad_light(0x00c8ff,1.f);
   if(independent_groups()){

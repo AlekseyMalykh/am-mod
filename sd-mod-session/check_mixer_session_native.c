@@ -5,6 +5,18 @@
 #include "src/mixer_runtime.h"
 #include "src/mixer_sources.h"
 #include <pthread.h>
+#include "src/audio_render_budget.h"
+static void render_budget_test(void){
+ struct am_audio_render_budget b={0};uint64_t d[8];
+ am_audio_render_budget_add(&b,1000000,480,48000);
+ am_audio_render_budget_add(&b,10000000,480,48000); /* exact deadline is not late */
+ am_audio_render_budget_add(&b,11000000,480,48000);
+ am_audio_render_budget_add(&b,1000000,240,48000);
+ am_audio_render_budget_add(&b,1,0,48000);am_audio_render_budget_add(&b,1,240,0);
+ am_audio_render_budget_read(&b,d);
+ assert(d[0]==4&&d[1]==23000000&&d[2]==11000000&&d[3]==1&&d[4]==5000000&&d[5]==1100&&d[6]==240&&d[7]==2);
+ puts("PASS audio render budget: variable block deadline, exact boundary, overload count, worst load, invalid rate/frame isolation");
+}
 static void session_test(void)
 {
     service(0x220a4a0,reset_engine);service(0x2226d10,events);service(0x18c6990,render_list);service(0x221ee10,voice_chunk);
@@ -32,15 +44,15 @@ static void session_test(void)
     mixer_control_view(c,1000,&v);assert(v.pending&&v.project->track[0].colour==old_colour);
     live_fixture();run_live();compare_pcm(root_pcm[0],before_colour[0],1);compare_pcm(root_pcm[1],before_colour[1],1);
     mixer_session_owner_tick(s);mixer_session_ui_tick(s);
-    assert(mixer_archive_snapshot(&observed,&after,&mode)&&after==rev+2&&observed.track[0].colour==mixer_colour_at(11));
+    assert(mixer_archive_snapshot(&observed,&after,&mode)&&after==rev+2&&observed.track[0].colour==mixer_colour_at(mixer_colour_count()-1));
     assert(observed.track[0].mix.pan==-1&&observed.output[0]==1&&observed.master.colour==initial.master.colour);
-    /* B2 Mute uses the same acknowledged path (Track FX editing is not offered). */
-    assert(mixer_control_button(c,MIXER_B2,1,ticket)&&mixer_control_button(c,MIXER_B2,0,ticket));
+    /* Physical Mute uses the same acknowledged path; B2 opens Inspect. */
+    assert(mixer_control_button(c,MIXER_MUTE,1,ticket)&&mixer_control_button(c,MIXER_MUTE,0,ticket));
     mixer_session_ui_tick(s);mixer_session_owner_tick(s);live_fixture();run_live();mixer_session_owner_tick(s);mixer_session_ui_tick(s);
     assert(mixer_archive_snapshot(&observed,&after,&mode)&&after==rev+3&&observed.track[0].mix.mute==1);
     char *payload=malloc(MIXER_PAYLOAD_BYTES);assert(payload);size_t length;
     assert(mixer_encode(&observed,payload,MIXER_PAYLOAD_BYTES,&length)==MIXER_OK);
-    struct mixer_project decoded;assert(mixer_decode(payload,length,&decoded)==MIXER_OK&&decoded.track[0].mix.pan==-1&&decoded.output[0]==1&&decoded.track[0].colour==mixer_colour_at(11));free(payload);
+    struct mixer_project decoded;assert(mixer_decode(payload,length,&decoded)==MIXER_OK&&decoded.track[0].mix.pan==-1&&decoded.output[0]==1&&decoded.track[0].colour==mixer_colour_at(mixer_colour_count()-1));free(payload);
     assert(!mixer_control_button(c,MIXER_NATIVE_MODE,1,ticket)&&!mixer_control_active(c));
     live_fixture();run_live();struct mixer_meter_snapshot meter;assert(mixer_live_take_meter(mixer_session_live(s),&meter)&&meter.valid_mask==0x3ff);
     mixer_archive_reset();mixer_session_owner_tick(s);mixer_session_ui_tick(s);assert(mixer_session_status(s)==-1&&!mixer_control_active(c));
@@ -172,5 +184,5 @@ int MIXER_SESSION_PROOF_MAIN(int argc,char**argv)
 {
     assert(argc==2);setbuf(stdout,NULL);struct sigaction sa={.sa_sigaction=fault,.sa_flags=SA_SIGINFO};
     sigaction(SIGSEGV,&sa,NULL);sigaction(SIGILL,&sa,NULL);sigaction(SIGABRT,&sa,NULL);load(argv[1]);phase="Mixer session persistence";
-    assert(mixer_live_native_install(base));ops=mixer_live_native_ops()->route;collection_checks();session_test();automatic_test();release_collections();return 0;
+    render_budget_test();assert(mixer_live_native_install(base));ops=mixer_live_native_ops()->route;collection_checks();session_test();automatic_test();release_collections();return 0;
 }

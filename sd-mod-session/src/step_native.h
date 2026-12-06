@@ -61,6 +61,9 @@ int step_native_render_arrangement_slot(void*sequencer,int slot,int confirm,char
 int step_native_render_arrangement_live(void*sequencer,int slot,char*msg,unsigned msg_size);
 void step_native_set_render_from(int64_t from);
 void step_native_set_render_range(int64_t from,int64_t to);
+/* UI only; locate within Seq128, await native clock acknowledgement, Continue. */
+int step_native_arrange_continue(int64_t tick,int64_t span);
+void step_native_arrange_continue_cancel(void);
 void step_native_set_sequencer(void *sequencer);
 int step_native_read_seq(void*sequencer,int slot,struct step_event*out,unsigned cap,unsigned*count,int64_t*len,const char**key,int pad_note[128]);
 int step_native_bank_or_last(void); /* last valid bank (0 before the first). */

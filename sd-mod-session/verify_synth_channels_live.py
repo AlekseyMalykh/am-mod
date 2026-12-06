@@ -6,7 +6,7 @@ stock=Path(os.environ['MPC_STOCK_APP']);sha=lambda p:hashlib.sha256(p.read_bytes
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 sources=['check_synth_channels_live.c','src/synth.c','src/synth_tracks.c','src/synth_mixer.c','src/source_channel.c','src/source_mixer.c','src/mixer_route_native.c','src/mixer_buses.c','src/mixer_model.c','src/mixer_meters.c','src/fx_chain.c','src/fx_own.c','src/compressor_dsp.c','src/fx_eq.c','src/pad_eq.c','src/pad_eq_native.c','src/music_settings.c','src/mixer_live.c','src/mixer_live_native.c']
 tracked=sources+['src/arrange_pcm_clock.h','check_arrange_pcm_clock.c','check_source_native2.c','check_mixer_live_native.c','check_mixer_route_dsp.c','check_mixer_route_native.c','check_fx_native.c','src/mixer_live.h',Path(__file__).name]
-tracked+=['src/synth_channel.h','src/synth_mixer.h','src/synth_tracks.h','src/synth.h','src/pattern_tools.h'];before={f:sha(R/f) for f in tracked};checks=[]
+tracked+=['src/synth_channel.h','src/synth_mixer.h','src/synth_tracks.h','src/synth.h','src/pattern_tools.h','src/audio_render_budget.h'];before={f:sha(R/f) for f in tracked};checks=[]
 root=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')
 for name,flags in [('native',[]),('native-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  binary=O/name

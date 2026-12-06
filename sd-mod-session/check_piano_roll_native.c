@@ -232,5 +232,18 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(music_set_piano_roll_colour(1)&&music_lighting_preferences_open(preferences)&&music_piano_roll_colour());
  assert(music_set_piano_roll_colour(0)&&music_lighting_preferences_open(preferences)&&!music_piano_roll_colour());
  puts("PASS Piano Roll ARM native adapter: actual event containers/factory and packed Tune/Chop, one command per group, duplicate preservation, cut/paste, stock Undo+Redo forwarding, Events+Steps entry/return, bottom-up monochrome rendering and project lifecycle (executor/GUI fixtures)");
+ atomic_store(&clock_valid,1);atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
+ assert(!step_native_arrange_continue(0,3840)&&!step_native_arrange_continue(3840,3840));
+ assert(step_native_arrange_continue(960,3840));roll_close();assert(cursor_play_state==1);
+ unsigned old_seek=cursor_seek_calls,old_play=cursor_play_calls;
+ cursor_play_observe((void*)0x1234,0,0,0,0);assert(cursor_seek_calls==old_seek);
+ cursor_play_observe((void*)0x1234,127,0,0,0);assert(cursor_seek_calls==old_seek+1&&cursor_seek_time==960);
+ cursor_play_tick();assert(cursor_play_calls==old_play);
+ cursor_play_observe((void*)0x1234,127,960,0,0);
+ step_native_tick();assert(cursor_play_calls==old_play+1&&!cursor_play_state);
+ assert(step_native_arrange_continue(960,3840));step_native_requested(BUTTON_STOP,1);cursor_play_tick();assert(!cursor_play_state);
+ assert(step_native_arrange_continue(960,3840));atomic_fetch_add(&cursor_play_generation,1);cursor_play_tick();assert(!cursor_play_state);
+ assert(step_native_arrange_continue(960,3840));step_native_arrange_continue_cancel();assert(!cursor_play_state);
+ puts("PASS Arrange Continue: service-sequence-only exact offset, survives hidden Events, waits for acknowledgement, Stop/project/cancel invalidate request");
  return 0;
 }

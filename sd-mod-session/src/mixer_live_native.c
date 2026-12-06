@@ -15,9 +15,14 @@
 #include <stdatomic.h>
 #include <math.h>
 #include <stdio.h>
+#include <time.h>
+#include "audio_render_budget.h"
 #if ATOMIC_POINTER_LOCK_FREE != 2 || ATOMIC_INT_LOCK_FREE != 2
 #error Native Mixer attachment requires lock-free pointers/counters
 #endif
+static struct am_audio_render_budget render_budget;
+static uint64_t render_now_ns(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
+void mixer_live_native_budget(uint64_t out[8]){if(out)am_audio_render_budget_read(&render_budget,out);}
 static uintptr_t image;
 static struct mixer_live_ops ops;
 static _Atomic(struct mixer_live*) attached;
@@ -141,6 +146,7 @@ static void engine(void*p,void*c,unsigned n)
                expected!=atomic_load_explicit(&binding_epoch,memory_order_acquire))s=NULL;
         }
     }
+    uint64_t render_started=clock_scope?render_now_ns():0;
     int mixed=0;
     if (!s && mixer_stems_offline_block && (caller == image + 0x18b98c0 || caller == image + 0x18b5570) &&
         mixer_stems_offline_block(p,c,n,atomic_load(&kit_vptr))) goto finished;
@@ -176,6 +182,7 @@ finished:
         current.clock_valid=position(current.position);
         publish_binding(&current);
     }
+    if(render_started){uint64_t end=render_now_ns();if(end>=render_started)am_audio_render_budget_add(&render_budget,end-render_started,n,(unsigned)clock_rate);}
     clock_scope=previous_scope;clock_epoch=previous_epoch;clock_rate=previous_rate;
     block_kit=previous_kit;block_kits=previous_kits;
     atomic_fetch_sub_explicit(&callbacks,1,memory_order_seq_cst);

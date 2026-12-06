@@ -1,0 +1,25 @@
+    phase="DATA selection gestures";transport_state=2;arrange_close();pt_reset();pt_expect_epoch(0);
+    uint64_t select_a,select_b,select_row;assert(pt_arr_new_pattern(0,0,0,3840,&select_a));
+    assert(pt_arr_add_track("Second",&select_row)&&pt_arr_new_pattern(select_row,0,3840,3840,&select_b));arrange_open();arrange_track_focus=0;
+    arrange_selected=0;arrange_multi_count=0;arrange_row=0;arrange_cursor=0;arrange_grid=960;
+    uint64_t selection_receipt=pt_serial();press(0x6f,0);assert(arrange_selected==select_a&&!atomic_load(&arrangement_editor));
+    arrange_row=1;arrange_cursor=3840;press(0x6f,1);
+    assert(!atomic_load(&arrangement_editor)&&!arrange_selected&&arrange_multi_count==2&&arrange_is_multi(select_a)&&arrange_is_multi(select_b));
+    press(0x6f,1);assert(arrange_multi_count==1&&arrange_is_multi(select_a));
+    arrange_row=0;arrange_cursor=0;press(0x6f,1);assert(!arrange_multi_count&&!arrange_selected);
+    press(0x6f,1);assert(arrange_multi_count==1&&arrange_is_multi(select_a));
+    arrange_cursor=15360;press(0x6f,1);assert(arrange_multi_count==1&&arrange_is_multi(select_a));
+    arrange_cursor=0;press(0x6f,0);assert(arrange_selected==select_a&&!arrange_multi_count&&!atomic_load(&arrangement_editor));
+    press(0x6f,0);assert(atomic_load(&arrangement_editor)&&bridge_clip==select_a);press(B1,0);
+    assert(pt_serial()==selection_receipt);
+    /* Empty drag must dismiss the marquee, too. */
+    arrange_row=0;arrange_cursor=15360;arrange_selected=0;arrange_range=0;
+    unsigned char drag[16]={0};drag[8]=0x6f;drag[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(drag,0));turn(DATA_ENCODER,1,0);
+    assert(arrange_data_held&&arrange_range);drag[9]=0;assert(song_ui_button(drag,0));
+    assert(!arrange_data_held&&!arrange_range&&!arrange_selected&&!arrange_multi_count&&pt_serial()==selection_receipt);
+    arrange_cursor=0;drag[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(drag,0));
+    turn(DATA_ENCODER,4,0);turn(0x14,0,0);drag[9]=0;assert(song_ui_button(drag,0));
+    assert(!arrange_range&&!arrange_data_held&&arrange_multi_count==2&&arrange_is_multi(select_a)&&arrange_is_multi(select_b));
+    assert(pt_serial()==selection_receipt);
+    puts("PASS DATA gestures: click selects, second click opens, Shift click adds/removes by cursor without opening, empty Shift click preserves selection, empty/populated drag release clears marquee without Store writes");

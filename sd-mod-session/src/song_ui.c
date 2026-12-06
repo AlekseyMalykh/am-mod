@@ -55,6 +55,8 @@ static void arrange_open(void),arrange_close(void),arrange_paint(void*),arrange_
 static unsigned arrange_transport_state(void);
 static int arrange_button(unsigned,int),arrange_control(unsigned,unsigned,int),arrange_forwarded_release(unsigned);
 static void arrange_release(unsigned);
+static void arrange_data_abort(void);
+static int arrange_data_release_owned(void);
 #endif
 #ifdef MPC_MIDI_TOOLS
 #include "midi_file_native.h"
@@ -364,6 +366,8 @@ int song_ui_button_light(unsigned code,unsigned*value){
 #ifdef MPC_MULTI_INPUT_STAGE4
     /* Own idle LEDs too: stock Song hints must not look like active recording.
      * Piano Roll keeps its own write-arm indicator. */
+    if((code==0x28||code==0x4b)&&value&&atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)&&sample_record_ui_pads_source()){
+        unsigned mode=sample_record_ui_pad_layout_mode();*value=mode==(code==0x28?1u:8u)?2u:0u;return 1;}
     if((code==0x49||code==0x50)&&value&&atomic_load(&shown)&&atomic_load(&arrangement_active)&&!atomic_load(&arrangement_editor)){
         *value=code==0x49?(sample_record_ui_arranging()?2u:0u):sample_record_ui_arranging()?(unsigned)arrange_record_lit():0u;return 1;}
 #endif
@@ -683,6 +687,7 @@ int song_ui_button_ticket(void *e,int shift,uint64_t value){
             unsigned bit=button_bit(FIELD(e,8,unsigned char));atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
             (void)arrange_forwarded_release(FIELD(e,8,unsigned char));
+            if(FIELD(e,8,unsigned char)==0x6f)arrange_data_abort();
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
             atomic_fetch_and(&arrange_repeat_buttons,~bit);
@@ -701,6 +706,7 @@ int song_ui_button(void *e,int shift)
     if(!bit) return 0;
     if(!down){ atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+        if(code==0x6f&&arrange_data_release_owned())return 1;
         atomic_fetch_and(&arrange_mixer_buttons,~bit);
         if(atomic_fetch_and(&arrange_repeat_buttons,~bit)&bit)return 1;
         if(code==0x0b&&atomic_exchange(&arrange_repeat_down,0)){repaint(screen);return 1;}

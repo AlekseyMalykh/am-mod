@@ -1,10 +1,12 @@
 #include "mixer_route_native.h"
+#pragma weak mixer_live_native_budget
 #include "mixer_session.h"
 #include "mixer_archive.h"
 extern "C" int input_fx_monitor(unsigned,struct mixer_fx_monitor*) __attribute__((weak));
 #include <cstdint>
 extern "C" uintptr_t mixer_live_native_image(void);
 #include <atomic>
+#include <algorithm>
 #include <mutex>
 #include <new>
 #include <ctime>
@@ -102,10 +104,24 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
             if(d[1]!=clock_updates&&(d[0]||d[1])){clock_updates=d[1];++clock_lines;
                 std::fprintf(stderr,"ARRANGE_PCM_CLOCK anchors=%.0f updates=%.0f native_ratio=%.6f error_samples=%.2f bpm=%.4f rate=%.1f\n",d[0],d[1],d[2],d[3],d[4],d[5]);}}
     }
+    {   /* UI-only log. RT publishes numbers, never formats or writes logs. */
+        static uint64_t last_ms,last_blocks,last_ns,last_late;static unsigned lines;
+        timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);uint64_t ms=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+        if(mixer_live_native_budget&&ms-last_ms>=3000&&lines<200){last_ms=ms;uint64_t d[8];mixer_live_native_budget(d);
+            if(d[0]>last_blocks){++lines;double mean=(double)(d[1]-last_ns)/(double)(d[0]-last_blocks)/1000.;
+                std::fprintf(stderr,"AUDIO_RENDER_PERF blocks=%llu mean_us=%.2f max_us=%.2f last_budget_us=%.2f late_delta=%llu late_total=%llu worst_load_pct=%.1f frames=%llu invalid=%llu\n",(unsigned long long)d[0],mean,d[2]/1000.,d[4]/1000.,(unsigned long long)(d[3]-last_late),(unsigned long long)d[3],d[5]/10.,(unsigned long long)d[6],(unsigned long long)d[7]);
+                last_blocks=d[0];last_ns=d[1];last_late=d[3];}
+        }
+    }
     mixer_meter_snapshot meter;
     if(mixer_live_take_meter(s->live,&meter)){
         timespec time{};clock_gettime(CLOCK_MONOTONIC,&time);
         uint64_t now=static_cast<uint64_t>(time.tv_sec)*1000+time.tv_nsec/1000000;
+        {static uint64_t peak_epoch,peak_ms;static float master_peak;static unsigned clip_mask,lines;
+         if(peak_epoch!=meter.epoch){peak_epoch=meter.epoch;peak_ms=now;master_peak=0;clip_mask=0;}
+         clip_mask|=meter.clip_mask;master_peak=std::max(master_peak,std::max(meter.peak[MIXER_METER_MASTER][0],meter.peak[MIXER_METER_MASTER][1]));
+         if(now-peak_ms>=3000&&lines<200){++lines;std::fprintf(stderr,"AUDIO_OUTPUT_PEAK epoch=%llu master_peak=%.6f clip_buses=0x%03x\n",(unsigned long long)meter.epoch,master_peak,clip_mask);peak_ms=now;master_peak=0;clip_mask=0;}
+        }
         mixer_control_meter(s->control,&meter,now);
         bool complete=meter.valid_mask==0x3ff;
         /* Device: during playback some snapshots miss the Track taps (a block

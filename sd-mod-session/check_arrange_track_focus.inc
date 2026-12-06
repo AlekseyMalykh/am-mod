@@ -45,7 +45,7 @@ static void check_track_focus(void){
  arrange_multi_count=0;arrange_selected=block;nr[9]=1;assert(song_ui_button(nr,0));turn(DATA_ENCODER,1,0);assert(pt_arr_rename_track(c.track,"Renamed"));before=pt_serial();nr[9]=0;assert(song_ui_button(nr,0));assert(pt_serial()==before&&!arrange_nr_multi&&!arrange_editing&&pt_arr_clip_by_id(block,&c)&&!c.start);
  assert(pt_history(-1)&&pt_history(-1));arrange_multi_count=0;
  arrange_cursor=0;arrange_selected=block;press(0x0b,1);assert(!arrange_track_focus&&!arrange_focus_button&&!arrange_editing);
- arrange_cursor=0;arrange_selected=block;press(0x6f,1);assert(atomic_load(&arrangement_editor)&&bridge_active&&!arrange_track_focus);
+ arrange_cursor=0;arrange_selected=block;arrange_multi_count=0;press(0x6f,0);assert(atomic_load(&arrangement_editor)&&bridge_active&&!arrange_track_focus);
  unsigned old=bridge_down;press(0x0b,1);assert(bridge_down==old+1&&!arrange_track_focus);press(B1,0);assert(!atomic_load(&arrangement_editor));
  /* A focus chord owns its up even if an editor appeared while it was held. */
  nr[8]=B1;nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,B1,0,1)&&song_ui_button(nr,0)&&arrange_focus_button);

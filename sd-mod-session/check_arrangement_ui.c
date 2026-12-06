@@ -218,13 +218,14 @@ int main(int argc,char**argv){
     press(B3,1);assert(atomic_load(&arrangement_editor)&&bridge_active&&pt_count()==1);
     assert(pt_arr_info(&a)&&a.tracks==1&&a.clips==1);struct pt_arr_clip fresh;assert(pt_arr_clip_at(0,&fresh)&&fresh.start==0&&fresh.length==3840);
     assert(!pt_pattern_assigned(0));press(B1,0);assert(!arrange_selected);shot();
-    press(0x6f,1);assert(atomic_load(&arrangement_editor));press(B1,0);
-    press(0x6f,0);assert(arrange_selected==fresh.id);arrange_begin_edit();assert(arrange_editing);uint64_t unchanged_revision=a.revision;
+    press(0x6f,0);assert(arrange_selected==fresh.id&&!atomic_load(&arrangement_editor));
+    press(0x6f,0);assert(atomic_load(&arrangement_editor));press(B1,0);
+    arrange_selected=0;press(0x6f,0);assert(arrange_selected==fresh.id);arrange_begin_edit();assert(arrange_editing);uint64_t unchanged_revision=a.revision;
     turn(DATA_ENCODER,2,0);assert(arrange_draft.start==1920);shot();assert(pt_arr_info(&a)&&a.revision==unchanged_revision&&pt_arr_clip_at(0,&fresh)&&fresh.start==0);
     press(B1,0);assert(!arrange_editing&&arrange_selected==fresh.id);arrange_begin_edit();turn(DATA_ENCODER,2,0);turn(0x12,0,0);press(B3,0);
     assert(!arrange_editing&&pt_arr_clip_at(0,&fresh)&&fresh.start==1920&&fresh.length==960);shot();
     press(MINUS,1);assert(pt_arr_clip_at(0,&fresh)&&fresh.start==0&&fresh.length==3840);press(PLUS,1);
-    press(0x6f,0);turn(DATA_ENCODER,6,0);press(B2,1);turn(DATA_ENCODER,1,0);assert(arrange_range);shot();
+    press(0x6f,1);turn(DATA_ENCODER,6,0);press(B2,1);turn(DATA_ENCODER,1,0);assert(arrange_range);shot();
     press(B3,1);assert(atomic_load(&arrangement_editor)&&pt_count()==2);press(B1,0);
     assert(pt_arr_clip_at(1,&fresh)&&fresh.start==7680&&fresh.length==1920);shot();
     action(2);turn(DATA_ENCODER,4,0);action(3);assert(pt_arr_info(&a)&&a.clips==3);struct pt_arr_clip copied;assert(arrange_clip(arrange_selected,&copied)&&copied.pattern!=fresh.pattern);
@@ -367,6 +368,7 @@ int main(int argc,char**argv){
     #include "check_block_titles.inc"
     #include "check_block_instrument_ui.inc"
     #include "check_arrange_zoom.inc"
+    #include "check_arrange_selection.inc"
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

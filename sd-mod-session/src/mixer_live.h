@@ -46,6 +46,8 @@ void mixer_live_program(const struct mixer_route_ops*,void*program,void*clock,un
  * scoped calls, matched calls, calls from another thread during an engine block,
  * scoped calls for a different Program object. */
 void mixer_live_diag(uint64_t out[7]);
+/* Live native-wrapper timing: blocks,sum_ns,max_ns,late,last_budget_ns,worst_permille,last_frames,invalid. */
+void mixer_live_native_budget(uint64_t out[8]);
 /* Arrange PCM clock: anchors, DLL updates, learned native/nominal ratio, last error (samples), bpm, rate. */
 void mixer_live_arrange_clock_diag(double out[6]);
 /* Diagnostic: bound Program and up to four other Program objects seen in scope. */

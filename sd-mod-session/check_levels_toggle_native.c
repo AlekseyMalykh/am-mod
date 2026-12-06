@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include "src/resample_view.h"
 #include "src/music_settings.h"
+#include "src/pad_palette.h"
 static unsigned panel_shift,panel_labels,panel_rects;
 int music_ui_shift_active(void){return (int)panel_shift;}
 int note_native_current(char*name,size_t size){return snprintf(name,size,"Panel Sample")>0;}
@@ -53,6 +54,22 @@ int main(int argc,char**argv){
   assert(((int(*)(void*,int,int))(base+0x27e4230))(event+0x14,15,0)==(int)k+1);}
  assert(music_lighting_chop_toggle());assert(music_lighting_levels_state(&on,&mode,&origin)&&!on);
  assert(music_lighting_levels_tune_toggle());check_sample_panel();
+ /* Actual palette mapper after toggles: no reliance on cached native RGB. */
+ uint64_t palette[16];
+ const int layouts[]={MUSIC_PIANO,MUSIC_SCALE,MUSIC_DEGREES};
+ for(unsigned k=0;k<3;++k){assert(music_set_sample("Panel Sample",MUSIC_MODE,layouts[k]));note_native_tick();
+  assert(music_lighting_sample_palette(37,7,0,palette)==1);
+  for(unsigned i=0;i<16;++i){int replace=0;uint64_t expected=music_pad_light(music_published(),i,3,&replace);assert(replace&&palette[i]==expected);}
+ }
+ assert(music_set_sample("Panel Sample",MUSIC_MODE,MUSIC_MONO));note_native_tick();assert(music_lighting_sample_palette(37,0,0,palette)==1);
+ for(unsigned i=0;i<16;++i){uint32_t expected=((uint32_t(*)(uint32_t,float))(base+0x1a4c9d0))(0xa000ffu,(float)i/16.f);assert(palette[i]==pad_light(expected,1.f));}
+ assert(music_lighting_chop_toggle()&&music_set_pad_colour(37,4));
+ for(unsigned bank=0;bank<8;++bank){assert(music_lighting_sample_palette(37,bank,19,palette)==8);
+  for(unsigned i=0;i<16;++i)assert(palette[i]==(bank*16+i<19?pad_light(music_pad_rgb(37),PAD_BRIGHT_CONTENT):pad_light(0,0)));
+ }
+ assert(music_lighting_sample_palette(128,0,19,palette)==8);for(unsigned i=0;i<16;++i)assert(!(palette[i]&0xffffffu));
+ assert(music_lighting_chop_toggle()&&!music_lighting_sample_palette(37,0,19,palette));
+ puts("PASS actual Tune/Chop palette: saved Piano/Scale/Degrees, native Mono fallback, 19 Slice count across banks, empty keys dark, invalid source dark, Off releases palette");
  music_lighting_destroyed(layer);memset(layer,0xa5,sizeof layer);assert(!music_lighting_levels_tune_toggle());
  puts("PASS actual native observable setters toggle Tune without Sample screen: Off/On/Off/On, default reference, real processor pitch and 128 Chop values, destroyed layer rejected");
 }

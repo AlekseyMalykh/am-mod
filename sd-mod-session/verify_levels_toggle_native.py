@@ -5,6 +5,7 @@ R=Path(__file__).resolve().parent;O=R/'build/levels-toggle-native';O.mkdir(paren
 stock=Path(os.environ['MPC_STOCK_APP']);sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 sources=['check_levels_toggle_native.c','src/music_lighting.c','src/music_settings.c','src/rear_ui.c'];tracked=sources+['check_fx_native.c','src/music_lighting.h','src/music_settings.h','src/resample_view.h','src/note_native.h','src/music_ui.h','src/pad_workflow_colour.h',Path(__file__).name];before={f:sha(R/f) for f in tracked};checks=[]
+tracked+=['src/pad_palette.h'];before={f:sha(R/f) for f in tracked}
 root=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')
 for name,flags in [('native',[]),('native-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  binary=O/name

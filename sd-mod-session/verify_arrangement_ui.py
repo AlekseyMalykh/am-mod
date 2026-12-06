@@ -16,7 +16,7 @@ tracked+=['src/pattern_library.h']
 tracked+=['src/arrange_record_into.inc']
 tracked+=['src/arrange_loop_clock.h','src/arrange_loop_record.inc']
 
-tracked+=['src/synth_values.h','src/synth_tracks.h']
+tracked+=['src/synth_values.h','src/synth_tracks.h','check_arrange_selection.inc']
 
 tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
 tracked+=['src/arrange_audio_asset.h']

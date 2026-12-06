@@ -42,6 +42,9 @@ unsigned step_native_transport_state(void){return tr;}
 unsigned step_native_transport_playing(void){return tr==3;}
 int64_t step_native_arrange_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
 static int64_t requested_render_from,requested_render_to;
+static unsigned continue_requests;static int64_t continue_offset,continue_span;
+int step_native_arrange_continue(int64_t offset,int64_t span){assert(offset>0&&offset<span);++continue_requests;continue_offset=offset;continue_span=span;tr=3;return 1;}
+void step_native_arrange_continue_cancel(void){}
 void step_native_set_render_from(int64_t from){requested_render_from=from;}
 void step_native_set_render_range(int64_t from,int64_t to){assert(from>=0&&(to==0||to>from));requested_render_from=from;requested_render_to=to;}
 static unsigned play_injections,render_calls,prepare_pending,missing_record_audio;
@@ -247,6 +250,7 @@ int main(int argc,char**argv){
  press_record(0x52,1);assert(arrange_play_state==1&&arrange_play_from==5280&&requested_render_from==5280);
  arrange_play_stop(0);cursor_editor_active=0;atomic_store(&arrangement_editor,0);
  puts("PASS Arrange Continue: Shift+Play uses the selection cursor before and after Stop; moving the cursor overrides previous playback, plain Play starts at zero");
+ check_loop_continue();
  /* The retained Recorder must never own controls of the visible Piano Roll. */
  for(unsigned mini=0;mini<2;++mini){
   sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);sample_record_ui_minimize((int)mini);

@@ -2032,6 +2032,7 @@ int step_native_tick(void)
     if (atomic_exchange(&dead,0)) { root=NULL;controller=NULL;steps=menu=showing=0;reset_mute();invalidate(); }
     if (atomic_exchange(&project_reset,0)) { pending_count=0;roll_project_reset();atomic_store(&write_armed,0);atomic_store(&toggle_armed,0);sound_initialized=0;clip_valid=0;steps=want_steps=menu=0;last_sequence=NULL;reset_mute();invalidate(); }
     if (atomic_exchange(&queue_fault,0)) { roll_close();atomic_store(&write_armed,0);atomic_store(&toggle_armed,0);steps=want_steps=menu=0;reset_mute();invalidate();say("Steps stopped: input queue full"); }
+    if(cursor_play_arrange)cursor_play_tick();
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(pattern_host){showing=0;publish();if(roll_refresh(0))roll_palette();return 0;}
 #endif
@@ -2047,8 +2048,8 @@ int step_native_tick(void)
     if (!controller || FIELD(controller,0,uintptr_t)!=base+CONTROLLER_VPTR) { roll_close();stop_picker_audition();preview_gate_set(NULL,NULL);showing=0;publish();return 0; }
     void *things=FIELD(controller,0x248,void*);
     sequence=things ? FIELD(things,0x1c8,void*) : NULL;
-    if(cursor_play_state&&(!sequence||FIELD(sequence,0x480,int)!=cursor_play_sequence))cursor_play_cancel();
-    if(atomic_load(&piano_active))cursor_play_tick();
+    if(cursor_play_state&&!cursor_play_arrange&&(!sequence||FIELD(sequence,0x480,int)!=cursor_play_sequence))cursor_play_cancel();
+    if(!cursor_play_arrange&&atomic_load(&piano_active))cursor_play_tick();
     void *program=things ? FIELD(things,0xb8,void*) : NULL;
     event_list=FIELD(controller,0xc0,void*);
     length=sequence ? FN(0x29571f0,int64_t(*)(void*))(sequence) : 0;

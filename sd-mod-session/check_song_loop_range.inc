@@ -1,3 +1,20 @@
+static void check_loop_continue(void){
+ tr=2;arrange_play_stop(0);sample_record_arrange_close();arrange_track_focus=arrange_menu=arrange_editing=0;
+ arrange_loop=arrange_loop_explicit=1;arrange_loop_start=1920;arrange_loop_end=6720;
+ unsigned before=continue_requests;
+ for(unsigned i=0;i<4;++i){
+  arrange_cursor=i==0?3840:i==1?960:i==2?6720:4800;
+  arrange_play_forward_until=0;press_record(0x52,i<3);
+  assert(arrange_play_state==1&&requested_render_from==1920&&requested_render_to==6720);
+  arrange_play_ready_at=0;arrange_play_tick();assert(arrange_play_state==2&&tr==3);
+  if(i==0){assert(continue_requests==before+1&&continue_offset==1920&&continue_span==4800);
+   assert(arrange_song_tick(1920)==3840&&arrange_song_tick(4800)==1920&&arrange_song_tick(5760)==2880);}
+  else assert(continue_requests==before+1&&!arrange_play_offset);
+  tr=2;arrange_play_stop(0);
+ }
+ arrange_loop_explicit=arrange_loop=0;
+ puts("PASS Loop Continue: cursor entry keeps complete render/repeat window; cursor outside or on right boundary and plain Play start at left; next cycle returns to original left");
+}
 static void check_song_loop_range(void){
  tr=2;arrange_play_stop(0);sample_record_arrange_close();pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
  uint64_t backing=0;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_selected=backing;arrange_loop=0;
@@ -5,6 +22,12 @@ static void check_song_loop_range(void){
  assert(arrange_loop_draft_start==3840&&arrange_loop_draft_end==5760);press_record(B1,0);assert(!arrange_loop_edit&&!arrange_loop_explicit&&pt_serial()==receipt);
  press_record(0x4a,1);arrange_control(0x64,4,0);press_record(0x6f,0);arrange_control(0x64,126,0);press_record(B3,0);
  assert(arrange_loop_explicit&&arrange_loop_start==3840&&arrange_loop_end==5760&&pt_serial()==receipt);
+ /* Edge focus follows even with Playhead Follow off and a short viewport. */
+ arrange_span=960;arrange_left=0;arrange_follow=0;press_record(0x4a,1);
+ assert(arrange_cursor==3840&&arrange_cursor>=arrange_left&&arrange_cursor<=arrange_left+arrange_span);
+ press_record(0x6f,0);assert(arrange_cursor==5760&&arrange_cursor>=arrange_left&&arrange_cursor<=arrange_left+arrange_span);
+ arrange_control(0x64,1,0);assert(arrange_cursor==6720&&arrange_cursor>=arrange_left&&arrange_cursor<=arrange_left+arrange_span);
+ press_record(B1,0);assert(pt_serial()==receipt&&arrange_loop_start==3840&&arrange_loop_end==5760);arrange_span=7680;
  arrange_selected=0;arrange_row=1;sample_record_ui_arrange(1,1,1);sample_record_ui_tick(1);select_pads_source(1);select_midi_mode(3);assert(record_count_in_set(0));arrange_play_forward_until=0;
  press_record(0x50,0);press_record(0x52,0);assert(requested_render_from==3840&&requested_render_to==5760&&!arrange_midi_target.id&&pt_serial()==receipt);
  arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();
