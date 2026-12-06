@@ -530,6 +530,10 @@ int main(void)
     assert(!phone_seqmute_header(2,&seq_selected));
     fixture_workflow_visible=0;
     puts("PASS Sequence Pad Mutes work over hidden Chop root and respect browser/Mixer ownership and paired releases");
+    unsigned up28=stock_up[0x28],down28=stock_down[0x28];
+    for(unsigned mixer=0;mixer<2;++mixer){atomic_store(&mixer_route,mixer?MIXER_OPEN:0);atomic_store(&synth_levels_pair,1);
+        button(0x28,1);button(0x28,0);drain();assert(!atomic_load(&synth_levels_pair)&&stock_up[0x28]==up28&&stock_down[0x28]==down28);}
+    puts("PASS Synth Levels pair: repeat Down and Up stay with original Synth owner after Mixer/source context changes; no native Levels toggle");
     munmap(image,0x7500000);
     puts("PASS Mixer through production input hooks and shared FIFO: PAD FX+KNOB FX entry, lone FX presses native, track select, Assign bank, K1, Seq exit, B1 exit to Sample, stock Shift+Pad9 and project change");
 }

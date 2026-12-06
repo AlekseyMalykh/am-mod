@@ -681,6 +681,9 @@ int song_ui_button_ticket(void *e,int shift,uint64_t value){
         if(!FIELD(e,9,unsigned char)){
             unsigned bit=button_bit(FIELD(e,8,unsigned char));atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+            (void)arrange_forwarded_release(FIELD(e,8,unsigned char));
+#endif
+#ifdef MPC_PATTERN_TOOLS_TRIAL
             atomic_fetch_and(&arrange_repeat_buttons,~bit);
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL

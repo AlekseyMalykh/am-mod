@@ -1432,6 +1432,11 @@ static void levels_state_tick(void)
      if(state!=old){old=state;fprintf(stderr,"PERFORMANCE_KEYS recorder=%s source=%s midi_enabled=%u synth_keys=%u panel=%s native_levels=%u/%u\n",state&1?(state&2?"minimized":"open"):"closed",state&4?"Pads":"Synth",!!(state&8),!!(state&16),state&64?"Sample":state&32?"Synth":"Arrange",enabled,mode);}}
 #endif
 }
+void phone_native_levels_changed(void){
+    /* Explicit UI toggle publishes before the next physical key, not after
+     * the following redraw timer. It never toggles the Synth keyboard. */
+    note_native_tick();levels_state_tick();
+}
 #ifdef MPC_SONG_UI
 static void activate(void *p,size_t editor_offset);
 static void song_name_bind(void)
@@ -2947,6 +2952,7 @@ static void synth_keys_toggle_on_screen(void){
 }
 extern void am_synth_pad(unsigned,int) __attribute__((weak));
 static unsigned char button_template[16];static _Atomic int button_template_ready;
+static _Atomic unsigned synth_levels_pair;
 static void buttons(void *event)
 {
     unsigned native_code=FIELD(event,8,unsigned char),native_down=FIELD(event,9,unsigned char)!=0;
@@ -2982,13 +2988,24 @@ static void buttons(void *event)
 #endif
     }
 #endif
+    /* Pair ownership precedes the CURRENT source/screen. Neither release
+     * can become the other keyboard's button after a context change. */
+    if(native_code==0x28&&atomic_load(&synth_levels_pair)){
+        if(!native_down)atomic_store(&synth_levels_pair,0);
+        return;
+    }
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
+    if(native_code==0x28&&!native_down&&song_ui_owns(PHONE_BUTTON,0x28,0,0)){
+        queue_native(event,PHONE_BUTTON);return;
+    }
+#endif
 #ifdef MPC_MIXER_LIVE
     if(mixer_sample_button(native_code,native_down))return;
 #endif
     /* 16 Levels on the Sample Record screen toggles the synth pad keyboard (no MIDI keyboard needed). */
     if(native_code==0x28&&am_synth_keys_set&&am_synth_keys_get&&sample_synth_surface()&&!sample_pads_surface()){
         if(native_down&&sample_synth_input()){
-            synth_keys_toggle_on_screen();
+            atomic_store(&synth_levels_pair,1);synth_keys_toggle_on_screen();
 #if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
             if(am_synth_keys_get()&&sample_record_ui_arranging())song_ui_arrange_layout_requested();
 #endif

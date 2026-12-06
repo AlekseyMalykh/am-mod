@@ -1,3 +1,5 @@
+extern void phone_native_levels_changed(void) __attribute__((weak));
+extern int music_lighting_levels_tune_toggle(void) __attribute__((weak));
 extern int step_native_arrange_audio_export(void) __attribute__((weak));
 extern void step_native_set_audio_direct(int) __attribute__((weak));
 extern void step_native_arrange_audio_enable(int) __attribute__((weak));
@@ -187,11 +189,13 @@ static void arrange_sequence_restore_tick(void){
     atomic_store(&arrange_service_busy,0);
 }
 static uint64_t arrange_play_forward_until; /* our injected Play passes to the stock Song */
+static unsigned arrange_levels_owned;
 static unsigned arrange_forwarded; /* 1 Play, 2 Stop, 4 Minus, 8 Plus: press forwarded, let its release through too */
 static uint64_t arrange_undo_forward_until,arrange_resync_at;
 static int arrange_forwarded_release(unsigned code){
     /* 2 means consume the focus chord's release even if the visible owner
      * changed after its down; 1 forwards an original transport release. */
+    if(code==0x28&&arrange_levels_owned){arrange_levels_owned=0;return 2;}
     if(code==B1&&arrange_focus_button){arrange_focus_button=0;return 2;}
     unsigned bit=code==0x52?1u:code==0x51?2u:code==MINUS?4u:code==PLUS?8u:code==0x0b?16u:code==0x28?32u:0u;
     if(!bit||!(arrange_forwarded&bit))return 0;
@@ -1036,7 +1040,11 @@ static int arrange_button(unsigned code,int shifted){
     /* Pads use the real native 16 Levels toggle, including its paired Up.
      * The recorder must not consume this as an unrelated modal button. */
     if(code==0x28&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)&&!arrange_menu&&!arrange_editing){
-        arrange_track_focus=0;sample_record_ui_performance_show();arrange_forwarded|=32u;repaint(screen);return 0;
+        if(arrange_levels_owned)return 1;
+        arrange_track_focus=0;sample_record_ui_performance_show();arrange_levels_owned=1;
+        if(!music_lighting_levels_tune_toggle||!music_lighting_levels_tune_toggle())say("Sample Tune unavailable: select a sample first");
+        else if(phone_native_levels_changed)phone_native_levels_changed();
+        repaint(screen);return 1;
     }
 #endif
     if(atomic_load(&arrange_repeat_buttons)&button_bit(code)){
