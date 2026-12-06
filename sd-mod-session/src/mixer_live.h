@@ -1,11 +1,13 @@
 #ifndef AM_MIXER_LIVE_H
 #define AM_MIXER_LIVE_H
 #include "mixer_route_native.h"
+#include "synth_channel.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 struct mixer_live;
 int mixer_live_synth_prepare(struct mixer_live*); /* UI owner, before publishing a new instrument voice. */
+int mixer_live_synth_channel_set(struct mixer_live*,const struct am_synth_channel*,uint64_t epoch,uint64_t receipt);
 int mixer_live_synth_channels_ready(const struct mixer_live*);
 int mixer_live_native_input_position(void *position88);
 struct mixer_live_ops {

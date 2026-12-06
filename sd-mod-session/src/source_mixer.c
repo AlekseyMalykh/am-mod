@@ -106,6 +106,7 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
   for(unsigned ch=0;ch<2;++ch)for(unsigned n=0;n<frames;++n){float wet=fminf(1.f,(float)(s->position+n+1)/s->total);
    if(moved){current[ch][n]=v.channel[ch][n]*s->gain[i][ch]*wet;old[ch][n]=v.channel[ch][n]*s->previous[i][ch]*(1-wet);}
    else current[ch][n]=v.channel[ch][n]*(s->previous[i][ch]+wet*(s->gain[i][ch]-s->previous[i][ch]));
+   current[ch][n]*=mixer_buses_source_gate(destination,i,s->output[i],n);if(moved)old[ch][n]*=mixer_buses_source_gate(destination,i,s->old_output[i],n);
    if(i!=SOURCE_SYNTH){float blend=fminf(1.f,(float)(n+1)/s->total),gate=external_before+(external_target-external_before)*blend;current[ch][n]*=gate;if(moved)old[ch][n]*=gate;}
   }
   if(live&&mixer_buses_accumulate_destination(destination,s->output[i],current[0],current[1])!=MIXER_BUS_OK)return 0;

@@ -1,5 +1,7 @@
 # Этап 2 — каналы экземпляров Synth
 
+Продолжение реализации после первоначального аудита: [r32d-synthchan2](SYNTH_CHANNELS_STAGE2_SOLO.ru.md), общий Solo и подготовка FX перед принятием Store. Loop-сетка и редактор новых каналов пока не подключены.
+
 Аудит 6 декабря 2026 после blockinst2. Этот файл сохраняет первоначальный аудит. Программная основа каналов и DSP реализована в r32d-synthchan1: см. SYNTH_CHANNELS_STAGE2_CORE.ru.md для фактического статуса, проверок и ограничений. UI и аппаратная приёмка впереди; не путать основу с готовым пользовательским переключением.
 
 Сейчас стабильный ID инструмента хранится в InstrumentArrangement (block_instruments.h), голоса назначаются временным DSP-slot в synth_tracks.c. pt_arr_synths передаёт инструмент, output, level, pan и параметры; step_native_arrange_synth_prepare публикует привязки и carrier. am_synth_tracks_render_at применяет gain/pan и передаёт PCM прямо в Mixer A–H либо Master. Legacy Synth slot 0 отдельно проходит через source_mixer. Это уже несколько голосовых контекстов, но ещё не собственные каналы FX каждого инструмента.

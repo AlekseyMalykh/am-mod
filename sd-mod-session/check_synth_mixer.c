@@ -13,6 +13,8 @@ struct test_fx {float gain,memory[2];};
 static void*create(void*u,uint32_t id,double rate,const float*p){(void)u;assert(!processing&&id==1234&&rate==44100);if(fail_create)return NULL;struct test_fx*f=calloc(1,sizeof *f);assert(f);f->gain=p[0];++created;return f;}
 static void destroy(void*u,void*p){(void)u;assert(!processing);++destroyed;free(p);}
 static void fx(void*u,void*p,float*pcm,size_t n){(void)u;assert(processing);struct test_fx*f=p;for(size_t i=0;i<n;++i)for(unsigned ch=0;ch<2;++ch){float in=pcm[2*i+ch];pcm[2*i+ch]=(in+f->memory[ch])*f->gain;f->memory[ch]=in*.125f;}}
+static unsigned commits,reject_commit;
+static int commit(void*user){struct am_synth_mixer*m=user;assert(!processing);++commits;assert(!am_synth_mixer_update(m,NULL,0,10,0));return !reject_commit;}
 static float pcm[9][2][256];
 static int emit(void*u,unsigned output,const float*l,const float*r,unsigned n){(void)u;assert(output<=8&&n>0&&n<=256);for(unsigned i=0;i<n;++i){assert(isfinite(l[i])&&isfinite(r[i]));pcm[output][0][i]+=l[i];pcm[output][1][i]+=r[i];}return 1;}
 static float energy(unsigned out){float sum=0;for(unsigned i=0;i<256;++i)sum+=fabsf(pcm[out][0][i])+fabsf(pcm[out][1][i]);return sum;}
@@ -40,6 +42,10 @@ int main(void){
  /* Reorder and mix-only edits reuse BOTH exact live processors. */
  struct am_synth_channel reordered[2]={channels[1],channels[0]};assert(am_synth_mixer_update(m,reordered,2,10,0));block(m);block(m);assert(created==before);
  channels[0].fx.stage[0].parameter[0]=.9f;assert(am_synth_mixer_update(m,channels,2,10,0));block(m);block(m);assert(created==before+1&&energy(2)>0);
+ unsigned saved_commits=commits;reject_commit=1;channels[0].fx.stage[0].parameter[0]=.8f;
+ assert(!am_synth_mixer_update_committed(m,channels,2,10,commit,m)&&commits==saved_commits+1);block(m);assert(energy(1)>0&&am_synth_mixer_ready(m));reject_commit=0;
+ fail_create=1;assert(!am_synth_mixer_update_committed(m,channels,2,10,commit,m)&&commits==saved_commits+1);fail_create=0;
+ assert(am_synth_mixer_update_committed(m,channels,2,10,commit,m)&&commits==saved_commits+2);block(m);block(m);assert(am_synth_mixer_ready(m));
  /* Failed FX construction is transactional: bank and voices remain audible. */
  fail_create=1;channels[0].fx.stage[0].parameter[0]=.1f;assert(!am_synth_mixer_update(m,channels,2,10,0));block(m);block(m);assert(energy(1)>0&&energy(2)>0&&am_synth_mixer_ready(m));fail_create=0;
  channels[0].fx.stage[0].parameter[0]=.9f;channels[1].solo=1;assert(am_synth_mixer_update(m,channels,2,10,0));block(m);block(m);assert(!energy(1)&&energy(2)>0);

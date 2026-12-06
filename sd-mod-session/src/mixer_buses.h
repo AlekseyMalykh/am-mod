@@ -39,6 +39,12 @@ void mixer_buses_destroy(struct mixer_buses*);
  * overlap, including several voices of one Pad. Inputs are never mutated.
  * Adapter must suppress the old summing path for exactly those sources. */
 enum mixer_bus_result mixer_buses_begin(struct mixer_buses*,unsigned frames);
+/* Audio owner, after native pad capture and BEFORE adding external sources.
+ * Solo masks are destinations (bit0..7 A-H, bit8 Master Direct). The Synth
+ * bank supplies its before/after masks and transition phase for this block. */
+int mixer_buses_synth_solo(struct mixer_buses*,unsigned current,unsigned previous,unsigned position,unsigned total);
+float mixer_buses_synth_gate(const struct mixer_buses*,unsigned solo,unsigned destination,unsigned frame,unsigned previous);
+float mixer_buses_source_gate(const struct mixer_buses*,unsigned source,unsigned destination,unsigned frame);
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*,unsigned pad,
     const float *left,const float *right,unsigned channels,unsigned clear);
 enum mixer_bus_result mixer_buses_finish(struct mixer_buses*,struct mixer_meters*,uint64_t epoch);

@@ -105,6 +105,24 @@ extern "C" void mixer_runtime_ui_stop()
 }
 
 extern "C" unsigned music_fx_mode_active(void) __attribute__((weak));
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+extern "C" int rear_native_busy(void) __attribute__((weak));
+extern "C" unsigned song_ui_arrange_midi_status(unsigned*) __attribute__((weak));
+extern "C" unsigned step_native_transport_state(void) __attribute__((weak));
+#endif
+extern "C" int mixer_runtime_synth_channel_set(const am_synth_channel*in,uint64_t epoch,uint64_t receipt){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ /* Until recorder receipts are separated, reject edits during a take instead
+  * of silently invalidating the take's eventual Store commit. Play is allowed. */
+ if((rear_native_busy&&rear_native_busy())||(song_ui_arrange_midi_status&&song_ui_arrange_midi_status(nullptr))||(step_native_transport_state&&(step_native_transport_state()&4u)))return 0;
+ return current&&mixer_session_status(current)==1&&mixer_live_synth_channel_set(mixer_session_live(current),in,epoch,receipt);
+#else
+ (void)in;(void)epoch;(void)receipt;return 0;
+#endif
+}
+extern "C" int mixer_runtime_synth_channels_ready(void){
+ return current&&mixer_session_status(current)==1&&mixer_live_synth_channels_ready(mixer_session_live(current));
+}
 extern "C" int mixer_runtime_synth_prepare(void){
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
  return current&&mixer_session_status(current)==1&&mixer_live_synth_prepare(mixer_session_live(current));

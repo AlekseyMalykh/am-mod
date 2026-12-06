@@ -16,8 +16,12 @@
 #include "synth_mixer.h"
 #include "pattern_tools.h"
 #pragma weak pt_arr_synth_channels
+#pragma weak pt_arr_set_synth_channel
 #endif
 #pragma weak am_synth_tracks_render_at
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+static float synth_solo_gate(void*bus,unsigned solo,unsigned out,unsigned frame,unsigned previous){return mixer_buses_synth_gate(bus,solo,out,frame,previous);}
+#endif
 static int synth_emit(void*bus,unsigned output,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate_destination(bus,output,l,r)==MIXER_BUS_OK;}
 static _Thread_local const void*arrange_offline_position;
 extern int mixer_live_native_input_position(void*) __attribute__((weak));
@@ -128,13 +132,10 @@ static void commit(void*user)
 static _Thread_local uintptr_t offline_kit_vptr;
 static int render_sources(void*user,struct mixer_buses*destination,unsigned frames){
     struct mixer_live*s=user;
-    s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
-#ifdef MPC_ARRANGE_PCM_TRIAL
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
-    if(!am_synth_mixer_render(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
-#else
-    if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
+    unsigned solo,previous,position,total;am_synth_mixer_begin(s->synth,offline_kit_vptr!=0,&solo,&previous,&position,&total);
 #endif
+#ifdef MPC_ARRANGE_PCM_TRIAL
     {_Alignas(8) unsigned char position[88];int have=0;uint64_t block=0;
         if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
         else if(!offline_kit_vptr)have=mixer_live_native_position(s->epoch,position,&block)&&position[56];
@@ -150,6 +151,19 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
                         atomic_store_explicit(&arrange_clock_updates,s->arrange_clock.updates,memory_order_relaxed);}}
                 if(tick>=0&&arrange_audio_player_render(tick,step,frames,arrange_emit,destination)<0)return 0;}}
         else s->arrange_clock.valid=0;}
+#endif
+    /* Audio blocks belong to the same program content as captured pads.
+     * Gate them BEFORE adding selected Sources/Synths, including explicit Out. */
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    if(!mixer_buses_synth_solo(destination,solo,previous,position,total))return 0;
+#endif
+    s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
+#ifdef MPC_ARRANGE_PCM_TRIAL
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    if(!am_synth_mixer_render_gated(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination,synth_solo_gate,destination))return 0;
+#else
+    if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
+#endif
 #endif
     return (int)s->source_rendered;
 }
@@ -168,6 +182,21 @@ int mixer_live_synth_prepare(struct mixer_live*s){
  am_synth_mixer_collect(s->synth);s->synth_pending=!synth_refresh(s,0);return !s->synth_pending;
 #else
  (void)s;return 1;
+#endif
+}
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+struct synth_commit {const struct am_synth_channel*channel;uint64_t epoch,receipt;};
+static int synth_commit(void*user){struct synth_commit*c=user;return pt_arr_set_synth_channel&&pt_arr_set_synth_channel(c->channel,c->epoch,c->receipt);}
+#endif
+int mixer_live_synth_channel_set(struct mixer_live*s,const struct am_synth_channel*in,uint64_t epoch,uint64_t receipt){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ if(!s||!in||!epoch||!receipt||!pt_arr_synth_channels||!pt_arr_set_synth_channel)return 0;
+ struct am_synth_channel channels[AM_SYNTH_CHANNELS];uint64_t now=0;int n=pt_arr_synth_channels(channels,AM_SYNTH_CHANNELS,&now);if(n<0||now!=epoch)return 0;
+ int found=0;for(int i=0;i<n;++i)if(channels[i].id==in->id){channels[i]=*in;found=1;}if(!found)return 0;
+ struct synth_commit commit={in,epoch,receipt};am_synth_mixer_collect(s->synth);
+ return am_synth_mixer_update_committed(s->synth,channels,(unsigned)n,epoch,synth_commit,&commit);
+#else
+ (void)s;(void)in;(void)epoch;(void)receipt;return 0;
 #endif
 }
 int mixer_live_synth_channels_ready(const struct mixer_live*s){

@@ -13,7 +13,7 @@ struct mixer_bus_update {
     unsigned flush; /* rebuild every FX program in place (double Stop), same revision */
     double rate;
     unsigned char output[MIXER_PADS];
-    unsigned solo,pad_mask;
+    unsigned solo,pad_mask,track_solos,source_solos,source_targets;
     float gain[9][2],output_gate[MIXER_TRACKS];
     unsigned char send_to[MIXER_TRACKS];
     unsigned order[MIXER_TRACKS];
@@ -24,6 +24,8 @@ struct mixer_bus_update {
 
 struct mixer_buses {
     unsigned max_frames,frames,state,solo,pad_mask,previous_pad_mask;
+    unsigned track_solos,source_solos,source_targets,previous_track_solos,previous_source_solos,previous_source_targets;
+    unsigned synth_solo,synth_previous,synth_position,synth_total;
     enum mixer_bus_result fault;
     unsigned char output[MIXER_PADS];
     float gain[9][2],output_gate[MIXER_TRACKS];
@@ -67,6 +69,15 @@ static unsigned source_solo_destinations(const struct mixer_project*p){
 #endif
     return mask;
 }
+static unsigned source_solo_inputs(const struct mixer_project*p){
+ unsigned mask=0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+ for(unsigned i=0;i<MIXER_SOURCES;++i)if((i==0||(p->source_split?i>=2:i==1))&&p->source[i].mix.solo)mask|=1u<<i;
+#else
+ (void)p;
+#endif
+ return mask;
+}
 struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t part_id,double rate,unsigned max_frames,
     const struct fx_backend*backend,enum mixer_bus_result*error)
 {
@@ -92,8 +103,8 @@ struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t par
     memcpy(b->send_to,p->send_to,sizeof(b->send_to));
     mixer_send_order(b->send_to,b->order);
     for(unsigned i=0;i<MIXER_TRACKS;++i)b->send[i]=mix[i].send;
-    for(unsigned i=0;i<MIXER_TRACKS;++i)if(mix[i].solo)b->solo=1;
-    unsigned source_solo=source_solo_destinations(p);
+    for(unsigned i=0;i<MIXER_TRACKS;++i)if(mix[i].solo){b->solo=1;b->track_solos|=1u<<i;}
+    unsigned source_solo=source_solo_destinations(p);b->source_targets=source_solo;b->source_solos=source_solo_inputs(p);
     b->pad_mask=source_solo?0:0x1ff;
     if(source_solo){for(unsigned i=0;i<8;++i)if(mix[i].solo)b->pad_mask|=1u<<i;b->solo=!(source_solo&(1u<<8));}
     for(unsigned i=0;i<=MIXER_TRACKS;++i){
@@ -149,6 +160,8 @@ static void accept_update(struct mixer_buses*b)
         memcpy(b->order,u->order,sizeof(b->order));
         memcpy(b->previous_output_gate,b->output_gate,sizeof(b->output_gate));
         memcpy(b->output_gate,u->output_gate,sizeof(b->output_gate));
+        b->previous_track_solos=b->track_solos;b->previous_source_solos=b->source_solos;b->previous_source_targets=b->source_targets;
+        b->track_solos=u->track_solos;b->source_solos=u->source_solos;b->source_targets=u->source_targets;
         b->previous_solo=b->solo;b->solo=u->solo;if(!u->flush)b->target_revision=u->revision;
         b->previous_pad_mask=b->pad_mask;b->pad_mask=u->pad_mask;
         b->ramp_position=0;b->ramp_total=(unsigned)(b->rate*.005);if(!b->ramp_total)b->ramp_total=1;
@@ -173,7 +186,7 @@ enum mixer_bus_result mixer_buses_begin(struct mixer_buses*b,unsigned frames)
     if(!b||!frames||frames>b->max_frames)return MIXER_BUS_INVALID;
     if(b->state==1)return MIXER_BUS_STATE;
     accept_update(b);
-    b->frames=frames;b->state=1;b->fault=MIXER_BUS_OK;
+    b->frames=frames;b->state=1;b->fault=MIXER_BUS_OK;b->synth_solo=b->synth_previous=0;
     memset(b->pcm,0,(size_t)b->max_frames*20*sizeof(float));return MIXER_BUS_OK;
 }
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*left,const float*right,unsigned channels,unsigned clear)
@@ -197,6 +210,54 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
         if(old!=bus){old_l[i]+=a*dry;old_r[i]+=c*dry;}
     }
     return MIXER_BUS_OK;
+}
+static float synth_blend(const struct mixer_buses*b,unsigned frame){return b->synth_total?fminf(1.f,(float)(b->synth_position+frame+1)/b->synth_total):1;}
+static float solo_policy(unsigned tracks,unsigned sources,unsigned targets,unsigned synth,unsigned bit,unsigned kind,unsigned own){
+ if(kind==0){unsigned all=targets|synth;return all?!!((tracks|all)&bit):tracks?!!(tracks&bit):1;}
+ if(kind==1)return sources||synth?(own||!!(tracks&bit)):1; /* independent Synth */
+ return synth?(own||!!(tracks&bit)):1; /* native sources retain their own prior gates */
+}
+static float common_gate(const struct mixer_buses*b,unsigned kind,unsigned own,unsigned destination,unsigned frame){
+ if(!b||destination>8||frame>=b->frames)return 0;
+ unsigned bit=1u<<(destination?destination-1:8);float t=synth_blend(b,frame),native=b->transition?blend(b,frame):1;
+ float a=solo_policy(b->track_solos,b->source_solos,b->source_targets,b->synth_previous,bit,kind,own),
+       z=solo_policy(b->track_solos,b->source_solos,b->source_targets,b->synth_solo,bit,kind,own);
+ float now=a+t*(z-a);if(!b->transition)return now;
+ a=solo_policy(b->previous_track_solos,b->previous_source_solos,b->previous_source_targets,b->synth_previous,bit,kind,own);
+ z=solo_policy(b->previous_track_solos,b->previous_source_solos,b->previous_source_targets,b->synth_solo,bit,kind,own);
+ float before=a+t*(z-a);return before+native*(now-before);
+}
+/* Synth renderer already crossfades old/new entries. Gate each endpoint
+ * against its OWN Solo bank, otherwise engaging Solo also dips the selected
+ * instrument by applying the same transition twice to its old entry. */
+float mixer_buses_synth_gate(const struct mixer_buses*b,unsigned solo,unsigned destination,unsigned frame,unsigned previous){
+ if(!b||destination>8||frame>=b->frames)return 0;
+ unsigned bit=1u<<(destination?destination-1:8),mask=previous?b->synth_previous:b->synth_solo;
+ float now=solo_policy(b->track_solos,b->source_solos,b->source_targets,mask,bit,1,solo!=0);
+ if(!b->transition)return now;
+ float old=solo_policy(b->previous_track_solos,b->previous_source_solos,b->previous_source_targets,mask,bit,1,solo!=0);
+ return old+blend(b,frame)*(now-old);
+}
+float mixer_buses_source_gate(const struct mixer_buses*b,unsigned source,unsigned destination,unsigned frame){
+ if(!b||source>=MIXER_SOURCES)return 0;
+ if(!b->synth_solo&&!b->synth_previous)return 1;
+ unsigned bit=1u<<source;float now=common_gate(b,2,!!(b->source_solos&bit),destination,frame);
+ if(!b->transition||!!(b->source_solos&bit)==!!(b->previous_source_solos&bit))return now;
+ /* The Source Solo flag itself is changing in the native transaction. */
+ float old=common_gate(b,2,!!(b->previous_source_solos&bit),destination,frame);
+ return old+blend(b,frame)*(now-old);
+}
+int mixer_buses_synth_solo(struct mixer_buses*b,unsigned current,unsigned previous,unsigned position,unsigned total){
+ if(!b||b->state!=1||current>0x1ff||previous>0x1ff)return 0;
+ b->synth_solo=current;b->synth_previous=previous;b->synth_position=position;b->synth_total=total;
+ if(!current&&!previous)return 1;
+ for(unsigned bus=0;bus<=MIXER_METER_DIRECT;++bus)for(unsigned frame=0;frame<b->frames;++frame){
+  float t=synth_blend(b,frame);unsigned bit=1u<<bus;
+  float now=previous?!!(b->track_solos&bit):1,to=current?!!(b->track_solos&bit):1;now+=t*(to-now);
+  if(b->transition){float old=previous?!!(b->previous_track_solos&bit):1,end=current?!!(b->previous_track_solos&bit):1;old+=t*(end-old);now=old+blend(b,frame)*(now-old);}
+  channel(b,bus,0)[frame]*=now;channel(b,bus,1)[frame]*=now;
+ }
+ return 1;
 }
 void mixer_buses_key_source(struct mixer_buses*b,const struct mixer_buses*source)
 {b->key_source=source;}
@@ -351,6 +412,7 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
             /* A solo gates only the track output to Master. The post-fader
              * send stays available to a soloed destination, including through
              * intermediate tracks. Explicit Mute still cuts the send. */
+            if(b->synth_solo||b->synth_previous){for(unsigned frame=0;frame<b->frames;++frame){float gate=common_gate(b,0,0,i+1,frame);channel(b,i,0)[frame]*=gate;channel(b,i,1)[frame]*=gate;}continue;}
             float gate=b->output_gate[i],before=b->transition?b->previous_output_gate[i]:gate;
             if(gate==1&&before==1)continue;
             for(unsigned ch=0;ch<2;++ch){
@@ -361,7 +423,7 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
             }
         }
         for(unsigned ch=0;ch<2;++ch){float*direct=channel(b,MIXER_METER_DIRECT,ch);
-            for(unsigned i=0;i<b->frames;++i){float gate=b->solo?0:1;
+            for(unsigned i=0;i<b->frames;++i){if(b->synth_solo||b->synth_previous){direct[i]*=common_gate(b,0,0,0,i);continue;}float gate=b->solo?0:1;
                 if(b->transition){float before=b->previous_solo?0:1;gate=before+blend(b,i)*(gate-before);}
                 direct[i]*=gate;}}
     }
@@ -412,8 +474,8 @@ struct mixer_bus_update*mixer_buses_update_prepare_delta(const struct mixer_proj
     memcpy(u->send_to,p->send_to,sizeof(u->send_to));
     mixer_send_order(u->send_to,u->order);
     for(unsigned i=0;i<MIXER_TRACKS;++i)u->send[i]=mix[i].send;
-    for(unsigned i=0;i<8;++i)if(mix[i].solo)u->solo=1;
-    unsigned source_solo=source_solo_destinations(p);
+    for(unsigned i=0;i<8;++i)if(mix[i].solo){u->solo=1;u->track_solos|=1u<<i;}
+    unsigned source_solo=source_solo_destinations(p);u->source_targets=source_solo;u->source_solos=source_solo_inputs(p);
     u->pad_mask=source_solo?0:0x1ff;
     if(source_solo){for(unsigned i=0;i<8;++i)if(mix[i].solo)u->pad_mask|=1u<<i;u->solo=!(source_solo&(1u<<8));}
     for(unsigned i=0;i<9;++i){const struct mixer_channel*c=i<8?p->track+i:&p->master;
