@@ -6,7 +6,7 @@ sources=['src/pattern_tools.cc','src/block_instruments.cc','src/block_instrument
 sources+=['src/arrangement_native_material.cc']
 tracked=sources+['src/pattern_tools.h','src/pattern_library.h','src/pattern_model.h','src/arrangement.h','src/block_instruments.h','src/pattern_instruments.inc','src/arrangement_native_plan.h','src/piano_roll.h','src/step_native.h','src/midi_event.h','verify_arrangement_separate.py']
 tracked+=['src/arrangement_native_material.h']
-digest=lambda:{n:hashlib.sha256((R/n).read_bytes()).hexdigest() for n in tracked};before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
+digest=lambda:{n:hashlib.sha256((R/n).read_bytes()).hexdigest() for n in tracked};tracked+=['src/synth_channel.h'];before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
 for name,prefix,flags,runner in [('host','',[],[]),('host-asan','',['-fsanitize=address,undefined','-fno-sanitize-recover=all'],[]),('arm','aarch64-linux-gnu-',[],['qemu-aarch64','-L',os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')]),('arm-ubsan','aarch64-linux-gnu-',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'],['qemu-aarch64','-L',os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')])]:
  objs=[]
  for source in sources:

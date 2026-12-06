@@ -52,6 +52,9 @@ pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
 pattern_source_trial = os.environ.get('AM_MOD_PATTERN_SOURCE_TRIAL') == '1'
 pattern_tools_trial = os.environ.get('AM_MOD_PATTERN_TOOLS_TRIAL') == '1'
+synth_channels_trial = os.environ.get('AM_MOD_SYNTH_CHANNELS_TRIAL') == '1'
+assert not synth_channels_trial or (pad_midi_trial and arrange_pcm_trial and pattern_tools_trial), 'Synth channels require the instrument Store and PCM mixer'
+if synth_channels_trial:sources += ['src/synth_mixer.c']
 assert not synth_native_trial or (pad_midi_trial and os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0'), 'Synth playback requires pad trial and native MIDI event context'
 assert not pad_midi_probe or pad_midi_trial, 'VM probe requires explicit trial build'
 if pad_midi_trial:sources += ['src/pad_midi_note.c','src/synth_sequence.c','src/synth_binding.c','src/synth_archive.cc']
@@ -114,6 +117,7 @@ if pattern_tools_trial:
     common.append('-DMPC_PATTERN_TOOLS_TRIAL=1')
     for name in ('src/pattern_model.h','src/pattern_library.h','src/pattern_tools.h','src/pattern_roll.inc','src/pattern_host.inc','src/pattern_manager.inc','src/arrange_library_ui.inc','src/arrangement.h','src/block_instruments.h','src/pattern_instruments.inc','src/arrangement_native_plan.h','src/arrangement_native_material.h','src/arrangement_native_queue.h','src/arrangement_ui.inc','src/arrange_track_record.inc'):
         hashes[name]=sha((R/name).read_bytes())
+if synth_channels_trial:common+=['-DMPC_SYNTH_CHANNELS_TRIAL=1']
 if pad_midi_trial:
     common.append('-DMPC_PAD_MIDI_RECORDING_TRIAL=1')
     hashes['src/pad_midi_note.h']=sha((R/'src/pad_midi_note.h').read_bytes())

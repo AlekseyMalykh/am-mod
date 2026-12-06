@@ -1,5 +1,6 @@
 #ifndef AM_PATTERN_TOOLS_H
 #define AM_PATTERN_TOOLS_H
+#include "synth_channel.h"
 #include "piano_roll.h"
 #ifdef __cplusplus
 extern "C" {
@@ -94,6 +95,8 @@ struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned
 int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
 struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];};
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
+int pt_arr_synth_channels(struct am_synth_channel*,unsigned capacity,uint64_t*epoch);
+int pt_arr_set_synth_channel(const struct am_synth_channel*,uint64_t epoch,uint64_t serial);
 /* Row source for the next take; existing blocks have their own binding. */
 int pt_arr_instrument(uint64_t,struct pt_track_instrument*);
 int pt_arr_clip_instrument(uint64_t,struct pt_track_instrument*);

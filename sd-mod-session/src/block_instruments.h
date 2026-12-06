@@ -1,6 +1,7 @@
 #ifndef AM_BLOCK_INSTRUMENTS_H
 #define AM_BLOCK_INSTRUMENTS_H
 #include "arrangement.h"
+#include "synth_channel.h"
 #include <map>
 namespace am_pattern {
 /* Stage 1 model. Control owner only. Store and XPJ own the complete value;
@@ -10,6 +11,7 @@ namespace am_pattern {
 struct InstrumentMix {unsigned output=0;int level=0,pan=0;InstrumentMix()=default;InstrumentMix(unsigned o,int l,int p):output(o),level(l),pan(p){}};
 struct SynthInstrument {
     Id id=0;std::string name;TrackInstrument sound;InstrumentMix mix;
+    unsigned mute=0,solo=0,fx_bypass=0;fx_chain_config fx{};
 };
 struct BlockInstrument {
     Id synth=0; /* Instrument identity, never a row ID or DSP slot. */

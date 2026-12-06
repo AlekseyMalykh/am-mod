@@ -46,6 +46,6 @@ Arrangement portable_block_setup(const State&s,const ArrangementClip&c){
     Arrangement a;Id row=0;if(a.add_track("Pattern instrument",s.library,row)!=Result::ok)throw std::runtime_error("Cannot save instrument");
     auto&t=a.tracks[0];Id id=0;t.instrument=block_sound(s,c.id,&id);
     for(const auto&row:s.song.tracks)if(row.id==c.track){t.out=row.out;t.level=row.level;t.pan=row.pan;}
-    if(id){const auto&i=*find_synth(s,id);t.out=i.mix.output;t.level=i.mix.level;t.pan=i.mix.pan;}
+    if(id){const auto&i=*find_synth(s,id);if(i.fx.count||i.mute||i.solo||i.fx_bypass)throw std::runtime_error("Synth channel FX: template export not enabled yet");t.out=i.mix.output;t.level=i.mix.level;t.pan=i.mix.pan;}
     return a;
 }

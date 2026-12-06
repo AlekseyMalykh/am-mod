@@ -69,8 +69,8 @@ int am_synth_track_route(uint64_t generation,const char*key,unsigned carrier,str
  }return 0;
 }
 void am_synth_tracks_export_enabled(int on){unsigned value=on!=0;if(atomic_exchange_explicit(&exporting,value,memory_order_acq_rel)==value)return;for(unsigned i=0;i<8;++i)if(atomic_load(&routes[i].id))(void)am_synth_instance_clear(i+1);}
-int am_synth_tracks_render_at(unsigned frames,int offline,am_synth_track_emit emit,void*user){
- if(!frames||frames>8192||!emit)return 0;
+static int render_at(unsigned frames,int offline,am_synth_track_emit emit,am_synth_channel_emit channel,void*user){
+ if(!frames||frames>8192||(!emit&&!channel))return 0;
  if(!offline&&atomic_load_explicit(&exporting,memory_order_acquire))return 1;
  if(atomic_flag_test_and_set_explicit(&render_busy,memory_order_acquire))return 0;
  int ok=1;
@@ -78,14 +78,20 @@ int am_synth_tracks_render_at(unsigned frames,int offline,am_synth_track_emit em
   uint64_t id=atomic_load(&routes[i].id);unsigned output=atomic_load(&routes[i].output);float gl=atomic_load(&routes[i].gain_left),gr=atomic_load(&routes[i].gain_right);if(!id)continue;
   memset(left,0,frames*sizeof(float));memset(right,0,frames*sizeof(float));am_synth_instance_render(i+1,left,right,frames);
   if(before!=atomic_load_explicit(&version,memory_order_acquire)||!current()||(!offline&&atomic_load(&exporting)))continue;
-  for(unsigned f=0;f<frames;++f){left[f]*=gl;right[f]*=gr;}
-  if(!emit(user,output,left,right,frames)){ok=0;break;}
+  if(channel){if(!channel(user,atomic_load(&project_epoch),id,left,right,frames)){ok=0;break;}}
+  else{for(unsigned f=0;f<frames;++f){left[f]*=gl;right[f]*=gr;}
+   if(!emit(user,output,left,right,frames)){ok=0;break;}}
  }
  atomic_flag_clear_explicit(&render_busy,memory_order_release);return ok;
 }
 
+uint64_t am_synth_tracks_audio_epoch(int offline){return current()&&(offline||!atomic_load(&exporting))?atomic_load(&project_epoch):0;}
+int am_synth_tracks_render_channels(unsigned n,int o,am_synth_channel_emit e,void*p){return render_at(n,o,NULL,e,p);}
+int am_synth_tracks_render_at(unsigned n,int o,am_synth_track_emit e,void*p){return render_at(n,o,e,NULL,p);}
 int am_synth_tracks_render(unsigned n,am_synth_track_emit e,void*p){return am_synth_tracks_render_at(n,0,e,p);}
 #else
+uint64_t am_synth_tracks_audio_epoch(int o){(void)o;return 0;}
+int am_synth_tracks_render_channels(unsigned n,int o,am_synth_channel_emit e,void*p){(void)n;(void)o;(void)e;(void)p;return 1;}
 int am_synth_tracks_publish(const char*k,uint64_t e,uint64_t g,const struct am_track_synth*v,unsigned n){(void)k;(void)e;(void)g;(void)v;return !n;}
 void am_synth_tracks_clear(void){}void am_synth_tracks_stop(void){}void am_synth_tracks_export_enabled(int on){(void)on;}
 int am_synth_track_binding(uint64_t i,uint64_t e,unsigned*p){(void)i;(void)e;(void)p;return 0;}

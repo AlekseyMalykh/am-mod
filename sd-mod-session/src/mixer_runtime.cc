@@ -105,6 +105,13 @@ extern "C" void mixer_runtime_ui_stop()
 }
 
 extern "C" unsigned music_fx_mode_active(void) __attribute__((weak));
+extern "C" int mixer_runtime_synth_prepare(void){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ return current&&mixer_session_status(current)==1&&mixer_live_synth_prepare(mixer_session_live(current));
+#else
+ return 1;
+#endif
+}
 extern "C" void mixer_runtime_ui_tick()
 {
     input_fx_ui_tick(mixer_live_native_image());

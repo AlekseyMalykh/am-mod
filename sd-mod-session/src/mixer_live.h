@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 struct mixer_live;
+int mixer_live_synth_prepare(struct mixer_live*); /* UI owner, before publishing a new instrument voice. */
+int mixer_live_synth_channels_ready(const struct mixer_live*);
 int mixer_live_native_input_position(void *position88);
 struct mixer_live_ops {
     struct mixer_route_ops route;

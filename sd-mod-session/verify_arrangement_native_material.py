@@ -21,7 +21,7 @@ if a.clip:
     sources[sources.index('check_arrangement_native_material.cc')]='check_arrangement_native_clip.cc'
     tracked+=['check_arrangement_native_clip.cc']
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in tracked}
-before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
+tracked+=['src/synth_channel.h'];before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True);checks=[]
 for name,extra in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
     objects=[]
     for source in sources:

@@ -12,6 +12,11 @@
 #include "arrange_audio_player.h"
 #include "arrange_pcm_clock.h"
 #include "synth_tracks.h"
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+#include "synth_mixer.h"
+#include "pattern_tools.h"
+#pragma weak pt_arr_synth_channels
+#endif
 #pragma weak am_synth_tracks_render_at
 static int synth_emit(void*bus,unsigned output,const float*l,const float*r,unsigned frames){(void)frames;return mixer_buses_accumulate_destination(bus,output,l,r)==MIXER_BUS_OK;}
 static _Thread_local const void*arrange_offline_position;
@@ -43,6 +48,9 @@ struct mixer_live {
     struct mixer_route_native*track;
     struct mixer_buses*master;
     struct mixer_meters*meters;
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    struct am_synth_mixer*synth;unsigned synth_pending;
+#endif
 #ifdef MPC_MULTI_INPUT_STAGE2
     struct source_mixer*source;
     struct fx_chain_config source_fx[9];
@@ -122,7 +130,11 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     struct mixer_live*s=user;
     s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
 #ifdef MPC_ARRANGE_PCM_TRIAL
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    if(!am_synth_mixer_render(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
+#else
     if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
+#endif
     {_Alignas(8) unsigned char position[88];int have=0;uint64_t block=0;
         if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
         else if(!offline_kit_vptr)have=mixer_live_native_position(s->epoch,position,&block)&&position[56];
@@ -142,6 +154,29 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     return (int)s->source_rendered;
 }
 #endif
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+static int synth_refresh(struct mixer_live*s,int reset){
+ struct am_synth_channel channels[AM_SYNTH_CHANNELS];uint64_t epoch=0;
+ int count=pt_arr_synth_channels?pt_arr_synth_channels(channels,AM_SYNTH_CHANNELS,&epoch):0;
+ if(count<0)return 0;
+ return am_synth_mixer_update(s->synth,channels,(unsigned)count,epoch?epoch:s->epoch,reset);
+}
+#endif
+int mixer_live_synth_prepare(struct mixer_live*s){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ if(!s)return 0;
+ am_synth_mixer_collect(s->synth);s->synth_pending=!synth_refresh(s,0);return !s->synth_pending;
+#else
+ (void)s;return 1;
+#endif
+}
+int mixer_live_synth_channels_ready(const struct mixer_live*s){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ return s&&!s->synth_pending&&am_synth_mixer_ready(s->synth);
+#else
+ (void)s;return 1;
+#endif
+}
 struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,double rate,unsigned capacity,uint64_t epoch,
     void*engine,void*program,const struct mixer_live_ops*ops,const struct fx_backend*backend,enum mixer_bus_result*error)
 {
@@ -159,6 +194,10 @@ struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,
     s->source=source_mixer_prepare(p,rate,capacity,backend,error);if(!s->source)goto fail;
     source_mixer_configs(p,s->source_fx);mixer_route_sources(s->track,render_sources,s);
 #endif
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    s->synth=am_synth_mixer_create(rate,capacity,backend);if(!s->synth){if(error)*error=MIXER_BUS_RESOURCE;goto fail;}
+    if(!synth_refresh(s,0)){if(error)*error=MIXER_BUS_FX_ERROR;goto fail;}
+#endif
     fx_configs(&t,s->track_fx);fx_configs(&m,s->master_fx);
     mixer_route_before_block(s->track,commit,s);return s;
 fail:mixer_live_destroy(s);return NULL;
@@ -167,6 +206,9 @@ void mixer_live_destroy(struct mixer_live*s)
 {
     if(!s)return;
     destroy_update(atomic_load(&s->pending));destroy_update(atomic_load(&s->retired));
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    am_synth_mixer_destroy(s->synth);
+#endif
 #ifdef MPC_MULTI_INPUT_STAGE2
     source_mixer_destroy(s->source);
 #endif
@@ -199,6 +241,9 @@ enum mixer_bus_result mixer_live_flush_fx(struct mixer_live*s,const struct mixer
 {
     if(!s||!p||!mixer_project_valid(p))return MIXER_BUS_INVALID;
     if(atomic_load_explicit(&s->pending,memory_order_relaxed))return MIXER_BUS_STATE;
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    if(!synth_refresh(s,1)){s->synth_pending=1;return MIXER_BUS_STATE;}
+#endif
     struct mixer_project t,m;split(p,&t,&m);enum mixer_bus_result error;
     struct live_update*u=calloc(1,sizeof(*u));if(!u)return MIXER_BUS_RESOURCE;
     uint64_t revision=s->submitted_revision?s->submitted_revision:1;
@@ -216,6 +261,9 @@ fail:destroy_update(u);return error;
 void mixer_live_collect(struct mixer_live*s)
 {
     if(s){destroy_update(atomic_exchange_explicit(&s->retired,NULL,memory_order_acquire));
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+        am_synth_mixer_collect(s->synth);s->synth_pending=!synth_refresh(s,0);
+#endif
 #ifdef MPC_MULTI_INPUT_STAGE2
         source_mixer_collect(s->source);
 #endif

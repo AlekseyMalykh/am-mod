@@ -1719,11 +1719,17 @@ static void read_sample_for_pad(int pad,char out[513])
 #pragma weak am_synth_archive_generation
 static uint64_t track_synth_receipt,track_synth_epoch,track_synth_generation,track_synth_mix_receipt;
 static void*track_synth_program;
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+extern int mixer_runtime_synth_prepare(void);
+#endif
 int step_native_arrange_synth_prepare(void){
  if(!on_ui())return 0;
  struct pt_track_synth instruments[8];int count=pt_arr_synths(instruments,8);if(count<0)return 0;
  if(!count){if(track_synth_receipt&&am_synth_tracks_clear)am_synth_tracks_clear();track_synth_receipt=0;return 1;}
  if(!am_synth_tracks_publish||!am_synth_archive_generation)return 0;
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ if(!mixer_runtime_synth_prepare())return 0;
+#endif
  void*c=core_step_controller();void*things=c?FIELD(c,0x248,void*):NULL;void*program=things?FIELD(things,0xb8,void*):NULL;
  const char*key=program?FIELD(program,0xdc8,const char*):NULL;if(!key||!key[0]||strnlen(key,128)>=128)return 0;
  uint64_t epoch=pt_epoch(),receipt=pt_serial(),generation=am_synth_archive_generation();

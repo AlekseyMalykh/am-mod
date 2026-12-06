@@ -49,6 +49,16 @@
  assert(pt_arr_track_mix(row3,6,-75,22));assert(pt_arr_info(&song));pt_arr_audio_take audio{};audio.track=2;audio.pad=9;audio.sources=1;audio.rate=44100;audio.frames=44100;audio.start=0;audio.length=960;strcpy(audio.asset,"block-mix.wav");unsigned resolved[3];uint64_t audio_clip=0;
  assert(pt_arr_add_audio(&audio,1,pt_epoch(),song.revision,&audio_clip,resolved));assert(pt_arr_track_mix(row2,3,-120,-50));assert(pt_arr_move(audio_clip,row2,0));pt_arr_mix_sync();assert(captured_mix_count==1&&captured_mixes[0].id==audio_clip&&captured_mixes[0].out==6&&captured_mixes[0].db==-7.5f&&captured_mixes[0].pan==.44f);
  pt_archive_save(nullptr,nullptr,original);Input audio_saved(written);audio_saved.song(arrangement_written);read(audio_saved);pt_arr_mix_sync();assert(captured_mixes[0].id==audio_clip&&captured_mixes[0].out==6&&captured_mixes[0].db==-7.5f);
+ // Channel edits are independent of row/clip IDs and survive the XPJ bridge.
+ am_synth_channel channels[8]{};uint64_t channel_epoch=0;assert(pt_arr_synth_channels(channels,8,&channel_epoch)==3&&channel_epoch==pt_epoch());
+ auto original_channel=channels[0];auto channel=channels[0];channel.fx.count=1;channel.fx.stage[0].kind=FX_STAGE_NATIVE;channel.fx.stage[0].native_id=1234;channel.fx.stage[0].parameter[0]=.75f;channel.mute=1;channel.pan=12;
+ receipt=pt_serial();assert(!pt_arr_set_synth_channel(&channel,pt_epoch()+1,receipt)&&pt_serial()==receipt);
+ assert(pt_arr_set_synth_channel(&channel,pt_epoch(),receipt)&&!pt_arr_set_synth_channel(&channel,pt_epoch(),receipt));
+ assert(pt_arr_synth_channels(channels,8,&channel_epoch)==3&&channels[0].mute&&channels[0].fx.stage[0].parameter[0]==.75f);
+ assert(pt_history(-1)&&pt_arr_synth_channels(channels,8,&channel_epoch)==3&&!channels[0].mute&&!channels[0].fx.count&&channels[0].pan==original_channel.pan);
+ assert(pt_history(1));pt_archive_save(nullptr,nullptr,original);assert(arrangement_written.compare(0,5,"AAI3 ")==0);Input channel_saved(written);channel_saved.song(arrangement_written);read(channel_saved);pt_expect_epoch(0);
+ assert(pt_arr_synth_channels(channels,8,&channel_epoch)==3&&channels[0].id==channel.id&&channels[0].pan==12&&channels[0].fx.stage[0].parameter[0]==.75f);
+ uint64_t refused_template=999;receipt=pt_serial();assert(!pt_library_save(recorded,"FX template",receipt,&refused_template)&&refused_template==999&&pt_serial()==receipt);
  // Real legacy AAR6 migrates on archive load, then writes the new container.
  pt_archive_save(nullptr,nullptr,original);Library lib;assert(library_decode(written,nullptr,lib)==Result::ok);
  Arrangement old;Id legacy_row=0,legacy_clip=0;assert(old.add_track("Legacy",lib,legacy_row)==Result::ok);old.tracks[0].instrument.synth=true;old.tracks[0].instrument.output=synth.output;std::copy(synth.parameters,synth.parameters+36,old.tracks[0].instrument.parameters.begin());old.tracks[0].out=4;old.tracks[0].level=-80;old.tracks[0].pan=-17;

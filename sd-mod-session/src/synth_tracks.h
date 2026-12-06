@@ -17,6 +17,11 @@ int am_synth_track_route(uint64_t generation,const char*program,unsigned carrier
 typedef int (*am_synth_track_emit)(void*,unsigned,const float*,const float*,unsigned);
 int am_synth_tracks_render(unsigned frames,am_synth_track_emit,void*);
 int am_synth_tracks_render_at(unsigned frames,int offline,am_synth_track_emit,void*);
+/* Independent channel renderer receives raw instrument PCM, before old row gain. */
+typedef int (*am_synth_channel_emit)(void*,uint64_t epoch,uint64_t id,const float*,const float*,unsigned);
+int am_synth_tracks_render_channels(unsigned frames,int offline,am_synth_channel_emit,void*);
+uint64_t am_synth_tracks_audio_epoch(int offline);
+
 void am_synth_tracks_export_enabled(int);
 #ifdef __cplusplus
 }

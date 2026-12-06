@@ -26,6 +26,7 @@ Result InstrumentArrangement::validate(const Library&l)const{
         if(!i.id||i.id>=next_instrument||!ids.insert(i.id).second||i.name.empty()||i.name.size()>31||i.name.find('\0')!=std::string::npos
            ||!i.sound.synth||!i.sound.program_key.empty()||i.sound.pad||i.sound.output>8||i.mix.output>8||!valid_mix(i.mix))return Result::invalid;
         for(unsigned p=0;p<36;++p)if(!am_synth_value_valid(p,i.sound.parameters[p]))return Result::invalid;
+        am_synth_channel c{};c.id=i.id;c.output=i.mix.output;c.level=i.mix.level;c.pan=i.mix.pan;c.mute=i.mute;c.solo=i.solo;c.fx_bypass=i.fx_bypass;c.fx=i.fx;if(!am_synth_channel_valid(&c))return Result::invalid;
     }
     if(sources.size()!=rows.size())return Result::invalid;
     for(const auto&s:sources)if(!rows.count(s.first)||(s.second&&!ids.count(s.second)))return Result::stale;

@@ -49,9 +49,14 @@ int main(){const auto l=library();migration_versions(l);Arrangement old;Id bass,
     /* Move audio without adopting the destination row's level/pan/out. */
     assert(s.move_clip(wav,lead,1920,l)==Result::ok&&s.blocks.at(wav).audio_mix.output==6&&s.blocks.at(wav).audio_mix.level==-180&&s.blocks.at(wav).audio_mix.pan==35);
     assert(s.assign_clip(wav,bass_id,l)==Result::invalid);
-    auto encoded=block_instruments_encode(s,l);InstrumentArrangement back;assert(block_instruments_decode(encoded,l,back)==Result::ok&&block_instruments_encode(back,l)==encoded);
+    /* Stable instrument channels survive copying, migration and the new wire version. */
+    s.instruments[0].mute=1;s.instruments[0].fx.count=1;s.instruments[0].fx.stage[0].kind=FX_STAGE_NATIVE;s.instruments[0].fx.stage[0].native_id=123;s.instruments[0].fx.stage[0].parameter[0]=.75f;
+    s.instruments[0].fx.stage[0].parameter[31]=.375f;s.instruments[0].fx.count=2;auto&eq=s.instruments[0].fx.stage[1];eq.kind=FX_STAGE_EQ;eq.eq.count=1;eq.eq.output_db=-1.25;eq.eq.band[0]={1200,-3.5,.7,FX_EQ_BELL,1};
+    s.instruments[1].solo=1;s.instruments[1].fx_bypass=1;
+    {Id clone=0;assert(s.copy_instrument(s.instruments[0].id,"FX copy",l,clone)==Result::ok);assert(s.instruments.back().mute&&s.instruments.back().fx.stage[0].parameter[0]==.75f);assert(s.erase_instrument(clone,l)==Result::ok);}
+    auto encoded=block_instruments_encode(s,l);assert(encoded.compare(0,5,"AAI3 ")==0);InstrumentArrangement back;assert(block_instruments_decode(encoded,l,back)==Result::ok&&block_instruments_encode(back,l)==encoded);assert(back.instruments[0].fx.stage[0].parameter[31]==.375f&&back.instruments[0].fx.stage[1].eq.band[0].q==.7);
     auto output=back;for(std::size_t n=0;n<encoded.size();++n)assert(block_instruments_decode(encoded.substr(0,n),l,output)!=Result::ok&&block_instruments_encode(output,l)==encoded);
-    auto corrupt=encoded;corrupt[40]=corrupt[40]=='0'?'1':'0';assert(block_instruments_decode(corrupt,l,output)==Result::invalid);assert(block_instruments_decode("AAI3 future\n",l,output)==Result::unsupported);
+    auto corrupt=encoded;corrupt[40]=corrupt[40]=='0'?'1':'0';assert(block_instruments_decode(corrupt,l,output)==Result::invalid);assert(block_instruments_decode("AAI4 future\n",l,output)==Result::unsupported);
     auto invalid=s;invalid.blocks.at(a).synth=123456;assert(invalid.validate(l)==Result::stale);invalid=s;invalid.instruments.push_back(invalid.instruments[0]);assert(invalid.validate(l)==Result::invalid);
     /* An unreferenced instance may be removed; a used or record-source instance may not. */
     Id spare=0;assert(s.copy_instrument(bass_id,"Unused",l,spare)==Result::ok&&s.erase_instrument(spare,l)==Result::ok);assert(s.erase_instrument(lead_id,l)==Result::invalid);
