@@ -114,7 +114,6 @@ bool launch(
 ){
     if(note.frame<base ||
        note.frame-base>=8192 ||
-       s.count>=s.capacity ||
        s.last_id==UINT64_MAX)
         return fail(s);
 
@@ -124,6 +123,9 @@ bool launch(
     if(!release_due(
         s,base,offset,sink,user))
         return false;
+
+    if(s.count>=s.capacity)
+        return fail(s);
 
     ArrangeVoice v={
         s.last_id+1,
