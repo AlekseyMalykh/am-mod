@@ -5,7 +5,7 @@
 #include "fx_own.h"
 #include <math.h>
 #include <stdio.h>
-static inline int fx_guitar_is(uint32_t id){return id>=FX_OWN_GTR_HUSH&&id<=FX_OWN_GTR_LIFT;}
+static inline int fx_guitar_is(uint32_t id){return id>=FX_OWN_GTR_HUSH&&id<=FX_OWN_GTR_WOOL;}
 static inline float fx_guitar_clamp(float v){return fmaxf(0.f,fminf(1.f,isfinite(v)?v:0.f));}
 static inline float fx_guitar_value(uint32_t id,unsigned i,float v){
  v=fx_guitar_clamp(v);
@@ -24,6 +24,29 @@ static inline float fx_guitar_value(uint32_t id,unsigned i,float v){
   case 3:return 100.f*v;                   /* Blend, % compressed */
   case 4:return 50.f*powf(20.f,v);         /* Release, ms */
   default:return -6.f+12.f*v;              /* Tone, dB high shelf */
+ }
+ if(id==FX_OWN_GTR_COPPER)switch(i){
+  case 0:return 40.f*v;                    /* Drive, dB */
+  case 1:return 1000.f*powf(8.f,v);        /* Tone, Hz low-pass after the clipper */
+  case 2:return -20.f+26.f*v;              /* Level, dB */
+  case 3:return -12.f+24.f*v;              /* Mid, dB at 800 Hz before the clipper */
+  case 4:return 20.f*powf(20.f,v);         /* Bass Cut, Hz */
+  default:return 100.f*v;                  /* Mix, % */
+ }
+ if(id==FX_OWN_GTR_GRAVEL)switch(i){
+  case 0:return 50.f*v;                    /* Gain, dB */
+  case 1:return 8000.f*powf(1.f/16.f,v);   /* Filter: clockwise = darker, 8 kHz..500 Hz */
+  case 2:return -20.f+26.f*v;              /* Level */
+  case 3:case 4:return -12.f+24.f*v;       /* Low / Presence */
+  default:return v<.02f?-200.f:-80.f+50.f*(v-.02f)/.98f; /* Gate threshold, -200 = Off */
+ }
+ if(id==FX_OWN_GTR_WOOL)switch(i){
+  case 0:return 50.f*v;                    /* Fuzz, dB */
+  case 1:return 100.f*v;                   /* Tone: dark..bright, % */
+  case 2:return -20.f+26.f*v;              /* Volume */
+  case 3:return 100.f*v;                   /* Bias, % (starved, sputtering) */
+  case 4:return v<.02f?-200.f:-80.f+50.f*(v-.02f)/.98f; /* Gate */
+  default:return 100.f*v;                  /* Mix */
  }
  switch(i){ /* Lift */
   case 0:return 20.f*v;                    /* Gain, dB */
@@ -46,6 +69,15 @@ static inline void fx_guitar_text(uint32_t id,unsigned i,float n,char*out,size_t
   if(i==0||i==3){snprintf(out,size,"%.0f%%",v);return;}
   if(i==1||i==4){fx_guitar_ms(v,out,size);return;}
   snprintf(out,size,"%+.1f dB",v);return;
+ }
+ if(id==FX_OWN_GTR_COPPER||id==FX_OWN_GTR_GRAVEL||id==FX_OWN_GTR_WOOL){
+  int hz=(id==FX_OWN_GTR_COPPER&&(i==1||i==4))||(id==FX_OWN_GTR_GRAVEL&&i==1);
+  int gate=(id==FX_OWN_GTR_GRAVEL&&i==5)||(id==FX_OWN_GTR_WOOL&&i==4);
+  int percent=(id==FX_OWN_GTR_COPPER&&i==5)||(id==FX_OWN_GTR_WOOL&&(i==1||i==3||i==5));
+  if(hz){if(v>=1000.f)snprintf(out,size,"%.1f kHz",v*.001f);else snprintf(out,size,"%.0f Hz",v);return;}
+  if(gate){if(v<-100.f)snprintf(out,size,"Off");else snprintf(out,size,"%.0f dB",v);return;}
+  if(percent){snprintf(out,size,"%.0f%%",v);return;}
+  snprintf(out,size,i==0?"+%.1f dB":"%+.1f dB",v);return;
  }
  if(i==5){snprintf(out,size,"%s",v>0.f?"Fat":"Clean");return;}
  snprintf(out,size,i==0?"+%.1f dB":"%+.1f dB",v);

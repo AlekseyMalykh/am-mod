@@ -83,7 +83,7 @@ hashes['src/native_meter.h']=sha((R/'src/native_meter.h').read_bytes())
 hashes['src/arrange_pcm_clock.h']=sha((R/'src/arrange_pcm_clock.h').read_bytes())
 hashes['src/record_count_in.h']=sha((R/'src/record_count_in.h').read_bytes())
 hashes['src/spectrum_trace.h']=sha((R/'src/spectrum_trace.h').read_bytes())
-for name in ('src/fx_advanced.h','src/fx_advanced.inc','src/fx_advanced_visual.inc','src/fx_guitar.h','src/fx_guitar.inc','src/fx_guitar_visual.inc','src/fx_own.h','src/mixer_buses.h'):
+for name in ('src/fx_advanced.h','src/fx_advanced.inc','src/fx_advanced_visual.inc','src/fx_guitar.h','src/fx_guitar.inc','src/fx_guitar_visual.inc','src/fx_guitar_dirt.inc','src/fx_own.h','src/mixer_buses.h'):
     hashes[name]=sha((R/name).read_bytes())
 hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.h')})
 hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.inc')})

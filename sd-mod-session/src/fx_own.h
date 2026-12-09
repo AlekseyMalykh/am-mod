@@ -26,7 +26,10 @@ extern "C" {
 #define FX_OWN_GTR_HUSH    0x414d4f10u /* guitar pedals: noise gate */
 #define FX_OWN_GTR_SQUEEZE 0x414d4f11u /* compressor */
 #define FX_OWN_GTR_LIFT    0x414d4f12u /* clean boost */
-#define FX_OWN_COUNT 18u
+#define FX_OWN_GTR_COPPER  0x414d4f13u /* overdrive */
+#define FX_OWN_GTR_GRAVEL  0x414d4f14u /* distortion */
+#define FX_OWN_GTR_WOOL    0x414d4f15u /* fuzz */
+#define FX_OWN_COUNT 21u
 /* Audio-owner meter handoff, copied into the existing monitor packet. */
 void fx_own_meter_reset(void);
 uint32_t fx_own_meter(float bands[3]);

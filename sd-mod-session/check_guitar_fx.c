@@ -37,9 +37,9 @@ static double gain_db(uint32_t id,const float*p,double hz,float amp,unsigned blo
 static void params(uint32_t id,float*p){memset(p,0,sizeof(float)*FX_CHAIN_PARAMETERS);memcpy(p,entry(id)->defaults,sizeof(float)*6);}
 #define NEAR(a,b,t) do{double _a=(a),_b=(b);if(fabs(_a-_b)>(t)){fprintf(stderr,"%s:%d %s=%.3f want %.3f\n",__FILE__,__LINE__,#a,_a,_b);abort();}}while(0)
 static void catalog(void){
- static const uint32_t ids[3]={FX_OWN_GTR_HUSH,FX_OWN_GTR_SQUEEZE,FX_OWN_GTR_LIFT};
- static const char*const names[3]={"AM Hush","Squeeze","Lift"};
- for(unsigned k=0;k<3;++k){const struct fx_catalog_entry*e=fx_catalog_find(ids[k]);
+ static const uint32_t ids[6]={FX_OWN_GTR_HUSH,FX_OWN_GTR_SQUEEZE,FX_OWN_GTR_LIFT,FX_OWN_GTR_COPPER,FX_OWN_GTR_GRAVEL,FX_OWN_GTR_WOOL};
+ static const char*const names[6]={"AM Hush","Squeeze","Lift","Copper","Gravel","Wool"};
+ for(unsigned k=0;k<6;++k){const struct fx_catalog_entry*e=fx_catalog_find(ids[k]);
   assert(e&&e->id==ids[k]&&!strcmp(e->name,names[k])&&!strcmp(e->category,"Guitar")&&e->count==6);
   assert(entry(ids[k])==e&&fx_own_is(ids[k])&&fx_guitar_is(ids[k])&&!fx_own_retired(ids[k]));
   assert(fx_catalog_page_count(e)==1&&fx_catalog_shift_layer(e,0));
@@ -58,6 +58,13 @@ static void catalog(void){
  fx_guitar_text(FX_OWN_GTR_LIFT,0,.3f,t,sizeof t);assert(!strcmp(t,"+6.0 dB"));
  fx_guitar_text(FX_OWN_GTR_LIFT,2,.7692308f,t,sizeof t);assert(!strcmp(t,"+0.0 dB")||!strcmp(t,"-0.0 dB"));
  fx_guitar_text(FX_OWN_GTR_LIFT,5,1,t,sizeof t);assert(!strcmp(t,"Fat"));
+ fx_guitar_text(FX_OWN_GTR_COPPER,1,0,t,sizeof t);assert(!strcmp(t,"1.0 kHz"));
+ fx_guitar_text(FX_OWN_GTR_COPPER,5,1,t,sizeof t);assert(!strcmp(t,"100%"));
+ fx_guitar_text(FX_OWN_GTR_GRAVEL,1,1,t,sizeof t);assert(!strcmp(t,"500 Hz"));
+ fx_guitar_text(FX_OWN_GTR_GRAVEL,5,0,t,sizeof t);assert(!strcmp(t,"Off"));
+ fx_guitar_text(FX_OWN_GTR_WOOL,4,1,t,sizeof t);assert(!strcmp(t,"-30 dB"));
+ fx_guitar_text(FX_OWN_GTR_WOOL,0,.6f,t,sizeof t);assert(!strcmp(t,"+30.0 dB"));
+ assert(!strcmp(fx_catalog_parameter_label(fx_catalog_find(FX_OWN_GTR_COPPER),4),"Bass Cut"));
 }
 static void hush(void){
  float p[FX_CHAIN_PARAMETERS],lowest;params(FX_OWN_GTR_HUSH,p);
@@ -88,15 +95,37 @@ static void lift(void){
  params(FX_OWN_GTR_LIFT,p);p[5]=1;double fat=gain_db(FX_OWN_GTR_LIFT,p,250,.01f,32,0);assert(fat>8&&fat<10);
  p[0]=1;p[2]=1;tone(RATE,200,.9f);void*s=fx_own_create(FX_OWN_GTR_LIFT,RATE,p);run(s,pcm,RATE,512);fx_own_destroy(s);
 }
+static double harmonic(uint32_t id,float*p,double hz,float amp,unsigned k){
+ tone(RATE,hz,amp);void*s=fx_own_create(id,RATE,p);assert(s);run(s,pcm,RATE,256);fx_own_destroy(s);
+ return 20*log10(magnitude(RATE,hz*k)/magnitude(RATE,hz));
+}
+static void dirt(void){
+ float p[FX_CHAIN_PARAMETERS];
+ params(FX_OWN_GTR_COPPER,p);p[5]=0;NEAR(gain_db(FX_OWN_GTR_COPPER,p,1000,.3f,64,0),0,.05);  /* Mix 0 = dry */
+ params(FX_OWN_GTR_COPPER,p);p[0]=0;p[1]=1;p[3]=.5f;p[4]=0;
+ NEAR(gain_db(FX_OWN_GTR_COPPER,p,1000,.001f,64,0),-9.3,.6);                                /* clean at Drive 0 */
+ double soft=harmonic(FX_OWN_GTR_COPPER,p,200,.01f,3);p[0]=1;double hot=harmonic(FX_OWN_GTR_COPPER,p,200,.3f,3);
+ assert(soft<-50&&hot>-30);
+ for(uint32_t id=FX_OWN_GTR_COPPER;id<=FX_OWN_GTR_WOOL;++id){params(id,p);p[0]=1;p[2]=1;if(id==FX_OWN_GTR_WOOL)p[3]=1;
+  tone(RATE,110,1);void*s=fx_own_create(id,RATE,p);run(s,pcm,RATE,333);fx_own_destroy(s);
+  double peak=0,mean=0;for(unsigned i=RATE/2;i<RATE;++i){peak=fmax(peak,fabs(pcm[i*2]));mean+=pcm[i*2];}
+  mean/=RATE/2;assert(peak<1.5&&fabs(mean)<.01&&peak>.1);}
+ params(FX_OWN_GTR_GRAVEL,p);p[5]=.6f;
+ tone(RATE,440,.0003f);void*s=fx_own_create(FX_OWN_GTR_GRAVEL,RATE,p);run(s,pcm,RATE,64);fx_own_destroy(s);
+ assert(magnitude(RATE,440)<1e-5);                                                          /* Gate closed */
+ assert(gain_db(FX_OWN_GTR_GRAVEL,p,440,.1f,64,0)>-20);                                     /* playing opens it */
+ params(FX_OWN_GTR_WOOL,p);p[1]=0;double dark=harmonic(FX_OWN_GTR_WOOL,p,200,.3f,15);
+ p[1]=1;double bright=harmonic(FX_OWN_GTR_WOOL,p,200,.3f,15);assert(bright-dark>10);          /* Tone */
+}
 static void smoothing(void){
  float p[FX_CHAIN_PARAMETERS],q[FX_CHAIN_PARAMETERS];params(FX_OWN_GTR_LIFT,p);memcpy(q,p,sizeof q);q[0]=1;
  tone(RATE,1000,.01f);void*s=fx_own_create(FX_OWN_GTR_LIFT,RATE,p);assert(fx_own_can_update(FX_OWN_GTR_LIFT,p,q));
  run(s,pcm,RATE/2,64);fx_own_update(s,q);run(s,pcm+RATE,RATE/2,64);
  for(unsigned i=RATE/2+1;i<RATE/2+RATE/50;++i)assert(fabsf(pcm[i*2]-pcm[i*2-2])<.2f); /* no jump */
  fx_own_destroy(s);
- for(unsigned id=FX_OWN_GTR_HUSH;id<=FX_OWN_GTR_LIFT;++id){params(id,p);float z[FX_CHAIN_PARAMETERS];memset(z,0,sizeof z);
+ for(unsigned id=FX_OWN_GTR_HUSH;id<=FX_OWN_GTR_WOOL;++id){params(id,p);float z[FX_CHAIN_PARAMETERS];memset(z,0,sizeof z);
   void*a=fx_own_create(id,44100,p),*b=fx_own_create(id,96000,z);assert(a&&b);
-  memset(pcm,0,sizeof pcm);run(a,pcm,4096,1);run(b,pcm,4096,7);for(unsigned i=0;i<8192;++i)assert(pcm[i]==0);
+  memset(pcm,0,sizeof pcm);run(a,pcm,4096,1);run(b,pcm,4096,7);for(unsigned i=0;i<8192;++i)assert(id>=FX_OWN_GTR_COPPER?fabsf(pcm[i])<1e-4f:pcm[i]==0); /* no thump on insert */
   fx_own_destroy(a);fx_own_destroy(b);}
 }
-int main(void){catalog();hush();squeeze();lift();smoothing();puts("PASS guitar pedals");return 0;}
+int main(void){catalog();hush();squeeze();lift();dirt();smoothing();puts("PASS guitar pedals");return 0;}

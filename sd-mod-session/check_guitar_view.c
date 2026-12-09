@@ -16,7 +16,7 @@ static void label(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint
 int main(int argc,char**argv){
  assert(argc==2);struct mixer_project project;mixer_defaults(&project);struct resample_painter painter={NULL,rectangle,label};
  static float samples[4096*2];static struct mixer_fx_monitor monitor;
- for(uint32_t id=FX_OWN_GTR_HUSH;id<=FX_OWN_GTR_LIFT;++id)for(unsigned bypass=0;bypass<2;++bypass){
+ for(uint32_t id=FX_OWN_GTR_HUSH;id<=FX_OWN_GTR_WOOL;++id)for(unsigned bypass=0;bypass<2;++bypass){
   unsigned index=0;while(fx_mixer_catalog_at(index)->id!=id)++index;
   assert(fx_mixer_catalog_stage(index,48000,project.track[0].fx.stage));project.track[0].fx.count=1;project.track[0].fx.stage[0].bypass=bypass;
   const struct fx_stage*stage=project.track[0].fx.stage;void*fx=fx_own_create(id,48000,stage->parameter);assert(fx);

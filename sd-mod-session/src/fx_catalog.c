@@ -155,6 +155,9 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
  {FX_OWN_GTR_HUSH,"AM Hush","Guitar",6,{"Threshold","Release","Range","Attack","Hold","Key"},{.5f,.4f,.75f,.3f,.1f,0}},
  {FX_OWN_GTR_SQUEEZE,"Squeeze","Guitar",6,{"Sustain","Attack","Level","Blend","Release","Tone"},{.5f,.35f,.5f,.8f,.45f,.5f}},
  {FX_OWN_GTR_LIFT,"Lift","Guitar",6,{"Gain","Tone","Level","Bass","Treble","Mode"},{.3f,.5f,.7692308f,.5f,.5f,0}},
+ {FX_OWN_GTR_COPPER,"Copper","Guitar",6,{"Drive","Tone","Level","Mid","Bass Cut","Mix"},{.4f,.5f,.7692308f,.5f,.4f,1}},
+ {FX_OWN_GTR_GRAVEL,"Gravel","Guitar",6,{"Gain","Filter","Level","Low","Presence","Gate"},{.5f,.35f,.7692308f,.5f,.5f,0}},
+ {FX_OWN_GTR_WOOL,"Wool","Guitar",6,{"Fuzz","Tone","Volume","Bias","Gate","Mix"},{.6f,.5f,.7692308f,.2f,0,1}},
 };
 /* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
 static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}

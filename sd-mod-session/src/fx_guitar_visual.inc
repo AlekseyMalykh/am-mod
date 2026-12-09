@@ -3,12 +3,20 @@
  * a 0-10 tick ring, chrome-ringed LED; compact pedals get a rubber treadle, small
  * die-cast ones a metal stomp switch. Knobs follow the first parameters. */
 #include "fx_guitar.h"
-struct fxv_pedal_style {uint32_t id,color,ink,tick;unsigned knobs;int compact;const char*family;};
+/* compact: 1 = rubber treadle, 0 = die-cast with stomp switch; cap: 0 black, 1 silver, 2 cream. */
+struct fxv_pedal_style {uint32_t id,color,ink,tick;unsigned knobs;int compact,w,cap,metal;const char*family;};
 static const struct fxv_pedal_style fxv_pedals[]={
- {FX_OWN_GTR_HUSH,   0xff3a4a57u,0xffe8eef2u,0xff8fa0acu,3,1,"NOISE GATE"},
- {FX_OWN_GTR_SQUEEZE,0xff2b78a6u,0xfff2f2f2u,0xff9cc6dfu,4,1,"COMPRESSOR"},
- {FX_OWN_GTR_LIFT,   0xffe6e0d2u,0xff1f1f1fu,0xff6f6a60u,3,0,"CLEAN BOOST"},
+ {FX_OWN_GTR_HUSH,   0xff3a4a57u,0xffe8eef2u,0xff8fa0acu,3,1,150,0,0,"NOISE GATE"},
+ {FX_OWN_GTR_SQUEEZE,0xff2b78a6u,0xfff2f2f2u,0xff9cc6dfu,4,1,150,0,0,"COMPRESSOR"},
+ {FX_OWN_GTR_LIFT,   0xffe6e0d2u,0xff1f1f1fu,0xff6f6a60u,3,0,150,0,0,"CLEAN BOOST"},
+ {FX_OWN_GTR_COPPER, 0xffb56a35u,0xff1b120cu,0xff5a3518u,3,0,150,2,1,"OVERDRIVE"},
+ {FX_OWN_GTR_GRAVEL, 0xff2b2b2bu,0xffff8a3du,0xffb86a33u,3,1,150,0,0,"DISTORTION"},
+ {FX_OWN_GTR_WOOL,   0xff7d2f7du,0xfff2f2f2u,0xffc79ac7u,4,0,184,1,0,"FUZZ"},
 };
+static const uint32_t fxv_caps[3][5]={ /* rim, skirt, cap, highlight, pointer */
+ {0xff3c3c3cu,0xff161616u,0xff2c2c2cu,0xff5c5c5cu,0xfff2f2f2u},
+ {0xffd0d0d0u,0xff8e8e8eu,0xffd8d8d8u,0xffffffffu,0xff151515u},
+ {0xffe0d4b0u,0xffb8a77cu,0xffefe4c6u,0xfffffaf0u,0xff2a1f10u}};
 static uint32_t fxv_shade(uint32_t c,float f){
  uint32_t out=0xff000000u;
  for(int sh=16;sh>=0;sh-=8){float v=(float)(c>>sh&255);v=f>0?v+(255-v)*f:v*(1+f);
@@ -20,20 +28,20 @@ static uint32_t fxv_mix(uint32_t a,uint32_t b,float t){
  for(int sh=16;sh>=0;sh-=8){float v=(float)(a>>sh&255)*(1-t)+(float)(b>>sh&255)*t;out|=(uint32_t)lroundf(v)<<sh;}
  return out;
 }
-static void fxv_pedal_knob(const struct resample_painter*p,int cx,int cy,float v,uint32_t tick)
+static void fxv_pedal_knob(const struct resample_painter*p,int cx,int cy,float v,uint32_t tick,const uint32_t*cap)
 {
  for(int k=0;k<=10;++k){double a=(-135.0+27.0*k)*3.14159265/180.0;
   rect(p,cx+(int)lround(sin(a)*14)-1,cy-(int)lround(cos(a)*14)-1,2,2,tick);}
- fxv_disc(p,cx+1,cy+2,11,0xff080808u);fxv_disc(p,cx,cy,11,0xff3c3c3cu);fxv_disc(p,cx,cy,10,0xff161616u);
- fxv_disc(p,cx,cy,8,0xff2c2c2cu);rect(p,cx-4,cy-6,5,1,0xff5c5c5cu);
+ fxv_disc(p,cx+1,cy+2,11,0xff080808u);fxv_disc(p,cx,cy,11,cap[0]);fxv_disc(p,cx,cy,10,cap[1]);
+ fxv_disc(p,cx,cy,8,cap[2]);rect(p,cx-4,cy-6,5,1,cap[3]);
  double a=(-135.0+270.0*fmax(0.0,fmin(1.0,(double)v)))*3.14159265/180.0;
- fxv_line(p,cx+sin(a)*2,cy-cos(a)*2,cx+sin(a)*9,cy-cos(a)*9,2,0xfff2f2f2u);
+ fxv_line(p,cx+sin(a)*2,cy-cos(a)*2,cx+sin(a)*9,cy-cos(a)*9,2,cap[4]);
 }
 static void fxv_guitar(const struct resample_painter*p,const struct fx_catalog_entry*e,const struct fx_stage*stage,const struct mixer_fx_monitor*m)
 {
  const struct fxv_pedal_style*st=fxv_pedals;
  for(unsigned i=0;i<sizeof fxv_pedals/sizeof fxv_pedals[0];++i)if(fxv_pedals[i].id==e->id)st=fxv_pedals+i;
- const int w=150,h=86,x=FXV_X+(FXV_W-w)/2,y=FXV_Y+5;
+ const int w=st->w,h=86,x=FXV_X+(FXV_W-w)/2,y=FXV_Y+5;
  rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,0xff0c1014u);
  /* Jacks (OUT left, IN right) and the DC socket on top. */
  rect(p,x-6,y+22,6,13,0xffb9b9b9u);rect(p,x-6,y+22,6,2,0xffe9e9e9u);
@@ -47,13 +55,14 @@ static void fxv_guitar(const struct resample_painter*p,const struct fx_catalog_e
   float t=(float)r/(float)(h-1);
   uint32_t c=t<.45f?fxv_mix(fxv_shade(st->color,.18f),st->color,t/.45f):fxv_mix(st->color,fxv_shade(st->color,-.22f),(t-.45f)/.55f);
   int in=r<4?corner[r]:r>=h-4?corner[h-1-r]:0;
+  if(st->metal)c=fxv_shade(c,(r/3)%2?.06f:-.04f); /* brushed metal */
   rect(p,x+in,y+r,w-2*in,1,r==1?fxv_shade(st->color,.4f):c);
  }
  /* Knobs on the first parameters, labels under them. */
  for(unsigned k=0;k<st->knobs;++k){
-  int cx=x+w/2+(int)lroundf(((float)k-(st->knobs-1)*.5f)*(st->knobs>3?33.f:38.f)),cy=y+17;
+  int cx=x+w/2+(int)lroundf(((float)k-(st->knobs-1)*.5f)*(st->knobs>3?(w>160?40.f:33.f):38.f)),cy=y+17;
   int index=fx_catalog_parameter_index(e,k);
-  fxv_pedal_knob(p,cx,cy,index>=0?fxv_p(stage,(unsigned)index):0,st->tick);
+  fxv_pedal_knob(p,cx,cy,index>=0?fxv_p(stage,(unsigned)index):0,st->tick,fxv_caps[st->cap]);
   char label[16];const char*src=index>=0?fx_catalog_parameter_label(e,(unsigned)index):"";
   size_t n=0;for(;src[n]&&n<sizeof label-1;++n)label[n]=(char)(src[n]>='a'&&src[n]<='z'?src[n]-32:src[n]);label[n]=0;if(n>7)label[6]=0; /* THRESHOLD -> THRESH: fits between knobs */
   text(p,label,cx-18,cy+15,36,8,7,st->ink,1);
@@ -75,7 +84,7 @@ static void fxv_guitar(const struct resample_painter*p,const struct fx_catalog_e
  /* Right column: what the pedal is doing to the signal. */
  int bx=FXV_X+FXV_W-34,by=FXV_Y+16,bh=FXV_H-30;
  rect(p,bx,by,10,bh,WELL);
- if(e->id==FX_OWN_GTR_LIFT){
+ if(e->id!=FX_OWN_GTR_HUSH&&e->id!=FX_OWN_GTR_SQUEEZE){
   float peak=!fxv_idle&&m?m->output_peak:0;int hi=fxv_level_h(peak,bh);
   if(hi)rect(p,bx+1,by+bh-hi,8,hi,AMBER);
   text(p,"OUT",bx-8,by-11,26,9,7,GREY,1);

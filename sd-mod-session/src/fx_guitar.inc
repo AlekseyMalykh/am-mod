@@ -4,7 +4,7 @@
 #include "fx_guitar.h"
 #define GTR_PARAMS 8u
 struct gtr_bq {float b0,b1,b2,a1,a2,z1[2],z2[2];};
-enum {GTR_HP,GTR_LOW_SHELF,GTR_HIGH_SHELF,GTR_PEAK};
+enum {GTR_HP,GTR_LOW_SHELF,GTR_HIGH_SHELF,GTR_PEAK,GTR_LP};
 struct fx_guitar {
  uint32_t id;double rate;float p[GTR_PARAMS],target[GTR_PARAMS];unsigned remaining;
  struct gtr_bq f[5];
@@ -14,11 +14,15 @@ struct fx_guitar {
  float env,env_attack,env_release,threshold,slope,makeup,blend,level;
  /* Lift */
  float boost;int fat;
+ /* Copper / Gravel / Wool: 2x oversampled clipper, DC blocker, input gate */
+ struct gtr_bq up[2],down[2],post[4];
+ float drive,mix,bias,tone,dc_x[2],dc_y[2],dc_pole,gate_open,gate_env,gate_gain,gate_attack,gate_release;int gated;
 };
 static void gtr_set(struct gtr_bq*b,int kind,double hz,double q,double db,double rate){
  hz=fmax(10.0,fmin(hz,rate*.45));q=fmax(.1,q);
  double w=TAU*hz/rate,c=cos(w),s=sin(w),A=pow(10.0,db/40.0),b0,b1,b2,a0,a1,a2;
  if(kind==GTR_HP){double a=s/(2*q);b0=b2=(1+c)*.5;b1=-(1+c);a0=1+a;a1=-2*c;a2=1-a;}
+ else if(kind==GTR_LP){double a=s/(2*q);b0=b2=(1-c)*.5;b1=1-c;a0=1+a;a1=-2*c;a2=1-a;}
  else if(kind==GTR_PEAK){double a=s/(2*q);b0=1+a*A;b1=-2*c;b2=1-a*A;a0=1+a/A;a1=-2*c;a2=1-a/A;}
  else {double r=2*sqrt(A)*s*.70710678118654752;
   if(kind==GTR_LOW_SHELF){b0=A*((A+1)-(A-1)*c+r);b1=2*A*((A-1)-(A+1)*c);b2=A*((A+1)-(A-1)*c-r);
@@ -34,6 +38,7 @@ static float gtr_tick(struct gtr_bq*b,float in,unsigned c){
 }
 static float gtr_pole(double rate,float ms){return expf(-1000.f/((float)rate*fmaxf(ms,.01f)));}
 static float gtr_lin(float db){return powf(10.f,db*.05f);}
+static void gtr_dirt_config(struct fx_guitar*s,const float*v);
 static void gtr_config(struct fx_guitar*s){
  const uint32_t id=s->id;float v[GTR_PARAMS];
  for(unsigned i=0;i<6;++i)v[i]=fx_guitar_value(id,i,s->p[i]);
@@ -49,6 +54,8 @@ static void gtr_config(struct fx_guitar*s){
   s->env_attack=gtr_pole(s->rate,v[1]);s->env_release=gtr_pole(s->rate,v[4]);
   s->blend=v[3]*.01f;s->level=gtr_lin(v[2]);
   gtr_set(s->f,GTR_HIGH_SHELF,3000,.7071,v[5],s->rate);
+ }else if(id==FX_OWN_GTR_COPPER||id==FX_OWN_GTR_GRAVEL||id==FX_OWN_GTR_WOOL){
+  gtr_dirt_config(s,v);
  }else {
   s->boost=gtr_lin(v[0]);s->level=gtr_lin(v[2]);s->fat=v[5]>0.f;
   gtr_set(s->f+0,GTR_LOW_SHELF,120,.7071,v[3],s->rate);
@@ -59,11 +66,13 @@ static void gtr_config(struct fx_guitar*s){
  }
 }
 static void gtr_destroy(void*object){free(object);}
+#include "fx_guitar_dirt.inc"
 static void*gtr_create(uint32_t id,double rate,const float*p){
  struct fx_guitar*s=calloc(1,sizeof *s);if(!s)return NULL;
  s->id=id;s->rate=rate;s->gain=1;
  for(unsigned i=0;i<GTR_PARAMS;++i)s->p[i]=s->target[i]=fx_guitar_clamp(p[i]);
  gtr_config(s); /* gate starts open: no swallowed first note, closes after Hold */
+ if(id==FX_OWN_GTR_COPPER||id==FX_OWN_GTR_GRAVEL||id==FX_OWN_GTR_WOOL)gtr_dirt_prime(s);
  return s;
 }
 static void gtr_update(void*object,const float*p){struct fx_guitar*s=object;
@@ -111,7 +120,8 @@ static float gtr_process(void*object,float*x,size_t frames){
   float*b=x+at*2;
   if(s->id==FX_OWN_GTR_HUSH)lowest=fminf(lowest,gtr_hush(s,b,n));
   else if(s->id==FX_OWN_GTR_SQUEEZE)lowest=fminf(lowest,gtr_squeeze(s,b,n));
-  else gtr_lift(s,b,n);
+  else if(s->id==FX_OWN_GTR_LIFT)gtr_lift(s,b,n);
+  else gtr_dirt(s,b,n);
   at+=n;
  }return lowest;
 }
