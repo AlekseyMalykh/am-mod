@@ -128,7 +128,7 @@ static void fx_slots(void)
     for(unsigned slot=0;slot<4;++slot){
         if(slot)cc(c,0x64,1);
         assert(view(c).fx_slot==slot);
-        mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);
+        mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3); /* Shift+B3 = Paste */
         mixer_control_button(c,MIXER_SHIFT,0,ticket);ack(c);
         assert(accepted.track[1].fx.count==slot+1);
         const struct fx_stage*pasted=&accepted.track[1].fx.stage[slot];
@@ -149,18 +149,18 @@ static void fx_slots(void)
     assert(accepted.track[1].fx.count==4);
     button(c,MIXER_ERASE);button(c,MIXER_B3);ack(c);
     assert(accepted.track[1].fx.count==3&&!view(c).fx_delete);
-    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2); /* Shift+B2 = Chain Bypass */
     mixer_control_button(c,MIXER_SHIFT,0,ticket);
     ack(c);assert(accepted.track[1].fx_bypass==1&&!accepted.track[1].mix.mute);
     button(c,MIXER_B1);assert(view(c).page==MIXER_OVERVIEW);
     pad(c,8,1);pad(c,8,0);assert(view(c).fx_parameters&&view(c).fx_slot==0);
-    /* Shift+B2 pastes from an effect page and never toggles the chain. */
-    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    /* Shift+B3 pastes from an effect page and never toggles the chain. */
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);
     ack(c);assert(accepted.track[1].fx_bypass==1&&!view(c).fx_parameters);
     button(c,MIXER_SELECT);
-    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
     ack(c);assert(accepted.track[1].fx_bypass==0&&view(c).fx_parameters);
-    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
     ack(c);assert(accepted.track[1].fx_bypass==1);
     unsigned bank=view(c).bank;
     button(c,MIXER_BANK);assert(view(c).bank==bank);
@@ -223,8 +223,8 @@ static void master_comp_row(void)
     button(c,MIXER_B2);assert(fake.bypass==1&&view(c).comp.bypass);
     button(c,MIXER_B3);assert(fake.type==1);
     mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_SELECT);assert(fake.warm==1);
-    button(c,MIXER_B3);ack(c);assert(accepted.master.fx_bypass==1&&fake.bypass==1);
-    button(c,MIXER_B2);ack(c);assert(accepted.master.fx_bypass==1&&!strcmp(mixer_control_message(c),"No effect copied"));
+    button(c,MIXER_B2);ack(c);assert(accepted.master.fx_bypass==1&&fake.bypass==1); /* Shift+B2 = Chain Bypass */
+    button(c,MIXER_B3);ack(c);assert(accepted.master.fx_bypass==1&&!strcmp(mixer_control_message(c),"No effect copied")); /* Shift+B3 = Paste */
     mixer_control_button(c,MIXER_SHIFT,0,ticket);
     assert(mixer_control_reset(c,0x11,0,ticket)&&fake.reset==1);
     button(c,MIXER_B1);assert(!view(c).fx_parameters&&view(c).fx_slot==MIXER_COMP_SLOT);
