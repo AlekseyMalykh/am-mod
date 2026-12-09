@@ -1652,6 +1652,40 @@ int step_native_render_arrangement_live(void *sequencer,int slot,char*msg,unsign
     if(atomic_load(&clock_recording)){if(msg&&msg_size)snprintf(msg,msg_size,"Recording: not now");return -1;}
     render_live=1;int r=step_native_render_arrangement_slot(sequencer,slot,1,msg,msg_size);render_live=0;return r;
 }
+/* Arrange tempo (T4 tempo1). The stock transport tempo getter 21481e0 uses
+ * MasterTempo AC0 when MasterEnable A68 bit0 is set, otherwise the CURRENT
+ * sequence's Tempo property 138+50 (=188). Arrange plays the service Seq 128,
+ * so its own stored tempo (often 128) was heard while the UI showed the
+ * project tempo. Apply the project tempo to the service sequence exactly as
+ * the stock Set Sequence Tempo command applies it (19a6190): invoke the
+ * property's std::function setter at 190, then notify 13bb930(138). */
+int step_native_project_tempo(float*bpm){
+    if(!bpm)return 0;
+    void*app=FIELD((void*)(base+0x71e3dc8),0,void*);if(!app||FIELD(app,0,uintptr_t)!=base+0x6e07288)return 0;
+    void*audio=FIELD(app,0xd8,void*);if(!audio||FIELD(audio,0,uintptr_t)!=base+0x6e0c430)return 0;
+    void*core=FIELD(audio,0x148,void*);if(!core||FIELD(core,0,uintptr_t)!=base+0x6e0cf38)return 0;
+    void*controller=FIELD(core,0x588,void*);if(!controller||FIELD(controller,0,uintptr_t)!=base+0x6d95318)return 0;
+    void*project=FIELD(controller,0x28,void*);if(!project)return 0;
+    float v=FIELD(project,0xac0,float);if(!(v>=20.f&&v<=999.f))return 0;
+    *bpm=v;return 1;
+}
+float step_native_sequence_tempo(void*seq){
+    if(!seq||FIELD(seq,0,uintptr_t)!=base+0x6ecdff0)return 0.f;
+    return FIELD(seq,0x188,float);
+}
+int step_native_set_sequence_tempo(void*seq,float bpm){
+    if(!on_ui()||!seq||FIELD(seq,0,uintptr_t)!=base+0x6ecdff0||!(bpm>=20.f&&bpm<=999.f))return 0;
+    char*setter=(char*)seq+0x190;
+    if(!FIELD(setter,16,void*)||!FIELD(setter,24,void*))return 0;
+    float old=FIELD(seq,0x188,float);
+    if(old==bpm)return 1;
+    const float value=bpm;
+    ((void(*)(void*,const float*))FIELD(setter,24,void*))(setter,&value);
+    FN(0x13bb930,void(*)(void*))((char*)seq+0x138);
+    float now=FIELD(seq,0x188,float);
+    char text[128];snprintf(text,sizeof text,"ARRANGE_TEMPO seq_old=%.3f target=%.3f now=%.3f",old,bpm,now);report(text);
+    return now==bpm;
+}
 int step_native_render_arrangement_slot(void *sequencer,int slot,int confirm,char*msg,unsigned msg_size)
 {
     if(!msg||!msg_size)return -1;
@@ -1665,6 +1699,7 @@ int step_native_render_arrangement_slot(void *sequencer,int slot,int confirm,cha
     if(!seq||FIELD(seq,0,uintptr_t)!=base+0x6ecdff0){snprintf(msg,msg_size,"Seq %d unavailable",slot+1);return -1;}
     void *list=FN(0x2957ae0,void*(*)(void*,void*,int))(seq,track,0);
     {char text[96];snprintf(text,sizeof text,"ARRANGE_SLOT seq=%d list=%d",slot+1,list!=NULL);report(text);}
+    {float bpm;if(step_native_project_tempo(&bpm)&&!step_native_set_sequence_tempo(seq,bpm)){snprintf(msg,msg_size,"Arrange tempo could not be applied");return -1;}}
     if(!list){snprintf(msg,msg_size,"Seq %d is empty: record any note into it once",slot+1);return -1;}
     return render_into(c,things,seq,list,confirm,msg,msg_size);
 }
