@@ -7,7 +7,7 @@ static struct pr_note *roll_snapshot;
 static int roll_ready,roll_editing,roll_actions,roll_action,roll_source_steps,roll_melodic_entry;
 static int64_t roll_delta_time,roll_delta_length;
 static int roll_delta_row,roll_delta_velocity;
-/* Edit page 2 (16 Levels while editing): K1 Probability, K2 Ratchet, K3 Velocity.
+/* Edit page 2 (Actions > Probability / Ratchet): K1 Probability, K2 Ratchet, K3 Velocity.
  * Values are the stock event parameters the firmware itself plays. */
 static int roll_page,roll_delta_probability,roll_delta_ratchet;
 static int roll_parameter_focus;
@@ -71,13 +71,16 @@ static const char *const roll_action_names[]={"Copy","Cut","Paste","Delete","Sel
 ,"Parts / pattern tools"
 ,"Separate selection","Copy selection"
 #endif
+,"Probability / Ratchet"
 };
 #define ROLL_ACTIONS_COUNT ((int)(sizeof(roll_action_names)/sizeof(roll_action_names[0])))
+/* Last stable ID in every build configuration. */
+#define ROLL_ACTION_PROBABILITY (ROLL_ACTIONS_COUNT-1)
 /* One Actions menu for native sequence and Arrange hosts. Stable operation IDs
  * stay private to execution; visible groups omit unavailable operations. */
 static const char*const roll_action_groups[]={"Notes","Timing","View","Files","Patterns"};
-static const int roll_action_order[]={12,15,0,1,2,3,4,5,19,20,6,7,8,9,10,11,16,17,18};
-static const unsigned roll_action_group_from[]={0,10,13,16,18,19};
+static const int roll_action_order[]={12,15,ROLL_ACTION_PROBABILITY,0,1,2,3,4,5,19,20,6,7,8,9,10,11,16,17,18};
+static const unsigned roll_action_group_from[]={0,11,14,17,19,20};
 static unsigned roll_action_groups_open;static int roll_action_pick;
 #define ROLL_MENU_CAPACITY 26
 static int roll_action_available(int action){
@@ -90,7 +93,7 @@ static int roll_action_available(int action){
  if(action==18)return !pattern_host&&roll_pattern_index<0;
  if(action==19||action==20)return pattern_host&&pattern_host_clip;
 #else
- if(action>=18)return 0;
+ if(action>=18&&action!=ROLL_ACTION_PROBABILITY)return 0;
 #endif
  return action>=0&&action<ROLL_ACTIONS_COUNT;
 }
@@ -514,6 +517,11 @@ static void roll_action_run(void){
   int pad=roll.rows[roll.cursor_row];pad=(pad+1)%128;roll.pinned[pad]=1;pr_rows(&roll);pr_cursor(&roll,roll.cursor_tick,pr_row_index(&roll,pad));
  }else if(action==12){roll_insert_event(roll.layer==PR_PADS?roll.rows[roll.cursor_row]:roll.sound);
  }else if(action==15)roll_edit_start();
+ else if(action==ROLL_ACTION_PROBABILITY){
+  if(!pr_selected(&roll)){say("Select notes first");return;}
+  roll_edit_start();
+  if(roll_editing){roll_page=1;roll_knobs_reset();say("K1 Probability | K2 Ratchet | K3 Velocity");}
+ }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  else if(action==18){if(pattern_host)say("Return to Events for Parts / Patterns");else roll_patterns_open();}
  else if(action==19||action==20)pattern_separate_selection(action==20);
@@ -562,11 +570,6 @@ static int roll_button(unsigned code,int event_shift){
   }
  }
 #endif
- if(roll_editing&&code==BUTTON_LEVELS&&!event_shift){
-  roll_page=!roll_page;roll_parameter_focus=0;roll_knobs_reset();
-  say(roll_page?"Page 2: Probability / Ratchet / Velocity":"Page 1: Move / Pitch / Length");
-  repaint();return 1;
- }
  if(roll_row_pending()&&(code==0x0e||code==0x0c)){
   int value=roll_row_confirm;
   if(code==0x0e)roll_row_execute(value);else{roll_row_confirm=-1;say("Row delete cancelled");}
@@ -1076,7 +1079,7 @@ static void roll_paint(void*g){
    else if(t%960==0)snprintf(value,sizeof(value),"%+lld beat",(long long)(t/960));else snprintf(value,sizeof(value),"%+lld tick",(long long)t);}
   if(value[0]){text(g,labels[k],k*106,210,105,11,10);colour(g,AMBER);text(g,value,k*106,222,105,16,13);}
   else text(g,labels[k],k*106,212,105,20,12);}
- const char*footer=roll.range?"Range: DATA = time, Fader = rows":message[0]?message:roll.error[0]?roll.error:roll_editing?(roll_page?"Page 2 | 16 Levels: Move/Pitch/Length":"Click: K1-K3 | DATA: Edit | 16 Levels: Prob/Ratchet"):roll.note_focus?"MUTE: Row | DATA: Notes | Click: Select":roll.follow?"MUTE: Row | Follow On | Shift B3: Actions":"MUTE: Row | B2: Range | Shift B3: Actions";
+ const char*footer=roll.range?"Range: DATA = time, Fader = rows":message[0]?message:roll.error[0]?roll.error:roll_editing?(roll_page?"Probability / Ratchet | Click: K1-K3 | DATA: Edit":"Click: K1-K3 | DATA: Edit | Shift: Fine"):roll.note_focus?"MUTE: Row | DATA: Notes | Click: Select":roll.follow?"MUTE: Row | Follow On | Shift B3: Actions":"MUTE: Row | B2: Range | Shift B3: Actions";
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0&&!message[0]&&!roll.error[0]&&!roll.range)footer=pattern_host?"Pattern edit | Shift B3: Actions | B1: Arrange":"Pattern edit | Play: sequence | Shift B3: Actions";
 #endif
