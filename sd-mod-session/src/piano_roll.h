@@ -41,6 +41,7 @@ struct piano_roll {
  int64_t preview_start,preview_end,preview_anchor_tick;
  int64_t edit_time_delta,edit_length_delta;
  int edit_row_delta,edit_velocity_delta;
+ int edit_probability_delta,edit_ratchet_delta; /* native data[34] 0..100, data[36]&7 repeats-1 */
  struct pr_plan plan;
  struct pr_ops ops;
  char error[96];
@@ -68,6 +69,9 @@ int pr_delete(struct piano_roll*,int cut);
 int pr_paste(struct piano_roll*);
 /* Preview is always derived from the unmodified selection, never accumulated. */
 int pr_edit(struct piano_roll*,int64_t time_delta,int row_delta,int64_t length_delta,int velocity_delta);
+/* Same, plus native Probability (percent) and Ratchet (repeats) deltas. */
+int pr_edit_ex(struct piano_roll*,int64_t time_delta,int row_delta,int64_t length_delta,int velocity_delta,
+               int probability_delta,int ratchet_delta);
 int pr_quantize(struct piano_roll*,enum pr_snap);
 int pr_apply(struct piano_roll*);
 void pr_cancel(struct piano_roll*);

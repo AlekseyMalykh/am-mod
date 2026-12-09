@@ -7,6 +7,9 @@ static struct pr_note *roll_snapshot;
 static int roll_ready,roll_editing,roll_actions,roll_action,roll_source_steps,roll_melodic_entry;
 static int64_t roll_delta_time,roll_delta_length;
 static int roll_delta_row,roll_delta_velocity;
+/* Edit page 2 (16 Levels while editing): K1 Probability, K2 Ratchet, K3 Velocity.
+ * Values are the stock event parameters the firmware itself plays. */
+static int roll_page,roll_delta_probability,roll_delta_ratchet;
 static int roll_parameter_focus;
 static struct roll_knob_anchor {unsigned valid,physical,picked,mode,key;float position,expected;} roll_knobs[4];
 static void roll_knobs_reset(void){memset(roll_knobs,0,sizeof roll_knobs);}
@@ -350,9 +353,10 @@ static void roll_error(int result,const char *ok){
  roll_refresh(1);repaint();
 }
 static void roll_edit_preview(void){
- int ok=pr_edit(&roll,roll_delta_time,roll_delta_row,roll_delta_length,roll_delta_velocity);
+ int ok=pr_edit_ex(&roll,roll_delta_time,roll_delta_row,roll_delta_length,roll_delta_velocity,roll_delta_probability,roll_delta_ratchet);
  if(ok){roll_delta_time=roll.edit_time_delta;roll_delta_length=roll.edit_length_delta;
-  roll_delta_row=roll.edit_row_delta;roll_delta_velocity=roll.edit_velocity_delta;}
+  roll_delta_row=roll.edit_row_delta;roll_delta_velocity=roll.edit_velocity_delta;
+  roll_delta_probability=roll.edit_probability_delta;roll_delta_ratchet=roll.edit_ratchet_delta;}
  roll_error(ok,NULL);
 }
 static unsigned roll_takeover_mode(unsigned cc){
@@ -438,7 +442,7 @@ static void roll_edit_start(void){
   {for(int pad=0;pad<128;++pad){targets[pad]=FN(0x157f800,int(*)(void*,int))(controller,pad);if(targets[pad]>=0&&targets[pad]<128)++count;}}
   if(count>0){roll_fader_count=0;for(int pad=0;pad<128;++pad)if(targets[pad]>=0&&targets[pad]<128)roll_fader_rows[roll_fader_count++]=pad;}
  }
- roll_editing=1;roll_delta_time=roll_delta_length=0;roll_delta_row=roll_delta_velocity=0;pr_cancel(&roll);
+ roll_editing=1;roll_delta_time=roll_delta_length=0;roll_delta_row=roll_delta_velocity=0;roll_delta_probability=roll_delta_ratchet=0;roll_page=0;pr_cancel(&roll);
  roll_parameter_focus=0;roll_knobs_reset();
 }
 static void roll_velocity_label(char*out,unsigned capacity){
@@ -453,6 +457,20 @@ static void roll_velocity_label(char*out,unsigned capacity){
  if(!count)snprintf(out,capacity,"--");
  else if(low==high)snprintf(out,capacity,"%d",low);
  else snprintf(out,capacity,"%d-%d",low,high);
+}
+static int roll_note_probability(const struct step_event*e){return e->data[34]>100?100:e->data[34];}
+static int roll_note_ratchet(const struct step_event*e){return (e->data[36]&7)+1;}
+static void roll_param_label(int which,char*out,unsigned capacity){
+ int low=1000,high=-1;unsigned count=0;
+ for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){const struct step_event*e=&roll.notes[i].event;
+  int value=which?clamp(roll_note_ratchet(e)+roll_delta_ratchet,1,8):clamp(roll_note_probability(e)+roll_delta_probability,0,100);
+  if(value<low)low=value;
+  if(value>high)high=value;
+  ++count;}
+ const char*unit=which?"x":"%";
+ if(!count)snprintf(out,capacity,"--");
+ else if(low==high)snprintf(out,capacity,"%d%s",low,unit);
+ else snprintf(out,capacity,"%d-%d%s",low,high,unit);
 }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "pattern_roll.inc"
@@ -544,6 +562,11 @@ static int roll_button(unsigned code,int event_shift){
   }
  }
 #endif
+ if(roll_editing&&code==BUTTON_LEVELS&&!event_shift){
+  roll_page=!roll_page;roll_parameter_focus=0;roll_knobs_reset();
+  say(roll_page?"Page 2: Probability / Ratchet / Velocity":"Page 1: Move / Pitch / Length");
+  repaint();return 1;
+ }
  if(roll_row_pending()&&(code==0x0e||code==0x0c)){
   int value=roll_row_confirm;
   if(code==0x0e)roll_row_execute(value);else{roll_row_confirm=-1;say("Row delete cancelled");}
@@ -659,6 +682,11 @@ static int roll_control(unsigned cc,unsigned v,int event_shift){
   if(!delta)return 1;
   if(roll_editing){
    int64_t unit=event_shift?1:pr_grid_ticks(roll.grid);
+   if(roll_page){
+    if(roll_parameter_focus==0)roll_delta_probability+=delta*(event_shift?1:5);
+    else if(roll_parameter_focus==1)roll_delta_ratchet+=delta;
+    else roll_delta_velocity+=delta;
+   }else
    if(roll_parameter_focus==0)roll_delta_time+=(int64_t)delta*unit;
    else if(roll_parameter_focus==2)roll_delta_length+=(int64_t)delta*unit;
    else if(event_shift)roll_delta_velocity+=delta;else roll_delta_row+=delta;
@@ -683,7 +711,14 @@ static int roll_control(unsigned cc,unsigned v,int event_shift){
   roll_knob_applied(cc,event_shift);repaint();return 1;}
  if(cc<0x10||cc>0x12)return 1;
  int k=(int)cc-0x10;
- if(roll_editing){
+ if(roll_editing&&roll_page){
+  for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){const struct step_event*e=&roll.notes[i].event;
+   if(k==0)roll_delta_probability=clamp(((int)v*100+63)/127,0,100)-roll_note_probability(e);
+   if(k==1)roll_delta_ratchet=clamp((int)v*8/128+1,1,8)-roll_note_ratchet(e);
+   if(k==2){float velocity;memcpy(&velocity,e->data,4);roll_delta_velocity=clamp((int)v,0,127)-(int)lroundf(velocity*127.f);}
+   break;}
+  roll_edit_preview();
+ }else if(roll_editing){
   if(k==0){roll.follow=0;roll_delta_time=((int64_t)v-64)*(event_shift?1:pr_grid_ticks(roll.grid));}
   if(k==1){if(event_shift){for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){float velocity;memcpy(&velocity,roll.notes[i].event.data,4);roll_delta_velocity=clamp((int)v,0,127)-(int)lroundf(velocity*127.f);break;}}
    else roll_delta_row=(int)v-64;}
@@ -968,6 +1003,9 @@ static void roll_paint(void*g){
   uint32_t assigned=music_pad_rgb((unsigned)n->sound);
   uint32_t ink=music_piano_roll_colour()?0xff000000u|assigned:n->selected?AMBER:WHITE;
   if(n->event.type&0x200)ink=0xff666666;
+  /* Probability below 100%: paler in proportion (mixed toward the grid background). */
+  {int probability=roll_note_probability(&n->event);if(probability<100){unsigned keep=40u+(unsigned)probability*60u/100u,out=0xff000000u;
+    for(unsigned shift_bits=0;shift_bits<24;shift_bits+=8){unsigned c=(ink>>shift_bits)&255u,b=0x1au;out|=((c*keep+b*(100u-keep))/100u)<<shift_bits;}ink=out;}}
   int ghost=roll_editing&&roll.plan.added_count&&n->selected;
   int note_width=right-x>2?right-x:2;
   if(ghost){
@@ -978,6 +1016,9 @@ static void roll_paint(void*g){
     roll_rect(g,at,y-1,dash,1,0xff65747cu);roll_rect(g,at,y+roll.row_height-5,dash,1,0xff65747cu);}
    roll_rect(g,x,y,1,roll.row_height-5,0xff65747cu);roll_rect(g,x+note_width-1,y,1,roll.row_height-5,0xff65747cu);
   }else roll_rect(g,x,y,note_width,roll.row_height-5,ink);
+  /* Ratchet: dark divisions inside the note, one per repeat boundary. */
+  {int repeats=roll_note_ratchet(&n->event);if(!ghost&&repeats>1&&note_width>=repeats*3)
+    for(int r=1;r<repeats;++r)roll_rect(g,x+note_width*r/repeats,y+1,1,roll.row_height-7,0xff000000u);}
   if(n->selected&&!ghost){roll_rect(g,x,y-1,right-x>2?right-x:2,1,AMBER);roll_rect(g,x,y+roll.row_height-5,right-x>2?right-x:2,1,AMBER);roll_rect(g,x,y-1,1,roll.row_height-3,AMBER);roll_rect(g,right-1,y-1,1,roll.row_height-3,AMBER);}
   if(!ghost&&roll.note_focus&&roll.focused==(int)i){roll_rect(g,x,y-2,right-x>2?right-x:2,1,WHITE);roll_rect(g,x,y+roll.row_height-4,right-x>2?right-x:2,1,WHITE);}
  }
@@ -1021,6 +1062,7 @@ static void roll_paint(void*g){
  colour(g,WHITE);rect(g,70+clamp((int)(roll.left*240/roll.length),0,240-width),196,width,1);
  int thumb=clamp(120*roll.rows_visible/roll.row_count,3,120);rect(g,314,70+120-thumb-(roll.top*(120-thumb)/(roll.row_count>1?roll.row_count-1:1)),2,thumb);
  const char *labels[3]={roll_editing?(shift?"Fine move":"Move"):shift?"Zoom rows":"Scroll rows",roll_editing?(shift?"Velocity":"Pad / Pitch"):"Grid",roll_editing?(shift?"Fine length":"Length"):shift?"Zoom time":"Scroll time"};
+ if(roll_editing&&roll_page){labels[0]="Probability";labels[1]="Ratchet";labels[2]="Velocity";}
  for(int k=0;k<3;++k){colour(g,0xff242424);rect(g,k*106,209,105,31);colour(g,WHITE);
   if(roll_editing&&k==roll_parameter_focus){colour(g,AMBER);rect(g,k*106,209,105,1);}
   char value[40];value[0]=0;
@@ -1028,12 +1070,13 @@ static void roll_paint(void*g){
   else if(!roll_editing&&k==0){if(shift)snprintf(value,sizeof(value),"%d rows",roll.rows_visible);else snprintf(value,sizeof(value),"%d / %d",roll.top+1,roll.row_count);}
   else if(!roll_editing&&k==2){if(shift){int64_t b=roll.span/960;if(b>=4&&b%4==0)snprintf(value,sizeof(value),"%lld bars",(long long)(b/4));else snprintf(value,sizeof(value),"%lld beats",(long long)(b>0?b:1));}
    else snprintf(value,sizeof(value),"%lld.%lld",(long long)(roll.left/3840+1),(long long)(roll.left%3840/960+1));}
+  else if(roll_editing&&roll_page){if(k==2)roll_velocity_label(value,sizeof value);else roll_param_label(k,value,sizeof value);}
   else if(roll_editing){int64_t t=k==0?roll_delta_time:k==2?roll_delta_length:0;
    if(k==1){if(shift)roll_velocity_label(value,sizeof value);else snprintf(value,sizeof(value),"%+d rows",roll_delta_row);}
    else if(t%960==0)snprintf(value,sizeof(value),"%+lld beat",(long long)(t/960));else snprintf(value,sizeof(value),"%+lld tick",(long long)t);}
   if(value[0]){text(g,labels[k],k*106,210,105,11,10);colour(g,AMBER);text(g,value,k*106,222,105,16,13);}
   else text(g,labels[k],k*106,212,105,20,12);}
- const char*footer=roll.range?"Range: DATA = time, Fader = rows":message[0]?message:roll.error[0]?roll.error:roll_editing?"Click: K1-K3 | DATA: Edit | Shift: Fine":roll.note_focus?"MUTE: Row | DATA: Notes | Click: Select":roll.follow?"MUTE: Row | Follow On | Shift B3: Actions":"MUTE: Row | B2: Range | Shift B3: Actions";
+ const char*footer=roll.range?"Range: DATA = time, Fader = rows":message[0]?message:roll.error[0]?roll.error:roll_editing?(roll_page?"Page 2 | 16 Levels: Move/Pitch/Length":"Click: K1-K3 | DATA: Edit | 16 Levels: Prob/Ratchet"):roll.note_focus?"MUTE: Row | DATA: Notes | Click: Select":roll.follow?"MUTE: Row | Follow On | Shift B3: Actions":"MUTE: Row | B2: Range | Shift B3: Actions";
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0&&!message[0]&&!roll.error[0]&&!roll.range)footer=pattern_host?"Pattern edit | Shift B3: Actions | B1: Arrange":"Pattern edit | Play: sequence | Shift B3: Actions";
 #endif

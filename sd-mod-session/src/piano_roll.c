@@ -207,8 +207,12 @@ void pr_reveal_edit(struct piano_roll*p){
  p->top=bounded(p->top,0,p->row_count>p->rows_visible?p->row_count-p->rows_visible:0);
 }
 int pr_edit(struct piano_roll*p,int64_t time_delta,int row_delta,int64_t length_delta,int velocity_delta){
+ return pr_edit_ex(p,time_delta,row_delta,length_delta,velocity_delta,0,0);
+}
+int pr_edit_ex(struct piano_roll*p,int64_t time_delta,int row_delta,int64_t length_delta,int velocity_delta,
+               int probability_delta,int ratchet_delta){
  if(!plan_begin(p,"Piano Roll Edit"))return 0;
- int64_t lo=INT64_MIN,hi=INT64_MAX,lenlo=INT64_MIN,lenhi=INT64_MAX;int rowlo=-1000,rowhi=1000,vlo=-127,vhi=127;
+ int64_t lo=INT64_MIN,hi=INT64_MAX,lenlo=INT64_MIN,lenhi=INT64_MAX;int rowlo=-1000,rowhi=1000,vlo=-127,vhi=127,plo=-100,phi=100,rlo=-7,rhi=7;
  for(unsigned i=0;i<p->count;++i)if(p->notes[i].selected){struct pr_note*n=p->notes+i;int64_t d=duration(&n->event);
   if(-n->event.time>lo)lo=-n->event.time;
   if(p->length-1-n->event.time<hi)hi=p->length-1-n->event.time;
@@ -221,15 +225,25 @@ int pr_edit(struct piano_roll*p,int64_t time_delta,int row_delta,int64_t length_
   float v;memcpy(&v,n->event.data,4);int vel=(int)lroundf(v*127.f);
   if(-vel>vlo)vlo=-vel;
   if(127-vel<vhi)vhi=127-vel;
+  int probability=n->event.data[34]>100?100:n->event.data[34],ratchet=n->event.data[36]&7;
+  if(-probability>plo)plo=-probability;
+  if(100-probability<phi)phi=100-probability;
+  if(-ratchet>rlo)rlo=-ratchet;
+  if(7-ratchet<rhi)rhi=7-ratchet;
  }
  time_delta=bounded64(time_delta,lo,hi);if(length_delta)length_delta=bounded64(length_delta,lenlo,lenhi);
  row_delta=bounded(row_delta,rowlo,rowhi);if(velocity_delta)velocity_delta=bounded(velocity_delta,vlo,vhi);
  p->edit_time_delta=time_delta;p->edit_length_delta=length_delta;
+ if(probability_delta)probability_delta=bounded(probability_delta,plo,phi);
+ if(ratchet_delta)ratchet_delta=bounded(ratchet_delta,rlo,rhi);
  p->edit_row_delta=row_delta;p->edit_velocity_delta=velocity_delta;
+ p->edit_probability_delta=probability_delta;p->edit_ratchet_delta=ratchet_delta;
  for(unsigned i=0;i<p->count;++i)if(p->notes[i].selected){struct pr_note n=p->notes[i];struct step_event result;
   n.event.time+=time_delta;set_duration(&n.event,duration(&n.event)+length_delta);
   if(p->layer==PR_PADS)n.sound+=row_delta;else if(p->layer==PR_TUNE)n.tune+=row_delta;else n.slice+=row_delta;
   if(velocity_delta){float v;memcpy(&v,n.event.data,4);v=bounded((int)lroundf(v*127.f)+velocity_delta,0,127)/127.f;memcpy(n.event.data,&v,4);}
+  if(probability_delta){int value=(n.event.data[34]>100?100:n.event.data[34])+probability_delta;n.event.data[34]=(unsigned char)bounded(value,0,100);}
+  if(ratchet_delta){int value=(n.event.data[36]&7)+ratchet_delta;n.event.data[36]=(unsigned char)((n.event.data[36]&~7u)|(unsigned)bounded(value,0,7));}
   if(!p->ops.encode||!p->ops.encode(p->ops.user,&n,&result))return fail(p,"Destination incompatible with Chop");
   int value=pr_note_row(p,&n);int64_t event_length=duration(&n.event);int64_t end=bounded64(n.event.time+(event_length>0?event_length:1),0,p->length);
   if(!p->preview_valid){p->preview_low=p->preview_high=p->preview_anchor_row=value;p->preview_start=p->preview_anchor_tick=n.event.time;p->preview_end=end;p->preview_valid=1;}
