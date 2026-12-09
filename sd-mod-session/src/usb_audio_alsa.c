@@ -24,6 +24,28 @@ static int (*real_min)(const params_t*,unsigned*),(*real_max)(const params_t*,un
 static int (*real_format)(pcm_t*,params_t*,int),(*real_apply)(pcm_t*,params_t*);
 static frames_t (*real_writei)(pcm_t*,const void*,unsigned long);
 static frames_t (*real_writen)(pcm_t*,void**,unsigned long);
+/* AM_USB_ALSA_DIAGNOSTICS */
+#if ATOMIC_LLONG_LOCK_FREE != 2
+#error USB ALSA diagnostics require lock-free 64-bit counters
+#endif
+
+static _Atomic uint64_t alsa_diag[11];
+
+void usb_audio_alsa_diag_read(uint64_t out[11])
+{
+    if(!out)return;
+
+    for(unsigned i=0;i<11;++i)
+        out[i]=atomic_load_explicit(
+            &alsa_diag[i],memory_order_relaxed);
+}
+
+static void alsa_diag_add(unsigned index,uint64_t count)
+{
+    atomic_fetch_add_explicit(
+        &alsa_diag[index],count,memory_order_relaxed);
+}
+
 static pthread_once_t once=PTHREAD_ONCE_INIT;
 static _Atomic(pcm_t*) target;
 static params_t *target_params;
@@ -124,8 +146,19 @@ static void encode(unsigned char*p,float v,int f){
  else {int32_t s=(int32_t)q;memcpy(p,&s,4);}
 }
 static frames_t write_expanded(pcm_t*p,const void*input,void**noninterleaved,unsigned long n){
- if(!configured||!n||n>AM_USB_CAPACITY)return -EINVAL;
+ if(!configured||!n||n>AM_USB_CAPACITY){
+    alsa_diag_add(0,1);
+    return -EINVAL;
+ }
  unsigned size=(unsigned)bytes(sample_format),have=usb_audio_peek(block,(unsigned)n);
+
+ alsa_diag_add(1,1);
+ alsa_diag_add(2,n);
+
+ if(have<n){
+    alsa_diag_add(3,1);
+    alsa_diag_add(4,n-have);
+ }
  /* Missing mixer blocks never replay a previous project. Preserve stock
   * Master in the gap; all additional outputs are explicitly silent. */
  for(unsigned f=have;f<n;++f)for(unsigned c=0;c<AM_USB_CHANNELS;++c){
@@ -136,7 +169,26 @@ static frames_t write_expanded(pcm_t*p,const void*input,void**noninterleaved,uns
   for(unsigned f=0;f<n;++f){size_t offset=noninterleaved?((size_t)c*n+f)*size:((size_t)f*AM_USB_CHANNELS+c)*size;
    encode(packed+offset,block[f*AM_USB_CHANNELS+c],sample_format);}}
  frames_t r=noninterleaved?real_writen(p,planes,n):real_writei(p,packed,n);
- if(r>0)usb_audio_consume((unsigned)r<have?(unsigned)r:have);
+ if(r>0){
+    unsigned accepted=(unsigned)r;
+    unsigned consumed=accepted<have?accepted:have;
+
+    usb_audio_consume(consumed);
+
+    alsa_diag_add(5,accepted);
+
+    if((unsigned long)r<n)
+        alsa_diag_add(6,1);
+
+    if(accepted>consumed)
+        alsa_diag_add(10,accepted-consumed);
+ }else if(r==-EPIPE){
+    alsa_diag_add(7,1);
+ }else if(r==-EAGAIN){
+    alsa_diag_add(8,1);
+ }else if(r<0){
+    alsa_diag_add(9,1);
+ }
  return r;
 }
 frames_t snd_pcm_writei(pcm_t*p,const void*data,unsigned long n){

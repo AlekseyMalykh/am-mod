@@ -638,6 +638,22 @@ static int roll_control(unsigned cc,unsigned v,int event_shift){
  if(roll_midi_state)return roll_midi_control(cc,v);
 #endif
  int delta=v>64?(int)v-128:v==64?0:(int)v;
+
+ /* Stop + DATA: navigate to sequence boundaries. */
+ if(cc==0x64 &&
+    atomic_load(&piano_forwarded_buttons[BUTTON_STOP])){
+  if(delta && !roll_editing && !roll_actions &&
+     roll.length>0){
+   roll.follow=0;
+   pr_cursor(&roll,
+       delta<0?0:roll.length-1,
+       roll.cursor_row);
+   roll_knobs_reset();
+   repaint();
+  }
+  return 1;
+ }
+
  if(roll_actions){int count=roll_actions_count();if(cc==0x64)roll_action_pick=clamp(roll_action_pick+delta,0,count-1);else if(cc==0x14)roll_action_pick=ui_list_fader(v,count-1);else if(cc==0x10)roll_action_pick=(int)(v*(unsigned)count/128);repaint();return 1;}
  if(cc==0x64){
   if(!delta)return 1;

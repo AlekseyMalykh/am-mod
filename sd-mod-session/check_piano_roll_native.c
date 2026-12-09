@@ -8,6 +8,7 @@ static int native_roll_synth_fixture;
 int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){if(!native_roll_synth_fixture)return 0;memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
 #endif
 static unsigned cursor_play_calls,cursor_seek_calls;static int64_t cursor_seek_time;
+static void cursor_stopped_seek(void*p,int64_t tick){assert(p==engine);++cursor_seek_calls;cursor_seek_time=tick;}
 void phone_native_play_continue(void){++cursor_play_calls;}
 static void cursor_seek(void*engine,int64_t tick,unsigned quantize,unsigned publish){assert(engine==(void*)0x1234&&!quantize&&publish==1);++cursor_seek_calls;cursor_seek_time=tick;}
 static void*roll_instrument(void *p,int pad){assert(p==program);return instruments[pad];}
@@ -73,9 +74,24 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  }
  stub(0x211f960,cursor_seek);FIELD(sequence,0x480,int)=0;atomic_store(&clock_valid,1);atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
  pr_cursor(&roll,480,roll.cursor_row);assert(roll_button(BUTTON_PLAY,1)==1&&cursor_play_state==1);
- cursor_play_observe((void*)0x1234,1,0,0,0);assert(!cursor_seek_calls); /* wrong sequence cannot receive locate */
- cursor_play_observe((void*)0x1234,0,0,0,0);assert(cursor_seek_calls==1&&cursor_seek_time==480&&cursor_play_state==2);
- cursor_play_tick();assert(!cursor_play_calls);cursor_play_observe((void*)0x1234,0,480,0,0);cursor_play_tick();assert(cursor_play_calls==1&&!cursor_play_state);
+ static _Alignas(16) unsigned char piano_position[0x800];
+ void *saved_position=FIELD(engine,0x790,void*);
+ FIELD(engine,0x790,void*)=piano_position;
+ stub(0x211d3a0,cursor_stopped_seek);
+
+ cursor_play_observe(engine,1,0,0,0);assert(!cursor_seek_calls); /* wrong sequence cannot receive locate */
+ cursor_play_observe(engine,0,0,0,0);assert(cursor_seek_calls==1&&cursor_seek_time==480&&cursor_play_state==2);
+ cursor_play_tick();assert(!cursor_play_calls);
+
+ /* Timer tick alone must not acknowledge a stopped seek. */
+ cursor_play_observe(engine,0,480,0,0);
+ cursor_play_tick();assert(!cursor_play_calls);
+
+ FIELD(piano_position,0x130,int64_t)=480;
+ cursor_play_observe(engine,0,480,0,0);
+ cursor_play_tick();assert(cursor_play_calls==1&&!cursor_play_state);
+
+ FIELD(engine,0x790,void*)=saved_position;
  pr_cursor(&roll,960,roll.cursor_row);assert(roll_button(BUTTON_PLAY,1)==1);cursor_play_observe((void*)0x1234,0,480,1,0);assert(cursor_seek_time==960);cursor_play_observe((void*)0x1234,0,960,1,0);cursor_play_tick();assert(cursor_play_calls==1&&!cursor_play_state);
  assert(roll_button(BUTTON_PLAY,1)==1);step_native_requested(BUTTON_STOP,1);cursor_play_observe((void*)0x1234,0,0,0,0);assert(!cursor_play_state);
  assert(roll_button(BUTTON_PLAY,0)==2); /* plain Play keeps the native start-from-zero path */
@@ -219,6 +235,39 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(roll_control(0x14,127,0)&&roll.cursor_row==roll.row_count-1&&roll.anchor_row==0);
  assert(roll_control(0x64,1,0)&&roll.cursor_tick==1&&roll.anchor_tick==0);
  pr_range(&roll);assert(!roll.range&&group_mute_calls==calls_before);
+ /* Exercise Stop + DATA through button ownership. */
+ {
+  unsigned char event[16]={0};
+  event[8]=BUTTON_STOP;
+  event[9]=1;
+
+  assert(step_native_button_at(
+      event,step_native_ticket(),milliseconds())==2);
+
+  assert(atomic_load(
+      &piano_forwarded_buttons[BUTTON_STOP]));
+
+  pr_cursor(&roll,480,roll.cursor_row);
+
+  assert(roll_control(0x64,127,0));
+  assert(roll.cursor_tick==0);
+
+  assert(roll_control(0x64,1,0));
+  assert(roll.cursor_tick==roll.length-1);
+
+  event[9]=0;
+
+  assert(step_native_button_at(
+      event,0,milliseconds())==2);
+
+  assert(!atomic_load(
+      &piano_forwarded_buttons[BUTTON_STOP]));
+
+  pr_cursor(&roll,480,roll.cursor_row);
+
+  puts("PASS Piano Roll Stop + DATA boundaries and paired release");
+ }
+
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&!steps);
  steps=want_steps=1;step_native_tick();button(0x00,1);button(0x00,0);assert(atomic_load(&piano_active));
  assert(roll.clip_count>0); /* Same-project sequence/view transitions retain copied notes. */
@@ -233,17 +282,24 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(music_set_piano_roll_colour(0)&&music_lighting_preferences_open(preferences)&&!music_piano_roll_colour());
  puts("PASS Piano Roll ARM native adapter: actual event containers/factory and packed Tune/Chop, one command per group, duplicate preservation, cut/paste, stock Undo+Redo forwarding, Events+Steps entry/return, bottom-up monochrome rendering and project lifecycle (executor/GUI fixtures)");
  atomic_store(&clock_valid,1);atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
+ static _Alignas(16) unsigned char arrange_position[0x800];
+ stub(0x211d3a0,cursor_stopped_seek);FIELD(engine,0x790,void*)=arrange_position;FIELD(arrange_position,0x248,int64_t)=0;
  assert(!step_native_arrange_continue(0,3840)&&!step_native_arrange_continue(3840,3840));
  assert(step_native_arrange_continue(960,3840));roll_close();assert(cursor_play_state==1);
  unsigned old_seek=cursor_seek_calls,old_play=cursor_play_calls;
- cursor_play_observe((void*)0x1234,0,0,0,0);assert(cursor_seek_calls==old_seek);
- cursor_play_observe((void*)0x1234,127,0,0,0);assert(cursor_seek_calls==old_seek+1&&cursor_seek_time==960);
+ cursor_play_observe(engine,0,0,0,0);assert(cursor_seek_calls==old_seek);
+ cursor_play_observe(engine,127,0,0,0);assert(cursor_seek_calls==old_seek+1&&cursor_seek_time==960);
  cursor_play_tick();assert(cursor_play_calls==old_play);
- cursor_play_observe((void*)0x1234,127,960,0,0);
+ FIELD(arrange_position,0x248,int64_t)=960;cursor_play_observe(engine,127,0,0,0);cursor_play_tick();assert(cursor_play_calls==old_play); /* Loop End is NOT a position acknowledgement */
+ FIELD(arrange_position,0x130,int64_t)=960;cursor_play_observe(engine,127,960,0,0); /* actual stopped-position publication */
  step_native_tick();assert(cursor_play_calls==old_play+1&&!cursor_play_state);
  assert(step_native_arrange_continue(960,3840));step_native_requested(BUTTON_STOP,1);cursor_play_tick();assert(!cursor_play_state);
+ assert(step_native_arrange_continue(960,3840));FIELD(arrange_position,0x130,int64_t)=0;
+ cursor_play_observe(engine,127,0,0,0);assert(cursor_play_state==2);
+ step_native_requested(BUTTON_STOP,1);FIELD(arrange_position,0x130,int64_t)=960;
+ cursor_play_observe(engine,127,0,0,0);cursor_play_tick();assert(!cursor_play_state&&cursor_play_calls==old_play+1);
  assert(step_native_arrange_continue(960,3840));atomic_fetch_add(&cursor_play_generation,1);cursor_play_tick();assert(!cursor_play_state);
  assert(step_native_arrange_continue(960,3840));step_native_arrange_continue_cancel();assert(!cursor_play_state);
- puts("PASS Arrange Continue: service-sequence-only exact offset, survives hidden Events, waits for acknowledgement, Stop/project/cancel invalidate request");
+ puts("PASS Arrange Continue: native position-control entry instead of Loop End editing, actual stopped-position acknowledgement and false-end acknowledgement rejected, service-sequence-only offset, hidden Events, Stop/project/cancel invalidate request");
  return 0;
 }

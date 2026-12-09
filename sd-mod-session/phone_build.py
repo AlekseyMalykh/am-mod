@@ -9,11 +9,15 @@ from pathlib import Path
 import json
 import struct
 import subprocess
+import os
 
 R = Path(__file__).resolve().parent
 CODE_VA = 0x6D3D000
 TABLE_VA = 0x6D42000
-BRIDGE_MAGIC = b'MPCPHONE-R13-V1'
+T4_MUTATION_TRACE = os.environ.get('AM_MOD_T4_MUTATION_TRACE') == '1'
+BRIDGE_MAGIC = b'MPCPHONE-R13-T4-TRACE-V1' if T4_MUTATION_TRACE else b'MPCPHONE-R13-V1'
+T4_TRACE_HOOKS = [('T4_PROJECT_DTOR', 43062000), ('T4_PROJECT_DELETE', 43064480), ('T4_TRACKPOOL_DTOR', 26999184), ('T4_TRACKPOOL_DELETE', 26999856), ('T4_TRACK_DTOR', 43805200), ('T4_TRACK_DELETE', 43808480), ('T4_DRUMPROGRAM_DELETE', 42347104), ('T4_TRACK_PROGRAM_RESET', 43815840), ('T4_TRACK_PROGRAM_REPLACE', 43816080), ('T4_TRACK_PROGRAM_BIND', 43816560), ('T4_DRUMPROGRAM_DTOR', 42346928), ('T4_PROGRAM_COMMON_DTOR', 42679104), ('T4_TRACK_SUBOBJECT_RESET', 43809408), ('T4_TRACK_LISTENER_RESET', 43834160), ('T4_TRACK_INLINED_RESET', 43834608)]
+T4_TRACE_ADRP = {42346928: 2416063278, 42679104: 3489804462}
 BRIDGE_STRIDE = 96
 HOOKS = [
     ('REBUILD', 0x15BDB10), ('DTOR', 0x15BEC60), ('DELETE', 0x15BEDF0),
@@ -43,7 +47,23 @@ FOOTER_VA = CODE_VA + len(HOOKS) * BRIDGE_STRIDE
 PROJECT_REQUEST_VA = FOOTER_VA + BRIDGE_STRIDE
 
 
+def t4_relocate_adrp(word, old_pc, new_pc):
+    assert word & 0x9f000000 == 0x90000000
+    imm = ((word >> 29) & 3) | (((word >> 5) & 0x7ffff) << 2)
+    if imm & 0x100000: imm -= 0x200000
+    page = (old_pc & ~0xfff) + imm * 4096
+    delta = (page - (new_pc & ~0xfff)) // 4096
+    assert -(1<<20) <= delta < (1<<20)
+    imm = delta & 0x1fffff
+    return (word & 0x9f00001f) | ((imm & 3) << 29) | ((imm >> 2) << 5)
+
+
 def build(stock, run, branch):
+    if T4_MUTATION_TRACE:
+        import hashlib
+        assert hashlib.sha256(stock).hexdigest() == 'b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
+        for at,words in [(43062000, (3573752639, 3506586623)), (43064480, (3573752639, 2847833085)), (26999184, (3573752639, 3506537471)), (26999856, (3573752639, 2847833085)), (43805200, (3573752639, 3506603007)), (43808480, (3573752639, 2847833085)), (42347104, (3573752639, 2847833085)), (43815840, (3573752639, 3506521087)), (43816080, (3573752639, 3506586623)), (43816560, (3573752639, 3506586623)), (43809408, (3573752639, 3506570239)), (43834160, (3573752639, 3506570239)), (43834608, (3573752639, 3506521087)), (42346928, (3573752927, 2416063278, 2434892238)), (42679104, (3573752927, 3489804462, 2436104654))]:
+            assert struct.unpack_from("<"+"I"*len(words),stock,at)==words
     audit=json.loads((R/'ui-audit.json').read_text())
     screens=[int(x['vptr']) for x in audit['screens']]
     (R/'build/tab_screens.h').write_text('/* Pinned existing UI audit. */\n'
@@ -51,7 +71,7 @@ def build(stock, run, branch):
         'static const uintptr_t tab_screens[TAB_SCREEN_COUNT]={'+','.join(hex(x) for x in screens)+'};\n')
     assembly = ['.arch armv8.3-a', '.text']
     records = []
-    for i, (name, entry) in enumerate(HOOKS + [('NOTE_FOOTER', 0), ('MUSIC_PROJECT', 0), ('EVENT_LABEL',0),('COPY_SOURCE',0),('COPY_RELEASE_EXIT',0),('PREVIEW_EVENT_GATE',0),('SAMPLE_FILE_COPY',0xf5cc80)]):
+    for i, (name, entry) in enumerate(HOOKS + [('NOTE_FOOTER', 0), ('MUSIC_PROJECT', 0), ('EVENT_LABEL',0),('COPY_SOURCE',0),('COPY_RELEASE_EXIT',0),('PREVIEW_EVENT_GATE',0),('SAMPLE_FILE_COPY',0xf5cc80)] + (T4_TRACE_HOOKS if T4_MUTATION_TRACE else [])):
         if not entry:
             label='phone_'+name.lower()
             slot=TABLE_VA+64+i*16+8
@@ -73,7 +93,8 @@ def build(stock, run, branch):
         first, displaced = struct.unpack_from('<II', stock, entry)
         assert first in (0xD503233F, 0xD503245F), (name, 'PACIASP or BTI c required')
         # None of these displaced words is ADR/ADRP, a branch, or a literal load.
-        assert displaced & 0x1F000000 not in (0x10000000, 0x14000000, 0x18000000)
+        is_t4_adrp = T4_MUTATION_TRACE and entry in T4_TRACE_ADRP and first == 0xD503245F and displaced == T4_TRACE_ADRP[entry]
+        assert is_t4_adrp or displaced & 0x1F000000 not in (0x10000000, 0x14000000, 0x18000000)
         assert displaced & 0xFF000010 not in (0x54000000,)
         assert displaced & 0x7E000000 not in (0x34000000, 0x36000000)
         pac = first == 0xD503233F
@@ -87,7 +108,8 @@ def build(stock, run, branch):
                      f'.global {label}_original', label + '_original:', 'bti c']
         if pac:
             assembly += ['paciasp']
-        assembly += [f'.inst {displaced:#x}', f'b phone_continue_{i}']
+        emitted = t4_relocate_adrp(displaced,entry+4,CODE_VA+i*BRIDGE_STRIDE+24) if is_t4_adrp else displaced
+        assembly += [f'.inst {emitted:#x}', f'b phone_continue_{i}']
         records.append({'name': name, 'entry': entry, 'pac': pac,
                         'displaced': f'{displaced:08x}', 'slot': slot})
     # Native213ba00 dispatches note events without checking IsMuted(bit9).
@@ -133,6 +155,7 @@ def build(stock, run, branch):
     header = ['/* Generated from pinned 1.3.0.12 ELF; do not edit. */',
               '#include <stdint.h>', f'#define PHONE_TABLE_VA {TABLE_VA:#x}',
               '#define PHONE_BRIDGE_MAGIC "'+BRIDGE_MAGIC.decode()+'"', 'enum {']
+    if T4_MUTATION_TRACE: header.insert(-1, '#define PHONE_T4_MUTATION_TRACE 1')
     header += ['H_' + r['name'] + ',' for r in records]
     header += ['H_COUNT };', 'struct phone_hook { uintptr_t entry,trampoline; };',
                'static const struct phone_hook phone_hooks[H_COUNT] = {']
@@ -175,6 +198,7 @@ def build(stock, run, branch):
             word=struct.unpack_from('<I',code,tail-CODE_VA)[0]
             assert word & 0xfc000000 == 0x14000000
             assert tail+(signed(word&0x3ffffff,26)<<2) == r['entry']+8, 'original trampoline return'
+    assert 64+len(records)*16 <= 4096
     table = bytearray(4096)
     table[:len(BRIDGE_MAGIC)+1] = BRIDGE_MAGIC+b'\0'
     for i, r in enumerate(records):

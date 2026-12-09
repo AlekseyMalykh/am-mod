@@ -56,6 +56,8 @@ struct SamplerBackend {
     )=nullptr;
 };
 
+struct ArrangeSamplerAdapter;
+
 struct SamplerMultiBackend {
     bool (*on)(
         void*,
@@ -78,6 +80,12 @@ struct SamplerMultiBackend {
         const SamplerVoiceToken&,
         unsigned
     )=nullptr;
+
+    bool (*reconcile)(
+        void*,ArrangeSamplerAdapter&
+    )=nullptr;
+
+    bool (*drained)(void*)=nullptr;
 };
 
 struct ArrangeSamplerAdapter {

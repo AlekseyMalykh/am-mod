@@ -17,12 +17,303 @@
 #include <stdio.h>
 #include <time.h>
 #include "audio_render_budget.h"
+#include "audio_dsp_profile.h"
+#include "fx_slot_profile.h"
+#ifdef MPC_ARRANGE_SHADOW_TRIAL
+#include "arrange_frame_shadow.h"
+#include "pattern_tools.h"
+#endif
 #if ATOMIC_POINTER_LOCK_FREE != 2 || ATOMIC_INT_LOCK_FREE != 2
 #error Native Mixer attachment requires lock-free pointers/counters
 #endif
 static struct am_audio_render_budget render_budget;
 static uint64_t render_now_ns(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
 void mixer_live_native_budget(uint64_t out[8]){if(out)am_audio_render_budget_read(&render_budget,out);}
+/* AM_DSP_PROFILE_STAGE1: outer live callback only. */
+#ifdef MPC_AUDIO_DSP_PROFILE
+static _Atomic uint64_t profile_sequence;
+static _Atomic uint64_t profile_blocks;
+static _Atomic uint64_t profile_sum[4];
+static _Atomic uint64_t profile_max[4];
+
+/* AM_DSP_PROFILE_STAGE2: accumulate once per live block. */
+struct dsp_profile_local {
+    unsigned active,fx_sample,fx_bus;
+    uint64_t ns[AM_DSP_STAGE_COUNT];
+    uint64_t calls[AM_DSP_STAGE_COUNT];
+    uint64_t failures;
+    uint64_t stage_failures[AM_DSP_STAGE_COUNT];
+};
+
+static _Thread_local struct dsp_profile_local dsp_local;
+
+static _Atomic uint64_t dsp_blocks;
+static _Atomic uint64_t dsp_sum[AM_DSP_STAGE_COUNT];
+static _Atomic uint64_t dsp_max[AM_DSP_STAGE_COUNT];
+static _Atomic uint64_t dsp_calls[AM_DSP_STAGE_COUNT];
+static _Atomic uint64_t dsp_failures;
+static _Atomic uint64_t dsp_stage_failures[AM_DSP_STAGE_COUNT];
+
+/* AM_DSP_PROFILE_STAGE3: extended Mixer diagnostics. */
+void am_dsp_profile_stage_failure(unsigned stage)
+{
+    if(dsp_local.active&&stage<AM_DSP_STAGE_COUNT)
+        ++dsp_local.stage_failures[stage];
+}
+
+unsigned am_dsp_profile_suspend(void)
+{
+    unsigned previous=dsp_local.active;
+    dsp_local.active=0;
+    return previous;
+}
+
+void am_dsp_profile_restore(unsigned previous)
+{
+    dsp_local.active=previous;
+}
+
+
+uint64_t am_dsp_profile_begin(void)
+{
+    return dsp_local.active?render_now_ns():0;
+}
+
+void am_dsp_profile_end(unsigned stage,uint64_t start)
+{
+    if(!dsp_local.active||!start||
+       stage>=AM_DSP_STAGE_COUNT)return;
+
+    uint64_t end=render_now_ns();
+
+    if(!end||end<start)return;
+
+    dsp_local.ns[stage]+=end-start;
+    ++dsp_local.calls[stage];
+}
+
+void am_dsp_profile_failure(void)
+{
+    if(dsp_local.active)
+        ++dsp_local.failures;
+}
+
+/* One live writer; immutable keys, bounded table, coherent per-row snapshots.
+ * Key: encoded bus [40..], slot [36..39], kind [32..35], effect ID [0..31]. */
+_Static_assert(ATOMIC_LLONG_LOCK_FREE==2,"FX profiling requires lock-free 64-bit counters");
+struct fx_profile_row {
+    _Atomic uint64_t seq,key,calls,frames,silent_calls,ns,silent_ns,max_ns;
+};
+static struct fx_profile_row fx_rows[AM_FX_PROFILE_SLOTS];
+static _Atomic uint64_t fx_dropped;
+unsigned am_fx_profile_scope(unsigned bus)
+{
+    unsigned previous=dsp_local.fx_bus;
+    dsp_local.fx_bus=bus;
+    return previous;
+}
+uint64_t am_fx_profile_begin(const float*pcm,size_t frames,unsigned*silent)
+{
+    if(!dsp_local.active||!dsp_local.fx_sample||!dsp_local.fx_bus||!frames||!pcm||!silent)return 0;
+    *silent=1;
+    for(size_t i=0;i<frames*2;++i)if(pcm[i]!=0.f){*silent=0;break;}
+    return render_now_ns();
+}
+void am_fx_profile_end(unsigned slot,unsigned kind,uint32_t id,size_t frames,unsigned silent,uint64_t start)
+{
+    if(!dsp_local.active||!dsp_local.fx_sample||!dsp_local.fx_bus||!start||slot>=5||kind>3)return;
+    uint64_t end=render_now_ns();if(!end||end<start)return;
+    uint64_t ns=end-start,key=((uint64_t)dsp_local.fx_bus<<40)|((uint64_t)slot<<36)|((uint64_t)kind<<32)|id;
+    unsigned index=(unsigned)((key^(key>>32)^(key>>16))*UINT64_C(2654435761))&(AM_FX_PROFILE_SLOTS-1);
+    for(unsigned n=0;n<AM_FX_PROFILE_SLOTS;++n){
+        struct fx_profile_row*r=fx_rows+((index+n)&(AM_FX_PROFILE_SLOTS-1));
+        uint64_t old=atomic_load(&r->key);if(old&&old!=key)continue;
+        atomic_fetch_add(&r->seq,1);
+        if(!old)atomic_store(&r->key,key);
+        atomic_fetch_add(&r->calls,1);atomic_fetch_add(&r->frames,frames);atomic_fetch_add(&r->ns,ns);
+        if(silent){atomic_fetch_add(&r->silent_calls,1);atomic_fetch_add(&r->silent_ns,ns);}
+        if(ns>atomic_load(&r->max_ns))atomic_store(&r->max_ns,ns);
+        atomic_fetch_add(&r->seq,1);return;
+    }
+    atomic_fetch_add(&fx_dropped,1);
+}
+int am_fx_profile_read(unsigned i,uint64_t out[7])
+{
+    if(i>=AM_FX_PROFILE_SLOTS||!out)return 0;
+    struct fx_profile_row*r=fx_rows+i;uint64_t seq=atomic_load(&r->seq);
+    if(seq&1)return 0;
+    out[0]=atomic_load(&r->key);out[1]=atomic_load(&r->calls);out[2]=atomic_load(&r->frames);
+    out[3]=atomic_load(&r->silent_calls);out[4]=atomic_load(&r->ns);out[5]=atomic_load(&r->silent_ns);out[6]=atomic_load(&r->max_ns);
+    return out[0]&&seq==atomic_load(&r->seq);
+}
+uint64_t am_fx_profile_dropped(void){return atomic_load(&fx_dropped);}
+
+static void dsp_profile_commit(void)
+{
+    for(unsigned i=0;i<AM_DSP_STAGE_COUNT;++i){
+        uint64_t ns=dsp_local.ns[i];
+
+        atomic_fetch_add_explicit(
+            &dsp_stage_failures[i],
+            dsp_local.stage_failures[i],
+            memory_order_seq_cst);
+
+        atomic_fetch_add_explicit(
+            &dsp_sum[i],ns,memory_order_seq_cst);
+
+        atomic_fetch_add_explicit(
+            &dsp_calls[i],dsp_local.calls[i],
+            memory_order_seq_cst);
+
+        if(ns>atomic_load_explicit(
+                &dsp_max[i],memory_order_seq_cst))
+            atomic_store_explicit(
+                &dsp_max[i],ns,memory_order_seq_cst);
+    }
+
+    atomic_fetch_add_explicit(
+        &dsp_failures,dsp_local.failures,
+        memory_order_seq_cst);
+
+    atomic_fetch_add_explicit(
+        &dsp_blocks,1,memory_order_seq_cst);
+}
+
+
+static void profile_commit(const uint64_t t[5])
+{
+    if(!t[0])return;
+
+    for(unsigned i=0;i<4;++i)
+        if(t[i+1]<t[i])return;
+
+    atomic_fetch_add_explicit(
+        &profile_sequence,1,memory_order_seq_cst);
+
+    for(unsigned i=0;i<4;++i){
+        uint64_t elapsed=t[i+1]-t[i];
+
+        atomic_fetch_add_explicit(
+            &profile_sum[i],elapsed,memory_order_seq_cst);
+
+        if(elapsed>atomic_load_explicit(
+                &profile_max[i],memory_order_seq_cst))
+            atomic_store_explicit(
+                &profile_max[i],elapsed,memory_order_seq_cst);
+    }
+
+    dsp_profile_commit();
+
+    atomic_fetch_add_explicit(
+        &profile_blocks,1,memory_order_seq_cst);
+
+    atomic_fetch_add_explicit(
+        &profile_sequence,1,memory_order_seq_cst);
+}
+#endif
+
+int mixer_live_profile_read(uint64_t out[9])
+{
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(!out)return 0;
+
+    uint64_t before=atomic_load_explicit(
+        &profile_sequence,memory_order_seq_cst);
+
+    if(before&1)return 0;
+
+    out[0]=atomic_load_explicit(
+        &profile_blocks,memory_order_seq_cst);
+
+    for(unsigned i=0;i<4;++i){
+        out[1+i]=atomic_load_explicit(
+            &profile_sum[i],memory_order_seq_cst);
+
+        out[5+i]=atomic_load_explicit(
+            &profile_max[i],memory_order_seq_cst);
+    }
+
+    return before==atomic_load_explicit(
+        &profile_sequence,memory_order_seq_cst);
+#else
+    (void)out;
+    return 0;
+#endif
+}
+
+int mixer_live_synth_profile_read(uint64_t out[8])
+{
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(!out)return 0;
+
+    uint64_t before=atomic_load_explicit(
+        &profile_sequence,memory_order_seq_cst);
+
+    if(before&1)return 0;
+
+    out[0]=atomic_load_explicit(
+        &dsp_blocks,memory_order_seq_cst);
+
+    for(unsigned i=0;i<2;++i){
+        out[1+i]=atomic_load_explicit(
+            &dsp_sum[i],memory_order_seq_cst);
+
+        out[3+i]=atomic_load_explicit(
+            &dsp_max[i],memory_order_seq_cst);
+
+        out[5+i]=atomic_load_explicit(
+            &dsp_calls[i],memory_order_seq_cst);
+    }
+
+    out[7]=atomic_load_explicit(
+        &dsp_failures,memory_order_seq_cst);
+
+    return before==atomic_load_explicit(
+        &profile_sequence,memory_order_seq_cst);
+#else
+    (void)out;
+    return 0;
+#endif
+}
+
+int mixer_live_mix_profile_read(uint64_t out[17])
+{
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(!out)return 0;
+
+    uint64_t before=atomic_load_explicit(
+        &profile_sequence,memory_order_seq_cst);
+
+    if(before&1)return 0;
+
+    out[0]=atomic_load_explicit(
+        &dsp_blocks,memory_order_seq_cst);
+
+    for(unsigned i=0;i<4;++i){
+        unsigned stage=AM_DSP_ARRANGE_PCM+i;
+
+        out[1+i]=atomic_load_explicit(
+            &dsp_sum[stage],memory_order_seq_cst);
+
+        out[5+i]=atomic_load_explicit(
+            &dsp_max[stage],memory_order_seq_cst);
+
+        out[9+i]=atomic_load_explicit(
+            &dsp_calls[stage],memory_order_seq_cst);
+
+        out[13+i]=atomic_load_explicit(
+            &dsp_stage_failures[stage],
+            memory_order_seq_cst);
+    }
+
+    return before==atomic_load_explicit(
+        &profile_sequence,memory_order_seq_cst);
+#else
+    (void)out;
+    return 0;
+#endif
+}
+
 static uintptr_t image;
 static struct mixer_live_ops ops;
 static _Atomic(struct mixer_live*) attached;
@@ -122,6 +413,19 @@ static void publish_binding(const struct mixer_native_binding *next)
     if (next->epoch == atomic_load_explicit(&binding_epoch,memory_order_acquire)) binding = *next;
     atomic_flag_clear_explicit(&binding_lock,memory_order_release);
 }
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+#include "arrange_sampler_native.h"
+#include "voice_guard.h"
+
+extern void am_arrange_executor_before_render(
+    void* engine,
+    unsigned frames,
+    uint64_t project_epoch,
+    uint64_t binding,
+    unsigned rate
+) __attribute__((weak));
+#endif
+
 static void engine(void*p,void*c,unsigned n)
 {
     atomic_fetch_add_explicit(&callbacks,1,memory_order_seq_cst);
@@ -133,6 +437,15 @@ static void engine(void*p,void*c,unsigned n)
     clock_scope=caller==image+0x18dc010?++clock_serial:0;
     clock_epoch=atomic_load(&binding_epoch);
     clock_rate=clock_scope?observe(p,n).rate:0;
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+    unsigned sampler_previous_context=
+        am_sampler_render_enter(
+            caller==image+0x18dc010 ? 1 :
+            (caller==image+0x18b98c0 ||
+             caller==image+0x18b5570) ? 2 : 0
+        );
+#endif
+
 #ifdef MPC_SAMPLE_LIVE_TUNER
     if(clock_scope)sample_live_tuner_clock(n,(unsigned)clock_rate);
 #endif
@@ -147,11 +460,65 @@ static void engine(void*p,void*c,unsigned n)
         }
     }
     uint64_t render_started=clock_scope?render_now_ns():0;
+
+#ifdef MPC_AUDIO_DSP_PROFILE
+    uint64_t profile_time[5]={0};
+    int profiling=render_started&&!previous_scope;
+
+    unsigned previous_dsp_active=dsp_local.active;
+
+    if(profiling){
+        memset(&dsp_local,0,sizeof dsp_local);
+        dsp_local.active=1;
+        dsp_local.fx_sample=(atomic_load_explicit(&profile_blocks,memory_order_relaxed)&15u)==0;
+        profile_time[0]=render_started;
+    }else{
+        dsp_local.active=0;
+    }
+#endif
+#ifdef MPC_ARRANGE_SHADOW_TRIAL
+    /* Only the outer real live callback owns this diagnostic clock. */
+    if(clock_scope&&!previous_scope)
+        am_arrange_shadow_audio(clock_scope,previous_scope,pt_epoch(),clock_epoch,clock_rate,n);
+#endif
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(profiling)profile_time[1]=render_now_ns();
+#endif
+
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+
+
+
+    /* Never advance the live executor from offline,
+     * unknown or nested render contexts. */
+    if(caller==image+0x18dc010 &&
+       clock_scope && !previous_scope &&
+       sampler_previous_context==0 &&
+       voice_guard_audio_owned() &&
+       s && expected &&
+       expected==clock_epoch &&
+       expected==atomic_load_explicit(
+           &binding_epoch,memory_order_acquire) &&
+       n>0 && n<=8192 &&
+       clock_rate>=8000 &&
+       clock_rate<=192000 &&
+       clock_rate==(double)(unsigned)clock_rate &&
+       am_arrange_executor_before_render){
+        am_arrange_executor_before_render(
+            p,n,pt_epoch(),clock_epoch,
+            (unsigned)clock_rate
+        );
+    }
+#endif
+
     int mixed=0;
     if (!s && mixer_stems_offline_block && (caller == image + 0x18b98c0 || caller == image + 0x18b5570) &&
         mixer_stems_offline_block(p,c,n,atomic_load(&kit_vptr))) goto finished;
     if(s)mixed=mixer_live_render(s,p,c,n);else ops.engine(p,c,n);
 finished:
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(profiling)profile_time[2]=render_now_ns();
+#endif
 #ifndef MPC_USB_AUDIO
     (void)mixed;
 #endif
@@ -170,6 +537,10 @@ finished:
         }
     }
 #endif
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(profiling)profile_time[3]=render_now_ns();
+#endif
+
     /* Only the real live callsite may discover a session. Offline renderers
      * call the same entry from18b556c/18b98bc and have independent lifetimes. */
     if (caller == image + 0x18dc010) {
@@ -182,7 +553,27 @@ finished:
         current.clock_valid=position(current.position);
         publish_binding(&current);
     }
-    if(render_started){uint64_t end=render_now_ns();if(end>=render_started)am_audio_render_budget_add(&render_budget,end-render_started,n,(unsigned)clock_rate);}
+    if(render_started){
+        uint64_t end=render_now_ns();
+
+        if(end>=render_started)
+            am_audio_render_budget_add(
+                &render_budget,end-render_started,
+                n,(unsigned)clock_rate);
+
+#ifdef MPC_AUDIO_DSP_PROFILE
+        if(profiling){
+            profile_time[4]=end;
+            profile_commit(profile_time);
+        }
+#endif
+    }
+#ifdef MPC_AUDIO_DSP_PROFILE
+    dsp_local.active=previous_dsp_active;
+#endif
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+    am_sampler_render_leave(sampler_previous_context);
+#endif
     clock_scope=previous_scope;clock_epoch=previous_epoch;clock_rate=previous_rate;
     block_kit=previous_kit;block_kits=previous_kits;
     atomic_fetch_sub_explicit(&callbacks,1,memory_order_seq_cst);

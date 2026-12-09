@@ -31,13 +31,9 @@ case "${1:-}" in
  prepare)
     [ "$#" = 2 ] || exit 2
     settings=$2/Projects
-    # Every other choice is ordinary stereo. Stock FX mode is stereo too.
+    # USB audio mode is independent of legacy FX preferences.
     [ -f "$settings/.am-mod-usb-audio" ] && [ ! -L "$settings/.am-mod-usb-audio" ] || exit 0
     [ "$(cat "$settings/.am-mod-usb-audio")" = 'AM_USBAUDIO 1' ] || exit 0
-    if [ -f "$settings/.am-mod-fx-mode" ]; then
-        [ ! -L "$settings/.am-mod-fx-mode" ] || exit 1
-        [ "$(cat "$settings/.am-mod-fx-mode")" != 'AM_FXMODE 0' ] || exit 0
-    fi
     [ ! -f "$R/usb-scheme-bound" ] || { restore; }
     [ "$(uname -r)" = "$NAMED_KERNEL" ] || exit 1
     [ -s "$R/am_usb_names.ko" ] && [ ! -L "$R/am_usb_names.ko" ] || exit 1

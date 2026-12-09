@@ -324,6 +324,13 @@ int owner_tick(void *p) {
             if(!properties||s->record_config.rate!=44100)throw "Input recorder is not ready";
             if(s->record_config.to_seq&&!s->record_config.to_arrange&&FIELD(things,0x1c8,uintptr_t)!=s->record_config.sequence)throw "Sequence changed before recording";
             for(const auto&row:s->record_config.row)if(row.enabled&&row.source!=0&&!source_input_external(s->start_source))throw "Choose Mic, Rear or USB";
+            std::fprintf(stderr,
+                "RECORD_TAP_START context=%u tap=%u source=%d inputs=%u%u%u rate=%u arrange=%u\n",
+                s->context_id,s->record_config.tap,s->start_source,
+                s->record_config.row[0].enabled,
+                s->record_config.row[1].enabled,
+                s->record_config.row[2].enabled,
+                s->record_config.rate,s->record_config.to_arrange);
             if(!sample_record_begin("/data/TempProjects/Temp-Project_[ProjectData]",&s->record_config))throw "Cannot create recording files";
             message(s,1,"Waiting for input");s->phase.store(2,std::memory_order_release);if(s->cancel_requested.load()){if(s->parent)sample_record_stop();else sample_record_cancel();}else if(s->stop_requested.load())sample_record_stop();return 0;
         }
@@ -977,6 +984,9 @@ extern "C" int sample_record_native_resume_group(unsigned g,unsigned pad,float t
  if(s->epoch.load()!=c->requested_epoch)return 0;
  for(unsigned i=0;i<3;++i)if(c->source_rows&(1u<<i)){c->record_config.row[i].pad=pad;s->record_config.row[i].pad=pad;}
  message(s,0,"");c->source.store(s->source.load());c->record_config.threshold=threshold;c->target_pad.store(pad);c->overwrite=0;c->cancel_requested.store(0);c->stop_requested.store(0);c->busy.store(true);c->phase.store(1);c->command.store(1);s->busy.store(true);
+ std::fprintf(stderr,
+     "RECORD_TAP_RESUME group=%u pad=%u tap=%u\n",
+     g,pad,c->record_config.tap);
  if(resample_queue_wake(s->queue))return 1;
  c->command.store(0);c->phase.store(0);c->busy.store(false);return 0;
 }

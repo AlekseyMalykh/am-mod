@@ -13,9 +13,10 @@ static void arrange_play_stop(int signal){adapter_stop=signal;}
 #pragma GCC diagnostic pop
 
 static unsigned fixture_arrange_service;
+#include "check_arrange_native_boundaries.inc"
 int song_ui_arrange_service_active(void){return fixture_arrange_service!=0;}
 int main(int argc,char**argv){
-    assert(argc==2);load_elf(argv[1],0x1800000000ULL);
+    assert(argc==2);setbuf(stdout,NULL);struct sigaction sa={.sa_sigaction=fault,.sa_flags=SA_SIGINFO};sigaction(SIGSEGV,&sa,NULL);sigaction(SIGABRT,&sa,NULL);load_elf(argv[1],0x1800000000ULL);
     FIELD(clock_object,0,uintptr_t)=base+NOW_VPTR;FIELD(clock_object,0x258,void*)=engine;
     FIELD(engine,0x790,void*)=native_position;FIELD(engine,0x768,void*)=play_facade;
     FIELD(play_facade,0x188,void*)=record_state;FIELD(play_facade,0x148,void*)=playing_interface;
@@ -79,6 +80,7 @@ int main(int argc,char**argv){
     FIELD(time_list,0x30,void*)=sig_node;FIELD(sig_node,0,void*)=time_list+0x30;
     FIELD(sig_node,0x10,int)=4;FIELD(sig_node,0x14,int)=960;
     void*property=seq+0x2f8;FIELD(property,8,void*)=(char*)property+8;FIELD(property,16,void*)=(char*)property+8;
+    clip_property(seq,0x350);clip_property(seq,0x3a8);
     FIELD(seq,0x348,int64_t)=19200;
     assert(arrangement_native_required_bars(base,seq,16320)==5);
     assert(arrangement_native_playback_length(base,seq,5,16320)); /* 1.1 -> 5.2 */
@@ -92,5 +94,9 @@ int main(int argc,char**argv){
     assert(!arrangement_native_playback_length(base,seq,1,4001)&&FN(0x29571f0,int64_t(*)(void*))(seq)==4001);
     FIELD(seq,0x480,int)=2;assert(arrangement_native_playback_length(base,seq,2,2000)&&FN(0x29571f0,int64_t(*)(void*))(seq)==4001);
     puts("PASS Arrange exact native length: 5.2 / 5.1, one-tick and 6/8 windows use real observable setter and getter; regular playback restores rounded capacity; other sequences untouched");
+    phase="native Clip boundaries";check_native_clip_boundaries();
+    phase="native Sequence loop consumer";check_native_sequence_boundaries();
+    phase="native EventList loop period";check_native_event_period();
+    phase="native stopped seek";check_stopped_native_seek();
     puts("PASS actual ARM transport snapshot: playing-source getter, Song flag, independent native editor property, continuous ticks, real Play/Record/Stop predicates and invalid-source guard");return 0;
 }

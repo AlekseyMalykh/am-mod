@@ -1,4 +1,5 @@
 #include "mixer_buses.h"
+#include "fx_slot_profile.h"
 #include "fx_own.h"
 #include <math.h>
 #include <stdlib.h>
@@ -187,7 +188,15 @@ enum mixer_bus_result mixer_buses_begin(struct mixer_buses*b,unsigned frames)
     if(b->state==1)return MIXER_BUS_STATE;
     accept_update(b);
     b->frames=frames;b->state=1;b->fault=MIXER_BUS_OK;b->synth_solo=b->synth_previous=0;
-    memset(b->pcm,0,(size_t)b->max_frames*20*sizeof(float));return MIXER_BUS_OK;
+    /* MIX-OPT1: clear only the current frame span of each plane. */
+    if(frames==b->max_frames){
+        memset(b->pcm,0,(size_t)b->max_frames*20*sizeof(float));
+    }else{
+        for(unsigned plane=0;plane<20;++plane)
+            memset(b->pcm+(size_t)plane*b->max_frames,0,
+                   (size_t)frames*sizeof(float));
+    }
+    return MIXER_BUS_OK;
 }
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*left,const float*right,unsigned channels,unsigned clear)
 {
@@ -321,14 +330,23 @@ static void monitor_stage(void*user,const float*pcm,size_t frames,int after,floa
 static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
 {
     float*l=channel(b,bus,0),*r=channel(b,bus,1);
-    if(b->fx[fx]){
+    /* MIX-OPT3: avoid PCM conversion for stable empty FX. */
+    unsigned key=atomic_load_explicit(&b->monitor,memory_order_relaxed);
+    int monitored=key&&((key-1)/FX_CHAIN_MAX)==fx;
+
+    if(!key)b->monitor_key=0;
+
+    if(b->fx[fx]&&
+       (monitored||!fx_exchange_empty_audio(b->fx[fx]))){
         for(unsigned i=0;i<b->frames;++i){b->scratch[i*2]=l[i];b->scratch[i*2+1]=r[i];}
         const struct mixer_buses*source=b->key_source?b->key_source:b;
         const float*keys[FX_SIDECHAIN_KEYS]={0};
         if(source->frames==b->frames&&(source==b||source->state==2))
             for(unsigned i=0;i<FX_SIDECHAIN_KEYS;++i)keys[i]=source->keys+(size_t)i*source->max_frames;
-        unsigned key=atomic_load_explicit(&b->monitor,memory_order_relaxed);
-        if(key&&((key-1)/FX_CHAIN_MAX)==fx){
+#ifdef MPC_AUDIO_DSP_PROFILE
+        unsigned previous_fx_scope=am_fx_profile_scope?am_fx_profile_scope(fx+1):0;
+#endif
+        if(monitored){
             unsigned slot=(key-1)%FX_CHAIN_MAX;
             if(key!=b->monitor_key){
                 b->monitor_key=key;b->monitor_frames=0;
@@ -355,6 +373,9 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
             if(!key)b->monitor_key=0;
             fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,0,NULL,NULL,keys);
         }
+#ifdef MPC_AUDIO_DSP_PROFILE
+        if(am_fx_profile_scope)am_fx_profile_scope(previous_fx_scope);
+#endif
         for(unsigned i=0;i<b->frames;++i){l[i]=b->scratch[i*2];r[i]=b->scratch[i*2+1];}
     }
     for(unsigned i=0;i<b->frames;++i){

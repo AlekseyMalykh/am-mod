@@ -43,7 +43,7 @@ unsigned step_native_transport_playing(void){return tr==3;}
 int64_t step_native_arrange_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
 static int64_t requested_render_from,requested_render_to;
 static unsigned continue_requests;static int64_t continue_offset,continue_span;
-int step_native_arrange_continue(int64_t offset,int64_t span){assert(offset>0&&offset<span);++continue_requests;continue_offset=offset;continue_span=span;tr=3;return 1;}
+int step_native_arrange_continue(int64_t offset,int64_t span){assert(offset>0&&offset<span);++continue_requests;continue_offset=offset;continue_span=span;if(!defer_play_clock)tr=3;return 1;}
 void step_native_arrange_continue_cancel(void){}
 void step_native_set_render_from(int64_t from){requested_render_from=from;}
 void step_native_set_render_range(int64_t from,int64_t to){assert(from>=0&&(to==0||to>from));requested_render_from=from;requested_render_to=to;}

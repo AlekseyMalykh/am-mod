@@ -29,6 +29,12 @@ int am_sampler_native_bind_registry(
 
 int am_sampler_native_unbind_registry(void);
 
+/* Emergency detach only after ownership fault.
+ * Does not release native voices or clear the fault.
+ */
+int am_sampler_native_abandon_registry(void);
+
+
 int am_sampler_native_lookup(
     uintptr_t voice,
     am_sampler_registry_entry*
@@ -37,6 +43,46 @@ int am_sampler_native_lookup(
 int am_sampler_ownership_arm(void);
 void am_sampler_ownership_disarm(void);
 int am_sampler_ownership_valid(void);
+
+/* Necessary dispatch condition, not a complete
+ * native object lifetime guarantee.
+ */
+int am_sampler_native_dispatch_permitted(void);
+
+/* Collect newly initialized and registered live voices.
+ *
+ * Caller must provide a serialized synchronous dispatch
+ * scope with no unrelated voice creation.
+ *
+ * Output contains value tokens, not lifetime leases.
+ * Failure may return partially collected tokens.
+ */
+
+int am_sampler_native_epoch_valid(uint64_t epoch);
+
+
+int am_sampler_native_token_valid(
+    const am_sampler_registry_entry*
+);
+
+/* Only under the serialized owner and verified lifetime lease.
+ * A generation window identifies voices created by a synchronous,
+ * exclusive trigger. It is not proof of native lifetime.
+ */
+int am_sampler_native_generation(uint64_t epoch, uint64_t* out);
+/* 1: complete token, 0: empty window, -1: untrusted/incomplete. */
+int am_sampler_native_window_next(uint64_t epoch, uint64_t after,
+    uint64_t through, am_sampler_registry_entry* out);
+
+int am_sampler_native_capture_begin(void);
+
+int am_sampler_native_capture_end(
+    am_sampler_registry_entry*,
+    size_t capacity,
+    size_t* count
+);
+
+
 uint64_t am_sampler_ownership_violations(void);
 
 void am_sampler_init_seen(void* voice);

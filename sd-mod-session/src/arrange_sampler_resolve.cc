@@ -18,6 +18,83 @@ static T native_field(
     return value;
 }
 
+
+bool arrange_sampler_resolve_track(
+    std::uintptr_t image,
+    void* engine,
+    const InstrumentTarget& target,
+    std::uint64_t epoch,
+    SamplerResolvedTrack& out
+){
+    out=SamplerResolvedTrack{};
+
+    if(!image || !engine || !epoch ||
+       target.synth_track ||
+       target.program_key.empty())
+        return false;
+
+    void* things=native_field<void*>(
+        engine,0x3c0
+    );
+
+    if(!things)
+        return false;
+
+    void* program=native_field<void*>(
+        things,0xb8
+    );
+
+    void* track=native_field<void*>(
+        things,0x140
+    );
+
+    if(!program || !track)
+        return false;
+
+    if(native_field<void*>(
+        track,0xbb8
+    )!=program)
+        return false;
+
+    SamplerResolvedPad pad;
+
+    if(!arrange_sampler_resolve_pad(
+        image,program,target,epoch,pad
+    ))
+        return false;
+
+    SamplerResolvedTrack resolved;
+
+    resolved.engine=engine;
+    resolved.things=things;
+    resolved.track=track;
+    resolved.output=
+        static_cast<char*>(track)+0x228;
+
+    resolved.pad=pad;
+
+    out=resolved;
+
+    return true;
+}
+
+bool arrange_sampler_resolve_explicit_track(
+    std::uintptr_t image, void* engine, void* track, void* program,
+    const InstrumentTarget& target, std::uint64_t epoch,
+    SamplerResolvedTrack& out){
+    out=SamplerResolvedTrack{};
+    if(!image || !engine || !track || !program || !epoch ||
+       target.synth_track || target.program_key.empty()) return false;
+    if(native_field<void*>(track,0xbb8)!=program) return false;
+    SamplerResolvedPad pad{};
+    if(!arrange_sampler_resolve_pad(image,program,target,epoch,pad)) return false;
+    out.engine=engine;
+    out.track=track;
+    out.output=static_cast<char*>(track)+0x228;
+    out.pad=pad;
+    return true;
+}
+
 bool arrange_sampler_resolve_pad(
     std::uintptr_t image,
     void* program,

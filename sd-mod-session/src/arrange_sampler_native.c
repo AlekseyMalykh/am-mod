@@ -102,8 +102,24 @@ static _Atomic uint64_t ownership_owner;
 static _Atomic uint64_t ownership_violations;
 static _Atomic unsigned ownership_fault;
 
+static _Thread_local unsigned capture_active;
+static _Thread_local uint64_t capture_generation;
+static _Thread_local uint64_t capture_epoch;
+static _Thread_local am_sampler_registry* capture_registry;
+
+
 extern int voice_guard_audio_owned(void)
     __attribute__((weak));
+
+
+extern int voice_guard_strict_enabled(void)
+    __attribute__((weak));
+
+int am_sampler_native_dispatch_permitted(void){
+    return voice_guard_strict_enabled &&
+           voice_guard_strict_enabled() &&
+           am_sampler_ownership_valid();
+}
 
 static int protected_live_context(void){
     return render_context==1 &&
@@ -175,6 +191,9 @@ int am_sampler_native_bind_registry(
 }
 
 int am_sampler_native_unbind_registry(void){
+    if(capture_active)
+        return 0;
+
     if(!native_registry)
         return 1;
 
@@ -189,6 +208,40 @@ int am_sampler_native_unbind_registry(void){
     return 1;
 }
 
+
+/* Emergency detach after ownership failure.
+ *
+ * Does not dereference native voices.
+ * Does not release native voices.
+ * Does not restore dispatch permission.
+ * Caller-owned registry storage remains unchanged.
+ */
+int am_sampler_native_abandon_registry(void){
+    if(!protected_live_context())
+        return 0;
+
+    if(atomic_load_explicit(
+        &ownership_owner,memory_order_acquire
+    )!=current_thread())
+        return 0;
+
+    if(!atomic_load_explicit(
+        &ownership_fault,memory_order_acquire
+    ))
+        return 0;
+
+    capture_active=0;
+    capture_registry=NULL;
+    native_registry=NULL;
+
+    atomic_store_explicit(
+        &ownership_owner,0,
+        memory_order_release
+    );
+
+    return 1;
+}
+
 int am_sampler_native_lookup(
     uintptr_t voice,
     am_sampler_registry_entry* out
@@ -200,6 +253,126 @@ int am_sampler_native_lookup(
     return am_sampler_registry_lookup(
         native_registry,voice,out
     );
+}
+
+
+
+int am_sampler_native_epoch_valid(uint64_t epoch){
+    return epoch &&
+           am_sampler_native_dispatch_permitted() &&
+           native_registry &&
+           native_registry->epoch==epoch;
+}
+
+
+/* Validate the exact token without dereferencing Voice.
+ * This is not a native object lifetime lease.
+ */
+int am_sampler_native_token_valid(
+    const am_sampler_registry_entry* token
+){
+    if(!token ||
+       !am_sampler_native_epoch_valid(token->epoch))
+        return 0;
+
+    return am_sampler_registry_valid(
+        native_registry,
+        token->voice,
+        token->owner,
+        token->generation,
+        token->epoch
+    );
+}
+
+int am_sampler_native_generation(uint64_t epoch, uint64_t* out){
+    if(!out || capture_active || !am_sampler_native_epoch_valid(epoch))
+        return 0;
+    *out=native_registry->generation;
+    return 1;
+}
+
+int am_sampler_native_window_next(uint64_t epoch, uint64_t after,
+    uint64_t through, am_sampler_registry_entry* out){
+    if(!out || capture_active || after>through ||
+       !am_sampler_native_epoch_valid(epoch) ||
+       through>native_registry->generation)
+        return -1;
+    int found=0;
+    for(size_t i=0;i<native_registry->count;++i){
+        const am_sampler_registry_entry e=native_registry->entries[i];
+        if(e.generation<=after || e.generation>through) continue;
+        if(!e.owner || !e.voice || e.epoch!=epoch) return -1;
+        if(!found || e.generation<out->generation){
+            *out=e;
+            found=1;
+        }
+    }
+    return found;
+}
+
+int am_sampler_native_capture_begin(void){
+    if(capture_active ||
+       !native_registry ||
+       !am_sampler_native_dispatch_permitted())
+        return 0;
+
+    capture_registry=native_registry;
+    capture_generation=native_registry->generation;
+    capture_epoch=native_registry->epoch;
+    capture_active=1;
+
+    return 1;
+}
+
+int am_sampler_native_capture_end(
+    am_sampler_registry_entry* out,
+    size_t capacity,
+    size_t* count
+){
+    if(!capture_active)
+        return 0;
+
+    capture_active=0;
+
+    am_sampler_registry* registry=capture_registry;
+    capture_registry=NULL;
+
+    if(!count)
+        return 0;
+
+    *count=0;
+
+    if(!out || !capacity ||
+       !am_sampler_native_dispatch_permitted() ||
+       !native_registry ||
+       native_registry!=registry ||
+       registry->epoch!=capture_epoch)
+        return 0;
+
+    int complete=1;
+
+    for(size_t i=0;i<registry->count;++i){
+        const am_sampler_registry_entry e=
+            registry->entries[i];
+
+        if(e.generation<=capture_generation)
+            continue;
+
+        if(!e.owner || !e.voice ||
+           e.epoch!=capture_epoch){
+            complete=0;
+            continue;
+        }
+
+        if(*count>=capacity){
+            complete=0;
+            continue;
+        }
+
+        out[(*count)++]=e;
+    }
+
+    return complete;
 }
 
 static void registry_fault(void){

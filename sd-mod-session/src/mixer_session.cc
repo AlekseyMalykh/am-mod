@@ -1,5 +1,28 @@
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+#include "arrange_sampler_native.h"
+#endif
+
 #include "mixer_route_native.h"
+#include "fx_slot_profile.h"
 #pragma weak mixer_live_native_budget
+extern "C" void mixer_live_route_diag_read(uint64_t out[6])
+    __attribute__((weak));
+
+extern "C" void usb_audio_diag_read(uint64_t out[9])
+    __attribute__((weak));
+
+extern "C" void usb_audio_alsa_diag_read(uint64_t out[11])
+    __attribute__((weak));
+
+extern "C" int mixer_live_mix_profile_read(uint64_t out[17])
+    __attribute__((weak));
+
+extern "C" int mixer_live_synth_profile_read(uint64_t out[8])
+    __attribute__((weak));
+
+extern "C" int mixer_live_profile_read(uint64_t out[9])
+    __attribute__((weak));
+
 #include "mixer_session.h"
 #include "mixer_archive.h"
 extern "C" int input_fx_monitor(unsigned,struct mixer_fx_monitor*) __attribute__((weak));
@@ -110,7 +133,268 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
         if(mixer_live_native_budget&&ms-last_ms>=3000&&lines<200){last_ms=ms;uint64_t d[8];mixer_live_native_budget(d);
             if(d[0]>last_blocks){++lines;double mean=(double)(d[1]-last_ns)/(double)(d[0]-last_blocks)/1000.;
                 std::fprintf(stderr,"AUDIO_RENDER_PERF blocks=%llu mean_us=%.2f max_us=%.2f last_budget_us=%.2f late_delta=%llu late_total=%llu worst_load_pct=%.1f frames=%llu invalid=%llu\n",(unsigned long long)d[0],mean,d[2]/1000.,d[4]/1000.,(unsigned long long)(d[3]-last_late),(unsigned long long)d[3],d[5]/10.,(unsigned long long)d[6],(unsigned long long)d[7]);
-                last_blocks=d[0];last_ns=d[1];last_late=d[3];}
+
+                if(mixer_live_profile_read){
+                    static uint64_t previous[9];
+                    uint64_t perf[9];
+
+                    if(mixer_live_profile_read(perf)&&
+                       perf[0]>previous[0]){
+
+                        double count=(double)(
+                            perf[0]-previous[0]);
+
+                        double mean[4];
+
+                        for(unsigned i=0;i<4;++i)
+                            mean[i]=(double)(
+                                perf[i+1]-previous[i+1]
+                            )/count/1000.;
+
+                        std::fprintf(stderr,
+                            "AUDIO_DSP_PROFILE blocks=%llu "
+                            "shadow_us=%.2f engine_us=%.2f "
+                            "usb_us=%.2f binding_us=%.2f "
+                            "shadow_max_us=%.2f engine_max_us=%.2f "
+                            "usb_max_us=%.2f binding_max_us=%.2f\n",
+                            (unsigned long long)perf[0],
+                            mean[0],mean[1],mean[2],mean[3],
+                            perf[5]/1000.,perf[6]/1000.,
+                            perf[7]/1000.,perf[8]/1000.);
+
+                        for(unsigned i=0;i<9;++i)
+                            previous[i]=perf[i];
+                    }
+                }
+
+
+                if(mixer_live_synth_profile_read){
+                    static uint64_t synth_previous[8];
+                    uint64_t sp[8];
+
+                    if(mixer_live_synth_profile_read(sp)&&
+                       sp[0]>synth_previous[0]){
+
+                        double count=(double)(
+                            sp[0]-synth_previous[0]);
+
+                        std::fprintf(stderr,
+                            "AUDIO_SYNTH_PROFILE blocks=%llu "
+                            "gen_us=%.2f fx_us=%.2f "
+                            "gen_max_us=%.2f fx_max_us=%.2f "
+                            "renders_delta=%llu fx_calls_delta=%llu "
+                            "failures_delta=%llu failures_total=%llu\n",
+                            (unsigned long long)sp[0],
+                            (sp[1]-synth_previous[1])/count/1000.,
+                            (sp[2]-synth_previous[2])/count/1000.,
+                            sp[3]/1000.,sp[4]/1000.,
+                            (unsigned long long)(sp[5]-synth_previous[5]),
+                            (unsigned long long)(sp[6]-synth_previous[6]),
+                            (unsigned long long)(sp[7]-synth_previous[7]),
+                            (unsigned long long)sp[7]);
+
+                        for(unsigned i=0;i<8;++i)
+                            synth_previous[i]=sp[i];
+                    }
+                }
+
+
+                if(mixer_live_mix_profile_read){
+                    static uint64_t prev[17];
+                    uint64_t mp[17];
+
+                    if(mixer_live_mix_profile_read(mp)&&
+                       mp[0]>prev[0]){
+
+                        double count=(double)(mp[0]-prev[0]);
+                        double mean[4];
+
+                        for(unsigned i=0;i<4;++i)
+                            mean[i]=(mp[1+i]-prev[1+i])
+                                /count/1000.;
+
+                        std::fprintf(stderr,
+                            "AUDIO_MIX_PROFILE blocks=%llu "
+                            "arrange_us=%.2f source_us=%.2f "
+                            "track_mix_us=%.2f master_mix_us=%.2f "
+                            "arrange_max_us=%.2f source_max_us=%.2f "
+                            "track_max_us=%.2f master_max_us=%.2f\n",
+                            (unsigned long long)mp[0],
+                            mean[0],mean[1],mean[2],mean[3],
+                            mp[5]/1000.,mp[6]/1000.,
+                            mp[7]/1000.,mp[8]/1000.);
+
+                        std::fprintf(stderr,
+                            "AUDIO_MIX_COUNTS blocks=%llu "
+                            "arrange_calls=%llu source_calls=%llu "
+                            "track_calls=%llu master_calls=%llu "
+                            "arrange_fail=%llu source_fail=%llu "
+                            "track_fail=%llu master_fail=%llu\n",
+                            (unsigned long long)mp[0],
+                            (unsigned long long)(mp[9]-prev[9]),
+                            (unsigned long long)(mp[10]-prev[10]),
+                            (unsigned long long)(mp[11]-prev[11]),
+                            (unsigned long long)(mp[12]-prev[12]),
+                            (unsigned long long)(mp[13]-prev[13]),
+                            (unsigned long long)(mp[14]-prev[14]),
+                            (unsigned long long)(mp[15]-prev[15]),
+                            (unsigned long long)(mp[16]-prev[16]));
+
+                        for(unsigned i=0;i<17;++i)
+                            prev[i]=mp[i];
+                    }
+                }
+
+
+#ifdef MPC_AUDIO_DSP_PROFILE
+                if(am_fx_profile_read){
+                    static uint64_t old_fx[AM_FX_PROFILE_SLOTS][7],old_dropped;
+                    for(unsigned i=0;i<AM_FX_PROFILE_SLOTS;++i){
+                        uint64_t row[7];if(!am_fx_profile_read(i,row))continue;
+                        uint64_t*prev=old_fx[i];
+                        uint64_t calls=row[1]-prev[1];if(!calls)continue;
+                        uint64_t silent=row[3]-prev[3];
+                        std::fprintf(stderr,"AUDIO_FX_PROFILE blocks=%llu bus=%u slot=%u kind=%u id=%08x sample_calls=%llu frames=%llu silent_calls=%llu mean_us=%.2f silent_mean_us=%.2f max_us=%.2f\n",
+                            (unsigned long long)d[0],(unsigned)(row[0]>>40)-1,(unsigned)((row[0]>>36)&15),(unsigned)((row[0]>>32)&15),(unsigned)row[0],
+                            (unsigned long long)calls,(unsigned long long)(row[2]-prev[2]),(unsigned long long)silent,
+                            (row[4]-prev[4])/(double)calls/1000.,silent?(row[5]-prev[5])/(double)silent/1000.:0.,row[6]/1000.);
+                        for(unsigned j=0;j<7;++j)prev[j]=row[j];
+                    }
+                    if(am_fx_profile_dropped){uint64_t dropped=am_fx_profile_dropped();if(dropped!=old_dropped){
+                        std::fprintf(stderr,"AUDIO_FX_PROFILE_DROPPED total=%llu\n",(unsigned long long)dropped);old_dropped=dropped;}}
+                }
+#endif
+
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+                {
+                    am_sampler_native_stats ns{};
+                    am_sampler_native_read(&ns);
+
+                    std::fprintf(stderr,
+                        "ARRANGE_NATIVE_SAMPLER blocks=%llu "
+                        "init=%llu register=%llu retire=%llu "
+                        "invalid=%llu threads=%llu "
+                        "live_thread=%llu thread_changes=%llu "
+                        "live_init=%llu live_register=%llu live_retire=%llu "
+                        "offline_init=%llu offline_register=%llu offline_retire=%llu "
+                        "other_init=%llu other_register=%llu other_retire=%llu\n",
+                        (unsigned long long)ns.live_blocks,
+                        (unsigned long long)ns.initialized,
+                        (unsigned long long)ns.registered,
+                        (unsigned long long)ns.retired,
+                        (unsigned long long)ns.invalid,
+                        (unsigned long long)ns.threads_seen,
+                        (unsigned long long)ns.live_thread,
+                        (unsigned long long)ns.live_thread_changes,
+                        (unsigned long long)ns.live_init,
+                        (unsigned long long)ns.live_register,
+                        (unsigned long long)ns.live_retire,
+                        (unsigned long long)ns.offline_init,
+                        (unsigned long long)ns.offline_register,
+                        (unsigned long long)ns.offline_retire,
+                        (unsigned long long)ns.other_init,
+                        (unsigned long long)ns.other_register,
+                        (unsigned long long)ns.other_retire);
+                }
+#endif
+
+                if(usb_audio_diag_read&&usb_audio_alsa_diag_read){
+                    static uint64_t old_ring[9],old_alsa[11];
+                    uint64_t ring[9],alsa[11];
+                    uint64_t rd[9],ad[11];
+
+                    usb_audio_diag_read(ring);
+                    usb_audio_alsa_diag_read(alsa);
+
+                    bool changed=false;
+
+                    for(unsigned i=0;i<9;++i){
+                        rd[i]=ring[i]-old_ring[i];
+                        old_ring[i]=ring[i];
+                        changed|=rd[i]!=0;
+                    }
+
+                    for(unsigned i=0;i<11;++i){
+                        ad[i]=alsa[i]-old_alsa[i];
+                        old_alsa[i]=alsa[i];
+                        changed|=ad[i]!=0;
+                    }
+
+                    if(changed){
+                        std::fprintf(stderr,
+                            "AUDIO_USB_RING blocks=%llu "
+                            "resets=%llu gen_drops=%llu "
+                            "gen_frames=%llu invalid=%llu "
+                            "overflow=%llu overflow_frames=%llu "
+                            "published=%llu consumer_resets=%llu "
+                            "consumed=%llu\n",
+                            (unsigned long long)d[0],
+                            (unsigned long long)rd[0],
+                            (unsigned long long)rd[1],
+                            (unsigned long long)rd[2],
+                            (unsigned long long)rd[3],
+                            (unsigned long long)rd[4],
+                            (unsigned long long)rd[5],
+                            (unsigned long long)rd[6],
+                            (unsigned long long)rd[7],
+                            (unsigned long long)rd[8]);
+
+                        std::fprintf(stderr,
+                            "AUDIO_USB_ALSA blocks=%llu "
+                            "invalid=%llu writes=%llu requested=%llu "
+                            "underruns=%llu missing=%llu accepted=%llu "
+                            "partial=%llu epipe=%llu eagain=%llu "
+                            "other_errors=%llu fallback_frames=%llu\n",
+                            (unsigned long long)d[0],
+                            (unsigned long long)ad[0],
+                            (unsigned long long)ad[1],
+                            (unsigned long long)ad[2],
+                            (unsigned long long)ad[3],
+                            (unsigned long long)ad[4],
+                            (unsigned long long)ad[5],
+                            (unsigned long long)ad[6],
+                            (unsigned long long)ad[7],
+                            (unsigned long long)ad[8],
+                            (unsigned long long)ad[9],
+                            (unsigned long long)ad[10]);
+                    }
+                }
+
+
+                if(mixer_live_route_diag_read){
+                    static uint64_t previous_route[6];
+                    uint64_t route[6],delta[6];
+
+                    mixer_live_route_diag_read(route);
+
+                    for(unsigned i=0;i<6;++i){
+                        delta[i]=route[i]-previous_route[i];
+                        previous_route[i]=route[i];
+                    }
+
+                    std::fprintf(stderr,
+                        "AUDIO_ROUTE_DIAG blocks=%llu "
+                        "applied=%llu passthrough=%llu "
+                        "recovered=%llu invalid=%llu "
+                        "program_missing=%llu master_failed=%llu "
+                        "last_reject=%u last_recover=%u\n",
+                        (unsigned long long)d[0],
+                        (unsigned long long)delta[0],
+                        (unsigned long long)delta[1],
+                        (unsigned long long)delta[2],
+                        (unsigned long long)delta[3],
+                        (unsigned long long)delta[4],
+                        (unsigned long long)delta[5],
+                        mixer_route_last_reject(),
+                        mixer_route_last_recover());
+                }
+
+                last_blocks=d[0];last_ns=d[1];last_late=d[3];
+
+
+
+
+}
         }
     }
     mixer_meter_snapshot meter;

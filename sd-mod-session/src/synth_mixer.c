@@ -1,4 +1,5 @@
 #include "synth_mixer.h"
+#include "audio_dsp_profile.h"
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -65,12 +66,23 @@ int am_synth_mixer_update_committed(struct am_synth_mixer*s,const struct am_synt
 int am_synth_mixer_ready(const struct am_synth_mixer*s){return s&&s->desired&&s->desired->serial==atomic_load_explicit(&s->applied,memory_order_acquire);}
 void am_synth_mixer_collect(struct am_synth_mixer*s){if(s)release(atomic_exchange_explicit(&s->retired,NULL,memory_order_acquire));}
 void am_synth_mixer_destroy(struct am_synth_mixer*s){if(!s)return;release(s->desired);release(s->active);release(s->old);release(atomic_load(&s->pending));release(atomic_load(&s->retired));free(s->scratch);free(s);}
-struct render {struct am_synth_mixer*s;unsigned frames;uint64_t epoch;am_synth_track_emit emit;void*user;unsigned seen,old_seen;am_synth_mixer_gate gate;void*gate_user;};
+struct render {struct am_synth_mixer*s;unsigned frames;uint64_t epoch;am_synth_track_emit emit;void*user;unsigned seen,old_seen;am_synth_mixer_gate gate;void*gate_user;int offline;};
 static int process(struct render*r,struct entry*a,struct entry*b,const float*l,const float*right){
  struct am_synth_mixer*s=r->s;unsigned n=r->frames;float*wet=s->scratch,*old=wet+2*s->capacity,*out_l=old+2*s->capacity,*out_r=out_l+s->capacity;
- for(unsigned i=0;i<n;++i){wet[2*i]=l?l[i]:0;wet[2*i+1]=right?right[i]:0;old[2*i]=wet[2*i];old[2*i+1]=wet[2*i+1];}
- if(a&&a->fx->program)fx_program_process(a->fx->program,wet,n);
- if(b&&(!a||b->fx!=a->fx)&&b->fx->program)fx_program_process(b->fx->program,old,n);
+ /* MIX-OPT2: old PCM is needed only during a bank transition. */
+ for(unsigned i=0;i<n;++i){wet[2*i]=l?l[i]:0;wet[2*i+1]=right?right[i]:0;}
+ if(b&&(!a||b->fx!=a->fx))
+     memcpy(old,wet,(size_t)n*2*sizeof(float));
+ if(a&&a->fx->program){
+    uint64_t dsp_start=r->offline?0:am_dsp_begin();
+    fx_program_process(a->fx->program,wet,n);
+    am_dsp_end(AM_DSP_SYNTH_FX,dsp_start);
+ }
+ if(b&&(!a||b->fx!=a->fx)&&b->fx->program){
+    uint64_t dsp_start=r->offline?0:am_dsp_begin();
+    fx_program_process(b->fx->program,old,n);
+    am_dsp_end(AM_DSP_SYNTH_FX,dsp_start);
+ }
  if(b&&a&&b->fx==a->fx)memcpy(old,wet,(size_t)n*2*sizeof(float));
  int moved=a&&b&&a->output!=b->output;
  if(a){for(unsigned i=0;i<n;++i){float t=b&&s->old?fminf(1.f,(float)(s->fade+i+1)/s->total):1;
@@ -106,10 +118,16 @@ void am_synth_mixer_begin(struct am_synth_mixer*s,int offline,unsigned*current,u
  *position=s->fade;*total=s->old?s->total:0;
 }
 int am_synth_mixer_render_gated(struct am_synth_mixer*s,unsigned frames,int offline,am_synth_track_emit emit,void*user,am_synth_mixer_gate gate,void*gate_user){
- if(!s||!frames||frames>s->capacity||!emit)return 0;
- if(atomic_flag_test_and_set_explicit(&s->rendering,memory_order_acquire))return 0;
+ if(!s||!frames||frames>s->capacity||!emit){
+    if(!offline)am_dsp_failure();
+    return 0;
+ }
+ if(atomic_flag_test_and_set_explicit(&s->rendering,memory_order_acquire)){
+    if(!offline)am_dsp_failure();
+    return 0;
+ }
  if(!s->begun){unsigned a,b,c,d;am_synth_mixer_begin(s,offline,&a,&b,&c,&d);}s->begun=0;
- struct render r={s,frames,am_synth_tracks_audio_epoch(offline),emit,user,0,0,gate,gate_user};
+ struct render r={s,frames,am_synth_tracks_audio_epoch(offline),emit,user,0,0,gate,gate_user,offline};
  int ok=am_synth_tracks_render_channels(frames,offline,input,&r);
  /* FX tails continue when the last voice of an extant instrument ends. Deleted
   * instruments may fade out only within the SAME project, never across Load. */
@@ -118,6 +136,7 @@ int am_synth_mixer_render_gated(struct am_synth_mixer*s,unsigned frames,int offl
  }
  if(ok&&s->old){s->fade+=frames;if(s->fade>=s->total){atomic_store_explicit(&s->retired,s->old,memory_order_release);s->old=NULL;}}
  if(ok&&!s->old&&s->active)atomic_store_explicit(&s->applied,s->active->serial,memory_order_release);
+ if(!ok&&!offline)am_dsp_failure();
  atomic_flag_clear_explicit(&s->rendering,memory_order_release);return ok;
 }
 

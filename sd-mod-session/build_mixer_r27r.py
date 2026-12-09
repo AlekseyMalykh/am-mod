@@ -52,6 +52,18 @@ pad_midi_probe = os.environ.get('AM_MOD_PAD_MIDI_VM_PROBE') == '1'
 synth_native_trial = os.environ.get('AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL') == '1'
 pattern_source_trial = os.environ.get('AM_MOD_PATTERN_SOURCE_TRIAL') == '1'
 pattern_tools_trial = os.environ.get('AM_MOD_PATTERN_TOOLS_TRIAL') == '1'
+shadow_trial = os.environ.get('AM_MOD_ARRANGE_SHADOW_TRIAL') == '1'
+native_sampler_trial = os.environ.get('AM_MOD_ARRANGE_NATIVE_SAMPLER_TRIAL') == '1'
+audio_dsp_profile = os.environ.get('AM_MOD_AUDIO_DSP_PROFILE') == '1'
+assert not shadow_trial or (arrange_pcm_trial and pattern_tools_trial), 'Shadow transport requires Arrange PCM and Pattern Store'
+if shadow_trial:sources += ['src/arrange_frame_bridge.c','src/arrange_frame_shadow.c']
+if native_sampler_trial:
+    sources += [
+        'src/arrange_sampler_native.c',
+        'src/arrange_sampler_native_abi.S',
+        'src/arrange_sampler_registry.c',
+        'src/arrange_sampler_adapter.cc'
+    ]
 synth_channels_trial = os.environ.get('AM_MOD_SYNTH_CHANNELS_TRIAL') == '1'
 assert not synth_channels_trial or (pad_midi_trial and arrange_pcm_trial and pattern_tools_trial), 'Synth channels require the instrument Store and PCM mixer'
 if synth_channels_trial:sources += ['src/synth_mixer.c']
@@ -90,6 +102,12 @@ common = ['-O2', '-g', '-fPIC', '-Wall', '-Wextra', '-Werror', '-Ibuild',
           '-mbranch-protection=standard']
 if os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0':common.append('-DMPC_MIDI_EVENTS=1')
 if arrange_pcm_trial:common.append('-DMPC_ARRANGE_PCM_TRIAL=1')
+if shadow_trial:common.append('-DMPC_ARRANGE_SHADOW_TRIAL=1')
+if native_sampler_trial:
+    common.append('-DMPC_ARRANGE_NATIVE_SAMPLER_TRIAL=1')
+if audio_dsp_profile:common.append('-DMPC_AUDIO_DSP_PROFILE=1')
+hashes['src/audio_dsp_profile.h']=sha((R/'src/audio_dsp_profile.h').read_bytes())
+hashes['src/fx_slot_profile.h']=sha((R/'src/fx_slot_profile.h').read_bytes())
 if multi_input_trial:
     common.append('-DMPC_MULTI_INPUT_STAGE1=1')
     hashes['src/source_channel.h']=sha((R/'src/source_channel.h').read_bytes())

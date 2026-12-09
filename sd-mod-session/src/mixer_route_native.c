@@ -1,4 +1,5 @@
 #include "mixer_route_native.h"
+#include "audio_dsp_profile.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
 #include "sample_record.h"
 extern int mixer_live_native_input_position(void*) __attribute__((weak));
@@ -188,6 +189,22 @@ static void recover_at(struct mixer_route_native*a,unsigned why)
     a->forwarding=1;a->disabled=1;a->result=MIXER_ROUTE_RECOVERED;
 }
 #define recover(a) recover_at((a),__LINE__)
+static enum mixer_bus_result profile_track_finish(
+    struct mixer_buses*b)
+{
+    uint64_t start=am_dsp_begin();
+
+    enum mixer_bus_result result=
+        mixer_buses_finish(b,NULL,0);
+
+    am_dsp_end(AM_DSP_TRACK_MIX,start);
+
+    if(result!=MIXER_BUS_OK)
+        am_dsp_stage_failure(AM_DSP_TRACK_MIX);
+
+    return result;
+}
+
 enum mixer_route_result mixer_route_render(struct mixer_route_native*a,void*program,void*clock,unsigned frames)
 {
     if(!a)return MIXER_ROUTE_INVALID;
@@ -210,7 +227,7 @@ enum mixer_route_result mixer_route_render(struct mixer_route_native*a,void*prog
     if(!a->flushed){
         if(!a->captured){a->disabled=1;a->result=MIXER_ROUTE_PASSTHROUGH;}
         else if(!a->forwarding)recover(a);
-        mixer_buses_finish(a->buses,NULL,0);
+        profile_track_finish(a->buses);
     }
     return a->result;
 }
@@ -265,7 +282,7 @@ void mixer_route_stage(const struct mixer_route_ops*ops,void*processor,void*buff
     if(a&&processor==(char*)a->program+0x78&&!a->flushed){
         if(!a->forwarding&&(buffer!=a->main||frames!=a->frames||stage!=1||a->captured!=a->count))recover(a);
         if(!a->forwarding&&a->sources&&!a->sources(a->source_user,a->buses,frames))recover(a);
-        enum mixer_bus_result error=mixer_buses_finish(a->buses,NULL,0);
+        enum mixer_bus_result error=profile_track_finish(a->buses);
 #ifdef MPC_MULTI_INPUT_STAGE3
         if(sample_record_audio_matches(a->buses)){
         if(!a->forwarding&&error==MIXER_BUS_OK){for(unsigned output=0;output<=8;++output){struct mixer_pcm_view tap;if(mixer_buses_view(a->buses,output?output-1:8,&tap))sample_record_audio_track(output,tap.channel[0],tap.channel[1]);}}

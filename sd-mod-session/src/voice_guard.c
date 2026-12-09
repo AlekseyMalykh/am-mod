@@ -28,7 +28,44 @@ extern float workflow_main_output_gain(void) __attribute__((weak));
 #define F(p,o,T) (*(T*)((char*)(p)+(o)))
 static uintptr_t image,release_original;
 static pthread_mutex_t render_lock;
+static _Thread_local unsigned audio_owner_depth;
+
+
+int voice_guard_strict_enabled(void){
+#ifdef MPC_ARRANGE_STRICT_VOICE_GUARD
+    return image!=0;
+#else
+    return 0;
+#endif
+}
+
+int voice_guard_audio_owned(void){
+    return audio_owner_depth!=0;
+}
 static _Atomic unsigned guard_stats[3];
+
+/* Monotonic invalidation generation.
+ * Detects loss of render serialization.
+ * This is not a native object lifetime lease.
+ */
+static _Atomic uint64_t lifetime_generation;
+static _Atomic unsigned lifetime_unsafe_active;
+
+unsigned voice_guard_lifetime_unsafe_active(void){
+    return atomic_load_explicit(
+        &lifetime_unsafe_active,
+        memory_order_acquire
+    );
+}
+
+
+uint64_t voice_guard_lifetime_generation(void){
+    return atomic_load_explicit(
+        &lifetime_generation,
+        memory_order_acquire
+    );
+}
+
 extern int song_ui_arrange_recording(void) __attribute__((weak));
 /* Preserve the native metronome's Off/Record/Play/Both, sound, rate, output,
  * volume and count-in. Only its record gate knows about the custom recorder. */
@@ -38,6 +75,10 @@ static void metronome_render(void*m,unsigned offset,void*transport,void*bar,unsi
 }
 static void *audio_render(void *engine,void *a,void *b){
     pthread_mutex_lock(&render_lock);
+    ++audio_owner_depth;
+
+
+
 #ifdef MPC_REAR_ROUTING
     void *r=rear_native_process(engine,a,b,(rear_render_fn)(image+0x18d7630));
 #else
@@ -45,15 +86,46 @@ static void *audio_render(void *engine,void *a,void *b){
 #endif
     if(record_count_in_render&&b){int channels=F(b,0,int),frames=F(b,4,int);float**pcm=F(b,0x10,float**);
         if(channels>=2&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&pcm[1]&&record_count_in_render(pcm[0],pcm[1],(unsigned)frames,44100,workflow_main_output_gain?workflow_main_output_gain():1.f))F(b,0x128,unsigned char)&=(unsigned char)~1u;}
+    --audio_owner_depth;
     pthread_mutex_unlock(&render_lock);
     return r;
 }
 static void release_all(void *player){
     struct timespec until;clock_gettime(CLOCK_REALTIME,&until);
     until.tv_nsec+=250000000;if(until.tv_nsec>=1000000000){until.tv_nsec-=1000000000;++until.tv_sec;}
+#ifdef MPC_ARRANGE_STRICT_VOICE_GUARD
+    int locked=pthread_mutex_lock(&render_lock)==0;
+
+    /* Experimental strict serialization.
+     * Never enter native Release All without the lock.
+     */
+    if(!locked)
+        _exit(122);
+#else
     int locked=pthread_mutex_timedlock(&render_lock,&until)==0;
+#endif
     atomic_fetch_add_explicit(&guard_stats[locked?0:1],1,memory_order_relaxed);
+    if(!locked){
+        atomic_fetch_add_explicit(
+            &lifetime_unsafe_active,1,
+            memory_order_acq_rel
+        );
+
+        atomic_fetch_add_explicit(
+            &lifetime_generation,1,
+            memory_order_acq_rel
+        );
+    }
+
     ((void(*)(void*))release_original)(player);
+
+    if(!locked){
+        atomic_fetch_sub_explicit(
+            &lifetime_unsafe_active,1,
+            memory_order_release
+        );
+    }
+
     if(locked)pthread_mutex_unlock(&render_lock);
 }
 /* Other non-audio threads that start or stop voices (the Chords

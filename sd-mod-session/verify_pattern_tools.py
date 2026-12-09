@@ -13,6 +13,7 @@ tracked+=['src/arrangement_native_material.h']
 tracked+=['check_pattern_rgb.c','check_pad_colour_rgb.c','src/phone_input.c','src/mixer_leds.h','src/mixer_control.h']
 tracked+=['check_roll_gestures.inc']
 tracked+=['src/piano_roll_transport.inc']
+tracked+=['src/arrangement_timing.h']
 tracked+=['src/synth_archive.h','src/synth_binding.h','src/synth.h']
 tracked+=['src/pattern_library.h','check_track_instrument.inc']
 

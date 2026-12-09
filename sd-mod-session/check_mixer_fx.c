@@ -176,7 +176,14 @@ int main(int argc,char**argv)
     key(c,MIXER_B1,ticket);assert(mixer_control_cc(c,0x12,127,ticket));
     mixer_session_ui_tick(automatic);mixer_runtime_ui_tick();real_block(epoch,97,3,4,0,1,0);
     mixer_runtime_ui_tick();mixer_session_ui_tick(automatic);
-    assert(mixer_archive_snapshot(&saved,&revision,&mode)&&saved.track[0].colour==mixer_colour_at(11));
+    assert(mixer_archive_snapshot(&saved,&revision,&mode));
+    unsigned palette_count=mixer_colour_count();
+    assert(palette_count>0&&palette_count<=128);
+    printf("PALETTE_CHECK count=%u actual=%06x expected=%06x\n",
+           palette_count,saved.track[0].colour,
+           mixer_colour_at(palette_count-1));
+    fflush(stdout);
+    assert(saved.track[0].colour==mixer_colour_at(palette_count-1));
     assert(mixer_control_cc(c,0x14,103,ticket)&&mixer_control_cc(c,0x14,107,ticket));
     mixer_session_ui_tick(automatic);mixer_runtime_ui_tick();real_block(epoch,97,3,4,0,1,0);
     mixer_runtime_ui_tick();mixer_session_ui_tick(automatic);

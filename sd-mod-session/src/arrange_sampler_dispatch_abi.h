@@ -11,6 +11,33 @@
 #define AM_SAMPLER_VOICE_FADE          0x221af60u
 #define AM_SAMPLER_ACCEPTED_COMMAND    0x1e1e2b0u
 
+
+#define AM_SAMPLER_TRACK_NOTE_ON  0x29c3a30u
+#define AM_SAMPLER_TRACK_NOTE_OFF 0x29c3c00u
+
+#define AM_SAMPLER_TRACK_PROGRAM_OFFSET 0xbb8u
+#define AM_SAMPLER_PROGRAM_OWNER_OFFSET 0xdf0u
+#define AM_SAMPLER_TRACK_OUTPUT_OFFSET  0x228u
+
+#define AM_SAMPLER_TRACK_NOTE_ON_WORDS { \
+    0xd503233fu, \
+    0xd10303ffu, \
+    0xa9087bfdu, \
+    0x910203fdu \
+}
+
+/* Candidate ABI only.
+ * Invocation requires verified Track/model ownership.
+ */
+struct step_event;
+
+typedef void (*am_sampler_track_note_on_fn)(
+    void* track,
+    uint64_t frame_offset,
+    const struct step_event* event,
+    void* output
+);
+
 #define AM_SAMPLER_COMMAND_BYTES 44u
 
 #define AM_SAMPLER_RELEASE_WORDS { \

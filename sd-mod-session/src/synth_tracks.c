@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "synth_tracks.h"
+#include "audio_dsp_profile.h"
 #include <stdatomic.h>
 #include <string.h>
 #include <math.h>
@@ -76,7 +77,9 @@ static int render_at(unsigned frames,int offline,am_synth_track_emit emit,am_syn
  int ok=1;
  if(current())for(unsigned i=0;i<AM_TRACK_SYNTHS;++i){uint64_t before=atomic_load_explicit(&version,memory_order_acquire);if(before&1)break;
   uint64_t id=atomic_load(&routes[i].id);unsigned output=atomic_load(&routes[i].output);float gl=atomic_load(&routes[i].gain_left),gr=atomic_load(&routes[i].gain_right);if(!id)continue;
-  memset(left,0,frames*sizeof(float));memset(right,0,frames*sizeof(float));am_synth_instance_render(i+1,left,right,frames);
+  memset(left,0,frames*sizeof(float));memset(right,0,frames*sizeof(float));uint64_t dsp_start=offline?0:am_dsp_begin();
+  am_synth_instance_render(i+1,left,right,frames);
+  am_dsp_end(AM_DSP_SYNTH_GEN,dsp_start);
   if(before!=atomic_load_explicit(&version,memory_order_acquire)||!current()||(!offline&&atomic_load(&exporting)))continue;
   if(channel){if(!channel(user,atomic_load(&project_epoch),id,left,right,frames)){ok=0;break;}}
   else{for(unsigned f=0;f<frames;++f){left[f]*=gl;right[f]*=gr;}

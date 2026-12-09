@@ -10,6 +10,7 @@ sources+=['src/usb_drive_lights.h']
 sources+=['src/seq_mutes.c','src/seq_mutes.h']
 sources+=['check_roll_gestures.inc']
 sources+=['src/piano_roll_transport.inc']
+sources+=['src/arrangement_timing.h']
 sources+=['src/ui_choice_arrows.h']
 sources+=['check_roll_actions.inc','src/synth_archive.h','src/synth_binding.h','src/synth.h']
 hashes={s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in sources}

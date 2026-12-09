@@ -83,6 +83,11 @@ static void event(void *track,uint64_t offset,const struct step_event *incoming,
    )live_forget(live_event);
  live_event=previous;live_blocked=blocked;am_midi_context_end(&frame);
 }
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+#include "arrange_sampler_native.h"
+#include "arrange_sampler_native_sites.h"
+#endif
+
 struct hook {uintptr_t offset,callback;uint32_t expected[4];void **saved;};
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
 #include "synth_phone_gate.h"
@@ -178,6 +183,21 @@ int am_midi_native_install(uintptr_t base){
  if(image)return image==base;
  if(!base||sysconf(_SC_PAGESIZE)!=4096)return 0;
  const struct hook hooks[]={
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+  {AM_SAMPLER_NATIVE_INIT,
+   (uintptr_t)am_sampler_init_stub,
+   AM_SAMPLER_INIT_WORDS,
+   &am_sampler_init_original},
+  {AM_SAMPLER_NATIVE_REGISTER,
+   (uintptr_t)am_sampler_register_stub,
+   AM_SAMPLER_REGISTER_WORDS,
+   &am_sampler_register_original},
+  {AM_SAMPLER_NATIVE_RETIRE,
+   (uintptr_t)am_sampler_retire_stub,
+   AM_SAMPLER_RETIRE_WORDS,
+   &am_sampler_retire_original},
+#endif
+
   {0x29caa30,(uintptr_t)event,{0xd503233f,0xd10783ff,0xd0023cc4,0xf941cc84},(void**)&original},
   {0x28a8d00,(uintptr_t)live_on,{0xd503233f,0xd10243ff,0xa9057bfd,0x910143fd},(void**)&native_on},
   {0x28a8eb0,(uintptr_t)live_off,{0xd503233f,0xd10243ff,0x900245e5,0xf941cca5},(void**)&native_off},

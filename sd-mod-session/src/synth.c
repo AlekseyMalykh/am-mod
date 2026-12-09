@@ -42,6 +42,7 @@ struct synth_instance {
  _Atomic int hold_note;unsigned char held_voice[VOICES];unsigned long clock_age;
  _Atomic unsigned parameters[AM_SYNTH_PARAMS];_Atomic int used,active_voices;
  _Atomic unsigned scope_version,scope_count,scope_bits[AM_SYNTH_SCOPE_POINTS];
+ unsigned scope_elapsed,scope_was_active;
  _Atomic float st_peak,st_env_level,st_bend,st_mod;_Atomic unsigned st_env_stage,st_voices,st_notes[4];
  float lfo2_phase,bend_semitones,mod_depth,lfo_phase;
  _Atomic unsigned event_head,event_tail,hard_reset;
@@ -238,14 +239,54 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
   * Keep one real channel, never an L+R downmix that can cancel in stereo. */
  unsigned scope_count=frames<AM_SYNTH_SCOPE_POINTS?frames:AM_SYNTH_SCOPE_POINTS;
  float scope_l[AM_SYNTH_SCOPE_POINTS],scope_r[AM_SYNTH_SCOPE_POINTS];
- for(unsigned i=0;i<scope_count;++i){unsigned at=scope_count>1?(unsigned)((uint64_t)i*(frames-1)/(scope_count-1)):0;scope_l[i]=left[at];scope_r[i]=right?right[at]:0;}
  drain();
+
+ /* SYNTH-OPT5: keep command processing and free-running
+  * modulation alive, but avoid voice DSP setup when idle. */
+ int alive=0;
+ float lrate=0.1f*powf(
+     200.0f,
+     (float)atomic_load(&state()->parameters[14])/127.0f);
+
+ unsigned has_voice=0;
+ for(unsigned i=0;i<VOICES;++i){
+  if(state()->voices[i].env!=ENV_OFF){
+   has_voice=1;
+   break;
+  }
+ }
+
+ /* SYNTH-OPT6: sample-based Scope publication cadence.
+  * Audio generation and command processing remain unchanged. */
+ const unsigned scope_period=1470u;
+ unsigned scope_due=
+     !atomic_load(&state()->scope_version)||
+     atomic_load(&state()->scope_count)!=scope_count||
+     state()->scope_was_active!=has_voice||
+     state()->scope_elapsed>=scope_period||
+     frames>=scope_period-state()->scope_elapsed;
+
+ if(scope_due){
+  state()->scope_elapsed=0;
+  state()->scope_was_active=has_voice;
+  for(unsigned i=0;i<scope_count;++i){
+   unsigned at=scope_count>1?
+       (unsigned)((uint64_t)i*(frames-1)/(scope_count-1)):0;
+   scope_l[i]=left[at];
+   scope_r[i]=right?right[at]:0;
+  }
+ }else{
+  state()->scope_elapsed+=frames;
+ }
+
+ if(!has_voice)goto publish_render_state;
+
  unsigned w=atomic_load(&state()->parameters[0]);
  float att=1.0f/(RATE*seconds(atomic_load(&state()->parameters[2]),0.002f,2.0f)),dec=1.0f/(RATE*seconds(atomic_load(&state()->parameters[3]),0.01f,3.0f));
  float rel=1.0f/(RATE*seconds(atomic_load(&state()->parameters[5]),0.01f,4.0f)),sus=(float)atomic_load(&state()->parameters[4])/127.0f;
  float cut=atomic_load(&state()->parameters[1])/127.0f,out=(float)atomic_load(&state()->parameters[6])/127.0f*0.25f;
  unsigned ftype=atomic_load(&state()->parameters[11])%3;float res=(float)atomic_load(&state()->parameters[12])/127.0f,eamt=(float)atomic_load(&state()->parameters[13])/127.0f;
- float lrate=0.1f*powf(200.0f,(float)atomic_load(&state()->parameters[14])/127.0f),ldepth=(float)atomic_load(&state()->parameters[15])/127.0f;unsigned ltarget=atomic_load(&state()->parameters[16])%3;
+ float ldepth=(float)atomic_load(&state()->parameters[15])/127.0f;unsigned ltarget=atomic_load(&state()->parameters[16])%3;
  unsigned nuni=atomic_load(&state()->parameters[17])%4+1;float det=(float)atomic_load(&state()->parameters[18])/127.0f*50.0f,spr=(float)atomic_load(&state()->parameters[19])/127.0f;
  unsigned gl=atomic_load(&state()->parameters[20]);float gcoef=gl?1.0f/(RATE*seconds(gl,0.005f,1.0f)*0.35f):1.0f;float vs=(float)atomic_load(&state()->parameters[21])/127.0f;
  unsigned w2=atomic_load(&state()->parameters[22])%4;float mix2=(float)atomic_load(&state()->parameters[23])/127.0f,subl=(float)atomic_load(&state()->parameters[25])/127.0f*0.8f,noisel=(float)atomic_load(&state()->parameters[26])/127.0f*0.5f;
@@ -258,7 +299,29 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
  for(unsigned k=0;k<nuni;++k){float t=nuni>1?((float)k/(float)(nuni-1))*2.0f-1.0f:0.0f;uo[k]=powf(2.0f,t*det/1200.0f);
   float pan=t*spr;float ang=(pan+1.0f)*0.78539816f;gL[k]=cosf(ang)*1.41421356f;gR[k]=sinf(ang)*1.41421356f;}
  float lfo_ph=state()->lfo2_phase;
- int alive=0;float bend=powf(2.0f,state()->bend_semitones*0.5f*brange/12.0f);
+ float bend=powf(2.0f,state()->bend_semitones*0.5f*brange/12.0f);
+ /* OPT1/OPT2/OPT4: shared filter coefficients. */
+ const int simple_lp=ftype==0&&res<=0.0f;
+ const float q=2.0f-1.6f*res;
+ const float rcomp=1.0f/(1.0f+1.2f*res);
+
+ const int static_cutoff=
+    !simple_lp && eamt==0.0f && kt==0.0f &&
+    (ltarget!=1 || ldepth==0.0f);
+
+ float static_g=0.0f;
+ if(static_cutoff){
+    float cm=cut;
+    if(cm<0.0f)cm=0.0f;
+    if(cm>1.0f)cm=1.0f;
+    float fc=40.0f*powf(250.0f,cm);
+    if(fc>RATE*0.2f)fc=RATE*0.2f;
+    static_g=2.0f*sinf(3.14159265f*fc/RATE);
+ }
+
+ /* Shared modulation cache. */
+ float mod_vib[128],mod_lv[128],mod_pm[128];
+ unsigned mod_cached=0;
  for(unsigned i=0;i<VOICES;++i){struct voice *v=&state()->voices[i];if(v->env==ENV_OFF)continue;alive=1;
   for(unsigned f=0;f<frames;++f){
    switch(v->env){
@@ -275,10 +338,23 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
     case ENV_RELEASE:v->fl-=frel;if(v->fl<0.0f)v->fl=0.0f;break;
     default:break;
    }
-   float vib=state()->mod_depth>0.0f?state()->mod_depth*0.03f*sinf(6.2831853f*(state()->lfo_phase+(float)f*5.5f/RATE)):0.0f;
-   float lv=ldepth>0.0f?lfo_wave(lshape,lfo_ph+(float)f*lrate/RATE):0.0f;
-   v->ginc+=(v->inc-v->ginc)*gcoef;
-   float pm=ltarget==0&&ldepth>0.0f?powf(2.0f,lv*ldepth*2.0f/12.0f):1.0f; /* LFO > pitch: up to +-2 semitones */
+    float vib,lv,pm;
+    if(frames<=128&&f<mod_cached){
+     vib=mod_vib[f];
+     lv=mod_lv[f];
+     pm=mod_pm[f];
+    }else{
+     vib=state()->mod_depth>0.0f?state()->mod_depth*0.03f*sinf(6.2831853f*(state()->lfo_phase+(float)f*5.5f/RATE)):0.0f;
+     lv=ldepth>0.0f?lfo_wave(lshape,lfo_ph+(float)f*lrate/RATE):0.0f;
+     pm=ltarget==0&&ldepth>0.0f?powf(2.0f,lv*ldepth*2.0f/12.0f):1.0f;
+     if(frames<=128){
+      mod_vib[f]=vib;
+      mod_lv[f]=lv;
+      mod_pm[f]=pm;
+      mod_cached=f+1;
+     }
+    }
+    v->ginc+=(v->inc-v->ginc)*gcoef;
    float s=0.0f,sl=0.0f,sr=0.0f;
    for(unsigned k=0;k<nuni;++k){
     v->phase[k]+=v->ginc*bend*pm*uo[k]*(1.0f+vib);if(v->phase[k]>=1.0f)v->phase[k]-=1.0f;
@@ -293,10 +369,18 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
     sl+=sb+nz;sr+=sb+nz;}
    float cm=cut+eamt*v->fl*(1.0f-cut)+kt*((float)v->note-60.0f)/60.0f*0.5f;if(ltarget==1)cm+=lv*ldepth*0.5f;if(cm<0.0f)cm=0.0f;if(cm>1.0f)cm=1.0f;
    float in2[2]={sl,sr},o2[2];
-   float coefficient=0.02f+0.98f*cm*cm,fc=40.0f*powf(250.0f,cm);if(fc>RATE*0.2f)fc=RATE*0.2f;
-   float g=2.0f*sinf(3.14159265f*fc/RATE),q=2.0f-1.6f*res,rcomp=1.0f/(1.0f+1.2f*res); /* resonance is capped and level-compensated */
+   float coefficient=0.02f+0.98f*cm*cm;
+   float g=0.0f;
+   if(static_cutoff){
+    g=static_g;
+   }else if(!simple_lp){
+    float fc=40.0f*powf(250.0f,cm);
+    if(fc>RATE*0.2f)fc=RATE*0.2f;
+    g=2.0f*sinf(3.14159265f*fc/RATE);
+   }
+    /* resonance is capped and level-compensated */
    for(unsigned ch=0;ch<2;++ch){
-    if(ftype==0&&res<=0.0f){v->lp[ch]+=coefficient*(in2[ch]-v->lp[ch]);o2[ch]=v->lp[ch];}
+    if(simple_lp){v->lp[ch]+=coefficient*(in2[ch]-v->lp[ch]);o2[ch]=v->lp[ch];}
     else{
      v->svf_low[ch]+=g*v->svf_band[ch];float high=in2[ch]-v->svf_low[ch]-q*v->svf_band[ch];v->svf_band[ch]+=g*high;
      if(!(fabsf(v->svf_low[ch])<8.0f&&fabsf(v->svf_band[ch])<8.0f))v->svf_low[ch]=v->svf_band[ch]=0.0f;
@@ -310,7 +394,8 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
    if(right){left[f]+=fl*gain_v;right[f]+=fr*gain_v;}else left[f]+=0.5f*(fl+fr)*gain_v;
   }
  }
- {float power_l=0,power_r=0;
+publish_render_state:
+ if(scope_due){float power_l=0,power_r=0;
   for(unsigned i=0;i<scope_count;++i){unsigned at=scope_count>1?(unsigned)((uint64_t)i*(frames-1)/(scope_count-1)):0;scope_l[i]=left[at]-scope_l[i];scope_r[i]=right?right[at]-scope_r[i]:0;power_l+=scope_l[i]*scope_l[i];power_r+=scope_r[i]*scope_r[i];}
   atomic_fetch_add(&state()->scope_version,1);
   for(unsigned i=0;i<scope_count;++i){uint32_t bits;float v=power_r>power_l?scope_r[i]:scope_l[i];memcpy(&bits,&v,4);atomic_store(&state()->scope_bits[i],bits);}

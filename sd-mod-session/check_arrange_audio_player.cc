@@ -79,5 +79,19 @@ int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[
   arrange_audio_player_mix_begin();arrange_audio_player_mix(0,101,2,-6.0206f,0);arrange_audio_player_mix(1,102,6,0,0);arrange_audio_player_mix_end(2);
   assert(arrange_audio_player_render(1,1,4,capture,&o)==1&&o.count==2&&o.out[0]==2&&o.out[1]==6&&std::fabs(o.sample[0]-.125f)<1e-5f&&std::fabs(o.sample[1]-.5f)<1e-5f);
  }
+ // Hardware loopfix2 report: all sound fades while transport still advances.
+ // Exercise the real PCM player across the same long/fractional windows and
+ // an initial Continue offset. Every emitted frame must remain non-silent.
+ arrange_audio_player_mix_begin();arrange_audio_player_mix_end(0);
+ for(unsigned n=0;n<4;++n){int64_t span=(int64_t[]){4800,8640,13440,13441}[n];
+  arrange_audio_window clip=w;clip.track=clip.mix=0;clip.start=0;clip.length=span;clip.first=2;clip.end=6;
+  int ready=0;for(unsigned i=0;i<1000&&!ready;++i){ready=arrange_audio_player_prepare(&clip,assets,1,argv[1],3,100+n,span,1);assert(ready>=0);if(!ready)std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+  assert(ready==1&&arrange_audio_player_commit(3,100+n));
+  int64_t first=span>8640?8640:span/2;
+  for(int64_t at=first;at<64*span;at+=16){auto samples=render(double(at),16);assert(samples.calls==1);
+   for(unsigned j=0;j<16;++j)assert(samples.l[j]>=.25f&&samples.l[j]<.75f&&samples.r[j]<0);
+  }
+ }
+ puts("PASS PCM long Loop/Continue: every rendered frame through 64 laps of 5/9/14-beat and fractional windows stays audible; renderer tested independently of native host callback availability");
  puts("PASS Arrange PCM: exact trim/seek, mono and signed stereo24, commit boundary, overlapping regions, block-boundary loop, live mute/move/window changes, failure preserves old graph, project epoch reload, stop, real mixer output/level/mute, bounded callback; no Extract or pad APIs linked");
 }

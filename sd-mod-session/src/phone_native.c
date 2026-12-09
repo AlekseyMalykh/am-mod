@@ -145,6 +145,9 @@ extern void am_midi_ui_pad_hit(unsigned pad);
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef PHONE_T4_MUTATION_TRACE
+#include "arrange_mutation_trace.inc"
+#endif
 
 /* All editor calls run on the thread which paints the naming screen. No audio
  * thread is allowed to touch a Component or the text model. Firmware is pinned
@@ -1572,6 +1575,9 @@ static void tick(void *unused)
 {
     (void)unused;
     if (!on_ui()) { atomic_store(&requested_pads,0); atomic_store(&input_fault,1); return; }
+#ifdef PHONE_T4_MUTATION_TRACE
+    am_t4_trace_dump(base);
+#endif
 #ifdef MPC_PGM_NATIVE_PROBE
     extern void program_native_probe_tick(uintptr_t);
     program_native_probe_tick(base);
@@ -1692,6 +1698,9 @@ static void tick(void *unused)
             && 0
 #elif defined(MPC_MIXER_LIVE)
             && !mixer_ui_session
+#endif
+#ifdef PHONE_T4_MUTATION_TRACE
+            && 0 /* keep the existing UI diagnostic drain running once started */
 #endif
             && timer_running) {
             FN(0xff99b0,void(*)(void*,int))(&timer,0);
@@ -4532,12 +4541,32 @@ static void load(void)
         [H_COPY_SOURCE]=(void(*)(void))batch_copy_source,
         [H_COPY_RELEASE_EXIT]=(void(*)(void))batch_copy_native_release_exit,
         [H_PREVIEW_EVENT_GATE]=(void(*)(void))step_native_preview_suppressed,
-        [H_SAMPLE_FILE_COPY]=(void(*)(void))sample_file_copy
+        [H_SAMPLE_FILE_COPY]=(void(*)(void))sample_file_copy,
+#ifdef PHONE_T4_MUTATION_TRACE
+        [H_T4_PROJECT_DTOR]=am_t4_trace_t4_project_dtor,
+        [H_T4_PROJECT_DELETE]=am_t4_trace_t4_project_delete,
+        [H_T4_TRACKPOOL_DTOR]=am_t4_trace_t4_trackpool_dtor,
+        [H_T4_TRACKPOOL_DELETE]=am_t4_trace_t4_trackpool_delete,
+        [H_T4_TRACK_DTOR]=am_t4_trace_t4_track_dtor,
+        [H_T4_TRACK_DELETE]=am_t4_trace_t4_track_delete,
+        [H_T4_DRUMPROGRAM_DELETE]=am_t4_trace_t4_drumprogram_delete,
+        [H_T4_TRACK_PROGRAM_RESET]=am_t4_trace_t4_track_program_reset,
+        [H_T4_TRACK_PROGRAM_REPLACE]=am_t4_trace_t4_track_program_replace,
+        [H_T4_TRACK_PROGRAM_BIND]=am_t4_trace_t4_track_program_bind,
+        [H_T4_DRUMPROGRAM_DTOR]=am_t4_trace_t4_drumprogram_dtor,
+        [H_T4_PROGRAM_COMMON_DTOR]=am_t4_trace_t4_program_common_dtor,
+        [H_T4_TRACK_SUBOBJECT_RESET]=am_t4_trace_t4_track_subobject_reset,
+        [H_T4_TRACK_LISTENER_RESET]=am_t4_trace_t4_track_listener_reset,
+        [H_T4_TRACK_INLINED_RESET]=am_t4_trace_t4_track_inlined_reset,
+#endif
     };
     for (unsigned i=0;i<H_COUNT;++i) {
         uint64_t *entry=(uint64_t*)(table+64+i*16);
         if (!callbacks[i] || entry[0]!=phone_hooks[i].entry || entry[1]) { note("BRIDGE_REJECTED"); return; }
     }
+#ifdef PHONE_T4_MUTATION_TRACE
+    if (!am_t4_trace_prepare(base)) { note("T4_MUTATION_TRACE_REJECTED"); return; }
+#endif
     if (mprotect(table,4096,PROT_READ|PROT_WRITE)) { note("BRIDGE_NOT_WRITABLE"); return; }
     if (!music_ui_install(music_sample_paint,music_project_paint,music_tab_paint)) _exit(121);
 #ifdef MPC_REAR_ROUTING
@@ -4591,6 +4620,9 @@ static void load(void)
     for (unsigned i=0;i<H_COUNT;++i) FIELD(table,64+i*16+8,uintptr_t)=(uintptr_t)callbacks[i];
     if (mprotect(table,4096,PROT_READ|PROT_EXEC)) _exit(120);
     note("SAMPLE_LOAD_TRACE READY bounded_native_copy_observer_no_retry");
+#ifdef PHONE_T4_MUTATION_TRACE
+    note("T4_MUTATION_TRACE READY entry_only_no_authority");
+#endif
 #ifdef MPC_FAST_RESAMPLE
     /* Constructor runs before main/audio startup. Later Render commands only
      * check readiness; they must never revoke X on running input handlers. */

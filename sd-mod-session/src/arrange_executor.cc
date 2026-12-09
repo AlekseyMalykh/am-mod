@@ -9,6 +9,12 @@ bool arrange_executor_stop(
 
     e.state=ArrangeExecutorState::Draining;
 
+    if(e.sampler.configured &&
+       e.sampler.multi_backend.reconcile &&
+       !e.sampler.multi_backend.reconcile(
+           e.sampler.context,e.sampler))
+        return false;
+
     // First drain actual backend ownership, including
     // partial On failures and existing Release tails.
     if(e.sampler.configured &&
@@ -31,6 +37,14 @@ bool arrange_executor_stop(
        e.scheduler.count ||
        e.scheduler.pending_count)
         return false;
+
+    if(e.sampler.configured &&
+       e.sampler.multi_backend.drained &&
+       !e.sampler.multi_backend.drained(
+           e.sampler.context)){
+        e.faulted=true;
+        return false;
+    }
 
     if(e.scheduler.last_id<e.sampler.last_id)
         e.scheduler.last_id=e.sampler.last_id;
@@ -141,6 +155,15 @@ bool arrange_executor_process(
         e.state=ArrangeExecutorState::Draining;
         am_arrange_timeline_stop(&e.timeline);
 
+        return false;
+    }
+
+    if(e.sampler.multi_backend.reconcile &&
+       !e.sampler.multi_backend.reconcile(
+           e.sampler.context,e.sampler)){
+        e.faulted=true;
+        e.state=ArrangeExecutorState::Draining;
+        am_arrange_timeline_stop(&e.timeline);
         return false;
     }
 

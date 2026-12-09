@@ -1,4 +1,5 @@
 #include "fx_chain.h"
+#include "fx_slot_profile.h"
 #include "fx_own.h"
 #include "fx_addon.h"
 #include <math.h>
@@ -155,7 +156,7 @@ void fx_program_destroy(struct fx_program *p)
     for(unsigned i=0;i<p->count;++i){if(p->stage[i].own)fx_own_destroy(p->stage[i].own);else if(p->stage[i].native)p->backend.destroy(p->backend.user,p->stage[i].native);}
     free(p);
 }
-static float instance_process(struct fx_program*p,struct fx_instance*s,float*samples,size_t frames,
+static float instance_process_impl(struct fx_program*p,struct fx_instance*s,float*samples,size_t frames,
                               const float*const*keys,size_t offset,int monitored)
 {
     if(!s->kind)return 1;
@@ -167,6 +168,26 @@ static float instance_process(struct fx_program*p,struct fx_instance*s,float*sam
     }
     if(s->own)return fx_own_process(s->own,samples,frames);
     p->backend.process(p->backend.user,s->native,samples,frames);return 1;
+}
+/* FX-OPT1: observation only. EQ bypass still advances filter state. */
+static float instance_process(struct fx_program*p,struct fx_instance*s,float*samples,size_t frames,
+                              const float*const*keys,size_t offset,int monitored)
+{
+#ifdef MPC_AUDIO_DSP_PROFILE
+    unsigned silent=0;
+    uint64_t start=0;
+    if(s->kind&&(s->kind==FX_STAGE_EQ||!s->bypass)&&am_fx_profile_begin&&am_fx_profile_end)
+        start=am_fx_profile_begin(samples,frames,&silent);
+#endif
+    float gain=instance_process_impl(p,s,samples,frames,keys,offset,monitored);
+#ifdef MPC_AUDIO_DSP_PROFILE
+    if(start){
+        unsigned slot=(unsigned)(s-p->stage);
+        am_fx_profile_end(slot,s->kind,s->kind==FX_STAGE_EQ?0:p->config.stage[slot].native_id,
+                          frames,silent,start);
+    }
+#endif
+    return gain;
 }
 static void program_process(struct fx_program*p,float*samples,size_t frames,unsigned slot,fx_stage_tap tap,void*user,
                             const float*const*keys,size_t offset)
@@ -280,6 +301,17 @@ void fx_exchange_process(struct fx_exchange *e,float *data,size_t frames)
 {
     fx_exchange_process_tapped(e,data,frames,0,NULL,NULL);
 }
+/* MIX-OPT3: no PCM processing or state advancement needed. */
+int fx_exchange_empty_audio(const struct fx_exchange *e)
+{
+    if(!e)return 0;
+    if(e->fade_left||e->fading)return 0;
+    if(e->active&&e->active->count)return 0;
+    if(atomic_load_explicit(&e->pending,memory_order_acquire))
+        return 0;
+    return 1;
+}
+
 void fx_exchange_destroy(struct fx_exchange *e)
 {
     if(!e)return;

@@ -629,6 +629,31 @@ void step_native_clock(void *p)
         if(selected&&FIELD(selected,0,uintptr_t)==base+0x6ecdff0)locate_sequence=FIELD(selected,0x480,int);
     }
     cursor_play_observe(engine,locate_sequence,clock_local_tick,running,atomic_load(&clock_recording));
+    /* Bounded diagnostics on the native UI timer, never in the audio callback.
+     * Raw local and Song ticks are deliberately not reduced modulo length. */
+    if(on_ui()){
+        static unsigned samples,previous_running;
+        static uint64_t next;
+        static int64_t previous_local=-1,previous_song=-1,previous_duration=-1;
+        static int previous_seq=-2;
+        int service=song_ui_arrange_service_active&&song_ui_arrange_service_active();
+        if(!service){samples=0;next=0;previous_local=previous_song=previous_duration=-1;previous_seq=-2;previous_running=0;}
+        else{
+            uint64_t now=milliseconds();
+            int wrap=running&&previous_running&&clock_sequence==127&&previous_seq==127&&previous_local>=0&&clock_local_tick>=0&&clock_local_tick<previous_local;
+            int changed=clock_sequence!=previous_seq||clock_duration!=previous_duration||running!=previous_running;
+            if(samples<160&&(wrap||changed||now>=next)){
+                ++samples;next=now+500;
+                int64_t event_period=-1;
+                if(clock_sequence==127&&FIELD(playing_seq,0x650,uint64_t)>0&&FIELD(playing_seq,0x650,uint64_t)<=512){
+                    void*node=FIELD(playing_seq,0x640,void*);void*clip=node&&node!=(char*)playing_seq+0x630?FIELD(node,40,void*):NULL;
+                    if(clip)event_period=FIELD(clip,0x718,int64_t);
+                }
+                fprintf(stderr,"ARRANGE_DIAG clock ms=%llu seq=%d selected=%d run=%u songmode=%u duration=%lld local=%lld song=%lld prev_local=%lld prev_song=%lld wrap=%d seq_loop_start=%lld seq_loop_end=%lld event_period=%lld\n",(unsigned long long)now,clock_sequence,locate_sequence,running,(unsigned)clock_song,(long long)clock_duration,(long long)clock_local_tick,(long long)t,(long long)previous_local,(long long)previous_song,wrap,(long long)(clock_sequence>=0?FN(0x2957200,int64_t(*)(void*))(playing_seq):-1),(long long)(clock_sequence>=0?FN(0x2957210,int64_t(*)(void*))(playing_seq):-1),(long long)event_period);
+            }
+            previous_local=clock_local_tick;previous_song=t;previous_duration=clock_duration;previous_seq=clock_sequence;previous_running=running;
+        }
+    }
     if (step_native_custom() && clock_reports<8 && t!=last_reported_clock) {
         last_reported_clock=t;++clock_reports;
         fprintf(stderr,"PAD_STEPS CLOCK engine_ticks=%lld queued_property_ticks=%lld running=%u\n",
@@ -1518,8 +1543,12 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     if(ok)ok=arrangement_native_playback_length(base,seq,bars,render_to>render_from?song:0);
     length=FN(0x29571f0,int64_t(*)(void*))(seq);
     if(ok&&length<song)ok=0;
+    if(ok)ok=arrangement_native_render_clips_length(base,seq,(char*)list-0x688,length);
     if(ok){struct add_context ac={0};ac.bulk=1;ac.bulk_removed=render_removed;ac.bulk_removed_count=removed;
         ac.bulk_added=render_added;ac.bulk_added_count=added;ac.bulk_title="Arrange to Sequence";ok=run_set_command(&ac);}
+    /* A native event command can publish its own EventList snapshot. Keep
+     * the final list period aligned after publication, not just beforehand. */
+    if(ok)ok=arrangement_native_render_clips_length(base,seq,(char*)list-0x688,length);
     controller=old_c;sequence=old_s;event_list=old_e;length=old_l;
     {char text[128];snprintf(text,sizeof text,"ARRANGE_RENDER seq=%d bars=%d song=%lld added=%u removed=%u ok=%d",seq_index+1,bars,(long long)song,added,removed,ok);report(text);}
     if(!ok){snprintf(msg,msg_size,"Native write failed");return -1;}

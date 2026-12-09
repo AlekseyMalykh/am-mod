@@ -232,7 +232,7 @@ void project_recovery_tick(uintptr_t image,void*services){
  if(strcmp(path,recovery_path))return;
  if(waiting_revision!=revision||!waiting_since){waiting_revision=revision;waiting_since=milliseconds();return;}
  if(milliseconds()-waiting_since<2500)return;
- if(origin==PROJECT_ORIGIN_UNKNOWN){fprintf(stderr,"PROJECT_RECOVERY ORIGIN_UNKNOWN path=%s name=%s payload=%.60s\n",path,name,payload);snprintf(notice,sizeof(notice),"Original location unknown; save a new copy");notice_until=milliseconds()+5000;return;}
+ if(origin==PROJECT_ORIGIN_UNKNOWN){applied=revision;waiting_since=0;fprintf(stderr,"PROJECT_RECOVERY ORIGIN_UNKNOWN path=%s name=%s payload=%.60s\n",path,name,payload);snprintf(notice,sizeof(notice),"Original location unknown; save a new copy");notice_until=milliseconds()+5000;return;}
  int written=snprintf(target,sizeof(target),"%s/%s",origin==PROJECT_ORIGIN_INTERNAL?PROJECT_RECOVERY_INTERNAL:root,relative);
  if(written>=(int)sizeof(target))return;
  /* A missing/linked origin never falls back to another volume or folder. */

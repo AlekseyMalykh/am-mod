@@ -1,4 +1,5 @@
 #include "mixer_live.h"
+#include "audio_dsp_profile.h"
 #ifdef MPC_MULTI_INPUT_STAGE2
 #include "source_mixer.h"
 #endif
@@ -149,7 +150,20 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
                         v=s->rate;memcpy(&bits,&v,8);atomic_store_explicit(&arrange_clock_rate_bits,bits,memory_order_relaxed);
                         atomic_store_explicit(&arrange_clock_anchors,s->arrange_clock.anchors,memory_order_relaxed);
                         atomic_store_explicit(&arrange_clock_updates,s->arrange_clock.updates,memory_order_relaxed);}}
-                if(tick>=0&&arrange_audio_player_render(tick,step,frames,arrange_emit,destination)<0)return 0;}}
+                if(tick>=0){
+                    uint64_t start=offline_kit_vptr?0:am_dsp_begin();
+
+                    int result=arrange_audio_player_render(
+                        tick,step,frames,arrange_emit,destination);
+
+                    am_dsp_end(AM_DSP_ARRANGE_PCM,start);
+
+                    if(result<0){
+                        if(!offline_kit_vptr)
+                            am_dsp_stage_failure(AM_DSP_ARRANGE_PCM);
+                        return 0;
+                    }
+                }}}
         else s->arrange_clock.valid=0;}
 #endif
     /* Audio blocks belong to the same program content as captured pads.
@@ -157,7 +171,15 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
     if(!mixer_buses_synth_solo(destination,solo,previous,position,total))return 0;
 #endif
-    s->source_rendered=(unsigned)source_mixer_render(s->source,destination,frames,!offline_kit_vptr);
+    uint64_t source_start=offline_kit_vptr?0:am_dsp_begin();
+
+    s->source_rendered=(unsigned)source_mixer_render(
+        s->source,destination,frames,!offline_kit_vptr);
+
+    am_dsp_end(AM_DSP_SOURCE,source_start);
+
+    if(!s->source_rendered&&!offline_kit_vptr)
+        am_dsp_stage_failure(AM_DSP_SOURCE);
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
     if(!am_synth_mixer_render_gated(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination,synth_solo_gate,destination))return 0;
@@ -330,6 +352,26 @@ int mixer_live_take_meter(struct mixer_live*s,struct mixer_meter_snapshot*out){r
 #ifndef MPC_MULTI_INPUT_STAGE2
 static _Thread_local uintptr_t offline_kit_vptr;
 #endif
+
+/* AM_MIXER_ROUTE_DIAGNOSTICS */
+static _Atomic uint64_t route_diag[6];
+
+void mixer_live_route_diag_read(uint64_t out[6])
+{
+    if(!out)return;
+
+    for(unsigned i=0;i<6;++i)
+        out[i]=atomic_load_explicit(
+            &route_diag[i],memory_order_relaxed);
+}
+
+static void route_diag_add(unsigned index)
+{
+    if(!offline_kit_vptr)
+        atomic_fetch_add_explicit(
+            &route_diag[index],1,memory_order_relaxed);
+}
+
 void mixer_live_program(const struct mixer_route_ops*ops,void*p,void*clock,unsigned frames)
 {
     struct mixer_live*s=live_scope;
@@ -347,6 +389,17 @@ void mixer_live_program(const struct mixer_route_ops*ops,void*p,void*clock,unsig
     atomic_fetch_add_explicit(&diag_program_matched,1,memory_order_relaxed);
     s->matched_program=1;
     s->block_result=mixer_route_render(s->track,p,clock,frames);
+
+    switch(s->block_result){
+        case MIXER_ROUTE_APPLIED:
+            route_diag_add(0);break;
+        case MIXER_ROUTE_PASSTHROUGH:
+            route_diag_add(1);break;
+        case MIXER_ROUTE_RECOVERED:
+            route_diag_add(2);break;
+        default:
+            route_diag_add(3);break;
+    }
 #ifdef MPC_MULTI_INPUT_STAGE2
     if(!offline_kit_vptr&&s->block_result==MIXER_ROUTE_APPLIED&&s->source_rendered)source_monitor_complete(frames);
 #endif
@@ -375,6 +428,7 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     if(s->matched_program)atomic_fetch_add_explicit(&diag_engine_matched,1,memory_order_relaxed);
     struct mixer_meter_input taps[MIXER_METER_BUSES]={0};
     if (!s->matched_program) {
+        route_diag_add(4);
         mixer_meters_push(s->meters,s->epoch,frames,taps);
         return 0;
     }
@@ -388,7 +442,17 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
 #endif
             mixer_buses_key_source(s->master,s->block_result==MIXER_ROUTE_APPLIED?mixer_route_buses(s->track):NULL);
             mixer_buses_accumulate(s->master,0,pcm[0],pcm[1],2,clear);
-            if(mixer_buses_finish(s->master,NULL,0)==MIXER_BUS_OK){
+            uint64_t master_start=offline_kit_vptr?0:am_dsp_begin();
+
+            enum mixer_bus_result master_result=
+                mixer_buses_finish(s->master,NULL,0);
+
+            am_dsp_end(AM_DSP_MASTER_MIX,master_start);
+
+            if(master_result!=MIXER_BUS_OK&&!offline_kit_vptr)
+                am_dsp_stage_failure(AM_DSP_MASTER_MIX);
+
+            if(master_result==MIXER_BUS_OK){
                 struct mixer_pcm_view v;if(mixer_buses_view(s->master,9,&v)){unsigned silent=1;
                     for(unsigned c=0;c<2;++c){memcpy(pcm[c],v.channel[c],frames*sizeof(float));
                         for(unsigned i=0;i<frames;++i)if(pcm[c][i]!=0)silent=0;}
@@ -403,7 +467,12 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     float returns[MIXER_TRACKS]={0};
     uint32_t return_mask=s->block_result==MIXER_ROUTE_APPLIED?
         mixer_buses_return_peaks(mixer_route_buses(s->track),returns):0;
-    mixer_meters_push_returns(s->meters,s->epoch,frames,taps,return_mask,returns);return success;
+    mixer_meters_push_returns(
+        s->meters,s->epoch,frames,taps,return_mask,returns);
+
+    if(!success)route_diag_add(5);
+
+    return success;
 }
 
 int mixer_live_render_offline_at(struct mixer_live *live,void *engine,void *clock,
@@ -416,7 +485,11 @@ int mixer_live_render_offline_at(struct mixer_live *live,void *engine,void *cloc
     (void)position;
 #endif
     offline_kit_vptr=program_vptr;
+    unsigned previous_profile=am_dsp_suspend();
+
     int applied=mixer_live_render(live,engine,clock,frames);
+
+    am_dsp_restore(previous_profile);
     offline_kit_vptr=previous;
 #ifdef MPC_ARRANGE_PCM_TRIAL
     arrange_offline_position=previous_position;

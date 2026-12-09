@@ -2,11 +2,15 @@ static void check_loop_continue(void){
  tr=2;arrange_play_stop(0);sample_record_arrange_close();arrange_track_focus=arrange_menu=arrange_editing=0;
  arrange_loop=arrange_loop_explicit=1;arrange_loop_start=1920;arrange_loop_end=6720;
  unsigned before=continue_requests;
- for(unsigned i=0;i<4;++i){
-  arrange_cursor=i==0?3840:i==1?960:i==2?6720:4800;
-  arrange_play_forward_until=0;press_record(0x52,i<3);
+ for(unsigned i=0;i<6;++i){
+  arrange_cursor=i==0?3840:i==1?960:i==2?6720:i==3?7680:i==4?1920:4800;
+  arrange_play_forward_until=0;press_record(0x52,i<5);
   assert(arrange_play_state==1&&requested_render_from==1920&&requested_render_to==6720);
-  arrange_play_ready_at=0;arrange_play_tick();assert(arrange_play_state==2&&tr==3);
+  defer_play_clock=i==0;arrange_play_ready_at=0;arrange_play_tick();assert(arrange_play_state==2);
+  if(i==0){assert(tr==2&&!arrange_was_running&&strstr(toast,"starting playback"));
+   arrange_play_tick();assert(tr==2&&!arrange_was_running&&strstr(toast,"starting playback"));
+   tr=3;arrange_play_tick();assert(arrange_was_running&&strstr(toast,"Arrange playing"));}
+  defer_play_clock=0;assert(tr==3);
   if(i==0){assert(continue_requests==before+1&&continue_offset==1920&&continue_span==4800);
    assert(arrange_song_tick(1920)==3840&&arrange_song_tick(4800)==1920&&arrange_song_tick(5760)==2880);}
   else assert(continue_requests==before+1&&!arrange_play_offset);

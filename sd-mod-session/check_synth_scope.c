@@ -15,12 +15,59 @@ static void rectangle(void*u,int x,int y,int w,int h,uint32_t ink){
 }
 static void label(void*u,const char*t,int x,int y,int w,int h,unsigned n,uint32_t c,int a){(void)u;(void)t;(void)x;(void)y;(void)w;(void)h;(void)n;(void)c;(void)a;}
 static uint64_t paint(void){static struct mixer_project project;struct mixer_view_state view={0};view.project=&project;view.synth_page=view.synth_keys=1;view.now_ms=1000;view.synth_keys_setup=1;struct resample_painter p={NULL,rectangle,label};shape=0;amber=0;mixer_view_synth(&view,&p);return shape;}
+/* SCOPE_CADENCE_TEST */
+static unsigned elapsed[AM_SYNTH_INSTANCES];
+static unsigned published[AM_SYNTH_INSTANCES];
+static unsigned retained[AM_SYNTH_INSTANCES];
+
 static void render(unsigned slot,unsigned frames,struct am_synth_scope*out){
- float l[512],r[512];assert(frames<=512);for(unsigned i=0;i<frames;++i){l[i]=.125f;r[i]=-.25f;}
- am_synth_instance_render(slot,l,r,frames);assert(am_synth_scope_read(slot,out));
+ float l[512],r[512];
+ struct am_synth_scope previous={0};
+ int had=am_synth_scope_read(slot,&previous);
+ assert(frames<=512);
+
+ for(unsigned i=0;i<frames;++i){
+  l[i]=.125f;
+  r[i]=-.25f;
+ }
+
+ am_synth_instance_render(slot,l,r,frames);
+ assert(am_synth_scope_read(slot,out));
  assert(out->count==(frames<128?frames:128));
- double power_l=0,power_r=0;for(unsigned i=0;i<out->count;++i){unsigned at=out->count>1?i*(frames-1)/(out->count-1):0;power_l+=(l[at]-.125f)*(l[at]-.125f);power_r+=(r[at]+.25f)*(r[at]+.25f);}
- for(unsigned i=0;i<out->count;++i){unsigned at=out->count>1?i*(frames-1)/(out->count-1):0;float expected=power_r>power_l?r[at]+.25f:l[at]-.125f;assert(isfinite(out->sample[i])&&out->sample[i]==expected);}
+
+ double power_l=0,power_r=0;
+ for(unsigned i=0;i<out->count;++i){
+  unsigned at=out->count>1?i*(frames-1)/(out->count-1):0;
+  power_l+=(l[at]-.125f)*(l[at]-.125f);
+  power_r+=(r[at]+.25f)*(r[at]+.25f);
+ }
+
+ unsigned matches=1;
+ for(unsigned i=0;i<out->count;++i){
+  unsigned at=out->count>1?i*(frames-1)/(out->count-1):0;
+  float expected=power_r>power_l?r[at]+.25f:l[at]-.125f;
+  assert(isfinite(out->sample[i]));
+  if(out->sample[i]!=expected)matches=0;
+ }
+
+ elapsed[slot]+=frames;
+
+ unsigned unchanged=had&&previous.count==out->count&&
+  !memcmp(previous.sample,out->sample,
+          out->count*sizeof(out->sample[0]));
+
+ if(!had||previous.count!=out->count||
+    elapsed[slot]>=1470u){
+  assert(matches);
+  elapsed[slot]=0;
+  ++published[slot];
+ }else if(!unchanged){
+  assert(matches);
+  elapsed[slot]=0;
+  ++published[slot];
+ }else{
+  ++retained[slot];
+ }
 }
 int main(void){
  struct am_synth_scope scope={0},before;scope.count=99;before=scope;
@@ -37,6 +84,10 @@ int main(void){
  assert(am_synth_instance_preview_on(slot,84,100,&note));render(slot,512,&scope);assert(paint()!=playing&&amber);
  assert(am_synth_instance_owned_off(slot,note));for(unsigned i=0;i<30;++i)render(slot,512,&scope);
  render(slot,1,&scope);assert(scope.count==1&&scope.sample[0]==0);render(slot,63,&scope);render(slot,128,&scope);
+ assert(published[slot]>0);
+ assert(retained[slot]>0);
+ printf("Scope cadence: published=%u retained=%u\\n",
+        published[slot],retained[slot]);
  selected_slot=0;assert(paint()==idle&&!amber);
  puts("PASS Synth scope: actual per-instance PCM, additive bus isolation, bounded tiny/large blocks, selected nonzero instance while primary idle, pitch response with 16 Levels and K setup, release/idle, invalid read preserves output");
  return 0;

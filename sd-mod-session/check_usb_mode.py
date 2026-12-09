@@ -53,9 +53,35 @@ esac'''}
   self.assertLess(calls.index('insmod'),calls.index('systemctl start'))
   self.assertLess(calls.index('systemctl stop',calls.index('insmod')),calls.index('rmmod'))
   self.assertFalse((self.modules/'am_usb_names').exists())
- def test_stock_stays_stereo(self):
-  (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 1\n');(self.save/'Projects/.am-mod-fx-mode').write_text('AM_FXMODE 0\n')
-  self.assertEqual(self.run_mode('prepare',self.save).returncode,0);self.assertFalse(self.enabled().exists());self.assertEqual(self.scheme.read_text(),self.stock)
+ def test_legacy_stock_preference_allows_multichannel(self):
+  (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 1\n')
+  (self.save/'Projects/.am-mod-fx-mode').write_text('AM_FXMODE 0\n')
+  r=self.run_mode('prepare',self.save)
+  self.assertEqual(r.returncode,0,r.stderr)
+  self.assertTrue(self.enabled().exists())
+  self.assertIn('p_chmask = 262143;',self.scheme.read_text())
+  self.assertIn('c_chmask = 3;',self.scheme.read_text())
+  self.assertEqual(self.run_mode('restore').returncode,0)
+  self.assertEqual(self.scheme.read_text(),self.stock)
+  self.assertFalse(self.enabled().exists())
+ def test_am_mod_preference_allows_multichannel(self):
+  (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 1\n')
+  (self.save/'Projects/.am-mod-fx-mode').write_text('AM_FXMODE 1\n')
+  r=self.run_mode('prepare',self.save)
+  self.assertEqual(r.returncode,0,r.stderr)
+  self.assertTrue(self.enabled().exists())
+  self.assertIn('p_chmask = 262143;',self.scheme.read_text())
+  self.assertEqual(self.run_mode('restore').returncode,0)
+  self.assertEqual(self.scheme.read_text(),self.stock)
+  self.assertFalse(self.enabled().exists())
+ def test_explicit_stereo_ignores_legacy_fx_preference(self):
+  (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 0\n')
+  for mode in (0,1):
+   (self.save/'Projects/.am-mod-fx-mode').write_text(f'AM_FXMODE {mode}\n')
+   self.assertEqual(self.run_mode('prepare',self.save).returncode,0)
+   self.assertFalse(self.enabled().exists())
+   self.assertEqual(self.scheme.read_text(),self.stock)
+  self.assertFalse(self.calls.exists())
  def test_failed_restart_rolls_back(self):
   (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 1\n');(self.root/'fail-once').touch()
   self.assertNotEqual(self.run_mode('prepare',self.save).returncode,0);self.assertEqual(self.scheme.read_text(),self.stock);self.assertFalse(self.enabled().exists());self.assertFalse((self.runtime/'usb-scheme-bound').exists())

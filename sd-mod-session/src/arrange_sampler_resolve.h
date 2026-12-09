@@ -22,6 +22,36 @@ struct SamplerResolvedPad {
  * No object lifetime extension is performed here.
  */
 
+
+struct SamplerResolvedTrack {
+    void* engine=nullptr;
+    void* things=nullptr;
+    void* track=nullptr;
+    void* output=nullptr;
+    SamplerResolvedPad pad{};
+};
+
+/* Borrowed objects, valid only under a verified
+ * project/model lifetime lease.
+ */
+bool arrange_sampler_resolve_track(
+    std::uintptr_t image,
+    void* engine,
+    const InstrumentTarget& target,
+    std::uint64_t epoch,
+    SamplerResolvedTrack& out
+);
+
+// Route provider must return borrowed objects owned by the same verified
+// model lease. It must not consult the selected UI Track as a fallback.
+using SamplerRouteLookup = bool(*)(void*, const InstrumentTarget&,
+    const IndependentEvent&, std::uint64_t, void**, void**);
+
+bool arrange_sampler_resolve_explicit_track(
+    std::uintptr_t image, void* engine, void* track, void* program,
+    const InstrumentTarget& target, std::uint64_t epoch,
+    SamplerResolvedTrack& out);
+
 bool arrange_sampler_resolve_pad(
     std::uintptr_t image,
     void* program,

@@ -41,6 +41,8 @@ void fx_program_process(struct fx_program *,float*,size_t);
 /* One control owner, one audio owner. Only complete prepared programs cross
  * this boundary; previous programs are reclaimed off the audio thread. */
 struct fx_exchange *fx_exchange_create(void);
+/* Audio owner only: stable empty exchange with no pending swap. */
+int fx_exchange_empty_audio(const struct fx_exchange *);
 /* Off RT, before first process/publication only. Takes ownership, including
  * NULL for an initially empty chain, without an initial fade from dry. */
 int fx_exchange_seed(struct fx_exchange *,struct fx_program *);
