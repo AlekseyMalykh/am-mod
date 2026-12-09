@@ -9,6 +9,7 @@ struct player{char pad[0xc0];struct seq*seq;};
 struct engine{char pad[0x448];struct player*player;char pad2[0x790-0x448-8];struct pos*pos;};
 static struct pos P;static struct seq S;static struct player PL;static struct engine E;
 static int64_t step;            /* ticks per engine call */
+static int outside;             /* device: position moves between calls */
 static int64_t span_native=3840;/* native loop */
 static int64_t got_tick[64],got_time[64];static int got;
 static void *track_seen;
@@ -16,7 +17,8 @@ static void fake_entry(void*engine,int64_t when,const void*ev,void*track,unsigne
  const struct step_event*e=ev;assert(engine==&E&&a==0&&src==0x7ffffff7u&&one==1&&e->time==0);
  track_seen=track;got_time[got]=when;got_tick[got]=(int64_t)e->data[0];++got;}
 static void fake_original(void*engine,unsigned a,int64_t limit,void*c){(void)engine;(void)a;(void)limit;(void)c;
- P.tick+=step;if(P.tick>=span_native)P.tick-=span_native;}
+ if(!outside){P.tick+=step;if(P.tick>=span_native)P.tick-=span_native;}}
+static void move(void){P.tick+=step;if(P.tick>=span_native)P.tick-=span_native;}
 int main(void){
  E.pos=&P;E.player=&PL;PL.seq=&S;S.index=127;
  uintptr_t track_obj[4]={0x1234};
@@ -48,5 +50,15 @@ int main(void){
  assert(am_arrange_independent_publish(image,track_obj,ev,4,3840,2));
  track_obj[0]=0;before=got;am_arrange_independent_tick(&E,0,t+=256,0);am_arrange_independent_tick(&E,0,t+=256,0);
  assert(got==before&&!am_arrange_independent_active());
+ /* Device case (indep4): the stock player moves the position between engine
+  * ticks, never inside the hooked call. Same loop, same notes. */
+ am_arrange_independent_clear();assert(am_arrange_independent_publish(image,(track_obj[0]=0x1234,track_obj),ev,4,3840,3));
+ outside=1;P.tick=0;step=0;got=0;am_arrange_independent_tick(&E,0,t+=256,0);
+ step=480;for(int k=0;k<8;++k){move();am_arrange_independent_tick(&E,0,t+=256,0);}
+ assert(got==4&&got_tick[0]==1&&got_tick[3]==4);
+ move();am_arrange_independent_tick(&E,0,t+=256,0);assert(got==5&&got_tick[4]==1); /* wrap */
+ /* a locate back while playing (cursor to bar start) is not a wrap */
+ P.tick=480;am_arrange_independent_tick(&E,0,t+=256,0);int n=got;P.tick=0;am_arrange_independent_tick(&E,0,t+=256,0);assert(got==n);
+ am_arrange_independent_clear();
  puts("PASS independent Arrange emission: locate ignored, exact times, loop wrap, Seq128-only, clear, stale track refused");
  return 0;}
