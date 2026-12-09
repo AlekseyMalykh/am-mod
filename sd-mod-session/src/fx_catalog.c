@@ -1,5 +1,6 @@
 #include "fx_catalog.h"
 #include "fx_advanced.h"
+#include "fx_guitar.h"
 #include "fx_own.h"
 #include "fx_addon.h"
 #include <math.h>
@@ -78,7 +79,7 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
     if(e&&e->id==0x61464153u&&index==FX_CONTROL_AMP_MODEL)return "Amp Model";
     if(!e||index>=e->count||!e->parameter[index])return "";
     const char*label=e->parameter[index];
-    if(fx_advanced_is(e->id))return label;
+    if(fx_advanced_is(e->id)||fx_guitar_is(e->id))return label;
     static const char*const short_names[][2]={
         {"Freq","Frequency"},{"Res","Resonance"},{"Thresh","Threshold"},
         {"Rels","Release"},{"DryWet","Mix"},{"Feedbk","Feedback"},
@@ -96,6 +97,7 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
 unsigned fx_catalog_choice_count(const struct fx_catalog_entry*e,unsigned index){
     if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return 3;
     if(e&&index==6&&e->id==FX_OWN_DEESSER)return 2;
+    if(e&&index==5&&e->id==FX_OWN_GTR_LIFT)return 2;
     if(e&&e->id==FX_OWN_HS_HEAT)return index==0||index==3?8u:index==14?7u:0u;
     return e&&e->id==0x61464153u?(index==FX_CONTROL_AMP_MODEL?fx_amp_model_count():index==9?11u:index==10?2u:0u):0u;
 }
@@ -103,6 +105,7 @@ const char *fx_catalog_choice_name(const struct fx_catalog_entry*e,unsigned inde
 {
     if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return v<.25f?"Hall":v<.75f?"Plate":"Shimmer";
     if(e&&index==6&&e->id==FX_OWN_DEESSER)return v<.5f?"Split":"Wideband";
+    if(e&&index==5&&e->id==FX_OWN_GTR_LIFT)return v<.5f?"Clean":"Fat";
     /* Labels and round-to-nearest spacing verified on the actual pinned AIR instance. */
     static const char*const cab[11]={"D.I.","Brit","1x8\"","1x12\"","2x10\"","2x12\"","4x10\"","4x12\"","1x15 Bass","4x10 Bass","Radio"};
     unsigned n=fx_catalog_choice_count(e,index);
@@ -149,6 +152,9 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
   {.5f,.1818182f,0,.1414141f,.2631579f,.5f,.5833333f,.1363636f,0,.1414141f,.2631579f,.5f,.4583333f,.2727273f,0,.1414141f,.2631579f,.5f,.2361111f,.29411765f,.6666667f}},
  {FX_OWN_SPACE_VERB,"Space Verb","Reverb",7,{"Decay","Size","Mix","Pre-delay","Damping","Mod Depth","Mode"},{.27027027f,.7555556f,.28f,.12f,.3235294f,.22f,0}},
  {FX_OWN_DEESSER,"De-esser","Dynamics",7,{"Freq","Thresh","Range","Width","Attack","Release","Mode"},{.45f,.4166667f,.4f,.3333333f,.0675676f,.2608696f,0}},
+ {FX_OWN_GTR_HUSH,"AM Hush","Guitar",6,{"Threshold","Release","Range","Attack","Hold","Key"},{.5f,.4f,.75f,.3f,.1f,0}},
+ {FX_OWN_GTR_SQUEEZE,"Squeeze","Guitar",6,{"Sustain","Attack","Level","Blend","Release","Tone"},{.5f,.35f,.5f,.8f,.45f,.5f}},
+ {FX_OWN_GTR_LIFT,"Lift","Guitar",6,{"Gain","Tone","Level","Bass","Treble","Mode"},{.3f,.5f,.7692308f,.5f,.5f,0}},
 };
 /* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
 static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}

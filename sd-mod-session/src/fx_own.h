@@ -23,7 +23,10 @@ extern "C" {
 #define FX_OWN_MULTIBAND  0x414d4f0du
 #define FX_OWN_SPACE_VERB 0x414d4f0eu
 #define FX_OWN_DEESSER    0x414d4f0fu
-#define FX_OWN_COUNT 15u
+#define FX_OWN_GTR_HUSH    0x414d4f10u /* guitar pedals: noise gate */
+#define FX_OWN_GTR_SQUEEZE 0x414d4f11u /* compressor */
+#define FX_OWN_GTR_LIFT    0x414d4f12u /* clean boost */
+#define FX_OWN_COUNT 18u
 /* Audio-owner meter handoff, copied into the existing monitor packet. */
 void fx_own_meter_reset(void);
 uint32_t fx_own_meter(float bands[3]);

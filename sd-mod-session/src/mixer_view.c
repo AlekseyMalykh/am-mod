@@ -20,6 +20,7 @@ extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 #include "spectrum_plot.h"
 #include "spectrum_trace.h"
 #include "fx_advanced.h"
+#include "fx_guitar.h"
 #include "mixer_sample_feedback.h"
 #include <math.h>
 #include <stdio.h>
@@ -812,6 +813,8 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
                 }else snprintf(value[knob],sizeof(value[knob]),formats[index],v);
             }else if(e&&fx_advanced_is(e->id))
                 fx_advanced_text(e->id,(unsigned)index,stage->parameter[index],value[knob],sizeof value[knob]);
+            else if(e&&fx_guitar_is(e->id))
+                fx_guitar_text(e->id,(unsigned)index,stage->parameter[index],value[knob],sizeof value[knob]);
             else if(e&&e->id==0x6153436c&&index==0)
                 snprintf(value[knob],sizeof(value[knob]),"%+.1f dB",80.f*stage->parameter[0]-40.f);
             else if(fx_catalog_choice_count(e,(unsigned)index))
