@@ -773,7 +773,8 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     }
     /* One Shift mapping in the list, catalog and every effect editor. */
     if(c->shift&&c->view.page==MIXER_KNOB_FX&&c->fx_editing&&(action==MIXER_B2||action==MIXER_B3)){
-        if(action==MIXER_B3){selected(c)->fx_bypass^=1;changed(c);}
+        /* Shift+B2 = Chain Bypass, Shift+B3 = Paste FX (Copy is Shift+Erase). */
+        if(action==MIXER_B2){selected(c)->fx_bypass^=1;changed(c);}
         else if(!c->fx_copied)c->message="No effect copied";
         else{
             /* The pinned compressor cannot be replaced: paste into an insert. */
@@ -854,10 +855,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     }else if(c->view.page==MIXER_KNOB_FX&&c->fx_editing&&
              action==MIXER_B2&&!c->view.fx_parameters){
         struct fx_chain_config*chain=&selected(c)->fx;
-        if(c->shift){ /* Shift+B2 pastes; Copy is Shift+Erase */
-            if(!c->fx_copied)c->message="No effect copied";
-            else if(put_fx(c,&c->fx_clipboard))c->message="Effect pasted";
-        }
+        if(c->shift){selected(c)->fx_bypass^=1;changed(c);} /* Shift+B2 = Chain Bypass */
         else if(c->view.fx_slot<chain->count){chain->stage[c->view.fx_slot].bypass^=1;changed(c);}
         else c->message="Select an effect to bypass";
     }else if(action==MIXER_B2&&c->view.page==MIXER_KNOB_FX&&c->view.fx_parameters){
@@ -873,7 +871,10 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         c->view.pad_lock^=1;
     }else if(action==MIXER_B3){
         if(c->view.page==MIXER_KNOB_FX&&c->fx_editing){
-            if(c->shift){selected(c)->fx_bypass^=1;changed(c);}
+            if(c->shift){ /* Shift+B3 = Paste FX; Copy is Shift+Erase */
+                if(!c->fx_copied)c->message="No effect copied";
+                else if(put_fx(c,&c->fx_clipboard))c->message="Effect pasted";
+            }
             else group_gate(c,1);
         }else if(c->view.page==MIXER_OVERVIEW&&c->shift){
             clear_solos(c);

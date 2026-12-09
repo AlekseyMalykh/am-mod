@@ -6,7 +6,7 @@
 
 ## Управление
 
-DATA переключает страницы. На странице — K1–K3 напрямую и ещё три значения под Shift. B1 — FX List, B2 — Bypass, B3 — Solo; Shift+B2 — Paste, Shift+B3 — Chain Bypass. Takeover применяется существующим обработчиком микшера. В Illustrated показаны отдельные экраны; Classic сохраняет обычный монитор эффекта.
+DATA переключает страницы. На странице — K1–K3 напрямую и ещё три значения под Shift. B1 — FX List, B2 — Bypass, B3 — Solo; Shift+B2 — Chain Bypass, Shift+B3 — Paste. Takeover применяется существующим обработчиком микшера. В Illustrated показаны отдельные экраны; Classic сохраняет обычный монитор эффекта.
 
 | Эффект / DATA | K1 | K2 | K3 | Shift K1 | Shift K2 | Shift K3 |
 |---|---|---|---|---|---|---|

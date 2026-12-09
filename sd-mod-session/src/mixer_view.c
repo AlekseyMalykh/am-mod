@@ -335,11 +335,11 @@ static void header(const struct mixer_view_state*s,const struct resample_painter
     const char*names[3]={sub?"Back":"Exit",s->page==MIXER_OVERVIEW?"Route":"","Solo"};
     int lit[3]={0,0,soloed},off=s->page==MIXER_INSPECT||s->page==MIXER_KNOB_FX;
     if(s->page==MIXER_KNOB_FX&&s->fx_editing){
-        names[1]=s->shifted?"Paste":"Bypass";
+        names[1]=s->shifted?"Chain Bypass":"Bypass";
         const struct mixer_channel*ch=mixer_view_selected(s);
-        lit[1]=!s->shifted&&(s->fx_slot<ch->fx.count?ch->fx.stage[s->fx_slot].bypass:s->fx_slot==MIXER_COMP_SLOT&&s->comp.bypass);
-        names[2]=s->shifted?"Chain Bypass":"Solo";
-        lit[2]=s->shifted?mixer_view_selected(s)->fx_bypass!=0:soloed;
+        lit[1]=s->shifted?ch->fx_bypass!=0:(s->fx_slot<ch->fx.count?ch->fx.stage[s->fx_slot].bypass:s->fx_slot==MIXER_COMP_SLOT&&s->comp.bypass);
+        names[2]=s->shifted?"Paste":"Solo";
+        lit[2]=s->shifted?0:soloed;
         off=0;
     }
     if(s->page==MIXER_INSPECT){
@@ -355,7 +355,7 @@ static void header(const struct mixer_view_state*s,const struct resample_painter
         names[0]="FX List";names[1]="Bypass";
         const struct mixer_channel*ch=mixer_view_selected(s);
         lit[1]=s->fx_slot<ch->fx.count&&ch->fx.stage[s->fx_slot].bypass;
-        if(s->shifted){names[2]="Chain Bypass";lit[2]=ch->fx_bypass!=0;}
+        if(s->shifted){names[1]="Chain Bypass";lit[1]=ch->fx_bypass!=0;names[2]="Paste";lit[2]=0;}
 
     }
     if(s->page==MIXER_KNOB_FX&&s->fx_parameters&&s->master&&s->fx_slot==MIXER_COMP_SLOT&&s->comp.visible){
@@ -364,15 +364,15 @@ static void header(const struct mixer_view_state*s,const struct resample_painter
     }
     if(s->page==MIXER_KNOB_FX&&s->fx_catalog){names[0]="FX List";names[1]="Search";names[2]="";lit[1]=lit[2]=0;}
     if(s->page==MIXER_KNOB_FX&&s->shifted){
-        names[1]="Paste";names[2]="Chain Bypass";
-        lit[1]=0;lit[2]=mixer_view_selected(s)->fx_bypass!=0;off=0;
+        names[1]="Chain Bypass";names[2]="Paste";
+        lit[1]=mixer_view_selected(s)->fx_bypass!=0;lit[2]=0;off=0;
     }
     int input_tabs=s->master==2&&s->page==MIXER_KNOB_FX&&!s->fx_parameters&&!s->fx_catalog&&!s->fx_delete&&!s->name_edit;
     if(input_tabs){
-        const char*tab[3]={"Back",s->shifted?"Paste":"FX",s->shifted?"Chain Bypass":"ROUTE"};
+        const char*tab[3]={"Back",s->shifted?"Chain Bypass":"FX",s->shifted?"Paste":"ROUTE"};
         for(unsigned i=0;i<3;++i){int x=i==2?213:(int)i*106,w=i==0?106:107;
             if(i==2&&s->sequence_muted)w-=25;
-            int on=s->shifted?(i==2&&s->project->input.fx_bypass!=0):(i>0&&s->input_tab==i);
+            int on=s->shifted?(i==1&&s->project->input.fx_bypass!=0):(i>0&&s->input_tab==i);
             uint32_t ink=s->shifted?(on?SEND:i==0?WHITE:GREY):on?AMBER:WHITE;
             mixer_key(p,tab[i],x+2,1,w-4,18,strlen(tab[i])>10?(i==2&&s->sequence_muted?10:12):14,ink,on);}
     }

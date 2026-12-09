@@ -4,4 +4,6 @@ export AM_MOD_MULTI_INPUT_STAGE1=1 AM_MOD_MULTI_INPUT_STAGE2=1 AM_MOD_MULTI_INPU
 export AM_MOD_PATTERN_SOURCE_TRIAL=1 AM_MOD_PATTERN_TOOLS_TRIAL=1 AM_MOD_PAD_MIDI_RECORDING_TRIAL=1 AM_MOD_SYNTH_NATIVE_PLAYBACK_TRIAL=1
 export MPC_STOCK_APP="/mnt/c/Users/Алексей/Desktop/akai mpc sample/extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample"
 time python3 build_mixer_r27r.py
-echo BUILD_RC=$?
+rc=$?
+echo BUILD_RC=$rc
+exit $rc

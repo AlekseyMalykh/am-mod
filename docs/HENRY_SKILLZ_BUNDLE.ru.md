@@ -6,7 +6,7 @@
 
 Рабочие отрисовщики, тестовый PCM, заменённый шрифт; не фотография MPC. Все 16 эффектов входят в пакет, отдельно скачивать их не нужно. DSP автора сохранён, повторные K-назначения устранены. Channel Strip, Bus Compressor, Pump, Crush, Drive Sat и Heat получили разные экраны; RMS — снимок PCM, не LUFS. Приватные исходники автора не публикуются, бинарные компоненты не становятся MIT-кодом. [NOTICE](../NOTICE.md).
 
-DATA меняет страницы; K1–K3 и Shift+K1–K3 меняют значения. B1 — FX List, B2 — Bypass, B3 — Solo; Shift+B2 — Paste, Shift+B3 — Chain Bypass. [Раскладки и предыдущие проверки](HS_ERGONOMICS_VISUALS.ru.md) · [Все изменения r32c](RELEASE_NOTES-r32c.ru.md).
+DATA меняет страницы; K1–K3 и Shift+K1–K3 меняют значения. B1 — FX List, B2 — Bypass, B3 — Solo; Shift+B2 — Chain Bypass, Shift+B3 — Paste. [Раскладки и предыдущие проверки](HS_ERGONOMICS_VISUALS.ru.md) · [Все изменения r32c](RELEASE_NOTES-r32c.ru.md).
 
 ## Технические сведения и история интеграции
 
@@ -24,7 +24,7 @@ HS Saturator, HS HF Exciter, HS Drive Sat, HS Bus Compressor, HS Pump, HS Para E
 
 В старой приватной библиотеке фактически загружались только Saturator, Para EQ и Tube Strip. Новый набор использует авторские DSP и добавляет необходимые LADSPA-обёртки для Scratch, Talkbox и HS 25/30/40. Алгоритмы DSP автора не подменены моделями из HTML. Для Talkbox и HS 30/40 сохранены сигнальная схема и управляющие диапазоны авторских SDK-обёрток. Как в SDK, адаптер подавляет денормалы на ARM и использует мягкий выходной предел до +6 dBFS.
 
-Кнопки принадлежат обычному FX-редактору: B1 FX List / B2 Bypass / B3 Solo, Shift+B2 Paste / Shift+B3 Chain Bypass. DATA переключает страницы с тремя K напрямую и тремя под Shift. Для Saturator, Exciter, Para EQ и Tube Strip сохранены отдельные HS-экраны; остальные эффекты используют общий HS-экран контролов текущей страницы. HS 40 показывает название типа и значения P1–P10 в единицах выбранного алгоритма.
+Кнопки принадлежат обычному FX-редактору: B1 FX List / B2 Bypass / B3 Solo, Shift+B2 Chain Bypass / Shift+B3 Paste. DATA переключает страницы с тремя K напрямую и тремя под Shift. Для Saturator, Exciter, Para EQ и Tube Strip сохранены отдельные HS-экраны; остальные эффекты используют общий HS-экран контролов текущей страницы. HS 40 показывает название типа и значения P1–P10 в единицах выбранного алгоритма.
 
 ## Установка
 
