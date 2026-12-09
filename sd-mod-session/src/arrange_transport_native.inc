@@ -9,4 +9,5 @@ static const struct am_arrange_transport_backend arrange_transport_backend={AM_A
 static unsigned arrange_transport_state(void){return am_arrange_transport_state(&arrange_transport_backend);}
 static int64_t arrange_transport_clock(uint64_t*serial,unsigned*running){return am_arrange_transport_clock(&arrange_transport_backend,serial,running);}
 static void arrange_transport_play(int64_t from){am_arrange_transport_play(&arrange_transport_backend,from);}
-static void arrange_transport_stop(int signal){am_arrange_transport_stop(&arrange_transport_backend,signal);}
+extern void am_arrange_independent_clear(void) __attribute__((weak));
+static void arrange_transport_stop(int signal){if(am_arrange_independent_clear)am_arrange_independent_clear();am_arrange_transport_stop(&arrange_transport_backend,signal);}

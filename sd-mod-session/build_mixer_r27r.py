@@ -57,6 +57,9 @@ native_sampler_trial = os.environ.get('AM_MOD_ARRANGE_NATIVE_SAMPLER_TRIAL') == 
 audio_dsp_profile = os.environ.get('AM_MOD_AUDIO_DSP_PROFILE') == '1'
 assert not shadow_trial or (arrange_pcm_trial and pattern_tools_trial), 'Shadow transport requires Arrange PCM and Pattern Store'
 if shadow_trial:sources += ['src/arrange_frame_bridge.c','src/arrange_frame_shadow.c']
+independent_trial = os.environ.get('AM_MOD_ARRANGE_INDEPENDENT_TRIAL') == '1'
+assert not independent_trial or (arrange_pcm_trial and pattern_tools_trial), 'Independent Arrange requires Arrange PCM and Pattern Store'
+if independent_trial:sources += ['src/arrange_independent.c']
 if native_sampler_trial:
     sources += [
         'src/arrange_sampler_native.c',
@@ -103,6 +106,7 @@ common = ['-O2', '-g', '-fPIC', '-Wall', '-Wextra', '-Werror', '-Ibuild',
 if os.environ.get('AM_MOD_MIDI_EVENT_CONTEXT','1')!='0':common.append('-DMPC_MIDI_EVENTS=1')
 if arrange_pcm_trial:common.append('-DMPC_ARRANGE_PCM_TRIAL=1')
 if shadow_trial:common.append('-DMPC_ARRANGE_SHADOW_TRIAL=1')
+if independent_trial:common.append('-DMPC_ARRANGE_INDEPENDENT_TRIAL=1')
 if native_sampler_trial:
     common.append('-DMPC_ARRANGE_NATIVE_SAMPLER_TRIAL=1')
 if audio_dsp_profile:common.append('-DMPC_AUDIO_DSP_PROFILE=1')

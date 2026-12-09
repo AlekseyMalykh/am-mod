@@ -1,6 +1,9 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
 #include "step_native.h"
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+#include "arrange_independent.h"
+#endif
 #include "piano_roll.h"
 #ifdef MPC_MIDI_TOOLS
 #include "midi_file_native.h"
@@ -568,7 +571,11 @@ void step_native_destroyed(void *p)
 }
 #include "piano_roll_transport.inc"
 void step_native_project_changed(void)
-{ atomic_fetch_add(&cursor_play_generation,1);atomic_store(&project_reset,1); atomic_store(&ticket,0); }
+{
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+  am_arrange_independent_clear();
+#endif
+  atomic_fetch_add(&cursor_play_generation,1);atomic_store(&project_reset,1); atomic_store(&ticket,0); }
 void step_native_queue_fault(void)
 { atomic_fetch_add(&cursor_play_generation,1);atomic_store(&queue_fault,1); atomic_store(&ticket,0); }
 unsigned step_native_transport_state(void)
@@ -1448,6 +1455,9 @@ static int add_event(const struct step_event *e)
 extern int am_arrange_render(const char*,const int*,int,struct step_event*,unsigned,unsigned*,int64_t*);
 extern const char*pt_error(void);
 static struct step_event render_added[8192],render_removed[8192];
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+static struct step_event independent_events[8192];
+#endif
 /* Shift+Play in Arrange: render only from this song tick, shifted to 0. Also offsets the block-editor playhead. */
 static int64_t render_from,render_to; /* render_to>0: loop window [from,to), Seq 128 is exactly its length */
 void step_native_set_render_range(int64_t from,int64_t to){render_from=from>0?from:0;render_to=to>render_from?to:0;}
@@ -1533,6 +1543,20 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     arrange_audio_cache_consumed();
     if(r<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange render refused after preparation");return -1;}
 #endif
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+    /* T4: live Arrange Play emits its notes itself (arrange_independent.c).
+     * Seq 128 keeps the length, loop and non-note events only, so the stock
+     * player never plays an Arrange note twice. Export/Mixdown (direct==2)
+     * and ordinary Sequence renders keep the previous path. */
+    unsigned independent_count=0;
+    const int independent=render_audio_direct==1;
+    if(independent){unsigned k=0;
+        for(unsigned i=0;i<added;++i){if(musical(&render_added[i]))independent_events[independent_count++]=render_added[i];else render_added[k++]=render_added[i];}
+        /* Keep the native list alive with one stock-muted copy (bit 0x200):
+         * the stock player skips muted events. */
+        if(independent_count&&k<8192){render_added[k]=independent_events[0];render_added[k].type|=0x200u;++k;}
+        added=k;}
+#endif
     void *old_c=controller,*old_s=sequence,*old_e=event_list;int64_t old_l=length;
     controller=c;sequence=seq;event_list=list;
     int ok=1;
@@ -1552,11 +1576,29 @@ static int render_into(void *c,void *things,void *seq,void *list,int confirm,cha
     controller=old_c;sequence=old_s;event_list=old_e;length=old_l;
     {char text[128];snprintf(text,sizeof text,"ARRANGE_RENDER seq=%d bars=%d song=%lld added=%u removed=%u ok=%d",seq_index+1,bars,(long long)song,added,removed,ok);report(text);}
     if(!ok){snprintf(msg,msg_size,"Native write failed");return -1;}
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+    if(independent){
+        void *track=FIELD(things,0x368,void*);
+        /* The stock loop closes at the service sequence length: exact song for
+         * a window, the bar length for the whole song. */
+        int64_t span=render_to>render_from?song:FN(0x29571f0,int64_t(*)(void*))(seq);
+        if(!track||!am_arrange_independent_publish(base,track,independent_events,independent_count,span,pt_epoch())){
+            snprintf(msg,msg_size,"Independent Arrange unavailable");return -1;}
+    }
+#endif
 #ifdef MPC_ARRANGE_PCM_TRIAL
     if(render_audio_direct&&!arrange_audio_player_commit(pt_epoch(),receipt)){snprintf(msg,msg_size,"Audio publication became stale");return -1;}
 #endif
 #if defined(MPC_SYNTH_NATIVE_PLAYBACK_TRIAL) && defined(MPC_ARRANGE_PCM_TRIAL)
-    if(render_live&&render_audio_direct&&!workflow_arrange_reconcile(program,render_added,added)){snprintf(msg,msg_size,"Preparing voice releases...");return -3;}
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+    if(render_live&&render_audio_direct&&!workflow_arrange_reconcile(program,independent?independent_events:render_added,independent?independent_count:added)){
+#else
+    if(render_live&&render_audio_direct&&!workflow_arrange_reconcile(program,render_added,added)){
+#endif
+        snprintf(msg,msg_size,"Preparing voice releases...");return -3;}
+#endif
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+    if(independent){snprintf(msg,msg_size,"Arrange: %u notes, %d bars (independent)",independent_count,bars);return (int)independent_count;}
 #endif
     snprintf(msg,msg_size,"Seq %02d: %u notes, %d bars",seq_index+1,added,bars);
     return (int)added;

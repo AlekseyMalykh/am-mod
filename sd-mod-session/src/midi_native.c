@@ -87,6 +87,9 @@ static void event(void *track,uint64_t offset,const struct step_event *incoming,
 #include "arrange_sampler_native.h"
 #include "arrange_sampler_native_sites.h"
 #endif
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+#include "arrange_independent.h"
+#endif
 
 struct hook {uintptr_t offset,callback;uint32_t expected[4];void **saved;};
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
@@ -198,6 +201,9 @@ int am_midi_native_install(uintptr_t base){
    &am_sampler_retire_original},
 #endif
 
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+  {0x2118c20,(uintptr_t)am_arrange_independent_tick,{0xd503233f,0xd10583ff,0x90028264,0xf941cc84},(void**)&am_arrange_independent_original},
+#endif
   {0x29caa30,(uintptr_t)event,{0xd503233f,0xd10783ff,0xd0023cc4,0xf941cc84},(void**)&original},
   {0x28a8d00,(uintptr_t)live_on,{0xd503233f,0xd10243ff,0xa9057bfd,0x910143fd},(void**)&native_on},
   {0x28a8eb0,(uintptr_t)live_off,{0xd503233f,0xd10243ff,0x900245e5,0xf941cca5},(void**)&native_off},

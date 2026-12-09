@@ -392,6 +392,7 @@ static void arrange_song_restore(void){
         FN(0x19a2d20,void(*)(void**,void*,long,int,int))(&ctx,song,(long)i,arrange_saved_seq[i],arrange_saved_rep[i]);
     }
     pending_row=arrange_saved_row;pending_count=arrange_saved_count;pending_until=now_ms()+1500;
+    {extern void am_arrange_independent_clear(void) __attribute__((weak));if(am_arrange_independent_clear)am_arrange_independent_clear();}
     {char m[96];snprintf(m,sizeof m,"ARRANGE_PLAY restored steps=%d row=%d",arrange_saved_count,arrange_saved_row);report(m);}
     arrange_saved_count=-1;arrange_saved_song=arrange_saved_sequencer=NULL;
 }
