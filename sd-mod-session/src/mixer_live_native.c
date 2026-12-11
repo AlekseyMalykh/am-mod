@@ -415,6 +415,8 @@ static void publish_binding(const struct mixer_native_binding *next)
 }
 #ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
 #include "arrange_sampler_native.h"
+#include "arrange_music_owner.h"
+#pragma weak am_arrange_music_owner_render
 #include "voice_guard.h"
 
 extern void am_arrange_executor_before_render(
@@ -437,6 +439,9 @@ static void engine(void*p,void*c,unsigned n)
     clock_scope=caller==image+0x18dc010?++clock_serial:0;
     clock_epoch=atomic_load(&binding_epoch);
     clock_rate=clock_scope?observe(p,n).rate:0;
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+    if(clock_scope&&!previous_scope&&am_arrange_music_owner_render)am_arrange_music_owner_render();
+#endif
 #ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
     unsigned sampler_previous_context=
         am_sampler_render_enter(
@@ -578,11 +583,19 @@ finished:
     block_kit=previous_kit;block_kits=previous_kits;
     atomic_fetch_sub_explicit(&callbacks,1,memory_order_seq_cst);
 }
+extern void am_arrange_playback_program(uintptr_t,void*,unsigned) __attribute__((weak));
 static void program(void*p,void*c,unsigned n){
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+ int pad_scope=clock_scope&&voice_guard_program_enter();
+ if(pad_scope&&am_arrange_playback_program)am_arrange_playback_program(image,p,n);
+#endif
  note_program(p);
  mixer_live_program(&ops.route,p,c,n);
 #ifdef MPC_LOOP_FEEDBACK
  if(clock_scope&&block_kits==1&&block_kit==p)sample_playing_render(p);
+#endif
+#ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
+ if(pad_scope)voice_guard_program_leave();
 #endif
 }
 extern unsigned music_fx_mode_active(void) __attribute__((weak));

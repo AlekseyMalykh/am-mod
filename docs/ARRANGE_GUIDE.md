@@ -1,3 +1,5 @@
+> **r32e:** use the [current guide](USER_GUIDE-r32e.md). The older guide below is retained for reference; r32e instructions take precedence.
+
 # Arrange guide — r32c
 
 Arrange combines MIDI patterns and WAV regions on free timeline tracks. Tracks are not Mixer A–H assignments. Save a project backup before using older firmware/mods.

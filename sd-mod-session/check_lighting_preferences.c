@@ -10,6 +10,8 @@ int main(void){
  assert(!music_lighting_preferences_durable()&&!music_palette_set_rgb(0,0));
  char dir[]="/tmp/am-pad-lighting-XXXXXX";assert(mkdtemp(dir));
  assert(music_lighting_preferences_open(dir)&&music_pad_lighting_mode()==MUSIC_LIGHTING_MOD);
+ assert(!music_step_preview()&&!music_set_step_preview(2));assert(music_set_step_preview(1)&&music_step_preview());
+ assert(music_lighting_preferences_open(dir)&&music_step_preview());music_reset();assert(music_step_preview());assert(music_set_step_preview(0));
  /* USB stereo is the default; multichannel is durable and card-wide. */
  assert(!music_usb_audio()&&!music_set_usb_audio(2));
  assert(music_set_usb_audio(1)&&music_usb_audio()==1);
@@ -178,8 +180,8 @@ int main(void){
  {char fxclean[512];snprintf(fxclean,sizeof(fxclean),"%s/.am-mod-fx-view",dir);unlink(fxclean);}
  {char tclean[512];snprintf(tclean,sizeof(tclean),"%s/.am-mod-text-input",dir);unlink(tclean);}
  {char uclean[512];snprintf(uclean,sizeof(uclean),"%s/.am-mod-usb-audio",dir);assert(!unlink(uclean));}
- {const char *extra[]={".am-mod-colour-roles",".am-mod-piano-roll",".am-mod-play-cursor"};
-  for(unsigned i=0;i<3;++i){char clean[512];snprintf(clean,sizeof(clean),"%s/%s",dir,extra[i]);unlink(clean);}}
+ {const char *extra[]={".am-mod-colour-roles",".am-mod-piano-roll",".am-mod-play-cursor",".am-mod-step-preview"};
+  for(unsigned i=0;i<4;++i){char clean[512];snprintf(clean,sizeof(clean),"%s/%s",dir,extra[i]);unlink(clean);}}
  assert(!unlink(palette_path)&&!unlink(sentinel)&&!unlink(path)&&!rmdir(dir));
  assert(!music_palette_set_rgb(0,0)&&music_palette_rgb(0)==music_palette_default_rgb(0));
  assert(!music_set_pad_lighting_mode(MUSIC_LIGHTING_MOD)&&music_pad_lighting_mode()==MUSIC_LIGHTING_STANDARD);

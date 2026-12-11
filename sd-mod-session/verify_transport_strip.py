@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,json,os,subprocess
 R=Path(__file__).resolve().parent;O=R/'build/transport-strip';O.mkdir(parents=True,exist_ok=True)
-sources=['src/music_ui.c','src/music_ui.h','src/transport_strip.h','src/step_native.h','src/song_ui.h','src/music_settings.c','check_transport_strip.c','check_headers.c',Path(__file__).name]
+sources=['src/arrange_transport.h','src/music_ui.c','src/music_ui.h','src/transport_strip.h','src/step_native.h','src/song_ui.h','src/music_settings.c','check_transport_strip.c','check_headers.c',Path(__file__).name]
 sources+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc']
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in sources}
 before=digest();checks=[]

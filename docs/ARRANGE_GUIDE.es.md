@@ -1,3 +1,5 @@
+> **r32e:** use the [current guide](USER_GUIDE-r32e.md). The older guide below is retained for reference; r32e instructions take precedence.
+
 # Arrange — r32c
 
 En Song, con el transporte detenido, **Shift+B1** abre Arrange. DATA elige tiempo, el fader elige pista; pulsar un pad de secuencia inserta un patrón independiente inmediatamente. Los bloques vinculados de proyectos antiguos conservan su vínculo.

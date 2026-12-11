@@ -14,6 +14,17 @@ int step_native_read_seq(void*sequencer,int slot,struct step_event*out,unsigned 
  (void)sequencer;(void)out;(void)cap;if(!empty_sequence_fixture)return -1;
  *count=0;*length=7680;*key="program";for(unsigned i=0;i<128;++i)map[i]=(int)i;return slot;
 }
+static unsigned own_test,own_status,own_calls,own_stops;
+static int64_t own_left,own_right,own_at,own_tick;
+int step_native_arrange_synth_prepare(void){return 1;}
+int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm){
+ (void)loop;assert(bpm>=20);if(!own_test)return 0;
+ ++own_calls;own_left=from;own_right=to;own_at=at;own_tick=at;own_status=own_test==2?4:1;return 1;
+}
+void am_arrange_playback_stop(void){++own_stops;own_status=own_status==4?0:3;}
+unsigned am_arrange_playback_state(void){return own_status;}
+int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){if(serial)*serial=7;if(running)*running=own_status==2;return own_tick;}
+void am_arrange_playback_collect(void){}
 static unsigned transport_state=2;
 unsigned step_native_transport_state(void){return transport_state;}
 static int transport_sequence=127;
@@ -369,6 +380,46 @@ int main(int argc,char**argv){
     #include "check_block_instrument_ui.inc"
     #include "check_arrange_zoom.inc"
     #include "check_arrange_selection.inc"
+    /* The real Play handler takes the independent branch with no native Song.
+     * UI fixture owns only the asynchronous C facade; DSP is verified separately. */
+    pt_reset();pt_expect_epoch(0);assert(pt_arr_new_pattern(0,0,0,7680,&cache_base));
+    screen=screen_obj;arrange_epoch=pt_epoch();atomic_store(&arrangement_active,1);atomic_store(&arrangement_editor,0);
+    arrange_menu=arrange_editing=arrange_track_focus=arrange_range=arrange_play_state=arrange_own=0;arrange_selected=0;transport_state=2;
+    own_test=1;void*own_song=FIELD(sequencer_obj,0x1270,void*);FIELD(sequencer_obj,0x1270,void*)=NULL;unsigned own_songs=FIELD(sequencer_obj,0x126c,unsigned);FIELD(sequencer_obj,0x126c,unsigned)=0;
+    int saved_song_count=step_count;int own_ops=ops;uint64_t own_receipt=pt_serial();
+    arrange_cursor=1920;arrange_loop=0;assert(arrange_button(0x52,1));
+    assert(own_calls==1&&arrange_own&&arrange_play_state==1&&own_left==0&&own_right==0&&own_at==1920&&arrange_saved_count<0);
+    own_status=2;arrange_play_tick();assert(arrange_play_state==2);
+    struct am_arrange_transport_view own_view;assert(song_ui_arrange_transport_read(&own_view)&&own_view.backend==2&&own_view.position==1920);
+    assert(arrange_button(0x51,0)&&own_stops==1&&arrange_play_state==3);
+    arrange_play_tick();assert(arrange_own);own_status=0;arrange_play_tick();assert(!arrange_own&&!arrange_play_state);
+    arrange_loop=1;arrange_range=1;arrange_anchor=3840;arrange_cursor=5760;arrange_grid=240;
+    assert(arrange_button(0x52,1));assert(own_calls==2&&own_left==3840&&own_right==7680&&own_at==5760);
+    own_status=2;own_tick=4000;arrange_play_tick();assert(song_ui_arrange_transport_read(&own_view)&&own_view.position==4000);
+    assert(arrange_button(0x52,0)&&arrange_restart_at&&arrange_restart_own&&own_stops==2);
+    own_status=0;arrange_play_tick();arrange_restart_at=arrange_restart_own=0;
+    assert(arrange_button(0x52,0));assert(own_calls==3&&own_left==3840&&own_right==7680&&own_at==3840);
+    assert(pt_serial()==own_receipt&&step_count==saved_song_count&&ops==own_ops&&arrange_saved_count<0);
+    arrange_transport_stop(0);own_status=0;arrange_play_tick();
+    own_test=2;assert(arrange_button(0x52,0));assert(arrange_own&&arrange_play_state==4&&atomic_load(&arrange_audio_preparing));
+    own_status=1;arrange_play_tick();assert(arrange_play_state==1&&!atomic_load(&arrange_audio_preparing));own_status=2;arrange_play_tick();assert(arrange_play_state==2);
+    arrange_transport_stop(0);own_status=0;arrange_play_tick();
+    assert(arrange_button(0x52,0)&&arrange_play_state==4);assert(arrange_button(0x51,0));arrange_play_tick();assert(!arrange_own&&!arrange_play_state&&!atomic_load(&arrange_audio_preparing));
+    own_test=0;arrange_loop=arrange_range=0;FIELD(sequencer_obj,0x1270,void*)=own_song;FIELD(sequencer_obj,0x126c,unsigned)=own_songs;
+    puts("PASS independent Play UI: native Song unavailable, no Seq128 materialization or Song swap, Continue cursor, complete Loop after Continue, async Stop acknowledgement and repeat Play routing; backend2 position maps once");
+    pt_reset();pt_expect_epoch(0);assert(pt_arr_new_pattern(0,0,0,3840,&cache_base));
+    screen=screen_obj;arrange_epoch=pt_epoch();atomic_store(&arrangement_active,1);arrange_menu=arrange_track_focus=arrange_play_state=arrange_own=0;transport_state=2;
+    struct pt_arrangement length_before,length_after;assert(pt_arr_info(&length_before));uint64_t length_receipt=pt_serial();
+    action(11);assert(arrange_menu==17&&arrange_length_draft==length_before.length);
+    turn(DATA_ENCODER,1,0);assert(arrange_menu==17&&arrange_length_draft==length_before.length+3840&&pt_serial()==length_receipt);
+    turn(DATA_ENCODER,1,1);assert(arrange_length_draft==length_before.length+19200);press(B3,0);
+    assert(arrange_menu==17&&pt_arr_info(&length_after)&&length_after.length==length_before.length+19200);
+    length_receipt=pt_serial();press(B3,0);assert(pt_serial()==length_receipt&&arrange_menu==17);
+    turn(DATA_ENCODER,127,0);press(B1,0);assert(arrange_menu==1&&pt_serial()==length_receipt);
+    assert(pt_history(-1)&&pt_arr_info(&length_after)&&length_after.length==length_before.length);press(B1,0);
+    action(11);turn(K1,0,0);assert(arrange_length_draft==3840);press(B3,0);assert(arrange_menu==17&&pt_arr_info(&length_after)&&length_after.length==3840);
+    uint64_t stale_length=pt_serial();turn(DATA_ENCODER,1,0);assert(pt_arr_add_track("changed",&cache_copy));press(B3,0);assert(arrange_menu==17&&pt_serial()!=stale_length&&pt_arr_info(&length_after)&&length_after.length==3840);press(B1,0);
+    puts("PASS Song length UI: persistent editor, DATA one bar / Shift four, no Store writes while adjusting/cancelling, Apply stays open, unchanged Apply has no Undo, one Undo restores length, minimum keeps blocks, stale draft refused");
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

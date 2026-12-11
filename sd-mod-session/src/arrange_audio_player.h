@@ -1,6 +1,7 @@
 #ifndef AM_ARRANGE_AUDIO_PLAYER_H
 #define AM_ARRANGE_AUDIO_PLAYER_H
 #include "arrange_audio_window.h"
+#include "arrange_timeline_transport.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,6 +26,14 @@ void arrange_audio_player_mix_begin(void);
 void arrange_audio_player_mix(unsigned,uint64_t,unsigned,float,float);
 void arrange_audio_player_mix_end(unsigned);
 int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit,void*);
+/* Sample-clock playback: tempo changes never resample the source WAV.
+ * Musical block bounds still determine when it may sound. */
+int arrange_audio_player_render_at(double tick,double step,unsigned frames,unsigned rate,int64_t frame,arrange_audio_emit,void*);
+/* Independent live path: absolute song windows, exact immutable tempo map.
+ * span.frames may be shorter than the output buffer at natural song end.
+ * Does not consult the native PPQ, legacy enable flag or natural-frame cache. */
+int arrange_audio_player_render_timeline(const struct am_arrange_timeline_plan*,
+ const struct am_arrange_timeline_span*,uint64_t receipt,unsigned frames,arrange_audio_emit,void*);
 #ifdef __cplusplus
 }
 #endif

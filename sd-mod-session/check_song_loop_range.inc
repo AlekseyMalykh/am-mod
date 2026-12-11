@@ -10,7 +10,7 @@ static void check_loop_continue(void){
   if(i==0){assert(tr==2&&!arrange_was_running&&strstr(toast,"starting playback"));
    arrange_play_tick();assert(tr==2&&!arrange_was_running&&strstr(toast,"starting playback"));
    tr=3;arrange_play_tick();assert(arrange_was_running&&strstr(toast,"Arrange playing"));}
-  defer_play_clock=0;assert(tr==3);
+  defer_play_clock=0;assert(tr==3);assert(start_anchor==(i==0?1920:0));
   if(i==0){assert(continue_requests==before+1&&continue_offset==1920&&continue_span==4800);
    assert(arrange_song_tick(1920)==3840&&arrange_song_tick(4800)==1920&&arrange_song_tick(5760)==2880);}
   else assert(continue_requests==before+1&&!arrange_play_offset);
@@ -68,8 +68,8 @@ static void check_song_audio_loop_stop(unsigned stop_code){
  loop_audio_feed(0,22050);loop_wait_clips(1);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==30&&busy_record&&arrange_audio_loop);
  struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==30);
  unsigned live=live_render_calls;arrange_live_retry_after=0;arrange_live_update();assert(live_render_calls==live+1&&play_injections==plays+1&&native_starts==starts+1);
- loop_audio_feed(22050,11025);press_record(0x49,0);assert(busy_record&&arrange_audio_loop&&sample_record_state()==SAMPLE_RECORD_RUNNING);press_record(0x49,1);assert(!sample_record_ui_minimized()&&busy_record&&arrange_audio_loop);press_record(0x49,1);assert(sample_record_ui_minimized()&&busy_record&&arrange_audio_loop);press_record(stop_code,0);assert(busy_record&&arrange_play_state==2);assert(!sample_record_audio_begin(256,44100));wait_state(SAMPLE_RECORD_READY);loop_wait_clips(2);
- sample_record_ui_tick(1);arrange_tick();assert(pt_arr_info(&a)&&a.tracks==31&&!busy_record&&!arrange_audio_loop&&arrange_play_state==2);
+ loop_audio_feed(22050,11025);press_record(0x49,0);assert(busy_record&&arrange_audio_loop&&sample_record_state()==SAMPLE_RECORD_RUNNING);press_record(0x49,1);assert(!sample_record_ui_minimized()&&busy_record&&arrange_audio_loop);press_record(0x49,1);assert(sample_record_ui_minimized()&&busy_record&&arrange_audio_loop);press_record(stop_code,0);assert(busy_record&&arrange_play_state==(stop_code==0x51?0:2));assert(!sample_record_audio_begin(256,44100));wait_state(SAMPLE_RECORD_READY);loop_wait_clips(2);
+ sample_record_ui_tick(1);arrange_tick();assert(pt_arr_info(&a)&&a.tracks==31&&!busy_record&&!arrange_audio_loop&&arrange_play_state==(stop_code==0x51?0:2));
  struct pt_arr_clip first,second;assert(pt_arr_clip_at(0,&first)&&pt_arr_clip_at(1,&second)&&first.audio&&second.audio&&first.track!=second.track&&first.start==3840&&second.start==3840&&first.length==960&&second.length==480&&first.audio_frames==22050&&second.audio_frames==11025);char asset1[128],asset2[128];assert(pt_arr_clip_asset(first.id,asset1,sizeof asset1)&&pt_arr_clip_asset(second.id,asset2,sizeof asset2)&&strcmp(asset1,asset2));
  assert(pt_history(-1)&&pt_arr_info(&a)&&a.tracks==30&&a.clips==1);assert(pt_history(1));tr=2;arrange_play_stop(0);arrange_loop=arrange_loop_explicit=0;captured.loop_count=0;synth_mode=0;
  sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);select_pads_source(0);select_midi_mode(0);sample_record_arrange_close();

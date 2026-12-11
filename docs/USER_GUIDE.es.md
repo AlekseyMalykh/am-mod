@@ -1,3 +1,5 @@
+> **r32e:** use the [current guide](USER_GUIDE-r32e.md). The older guide below is retained for reference; r32e instructions take precedence.
+
 # Guía de usuario de Am MOD r31a
 
 [README](../README.es.md) · [USB](USB_GUIDE.md) · [English](USER_GUIDE.md) · [Русский](USER_GUIDE.ru.md)

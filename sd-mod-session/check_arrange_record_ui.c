@@ -43,6 +43,8 @@ unsigned step_native_transport_playing(void){return tr==3;}
 int64_t step_native_arrange_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=1;if(r)*r=tr==3;return tick_record;}
 static int64_t requested_render_from,requested_render_to;
 static unsigned continue_requests;static int64_t continue_offset,continue_span;
+static unsigned start_anchor_calls;static int64_t start_anchor;
+void am_arrange_independent_start_at(int64_t at){assert(at>=0);start_anchor=at;++start_anchor_calls;}
 int step_native_arrange_continue(int64_t offset,int64_t span){assert(offset>0&&offset<span);++continue_requests;continue_offset=offset;continue_span=span;if(!defer_play_clock)tr=3;return 1;}
 void step_native_arrange_continue_cancel(void){}
 void step_native_set_render_from(int64_t from){requested_render_from=from;}
@@ -52,7 +54,8 @@ static int live_render_result;static unsigned live_render_calls;
 int step_native_render_arrangement_live(void*q,int slot,char*msg,unsigned size){assert(q==sequencer_obj&&slot==127);++live_render_calls;snprintf(msg,size,"fixture live update");return live_render_result;}
 
 unsigned arrange_audio_cache_missing(void){return missing_record_audio;}
-void phone_native_inject_button(unsigned code,unsigned down){if(down&&code==0x52){++play_injections;if(!defer_play_clock)tr=3;}if(down&&code==0x51)tr=2;}
+static unsigned tempo_tap_injections;
+void phone_native_inject_button(unsigned code,unsigned down){if(down&&code==0x35)++tempo_tap_injections;if(down&&code==0x52){++play_injections;if(!defer_play_clock)tr=3;}if(down&&code==0x51)tr=2;}
 extern int am_arrange_render(const char*,const int*,int,struct step_event*,unsigned,unsigned*,int64_t*);
 int step_native_render_arrangement_slot(void*q,int slot,int confirm,char*msg,unsigned size){assert(q==sequencer_obj&&slot==127&&confirm);if(prepare_pending){snprintf(msg,size,"Preparing fixture ranges");return -3;}int map[128];for(int i=0;i<128;++i)map[i]=i;struct step_event out[32];unsigned count;int64_t length;assert(am_arrange_render("program",map,0,out,32,&count,&length)==1);++render_calls;snprintf(msg,size,"fixture native write");return (int)count;}
 int sample_record_mix_snapshot(struct mixer_project*p,int*wait){*p=record_mix;*wait=0;return 1;}
@@ -85,9 +88,19 @@ uint32_t music_led_correct(uint32_t x){return x;}int music_pad_colour(unsigned x
 static unsigned preview_repeat_shutters,preview_repeat_labels;
 static FILE*preview_trace;static uint32_t preview_ink;static float preview_font;static unsigned preview_meters,preview_clips;static int preview_record_width;
 static void preview_colour(void*g,uint32_t ink){(void)g;preview_ink=ink;}
-static void preview_rect(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(x==0&&y==4&&w==320&&h==34&&preview_ink==0xffffc247u)++preview_repeat_shutters;if(h==1&&w&&preview_ink==0xff1fd8a0u)++preview_meters;if(preview_ink==0xff542626u){++preview_clips;preview_record_width=w;}if(preview_trace&&w&&h)fprintf(preview_trace,"R %d %d %d %d %08x\n",x,y,w,h,preview_ink);}
+static void preview_rect(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);assert(!(x==3&&w==4&&h==4&&preview_ink==0xff1fd8a0u));if(x==0&&y==4&&w==320&&h==34&&preview_ink==0xffffc247u)++preview_repeat_shutters;if(h==1&&w&&preview_ink==0xff1fd8a0u)++preview_meters;if(preview_ink==0xff542626u){++preview_clips;preview_record_width=w;}if(preview_trace&&w&&h)fprintf(preview_trace,"R %d %d %d %d %08x\n",x,y,w,h,preview_ink);}
 static void preview_make_font(uint64_t*f,int face,float size){(void)face;*f=0;preview_font=size;}
 static void preview_label(void*g,const uint64_t*s,int x,int y,int w,int h,int align,int lines,float scale){(void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(y==6&&preview_ink==0xff000000u&&(!strcmp(drawn,"1/8")||!strcmp(drawn,"1/8T")||!strcmp(drawn,"1/16")||!strcmp(drawn,"1/16T")||!strcmp(drawn,"1/32")||!strcmp(drawn,"1/32T")))++preview_repeat_labels;if(preview_trace)fprintf(preview_trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,(unsigned)preview_font,preview_ink,align==0x24,drawn);}
+static unsigned independent_status,independent_stops;
+static uint64_t independent_frame;
+void am_arrange_playback_stop(void){++independent_stops;independent_status=0;}
+unsigned am_arrange_playback_state(void){return independent_status;}
+void am_arrange_playback_collect(void){}
+int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){if(serial)*serial=independent_frame;if(running)*running=independent_status==2;return 9600;}
+static unsigned handoff_test,native_handoff_starts;
+void phone_native_transport_stop(void){phone_native_inject_button(0x51,1);phone_native_inject_button(0x51,0);}
+void phone_native_play_from_start(void){if(handoff_test){assert(!arrange_play_state&&!independent_status);++native_handoff_starts;}phone_native_inject_button(0x52,1);phone_native_inject_button(0x52,0);}
+void phone_native_play_continue(void){phone_native_play_from_start();}
 static void press_record(unsigned code,int shifted){unsigned char e[16]={0};e[8]=(unsigned char)code;e[9]=1;assert(song_ui_owns(PHONE_BUTTON,code,shifted,1));assert(song_ui_button(e,shifted));e[9]=0;assert(song_ui_button(e,shifted));assert(!song_ui_owns(PHONE_BUTTON,code,0,0));}
 static void record_insert(void**ctx,void*song,long step,int seq,int rep){FIELD(controller_obj,0x292,unsigned char)=1;FIELD(controller_obj,0x294,int)=(int)step;op_insert(ctx,song,step,seq,rep);}
 static void wait_state(unsigned state){for(unsigned i=0;i<2000;++i){if(sample_record_state()==state)return;usleep(1000);}assert(0);}
@@ -118,6 +131,7 @@ static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_c
 #include "check_track_record.inc"
 #include "check_record_levels.inc"
 #include "check_audio_over_midi.inc"
+#include "check_tempo_ui.inc"
 int main(int argc,char**argv){
  record_count_in_set(0);record_count_in_arrange_set(0); /* fixtures start without Count-in; Arrange default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  unsigned led=99;assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
@@ -135,13 +149,13 @@ int main(int argc,char**argv){
  for(unsigned b=0;b<30;++b){assert(sample_record_audio_begin(1024,44100));sample_record_audio_source(1,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);sample_record_audio_timing(120,(double)b*1024*2/44100);sample_record_audio_commit(1,1,0);}
  uint64_t erase_guard=pt_serial();press_record(0x09,0);assert(pt_serial()==erase_guard&&sample_record_state()==SAMPLE_RECORD_RUNNING);
  press_record(B3,0);assert(sample_record_ui_minimized()&&sample_record_state()==SAMPLE_RECORD_RUNNING);arrange_track_focus=1;press_record(0x09,0);assert(pt_serial()==erase_guard&&sample_record_state()==SAMPLE_RECORD_RUNNING&&arrange_record_take);arrange_track_focus=0;struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.frames==30720&&preview.start==0&&preview.end==1337&&preview.group[0].sources==2&&fabsf(preview.group[0].peak[0]-.1f)<.00001f);uint64_t unchanged=pt_serial();arrange_tick();assert(song_ui_pattern_pads());song_ui_pattern_pad(5,0,song_ui_ticket());assert(pt_serial()==unchanged);char preview_path[4096];snprintf(preview_path,sizeof preview_path,"%s/minimized.trace",argv[2]);preview_trace=fopen(preview_path,"w");assert(preview_trace);stub(0x102d5e0,preview_colour);stub(0x102e000,preview_rect);stub(0x1082810,preview_make_font);stub(0x10817b0,preview_label);paint(screen_obj,(void*)0x10);fclose(preview_trace);preview_trace=NULL;assert(preview_meters==2&&preview_clips==1);assert(sample_record_state()==SAMPLE_RECORD_RUNNING);
- press_record(B2,0);assert(!arrange_follow);press_record(0x49,1);assert(!sample_record_ui_minimized()&&sample_record_state()==SAMPLE_RECORD_RUNNING);press_record(B1,1);assert(sample_record_ui_minimized());press_record(0x51,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();struct pt_arrangement a;assert(pt_arr_info(&a)&&a.clips==2&&a.tracks==1);struct pt_arr_clip c;assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.audio&&c.start==2880&&c.length==1337);assert(!arrange_record_take&&arrange_play_state==2&&tr==3);
+ press_record(B2,0);assert(!arrange_follow);press_record(0x49,1);assert(!sample_record_ui_minimized()&&sample_record_state()==SAMPLE_RECORD_RUNNING);press_record(B1,1);assert(sample_record_ui_minimized());press_record(0x50,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();struct pt_arrangement a;assert(pt_arr_info(&a)&&a.clips==2&&a.tracks==1);struct pt_arr_clip c;assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.audio&&c.start==2880&&c.length==1337);assert(!arrange_record_take&&arrange_play_state==2&&tr==3);
  tick_record=1920;press_record(0x50,0);assert(arrange_record_take&&arrange_play_state==2&&captured.arrange_punch);wait_state(SAMPLE_RECORD_WAITING);
  assert(sample_record_audio_begin(1024,44100));sample_record_audio_source(1,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);sample_record_audio_timing(120,0);sample_record_audio_commit(1,1,1920);
- press_record(0x51,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.audio&&c.start==arrange_play_from+1920&&c.length>0&&arrange_play_state==2);
+ press_record(0x50,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.audio&&c.start==arrange_play_from+1920&&c.length>0&&arrange_play_state==2);
  tick_record=2880;press_record(0x50,0);assert(arrange_record_take&&captured.arrange_punch);wait_state(SAMPLE_RECORD_WAITING);
  assert(sample_record_audio_begin(1024,44100));sample_record_audio_source(1,SAMPLE_RECORD_SOURCE_FX,l,r,1,1);sample_record_audio_timing(120,0);sample_record_audio_commit(1,1,2880);
- press_record(0x51,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.start==arrange_play_from+2880&&c.length>0);
+ press_record(0x50,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.start==arrange_play_from+2880&&c.length>0);
  puts("PASS Audio punch/re-arm: Play continues, input PPQ resets to zero, two resumed WAVs use current song tick and retain nonzero playback origin");
  tr=2;arrange_play_tick();assert(!arrange_play_state);
  press_record(0x49,1);assert(!sample_record_ui_minimized());press_record(B1,0);arrange_tick();assert(!sample_record_ui_arranging()&&!sample_record_ui_active());
@@ -181,7 +195,9 @@ int main(int argc,char**argv){
  assert(pt_serial()==midi_store_before&&arrange_midi.events[0].time==490);arrange_midi_tick();
  unsigned old_preview_clips=preview_clips;paint(screen_obj,(void*)0x10);assert(preview_clips==old_preview_clips+1&&preview_record_width>first_midi_width&&pt_serial()==midi_store_before);
  tick_record=1450;assert(song_ui_arrange_midi_input(0,NULL));tick_record=1930;assert(song_ui_arrange_midi_input(1,NULL));tick_record=2400;
- press_record(0x51,0);assert(!song_ui_arrange_midi_status(NULL)&&native_starts==before_midi&&!busy_record);
+ atomic_store(&arrangement_editor,1); /* Stop must beat the block editor and recorder visibility. */
+ press_record(0x51,0);assert(!song_ui_arrange_midi_status(NULL)&&native_starts==before_midi&&!busy_record&&tr==2&&!arrange_play_state);
+ atomic_store(&arrangement_editor,0);
  assert(pt_arr_info(&a)&&a.clips==1&&a.tracks==1);assert(pt_arr_clip_at(0,&c)&&!c.audio&&c.start==0&&c.length==2400);
  int mi=pt_pattern_index(c.pattern);struct pr_note recorded[2];assert(mi>=0&&pt_notes((unsigned)mi,recorded,2,NULL)==2);
  assert(recorded[0].event.time==480&&recorded[1].event.time==960);int64_t gate;memcpy(&gate,recorded[0].event.data+24,8);assert(gate==960);
@@ -276,7 +292,29 @@ int main(int argc,char**argv){
  check_track_record();
  check_record_levels();
  check_audio_over_midi();
+ check_tempo_ui();
  check_one_pass_midi();
  check_one_pass_audio();
- assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Stop ends take while playback continues; transport Stop restores Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
+ arrange_play_stop(0);sample_record_arrange_close();tr=2;arrange_open();
+ arrange_own=1;arrange_play_state=2;arrange_play_from=arrange_play_to=0;arrange_play_end=28800;independent_status=2;independent_frame=4096;
+ int own_ops=ops;arrange_play_tick();assert(arrange_own_painted_frame==4096);
+ struct am_arrange_transport_view own_view;assert(song_ui_arrange_transport_read(&own_view)&&own_view.position==9600&&own_view.flags==3&&tr==2);
+ independent_frame=8192;arrange_play_tick();assert(arrange_own_painted_frame==8192);
+ assert(!sample_record_ui_arranging());press_record(0x51,0);assert(independent_stops==1&&arrange_play_state==3&&tr==2&&ops==own_ops);
+ arrange_play_tick();assert(!arrange_own&&!arrange_play_state);
+ // Exit to Sample/Seq: keep the song, claim Stop globally and serialize Play.
+ atomic_store(&shown,0);mixer_transport_context=0;arrange_own=1;arrange_play_state=2;independent_status=2;arrange_global_tick();
+ unsigned char navigation_stop[16]={0};navigation_stop[8]=0x51;navigation_stop[9]=1;
+ uint64_t navigation_ticket=song_ui_ticket();assert(song_ui_owns(PHONE_BUTTON,0x51,0,1));atomic_fetch_add(&input_epoch,1);
+ assert(song_ui_button_ticket(navigation_stop,0,navigation_ticket)&&!independent_status);navigation_stop[9]=0;assert(song_ui_button_ticket(navigation_stop,0,navigation_ticket));arrange_play_tick();arrange_global_tick();
+ arrange_own=1;arrange_play_state=2;independent_status=2;arrange_global_tick();
+ unsigned starts_before=play_injections;assert(song_ui_arrange_playback());press_record(0x51,0);arrange_play_tick();arrange_global_tick();assert(!arrange_own&&!arrange_play_state&&play_injections==starts_before);
+ arrange_own=1;arrange_play_state=2;independent_status=2;arrange_global_tick();handoff_test=1;
+ press_record(0x52,0);assert(arrange_switch_kind==1&&arrange_play_state==3&&!native_handoff_starts);arrange_global_tick();assert(!native_handoff_starts);
+ arrange_play_tick();arrange_global_tick();assert(native_handoff_starts==1&&tr==3&&!arrange_switch_kind&&!atomic_load(&arrange_transport_claim));handoff_test=0;
+ // A later Arrange Play first stops green native playback, then starts its plan.
+ atomic_store(&shown,1);arrange_play_forward_until=0;assert(arrange_button(0x52,0)&&arrange_switch_kind==2&&tr==2&&!arrange_play_state);arrange_global_tick();assert(arrange_play_state==1&&!arrange_switch_kind);arrange_play_stop(0);tr=2;
+ puts("PASS transport ownership across Sample/Seq: exit keeps Arrange, Stop ends it, Play waits for drain before native start, returning Arrange stops green first");
+ puts("PASS independent Stop input owner with recorder closed, paired release, own UI frame repaint/clock while native stopped; MIDI Stop beats block editor and saves before stopping transport");
+ assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

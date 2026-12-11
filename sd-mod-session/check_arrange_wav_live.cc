@@ -1,0 +1,76 @@
+#include "src/arrange_playback_live.h"
+#include "src/arrange_playback_plan.h"
+#include "src/arrange_music_owner.h"
+#include "src/arrange_audio_asset.h"
+#include "src/pattern_tools.h"
+#include "src/synth_tracks.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <thread>
+#include <chrono>
+extern "C" {
+void am_arrange_playback_program(std::uintptr_t,void*,unsigned);
+void check_pad_native_init(const char*,std::uintptr_t*,void**);
+void check_pad_native_tick(void);
+unsigned check_pad_native_ons(void),check_pad_native_count(void);
+}
+static std::uintptr_t image;static void*program;static uint64_t frame;
+static unsigned loading;
+extern "C" int am_synth_archive_loading(void){return loading!=0;}
+static float pcm(unsigned i){return float(int(i%1024)-512)/1024.f;}
+static void le(std::ofstream&f,unsigned v,unsigned n){for(unsigned i=0;i<n;++i)f.put(char(v>>(8*i)));}
+static void wav(){std::ofstream f(std::string(AM_ARRANGE_AUDIO_DIRECTORY)+"/take.wav",std::ios::binary);unsigned n=88200;f.write("RIFF",4);le(f,36+2*n,4);f.write("WAVEfmt ",8);le(f,16,4);le(f,1,2);le(f,1,2);le(f,44100,4);le(f,88200,4);le(f,2,2);le(f,16,2);f.write("data",4);le(f,2*n,4);for(unsigned i=0;i<n;++i)le(f,unsigned(int(pcm(i)*32768))&65535,2);}
+struct Output{float l[128]{},r[128]{};unsigned calls=0;};
+static int emit(void*p,unsigned pad,unsigned out,const float*l,const float*r,unsigned n){assert(pad==7&&(out<=8||out==255)&&n<=128);auto&o=*(Output*)p;++o.calls;for(unsigned i=0;i<n;++i){o.l[i]+=l[i];o.r[i]+=r[i];}return 1;}
+static int synth_emit(void*,unsigned,const float*,const float*,unsigned){return 1;}
+static Output block(unsigned frames=128,bool program_render=true,bool audio_render=true){
+ am_arrange_music_block b{};b.frames=frames;b.rate=44100;b.frame=frame;am_arrange_music_owner_before(&b);
+ if(program_render)am_arrange_playback_program(image,program,frames);
+ Output o;if(audio_render){int result=am_arrange_playback_audio(frames,44100,emit,&o);assert(result>=0);Output duplicate;assert(am_arrange_playback_audio(frames,44100,emit,&duplicate)>=0&&duplicate.calls==0);}
+ assert(am_synth_tracks_render(frames,synth_emit,nullptr));check_pad_native_tick();frame+=frames;return o;
+}
+static void drain(){am_arrange_playback_stop();for(unsigned i=0;i<64&&am_arrange_playback_state();++i)block();assert(!am_arrange_playback_state());am_arrange_playback_collect();assert(!check_pad_native_count());}
+static step_event note(){step_event e{};e.type=3;e.data[32]=60;e.data[34]=100;float velocity=.75f;int64_t duration=240;std::memcpy(e.data,&velocity,4);std::memcpy(e.data+24,&duration,8);return e;}
+static uint64_t setup(bool mixed=false,const char*asset="take.wav",bool step=false){
+ pt_reset();pt_expect_epoch(0);am_synth_tracks_clear();
+ if(mixed){int map[128];for(int i=0;i<128;++i)map[i]=i;uint64_t id;auto e=note();assert(pt_arr_add_sequence_copy_tempo(0,0,0,&e,1,2880,"program",map,120,&id));
+  assert(pt_arr_add_sequence_copy_tempo(0,0,1,&e,1,2880,"program",map,120,&id));pt_track_instrument synth{};synth.synth=1;for(unsigned i=0;i<36;++i)synth.parameters[i]=am_synth_instance_param_get(0,i);assert(pt_arr_set_clip_instrument(id,&synth,pt_epoch(),pt_serial()));
+  pt_track_synth instruments[8];assert(pt_arr_synths(instruments,8)==1);am_track_synth v{};v.id=instruments[0].id;v.carrier=127;std::memcpy(v.parameters,instruments[0].parameters,36);assert(am_synth_tracks_publish("program",pt_epoch(),1,&v,1));
+ }
+ pt_arr_audio_take take{};take.track=mixed?2:0;take.pad=7;take.sources=2;take.rate=44100;take.frames=88200;take.start=480;take.length=1920;std::strcpy(take.asset,asset);unsigned resolved[3]{};uint64_t id;pt_arrangement a{};assert(pt_arr_info(&a));assert(pt_arr_add_audio(&take,1,pt_epoch(),a.revision,&id,resolved));assert(pt_arr_length(2880));
+ am_arrange_tempo_point tempo[]={{0,120,step?AM_TEMPO_STEP:AM_TEMPO_LINEAR},{960,90,AM_TEMPO_STEP}};assert(pt_arr_tempo_set(tempo,2,pt_epoch(),pt_serial()));
+ block();return id;
+}
+static void ready(){for(unsigned i=0;i<2000&&am_arrange_playback_state()==4;++i){am_arrange_playback_collect();if(am_arrange_playback_state()==4)std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(am_arrange_playback_state()==1);}
+static long double seconds(long double tick,bool step){if(tick<=960)return step?tick/1920:-2*std::log(double(1-tick/3840));return (step?.5L:-2*std::log(.75))+(tick-960)/1440;}
+static long double ticks(long double sec,bool step){long double boundary=seconds(960,step);return sec<boundary?(step?sec*1920:3840*(1-std::exp(double(-sec/2)))):960+(sec-boundary)*1440;}
+static float expected(long double sec,bool step,unsigned first=0){long double tick=ticks(sec,step);if(tick<480-1e-8L||tick>=2400-1e-8L)return 0;long double source=first+(sec-seconds(480,step))*44100;if(source<first||source>=88200)return 0;unsigned a=(unsigned)source;return pcm(a)+(pcm(a+1)-pcm(a))*float(source-a);}
+static void exercise(bool loop,long long at,bool step,long long left=960){
+ const auto receipt=pt_serial();unsigned before=check_pad_native_ons();assert(am_arrange_playback_start(loop?left:0,loop?1920:0,at,loop,120)==1);ready();
+ uint64_t samples=0;long double from=seconds(loop?left:0,step),to=seconds(loop?1920:2880,step),origin=seconds(at,step)-from;
+ for(unsigned k=0;k<1700&&am_arrange_playback_state();++k){unsigned n=k&1?37:128;auto o=block(n);
+  for(unsigned i=0;i<n;++i){long double elapsed=origin+(long double)(samples+i)/44100;if(loop){elapsed-=std::floor((elapsed+1e-12L)/(to-from))*(to-from);if(elapsed<0)elapsed=0;}long double sec=from+elapsed;float want=(!loop&&sec>=to)?0:expected(sec,step);if(std::fabs(o.l[i]-want)>2e-4f||std::fabs(o.r[i]-want)>2e-4f){std::fprintf(stderr,"PCM mismatch sample=%llu got=%g want=%g sec=%Lg loop=%u step=%u at=%lld\n",(unsigned long long)(samples+i),o.l[i],want,sec,loop,step,at);assert(false);}}
+  samples+=n;
+ }
+ if(loop)assert(am_arrange_playback_state()==2);else assert(!am_arrange_playback_state());
+ assert(check_pad_native_ons()==before&&pt_serial()==receipt);drain();
+}
+int main(int argc,char**argv){
+ assert(argc==2);wav();check_pad_native_init(argv[1],&image,&program);am_arrange_playback_bind(image);pt_init(0x100000);
+ for(unsigned i=0;i<6;++i){setup(false,"take.wav",i&1);std::unique_ptr<am_pattern::ArrangePlaybackPlan> p;assert(am_pattern::prepare_current_arrange_playback(0,0,0,44100,0,120,p)&&p->events().events.empty()&&p->events().targets.empty());exercise(true,1440,i&1);}
+ setup();exercise(true,1440,false,0);setup();exercise(false,0,false);setup();exercise(false,1440,false);setup();assert(pt_arr_length(2400));exercise(false,0,false);
+ // Trimmed source offsets remain frames in the original WAV, not stretched PPQ.
+ {auto id=setup();pt_arr_clip c{};pt_arrangement a{};assert(pt_arr_clip_by_id(id,&c)&&pt_arr_info(&a));assert(pt_arr_edit_audio_clip(id,c.track,480,1440,480,a.revision));assert(am_arrange_playback_start(0,0,480,0,120)==1);ready();auto o=block();assert(std::fabs(o.l[0]-pcm(22050))<1e-5);drain();}
+ // Stop during background IO cancels without note/PCM output or legacy fallback.
+ setup();assert(am_arrange_playback_start(0,0,0,0,120)==1);drain();assert(block().calls==0);
+ setup();assert(am_arrange_playback_start(0,0,0,0,120)==1);pt_reset();am_arrange_playback_collect();assert(!am_arrange_playback_state());
+ setup(false,"missing.wav");assert(am_arrange_playback_start(0,0,0,1,120)==1);ready();assert(block().calls==0);drain();
+ {std::ofstream f(std::string(AM_ARRANGE_AUDIO_DIRECTORY)+"/bad.wav");f<<"broken";}setup(false,"bad.wav");assert(am_arrange_playback_start(0,0,0,1,120)==1);for(unsigned i=0;i<2000&&am_arrange_playback_state()==4;++i){am_arrange_playback_collect();std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(!am_arrange_playback_state()&&am_arrange_playback_fault());
+ setup();assert(am_arrange_playback_start(0,0,0,1,120)==1);ready();block(128,true,false);block();drain();assert(am_arrange_playback_fault());
+ setup(true);unsigned before=check_pad_native_ons();assert(am_arrange_playback_start(0,0,0,1,120)==1);ready();double energy=0;for(unsigned i=0;i<300;++i){auto o=block();for(float x:o.l)energy+=std::fabs(x);}assert(energy>0&&check_pad_native_ons()>before);drain();
+ arrange_audio_player_collect(pt_epoch(),0);
+ puts("PASS independent WAV: real decoder/PCM through live C Start, six Stop/Play, analytic sample-by-sample Linear/Step, Continue and nonzero full Loop, pre-loop clip source offset, short natural tail, trim, async cancel/stale/corrupt/missing, missing Mixer fault, Pads+Synth+WAV; no WAV pad trigger or Seq128");
+}

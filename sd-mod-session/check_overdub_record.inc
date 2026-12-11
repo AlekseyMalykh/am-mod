@@ -18,20 +18,20 @@ static void check_overdub_record(void){
  unsigned starts=native_starts;uint64_t before=pt_serial();arrange_play_forward_until=0;press_record(0x50,0);assert(sample_record_ui_armed());press_record(0x52,0);
  arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();assert(arrange_midi_mode==1&&song_ui_arrange_midi_status(NULL)==2);
  struct step_event input=notes[1];input.time=0;tick_record=240;assert(song_ui_arrange_midi_input(1,&input));tick_record=480;assert(song_ui_arrange_midi_input(1,NULL));
- arrange_selected=other;tick_record=720;press_record(0x51,0);assert(pt_serial()==before+1&&native_starts==starts&&arrange_play_state==2&&arrange_selected==id);
+ arrange_selected=other;tick_record=720;press_record(0x50,0);assert(pt_serial()==before+1&&native_starts==starts&&arrange_play_state==2&&arrange_selected==id);
  struct pr_note out[8];assert(pt_arr_clip_by_id(id,&c)&&c.pattern!=unchanged.pattern&&pt_notes((unsigned)pt_pattern_index(c.pattern),out,8,NULL)==4);
  assert(pt_arr_clip_by_id(other,&c)&&c.pattern==unchanged.pattern&&pt_notes((unsigned)pt_pattern_index(c.pattern),out,8,NULL)==3);
  assert(pt_history(-1)&&pt_arr_clip_by_id(id,&c)&&c.pattern==unchanged.pattern);assert(pt_history(1));
  /* Silent Replace clears only the actually recorded range, even without any Down. */
  arrange_selected=id;select_midi_mode(2);tick_record=720;before=pt_serial();press_record(0x50,0);arrange_midi_tick();assert(song_ui_arrange_midi_status(NULL)==2);
- tick_record=1200;press_record(0x51,0);assert(pt_serial()==before+1&&pt_arr_clip_by_id(id,&c)&&pt_notes((unsigned)pt_pattern_index(c.pattern),out,8,NULL)==3);
+ tick_record=1200;press_record(0x50,0);assert(pt_serial()==before+1&&pt_arr_clip_by_id(id,&c)&&pt_notes((unsigned)pt_pattern_index(c.pattern),out,8,NULL)==3);
  for(unsigned i=0;i<3;++i)assert(out[i].event.time!=960);
  /* The clip end closes held gates and ignores a new onset on the boundary. */
  tick_record=1440;press_record(0x50,0);arrange_midi_tick();tick_record=1680;assert(song_ui_arrange_midi_input(1,&input));tick_record=1920;
  assert(!song_ui_arrange_midi_input(2,&input)&&!song_ui_arrange_midi_status(NULL)&&arrange_play_state==2);
  assert(pt_arr_clip_by_id(id,&c)&&pt_notes((unsigned)pt_pattern_index(c.pattern),out,8,NULL)==4);int64_t gate;memcpy(&gate,out[3].event.data+24,8);assert(out[3].event.time==1680&&gate==240);
  /* A cancelled count-in cannot erase an existing block. */
- assert(record_count_in_set(1));tick_record=0;arrange_play_last_tick=0;before=pt_serial();assert(arrange_midi_start(0));arrange_midi_tick();assert(song_ui_arrange_midi_status(NULL)==1);press_record(0x51,0);assert(pt_serial()==before&&!song_ui_arrange_midi_status(NULL)&&arrange_play_state==2);assert(record_count_in_set(0));
+ assert(record_count_in_set(1));tick_record=0;arrange_play_last_tick=0;before=pt_serial();assert(arrange_midi_start(0));arrange_midi_tick();assert(song_ui_arrange_midi_status(NULL)==1);press_record(0x50,0);assert(pt_serial()==before&&!song_ui_arrange_midi_status(NULL)&&arrange_play_state==2);assert(record_count_in_set(0));
  /* Edits made after the target receipt never get overwritten by a completed take. */
  tick_record=1200;assert(arrange_midi_start(1200));arrange_midi_tick();assert(song_ui_arrange_midi_status(NULL)==2);tick_record=1320;assert(song_ui_arrange_midi_input(1,&input));uint64_t new_track=0;assert(pt_arr_add_track("Keep external edit",&new_track));before=pt_serial();tick_record=1440;arrange_midi_finish();assert(pt_serial()==before);
  tr=2;arrange_play_stop(0);sample_record_ui_minimize(0);select_midi_mode(0);select_pads_source(0);arrange_midi_mode=0;

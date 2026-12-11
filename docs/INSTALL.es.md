@@ -1,4 +1,4 @@
-# Instalar y actualizar Am MOD r31a
+# Instalar y actualizar Am MOD r32e
 
 [Inicio](../README.es.md) · [Manual](USER_GUIDE.es.md) · [English](INSTALL.md) · [Русский](INSTALL.ru.md)
 
@@ -6,16 +6,16 @@
 
 Necesitas un **Akai MPC Sample** con firmware **1.3.0.12** (la pantalla muestra 1.3.0). No se admiten otros modelos o versiones. Copia toda la tarjeta, especialmente `MPC-Sample`, proyectos, samples y ajustes. Se recomienda exFAT. FAT32 es experimental y no admite archivos de 4 GiB o más. Utiliza una etiqueta de volumen ASCII sin espacios, como `MPC`.
 
-El mod ejecuta una copia de la aplicación en RAM sin reescribir el firmware. En el candidato r31a, **los proyectos, samples y exportaciones de audio de Internal permanecen en la memoria interna**; los demás datos del sistema siguen aislados. K3 selecciona Internal/External en los diálogos Save/Export. Los paquetes antiguos limitados a SD conservan sus restricciones. El sistema original y los mods antiguos pueden perder campos nuevos al guardar; trabaja con copias de los proyectos.
+El mod ejecuta una copia de la aplicación en RAM sin reescribir el firmware. En el candidato r32e, **los proyectos, samples y exportaciones de audio de Internal permanecen en la memoria interna**; los demás datos del sistema siguen aislados. K3 selecciona Internal/External en los diálogos Save/Export. Los paquetes antiguos limitados a SD conservan sus restricciones. El sistema original y los mods antiguos pueden perder campos nuevos al guardar; trabaja con copias de los proyectos.
 
 ## Recomendado: instalador 1.6.0
 
-1. Descarga `am-mod-r31a.zip`, `MPC-Sample-Mod-Installer.exe` y `SHA256SUMS.txt` de la [versión r31a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r31a). No extraigas el ZIP para usar el instalador.
+1. Descarga `am-mod-r32e.zip`, `MPC-Sample-Mod-Installer.exe` y `SHA256SUMS.txt` de la [versión r32e](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e). No extraigas el ZIP para usar el instalador.
 2. Guarda el proyecto en External. Conecta la tarjeta mediante un lector o Project → SD Card Access. Para la primera instalación usa el acceso USB original o un lector.
 3. Abre el instalador, selecciona el ZIP, actualiza la lista y comprueba la unidad, etiqueta y capacidad. Pulsa Install.
 4. El instalador valida el paquete, detecta la estructura, guarda el autorun anterior en `~/AM-Mod-Backups/`, copia y verifica los archivos. Esta copia no incluye tus proyectos. No desconectes durante la escritura.
 5. Expulsa la unidad de forma segura desde el ordenador. En la pantalla SD de AM Mod pulsa B3 Disconnect y después B3 Return; en el sistema original sigue sus indicaciones.
-6. Apaga y enciende el MPC. Copiar la actualización no sustituye la aplicación que ya está en RAM. Selecciona AM Mod en el menú de arranque y comprueba r31a en **Project → Mod Settings → About**.
+6. Apaga y enciende el MPC. Copiar la actualización no sustituye la aplicación que ya está en RAM. Selecciona AM Mod en el menú de arranque y comprueba r32e en **Project → Mod Settings → About**.
 
 | Tarjeta existente | Destino de AM | Se conserva |
 |---|---|---|
@@ -25,7 +25,7 @@ El mod ejecuta una copia de la aplicación en RAM sin reescribir el firmware. En
 
 D.S.B necesita el nuevo lanzador de AM y `sampleboot.inplace`; no borres ese archivo. Un paquete antiguo incompatible o una instalación incompleta de D.S.B se rechazan antes de escribir. Si aparecen marcadores de dos gestores, hay que resolver la ambigüedad.
 
-El instalador admite un gestor **ya instalado**; no descarga ni instala D.S.B, mpc-boot-thingy o SampQOL. Obtén esos proyectos de sus autores. El ZIP de AM no incluye archivos de SampQOL. Desde AM, *Mod Settings → About → Exit to bootloader* vuelve al menú de D.S.B (véase [BOOTLOADERS.es.md](BOOTLOADERS.es.md)); con otros gestores arranca el firmware original.
+To choose another system, power off the MPC and boot your installed bootloader menu. The installer does not install third-party bootloaders.
 
 ## macOS / Linux y terminal
 
@@ -33,8 +33,8 @@ Instala Python 3 y utiliza `installer/mpc_mod_installer.py` del repositorio. La 
 
 ```bash
 python3 installer/mpc_mod_installer.py cards
-python3 installer/mpc_mod_installer.py install am-mod-r31a.zip --card /Volumes/MPC --dry-run
-python3 installer/mpc_mod_installer.py install am-mod-r31a.zip --card /Volumes/MPC
+python3 installer/mpc_mod_installer.py install am-mod-r32e.zip --card /Volumes/MPC --dry-run
+python3 installer/mpc_mod_installer.py install am-mod-r32e.zip --card /Volumes/MPC
 python3 installer/mpc_mod_installer.py status --card /Volumes/MPC
 ```
 

@@ -26,14 +26,14 @@ static void check_loop_record(void){
  note.data[32]=42;tick_record=4080;assert(song_ui_arrange_midi_input(1,&note));receipt=pt_serial();press_record(MINUS,1);assert(!arrange_midi.count&&pt_serial()==receipt);
  press_record(MINUS,1);assert(pt_arr_clip_by_id(id,&clip)&&pt_notes((unsigned)pt_pattern_index(clip.pattern),notes,8,NULL)==1);
  tick_record=5500;arrange_midi_tick();receipt=pt_serial();tick_record=5760;arrange_midi_tick();assert(pt_serial()==receipt);
- note.data[32]=42;tick_record=6000;assert(song_ui_arrange_midi_input(1,&note));tick_record=6240;press_record(0x51,0);
+ note.data[32]=42;tick_record=6000;assert(song_ui_arrange_midi_input(1,&note));tick_record=6240;press_record(0x50,0);
  assert(!song_ui_arrange_midi_status(NULL)&&arrange_play_state==2&&pt_arr_clip_by_id(id,&clip)&&pt_notes((unsigned)pt_pattern_index(clip.pattern),notes,8,NULL)==2);
  assert(pt_history(-1)&&pt_arr_clip_by_id(id,&clip)&&pt_notes((unsigned)pt_pattern_index(clip.pattern),notes,8,NULL)==1);assert(pt_history(1));
  /* 4 Dec 2026: Seq Rec while the loop keeps playing records passes again, no Stop or mode change. */
  select_midi_mode(0);receipt=pt_serial();press_record(0x50,0);assert(song_ui_arrange_midi_status(NULL)>=1&&arrange_midi_mode==3);tick_record=6300;arrange_midi_tick();assert(song_ui_arrange_midi_status(NULL)==2);
  note.data[32]=42;tick_record=6400;assert(song_ui_arrange_midi_input(1,&note));tick_record=6500;assert(song_ui_arrange_midi_input(1,NULL));
  tick_record=7600;arrange_midi_tick();tick_record=7680;arrange_midi_tick();assert(pt_serial()>receipt&&pt_arr_clip_by_id(id,&clip)&&pt_notes((unsigned)pt_pattern_index(clip.pattern),notes,8,NULL)==3);
- press_record(0x51,0);assert(!song_ui_arrange_midi_status(NULL)&&arrange_play_state==2);assert(pt_history(-1));
+ press_record(0x50,0);assert(!song_ui_arrange_midi_status(NULL)&&arrange_play_state==2);assert(pt_history(-1));
  tr=2;arrange_play_stop(0);sample_record_ui_minimize(0);select_midi_mode(3);arrange_play_forward_until=0;press_record(0x50,0);press_record(0x52,0);arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();tick_record=240;assert(song_ui_arrange_midi_input(1,&note));receipt=pt_serial();tick_record=200;arrange_midi_tick();assert(!song_ui_arrange_midi_status(NULL)&&pt_serial()==receipt);
  tr=2;arrange_play_stop(0);assert(pt_arr_clip_by_id(id,&clip)&&pt_arr_length(5760));uint64_t shifted=0;assert(pt_arr_copy(id,clip.track,3840,&shifted));arrange_selected=shifted;sample_record_ui_minimize(0);select_midi_mode(3);arrange_play_forward_until=0;
  press_record(0x50,0);press_record(0x52,1);assert(requested_render_from==3840&&requested_render_to==5760);arrange_play_ready_at=0;arrange_play_tick();tick_record=0;arrange_midi_tick();

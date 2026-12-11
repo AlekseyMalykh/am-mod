@@ -9,6 +9,8 @@
 #include <chrono>
 #include <string>
 static uint64_t current_epoch=1;
+static bool natural_enabled=false;
+extern "C" int am_arrange_tempo_elapsed(double from,double to,double*out){if(!natural_enabled)return 0;*out=(to-from)/44100.;return 1;}
 extern "C" uint64_t pt_epoch(void){return current_epoch;}
 static void le(std::ofstream&f,unsigned v,unsigned n){for(unsigned i=0;i<n;++i)f.put((char)(v>>(i*8)));}
 static void wav(const std::string&file,int sign=1){std::ofstream f(file,std::ios::binary);f.write("RIFF",4);le(f,52,4);f.write("WAVEfmt ",8);le(f,16,4);le(f,1,2);le(f,1,2);le(f,44100,4);le(f,88200,4);le(f,2,2);le(f,16,2);f.write("data",4);le(f,16,4);for(int i=0;i<8;++i)le(f,(unsigned)(sign*i*4096)&65535,2);}
@@ -24,6 +26,13 @@ static void routing(){mixer_project project;mixer_defaults(&project);assert(mixe
 static Output render(double tick,unsigned n){Output o;assert(arrange_audio_player_render(tick,1,n,emit,&o)>=0);return o;}
 int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[1])+"/take.wav";wav(file);char assets[1][128]={"take.wav"};arrange_audio_window w{};w.clip=1;w.frames=8;w.first=2;w.end=6;w.start=1;w.length=4;w.source=w.pad=5;
  assert(prepare(&w,assets,1,argv[1],1,1)==1);arrange_audio_player_collect(1,1);arrange_audio_player_enable(1);auto o=render(0,8);assert(o.calls==1);for(unsigned i=0;i<8;++i){float expect=i>=1&&i<5?float(i+1)/8:0;assert(o.l[i]==expect&&o.r[i]==expect);}
+ natural_enabled=true;Output natural_a,natural_b,natural_same,natural_seek;
+ assert(arrange_audio_player_render_at(1,.5,2,44100,100,emit,&natural_a)==1&&natural_a.l[0]==.25f&&natural_a.l[1]==.375f);
+ assert(arrange_audio_player_render_at(2,1,2,44100,102,emit,&natural_b)==1&&natural_b.l[0]==.5f&&natural_b.l[1]==.625f);
+ assert(arrange_audio_player_render_at(2,1,2,44100,102,emit,&natural_same)==1&&natural_same.l[0]==natural_b.l[0]&&natural_same.l[1]==natural_b.l[1]);
+ assert(arrange_audio_player_render_at(1,.5,2,48000,999,emit,&natural_seek)==1&&natural_seek.l[0]==.25f&&std::fabs(natural_seek.l[1]-(.25f+44100.f/48000/8))<1e-6);
+ natural_enabled=false;
+ puts("PASS natural WAV sample clock: changing musical tick speed keeps source samples at native rate, repeated host frame is idempotent, seek and 44.1/48 kHz conversion preserve pitch");
  o=render(3,2);assert(o.l[0]==.5f&&o.l[1]==.625f);o=render(7,3);assert(o.l[0]==0&&o.l[1]==0&&o.l[2]==.25f); // loop across a block
  // Live mute is an empty graph: a long clip ends at the next publication, without a new On or transport restart.
  assert(prepare(nullptr,nullptr,0,argv[1],1,2)==1);o=render(3,2);assert(!o.calls&&o.l[0]==0);

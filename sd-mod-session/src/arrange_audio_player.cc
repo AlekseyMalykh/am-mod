@@ -3,6 +3,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -12,11 +13,15 @@
 #include <pthread.h>
 #include <stdexcept>
 extern "C" uint64_t pt_epoch(void) __attribute__((weak));
+extern "C" int am_arrange_tempo_elapsed(double,double,double*) __attribute__((weak));
 namespace {
 constexpr unsigned capacity=8192;
 constexpr size_t budget=256u*1024u*1024u;
-struct Audio {std::string name;uint64_t epoch,frames;std::vector<float>pcm;};
-struct Clip {arrange_audio_window window;std::shared_ptr<const Audio> audio;int64_t fade_in_end,fade_out_start;}; /* equal-power crossfade of overlapping blocks on a row */
+struct Audio {std::string name;uint64_t epoch,frames;unsigned rate;std::vector<float>pcm;};
+struct Clip {arrange_audio_window window;std::shared_ptr<const Audio> audio;int64_t fade_in_end,fade_out_start;
+ mutable bool natural_valid=false;mutable int64_t natural_frame=0;mutable double natural_source=0,natural_tick=0,natural_step=0;
+ Clip(const arrange_audio_window&w,std::shared_ptr<const Audio>a,int64_t in,int64_t out):window(w),audio(std::move(a)),fade_in_end(in),fade_out_start(out){}
+}; /* equal-power crossfade of overlapping blocks on a row */
 struct Graph {uint64_t epoch,receipt;int64_t length;bool looping;std::string directory;std::vector<Clip>clips;std::vector<std::string>assets;};
 struct Job {std::atomic<bool>done{false};std::shared_ptr<Graph>graph;std::shared_ptr<const Graph>previous;char error[128]{};};
 /* Never destruct on RT or at static teardown while a detached IO job is running. */
@@ -24,6 +29,7 @@ struct Control {Job*job=nullptr;std::shared_ptr<const Graph>owner,ready;std::vec
 Control&control(){static Control*c=new Control;return *c;}
 std::atomic<const Graph*>active{nullptr};std::atomic<unsigned>readers{0};std::atomic<bool>enabled{false};
 static_assert(ATOMIC_POINTER_LOCK_FREE==2,"Audio graph pointer must be lock free");
+static long double exact_ticks[capacity],exact_seconds[capacity];
 static float left[capacity],right[capacity]; /* single native audio owner */
 constexpr unsigned mix_slots=ARRANGE_AUDIO_WINDOWS;
 struct MixSlot {std::atomic<uint64_t>track{0};std::atomic<uint32_t>out{255};std::atomic<float>gl{1},gr{1};};
@@ -53,7 +59,7 @@ std::shared_ptr<const Audio>load(const std::string&dir,const std::string&name,ui
  if(!data||channels<1||channels>2||rate<8000||rate>192000||align!=channels*(bits/8)||!align||size%align||size/align!=frames||
   !((format==1&&(bits==16||bits==24||bits==32))||(format==3&&bits==32)))throw std::runtime_error("Unsupported Arrange WAV format or length");
  if(frames>budget/(2*sizeof(float))||bytes>budget-size_t(frames)*2*sizeof(float))throw std::runtime_error("Arrange audio exceeds 256 MB memory budget");
- bytes+=size_t(frames)*2*sizeof(float);auto a=std::make_shared<Audio>();a->name=name;a->epoch=epoch;a->frames=frames;a->pcm.resize(size_t(frames)*2);
+ bytes+=size_t(frames)*2*sizeof(float);auto a=std::make_shared<Audio>();a->name=name;a->epoch=epoch;a->frames=frames;a->rate=rate;a->pcm.resize(size_t(frames)*2);
  f.seekg(data);unsigned char block[8192];uint64_t at=0;
  while(at<frames){unsigned count=(unsigned)std::min<uint64_t>(frames-at,sizeof block/align);read(f,block,count*align);
   for(unsigned i=0;i<count;++i)for(unsigned ch=0;ch<2;++ch){auto p=block+i*align+(ch<channels?ch:0)*(bits/8);float v=0;
@@ -136,16 +142,50 @@ extern "C" int arrange_audio_player_commit(uint64_t epoch,uint64_t receipt){
  try{if(c.owner)c.retired.push_back(c.owner);}catch(...){return 0;}
  c.owner=std::move(c.ready);active.store(c.owner.get(),std::memory_order_seq_cst);reclaim(c);return 1;
 }
-extern "C" int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){
- if(!enabled.load(std::memory_order_acquire)||!frames||frames>capacity||!emit||!std::isfinite(tick)||tick<0||!std::isfinite(step)||step<=0)return 0;
+/* PCM needs one inverse position per output sample. Use binary64 libm here:
+ * ARM long-double expm1 is software quad math. The control/timeline origin
+ * and loop arithmetic remain long double; no per-clip tempo inversion. */
+static bool pcm_tick(const am_arrange_tempo_prepared&m,long double seconds,long double&tick){
+ if(!m.segments||!m.count)return false;
+ unsigned lo=0,hi=m.count;
+ while(hi-lo>1){unsigned mid=lo+(hi-lo)/2;if(m.segments[mid].seconds<=seconds)lo=mid;else hi=mid;}
+ const auto&s=m.segments[lo];double delta=double(seconds-s.seconds),bpm=double(s.bpm),slope=double(s.slope);
+ double distance=slope==0?delta*bpm*16.:bpm*std::expm1(delta*slope*16.)/slope;
+ tick=s.tick+(long double)distance;return std::isfinite(tick)&&tick>=0;
+}
+static int render(double tick,double step,unsigned frames,unsigned rate,int64_t clock_frame,arrange_audio_emit emit,void*user,const am_arrange_timeline_plan*plan=nullptr,const am_arrange_timeline_span*span=nullptr,uint64_t receipt=0){
+ if((!plan&&!enabled.load(std::memory_order_acquire))||!frames||frames>capacity||!emit||!std::isfinite(tick)||tick<0||!std::isfinite(step)||step<=0)return 0;
  readers.fetch_add(1,std::memory_order_seq_cst);const Graph*g=active.load(std::memory_order_seq_cst);int result=0;
  if(g&&pt_epoch&&pt_epoch()!=g->epoch)g=nullptr;
+ if(plan){
+  if(!span||!g||g->epoch!=plan->epoch||g->receipt!=receipt||span->epoch!=plan->epoch||!plan->rate||span->frames>frames){readers.fetch_sub(1,std::memory_order_seq_cst);return -1;}
+  long double from=0,to=0;
+  if(!am_arrange_prepared_seconds(&plan->tempo,plan->from,&from)||!am_arrange_prepared_seconds(&plan->tempo,plan->to,&to)||to<=from){readers.fetch_sub(1,std::memory_order_seq_cst);return -1;}
+  for(unsigned i=0;i<span->frames;++i){
+   long double elapsed=span->elapsed+(long double)i/plan->rate;
+   if(plan->looping){long double length=to-from;long double eps=16*LDBL_EPSILON*std::fmax(1.L,std::fabs(elapsed));elapsed-=std::floor((elapsed+eps)/length)*length;if(elapsed<0)elapsed=0;}
+   exact_seconds[i]=from+elapsed;
+   if(!pcm_tick(plan->tempo,exact_seconds[i],exact_ticks[i])){readers.fetch_sub(1,std::memory_order_seq_cst);return -1;}
+   long double rounded=std::round(exact_ticks[i]);if(std::fabs(exact_ticks[i]-rounded)<1e-9L)exact_ticks[i]=rounded;
+  }
+ }
  if(g){result=1;mix_snapshot();uint64_t touched[mix_slots];float target_l[mix_slots],target_r[mix_slots];unsigned touched_count=0;
   for(const auto&c:g->clips){if(!c.audio)continue;const auto&w=c.window;bool sound=false;
   double begin=g->looping?std::fmod(tick,double(g->length)):tick,end=begin+double(frames)*step;
-  if(end<=double(g->length)&&(double(w.start)>=end||double(w.start+w.length)<=begin))continue;
-  for(unsigned i=0;i<frames;++i){double t=tick+double(i)*step;if(g->looping)t=std::fmod(t,double(g->length));left[i]=right[i]=0;if(t<w.start||t>=w.start+w.length)continue;
-   double frame=double(w.first)+(t-double(w.start))*double(w.end-w.first)/double(w.length);uint64_t a=(uint64_t)frame,b=std::min(a+1,w.end-1);if(a>=w.end)continue;
+  if(!plan&&end<=double(g->length)&&(double(w.start)>=end||double(w.start+w.length)<=begin))continue;
+  long double clip_seconds=0;if(plan&&!am_arrange_prepared_seconds(&plan->tempo,w.start,&clip_seconds)){result=-1;break;}
+  double natural_source=0,natural_step=rate?double(c.audio->rate)/rate:0;bool natural=false;
+  if(!plan&&rate&&clock_frame>=0&&am_arrange_tempo_elapsed){double elapsed;
+   if(c.natural_valid&&begin>=c.natural_tick&&clock_frame>=c.natural_frame&&fabs(begin-(c.natural_tick+(clock_frame-c.natural_frame)*c.natural_step))<=fmax(8.,step*frames)){
+    natural_source=c.natural_source+(clock_frame-c.natural_frame)*natural_step;natural=true;
+   }else if(am_arrange_tempo_elapsed(double(w.start),begin,&elapsed)){natural_source=double(w.first)+elapsed*c.audio->rate;natural=true;}
+   if(natural){c.natural_valid=true;c.natural_frame=clock_frame;c.natural_source=natural_source;c.natural_tick=begin;c.natural_step=step;}
+  }
+  for(unsigned i=0;i<frames;++i){left[i]=right[i]=0;if(plan&&i>=span->frames)continue;double t=plan?double(exact_ticks[i]):tick+double(i)*step;if(!plan&&g->looping)t=std::fmod(t,double(g->length));if(t<w.start||t>=w.start+w.length)continue;
+   double frame=plan?double((long double)w.first+(exact_seconds[i]-clip_seconds)*c.audio->rate):natural?natural_source+i*natural_step:double(w.first)+(t-double(w.start))*double(w.end-w.first)/double(w.length);
+   if(natural&&t<begin){double elapsed;if(!am_arrange_tempo_elapsed(double(w.start),t,&elapsed))continue;frame=double(w.first)+elapsed*c.audio->rate;}
+   if(frame<double(w.first)||frame>=double(w.end))continue;
+   uint64_t a=(uint64_t)frame,b=std::min(a+1,w.end-1);if(a>=w.end)continue;
    float f=float(frame-double(a));left[i]=c.audio->pcm[a*2]*(1-f)+c.audio->pcm[b*2]*f;right[i]=c.audio->pcm[a*2+1]*(1-f)+c.audio->pcm[b*2+1]*f;sound=true;
    if(t<double(c.fade_in_end)||t>=double(c.fade_out_start)){double x=1;
     if(t<double(c.fade_in_end))x*=std::sin((t-double(w.start))/double(c.fade_in_end-w.start)*1.5707963267948966);
@@ -163,4 +203,11 @@ extern "C" int arrange_audio_player_render(double tick,double step,unsigned fram
   for(unsigned j=0;j<touched_count;++j){MixRamp*ramp=ramp_find(touched[j],target_l[j],target_r[j]);ramp->gl=target_l[j];ramp->gr=target_r[j];}
  }
  readers.fetch_sub(1,std::memory_order_seq_cst);return result;
+}
+extern "C" int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){return render(tick,step,frames,0,-1,emit,user);}
+extern "C" int arrange_audio_player_render_at(double tick,double step,unsigned frames,unsigned rate,int64_t frame,arrange_audio_emit emit,void*user){return render(tick,step,frames,rate,frame,emit,user);}
+
+extern "C" int arrange_audio_player_render_timeline(const am_arrange_timeline_plan*p,const am_arrange_timeline_span*s,uint64_t receipt,unsigned frames,arrange_audio_emit emit,void*user){
+ if(!p||!s)return -1;
+ return render(0,1,frames,0,-1,emit,user,p,s,receipt);
 }

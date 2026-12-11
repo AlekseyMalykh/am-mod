@@ -2,6 +2,7 @@
 #include "synth_values.h"
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <map>
 #include <set>
 #include <tuple>
@@ -28,6 +29,10 @@ bool next_id(Arrangement&song,Id&out){if(!song.next||song.next==UINT64_MAX)retur
 Result Arrangement::validate(const Library&library)const{
     if(!next||!revision||length<=0||length>library_tick_limit)return Result::invalid;
     if(tracks.size()>arrangement_track_limit||clips.size()>arrangement_clip_limit)return Result::limit;
+    if(tempo.size()>128)return Result::limit;
+    for(unsigned i=0;i<tempo.size();++i){const auto&p=tempo[i];
+        if((!i&&p.tick)||p.tick<0||p.tick>library_tick_limit||!std::isfinite(p.bpm)||p.bpm<20||p.bpm>999||p.curve>AM_TEMPO_LINEAR||(i&&p.tick<=tempo[i-1].tick))return Result::invalid;
+    }
     std::set<Id>ids,track_ids,pattern_ids;
     for(const auto&e:library.entries)if(!e.pattern.id()||!pattern_ids.insert(e.pattern.id()).second)return Result::invalid;
     for(const auto&t:tracks){
@@ -40,6 +45,7 @@ Result Arrangement::validate(const Library&library)const{
     }
     std::vector<const ArrangementClip*>ordered;ordered.reserve(clips.size());
     for(const auto&c:clips){
+        if(c.source_bpm&&(!std::isfinite(c.source_bpm)||c.source_bpm<20||c.source_bpm>999))return Result::invalid;
         if(!c.id||c.id>=next||!ids.insert(c.id).second||!track_ids.count(c.track)||(!c.pattern&&c.audio_asset.empty())
            ||c.start<0||c.length<=0||c.start>length||c.length>length-c.start)return Result::invalid;
         if(!c.audio_asset.empty()){

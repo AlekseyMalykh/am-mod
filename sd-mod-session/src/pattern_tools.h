@@ -2,6 +2,7 @@
 #define AM_PATTERN_TOOLS_H
 #include "synth_channel.h"
 #include "piano_roll.h"
+#include "arrange_tempo_map.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -11,6 +12,10 @@ void pt_reset(void);
 uint64_t pt_epoch(void);
 /* Monotonic value receipt across edits/history/load; not a native lease. */
 uint64_t pt_serial(void);
+/* UI owner. Empty legacy map is inherited; edits are one Store/Undo transaction. */
+int pt_arr_tempo_points(struct am_arrange_tempo_point*,unsigned capacity,unsigned*count);
+int pt_arr_tempo_set(const struct am_arrange_tempo_point*,unsigned count,uint64_t epoch,uint64_t receipt);
+int pt_arr_tempo_at(int64_t tick,double*bpm);
 /* Bind the current UI owner's operations to the project shown on screen. */
 void pt_expect_epoch(uint64_t);
 unsigned pt_count(void);
@@ -51,7 +56,7 @@ struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,re
 struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;};
 struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;
     /* Clipboard-owned route survives deleting its source block, within this project. */
-    uint64_t instrument,epoch;unsigned bound,pad;char program[128];};
+    uint64_t instrument,epoch;unsigned bound,pad;char program[128];double source_bpm;};
 int pt_arr_duplicate(const uint64_t*,unsigned,uint64_t*); /* One transaction, with new tracks on overlap. */
 uint32_t pt_pattern_colour(unsigned); /* Zero: automatic colour. */
 int pt_arr_colours(const uint64_t*,unsigned,uint32_t);
@@ -144,6 +149,7 @@ int pt_arr_separate(uint64_t clip,uint64_t pattern,uint64_t serial,
 /* Live Seq blocks (Arrange v2 stage 2). UI owner. Events are copied stock notes. */
 int pt_link_seq(unsigned index);
 int pt_arr_add_sequence_copy(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],uint64_t*clip);
+int pt_arr_add_sequence_copy_tempo(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],double bpm,uint64_t*clip);
 int pt_arr_add_link(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],uint64_t*clip);
 int pt_link_sync(unsigned index,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128]);
 const char*pt_error(void);

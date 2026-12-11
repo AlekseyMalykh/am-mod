@@ -2,6 +2,10 @@
 #include "check_fx_native.c"
 #undef main
 #include "src/midi_native.c"
+#include "src/arrange_independent.h"
+#include "src/arrange_tempo_clock.h"
+#include "src/arrange_tempo_runtime.h"
+#include <pthread.h>
 /* Project metadata and engine services are fixtures. Track command building,
  * both stock filters, accepted virtual call and native due heap are real ELF. */
 static uint64_t project_generation=1;
@@ -28,7 +32,7 @@ static void*no_optional_program_extension(void*p,const void*from,const void*to,i
 void*check_native_symbol(const char*name,void*fn){return !strcmp(name,"__dynamic_cast")?(void*)no_optional_program_extension:fn;}
 uint64_t am_synth_archive_generation(void){return project_generation;}
 int am_synth_archive_loading(void){return 0;}
-static _Alignas(8) unsigned char track_data[0x3000],second_track[0x3000],program_data[0x3000],instrument_data[16],music_data[0x200];
+static _Alignas(8) unsigned char track_data[0x3000],second_track[0x3000],program_data[0x3000],instrument_data[16],music_data[0x8a0];
 static uintptr_t backend_vtable[4];static unsigned backend_count,occupied,change_on_notification;
 static uint64_t backend_offset;static unsigned drain_tail_count,drain_filter_count,position_count,drain_gate_open;
 static unsigned midi_layer,midi_count;static uintptr_t midi_backend[4],midi_vtable[4];
@@ -129,6 +133,52 @@ static void arrangement_drain_until(void*scheduler,uint64_t until){
   uintptr_t after;memcpy(&after,(char*)scheduler+0x6d0,8);assert(after<end);
  }
 }
+static _Alignas(8) unsigned char fixture_pulse[0x80];
+static unsigned fixture_running;
+static unsigned fixture_is_running(void*self){(void)self;return fixture_running;}
+static void init_real_clock(void){
+ const unsigned offsets[]={0x108,0x160,0x1b8,0x210};
+ for(unsigned i=0;i<4;++i){void*p=music_data+offsets[i];FN(0x236f0d0,void(*)(void*))(p);assert(!pthread_mutex_init((pthread_mutex_t*)((char*)p+32),NULL));}
+ float rate=44100;memcpy(fixture_pulse+48,&rate,4);void*p=fixture_pulse;memcpy(music_data+0xf8,&p,8);
+ FN(0x2142f90,void(*)(void*,double))(music_data,87.5);
+}
+#include "check_arrange_music_owner.inc"
+static void arrange_noop_tick(void*engine,unsigned offset,int64_t until,void*context){(void)engine;(void)offset;(void)until;(void)context;}
+static void independent_clock_probe(void*scheduler,const struct step_event*events,unsigned count,int64_t length){
+ unsigned char player[0xc8]={0},sequence[0x488]={0},position[0x138]={0},transport[0x150]={0};
+ void*saved_transport;memcpy(&saved_transport,(char*)scheduler+0x768,8);
+ uintptr_t methods[4]={0,0,0,(uintptr_t)fixture_is_running};void*playing=methods;void*object=&playing;memcpy(transport+0x148,&object,8);object=transport;memcpy((char*)scheduler+0x768,&object,8);
+ struct am_arrange_tempo_point curve[]={{0,120,AM_TEMPO_LINEAR},{960,180,AM_TEMPO_STEP},{1920,90,AM_TEMPO_STEP}};assert(am_arrange_tempo_publish(curve,3,0));
+ void*saved_player,*saved_position;memcpy(&saved_player,(char*)scheduler+0x448,8);memcpy(&saved_position,(char*)scheduler+0x790,8);
+ void*pointer=player;memcpy((char*)scheduler+0x448,&pointer,8);pointer=sequence;memcpy(player+0xc0,&pointer,8);int slot=127;memcpy(sequence+0x480,&slot,4);
+ pointer=position;memcpy((char*)scheduler+0x790,&pointer,8);
+ __typeof__(am_arrange_independent_original2) saved_tick2=am_arrange_independent_original2;
+ am_arrange_independent_original2=arrange_noop_tick;assert(am_arrange_independent_publish(base,track_data,events,count,length,1));
+ const int64_t origin=1000000;
+ for(unsigned restart=0;restart<2;++restart){
+ fixture_running=0;int64_t stale=restart?14541:0;memcpy(position+0x130,&stale,8);
+ am_arrange_independent_before_music(scheduler);
+ am_arrange_independent_tick2((char*)scheduler+0x98,96,origin,NULL);
+ am_arrange_independent_start_at(0);fixture_running=1;
+ unsigned delivered=backend_count;
+ for(int64_t at=12;at<=length;at+=12){
+  int64_t now=origin+at;arrangement_drain_until(scheduler,(uint64_t)now);memcpy(music_data+200,&now,8);memcpy(position+0x130,&at,8);
+  drain_gate_open=1;phone_preview_veto=0;am_arrange_independent_before_music(scheduler);am_arrange_independent_tick2((char*)scheduler+0x98,96,now,NULL);drain_gate_open=0;
+  if(at==12)assert(count_synth()==3&&backend_count==delivered+3);
+  /* Absolute musical clock is a million ticks; actual audio offset is 96. */
+  assert(backend_offset==96);
+  if(at==480||at==960||at==1920){double bps;memcpy(&bps,music_data+0x158,8);assert(fabs(bps*60-(at==480?150:at==960?180:90))<.0001);}
+ }
+ assert(backend_count==delivered+count);am_arrange_independent_clear();
+ fixture_running=0;am_arrange_independent_before_music(scheduler);am_arrange_independent_tick2((char*)scheduler+0x98,96,origin+length,NULL);
+ double restored;memcpy(&restored,music_data+0x158,8);assert(fabs(restored*60-87.5)<.0001);
+ FN(0x211e610,am_synth_track_cancel_fn)(scheduler,track_data);assert(!count_synth());
+ if(!restart)assert(am_arrange_independent_publish(base,track_data,events,count,length,1));
+ }
+ am_arrange_independent_original2=saved_tick2;
+ memcpy((char*)scheduler+0x448,&saved_player,8);memcpy((char*)scheduler+0x790,&saved_position,8);memcpy((char*)scheduler+0x768,&saved_transport,8);
+ puts("PASS independent clock -> real native sequence input -> Track/backend: all seven notes keep frame offset 96 with musical origin 1000000; no absolute tick is delivered as audio offset; three simultaneous Synth voices, native releases, real cached BPM follows curve and restores on Stop");
+}
 static void arrangement_engine_probe(void*scheduler,const struct step_event*events,unsigned count,int64_t length){
  if(phone_gate_fixture){
   struct step_event muted=events[0];muted.type|=0x200;int previous=phone_preview_calls;
@@ -167,12 +217,14 @@ static void arrangement_engine_probe(void*scheduler,const struct step_event*even
  assert(initial==3&&energy>0);
  assert(arrangement_notice_count==notices_before+count);phone_preview_veto=1;
  assert(!memcmp(events_before,events,sizeof events_before));
- memcpy((void*)(base+0x2133800),saved_record,16);memcpy((void*)(base+0x2142f00),saved_position,16);memcpy((void*)(base+0x21560f0),saved_notice,16);
- __builtin___clear_cache((char*)base+0x2133800,(char*)base+0x2156100);
  arrangement_drain_until(scheduler,origin+(uint64_t)length);
  assert(count_synth()==1); /* the second 4-bar part retains its long tail */
  FN(0x211e610,am_synth_track_cancel_fn)(scheduler,track_data);assert(!count_synth());
  uintptr_t begin,end;memcpy(&begin,(char*)scheduler+0x6c8,8);memcpy(&end,(char*)scheduler+0x6d0,8);assert(begin==end);
+ independent_clock_probe(scheduler,events,count,length);
+ memcpy((void*)(base+0x2133800),saved_record,16);memcpy((void*)(base+0x2142f00),saved_position,16);memcpy((void*)(base+0x21560f0),saved_notice,16);
+ __builtin___clear_cache((char*)base+0x2133800,(char*)base+0x2156100);
+
  assert(am_synth_owned_reset()); /* isolate later legacy DSP assertions, including release envelopes */
  struct am_synth_state state;for(unsigned i=0;i<500;++i){render();if(!am_synth_peek(&state)||!state.voices)break;}
  assert(!am_synth_peek(&state)||!state.voices);
@@ -198,7 +250,7 @@ int main(int argc,char**argv){
    assert(!resample_fast_native_dispatch_bridge(base+4096));
   }
  }
- assert(am_midi_native_install(base));native_release=release_sink;
+ assert(am_midi_native_install(base));init_real_clock();check_music_owner();native_release=release_sink;
  void*p=program_data;memcpy(track_data+0xbb8,&p,8);const char*key="native-synth-program";memcpy(program_data+0xdc8,&key,8);
  int sound=15,note=50,route=321;memcpy(program_data+0x12a8+sound*4,&note,4);memcpy(program_data+0x14a8+note*4,&sound,4);memcpy(track_data+0x6f0,&route,4);
  float one=1;memcpy(track_data+0xb00,&one,4);memcpy(track_data+0x2088+note*4,&one,4);

@@ -41,7 +41,7 @@ static void check_pads_record(void){
  tick_record=360;assert(song_ui_arrange_midi_input(0,NULL));
  tick_record=480;note.data[32]=75;assert(song_ui_arrange_midi_input(15,&note));
  tick_record=600;assert(song_ui_arrange_midi_input(1,NULL));tick_record=960;
- assert(pt_serial()==before);press_record(0x51,0);assert(native_starts==starts&&pt_serial()==before+1&&arrange_play_state==2);
+ assert(pt_serial()==before);press_record(0x50,0);assert(native_starts==starts&&pt_serial()==before+1&&arrange_play_state==2);
  struct pt_arrangement a;struct pt_arr_clip clip;assert(pt_arr_info(&a)&&a.clips==1&&a.tracks==1&&pt_arr_clip_at(0,&clip)&&!clip.audio);
  int index=pt_pattern_index(clip.pattern);struct pr_note notes[3];assert(index>=0&&pt_notes((unsigned)index,notes,3,NULL)==3);
  assert(notes[0].sound==0&&notes[1].sound==17&&notes[2].sound==127);assert(!memcmp(notes[2].event.data,&velocity,4));
@@ -52,11 +52,12 @@ static void check_pads_record(void){
  assert(pt_arr_info(&a)&&a.tracks==2&&a.clips==2&&pt_serial()==before+1);struct pt_arr_clip moved;assert(pt_arr_clip_by_id(arrange_selected,&moved)&&moved.start==0&&moved.track!=clip.track);
  assert(pt_history(-1)&&pt_arr_info(&a)&&a.tracks==1&&a.clips==1);arrange_row=0;
  struct pt_track_instrument other={.synth=1};uint64_t synth_track;assert(pt_arr_add_instrument_track("Synth test",&other,&synth_track));arrange_row=1;tick_record=1200;before=pt_serial();
- assert(arrange_midi_start(-1)&&arrange_midi_lane==2&&!arrange_midi_track&&pt_serial()==before);arrange_midi_tick();note.data[32]=36;tick_record=1320;assert(song_ui_arrange_midi_input(0,&note));tick_record=1440;arrange_midi_finish();
- assert(pt_arr_info(&a)&&a.tracks==3&&a.clips==2&&pt_arr_instrument(synth_track,&other)&&other.synth);
+ assert(arrange_midi_start(-1)&&arrange_midi_lane==1&&arrange_midi_track==synth_track&&pt_serial()==before);arrange_midi_tick();note.data[32]=36;tick_record=1320;assert(song_ui_arrange_midi_input(0,&note));tick_record=1440;arrange_midi_finish();
+ struct pt_track_instrument block_sound;assert(pt_arr_clip_by_id(arrange_selected,&moved)&&moved.track==synth_track&&pt_arr_clip_instrument(moved.id,&block_sound)&&!block_sound.synth&&!block_sound.program[0]);
+ assert(pt_arr_info(&a)&&a.tracks==2&&a.clips==2&&pt_arr_instrument(synth_track,&other)&&other.synth);
  assert(pt_history(-1)&&pt_history(-1)&&pt_arr_info(&a)&&a.tracks==1&&a.clips==1);arrange_row=0;before=pt_serial();
  tick_record=960;assert(arrange_midi_start(960));arrange_midi_tick();tick_record=1080;note.data[32]=36;assert(song_ui_arrange_midi_input(0,&note));
  pads_program_valid=0;tick_record=1200;arrange_midi_finish();assert(pt_serial()==before&&pt_count()==1);pads_program_valid=1;
  tr=2;arrange_play_stop(0);sample_record_ui_minimize(0);select_pads_source(0);
- puts("PASS Pads MIDI Arrange: source selection, real arm/Play/Stop, A/B/H pad routes, velocity and held duration, no WAV/Store writes during take, one Undo/Redo, playback continues, automatic new lane for occupied/Synth rows, original Synth preserved and project/program fault refusal");
+ puts("PASS Pads MIDI Arrange: source selection, real arm/Play/Seq Rec punch-out, A/B/H pad routes, velocity and held duration, no WAV/Store writes during take, one Undo/Redo, playback continues, occupied MIDI uses new lane, Pads on Synth-preferred row retain their own sound and the row's Synth, project/program fault refusal");
 }

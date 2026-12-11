@@ -152,6 +152,8 @@ int music_pad_colours_used(void);
 /* Sample window pad colour source (card preference): 0 = the pad's own colour, 1 = colour of the
  * Mixer track the pad is assigned to (Am MOD only; falls back to the pad colour). */
 /* Card preference: hide only pad-selection overlays while transport runs. */
+unsigned music_step_preview(void);
+int music_set_step_preview(unsigned value);
 unsigned music_hide_play_cursor(void);
 int music_set_hide_play_cursor(unsigned hide);
 extern unsigned am_midi_held_notes(void);

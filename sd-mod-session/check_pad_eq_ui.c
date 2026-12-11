@@ -4,6 +4,7 @@
 #include "pad_lighting_project.h"
 #include "src/mod_build.h"
 #include <time.h>
+#include <pthread.h>
 static unsigned char screen[0x1600],controller[0x22b0];
 static unsigned char sequence_screen[0x300],sequence_model[0x800],empty_sequence[0x800],current_things[0x1300];
 static void *sequence_array[128];
@@ -19,6 +20,12 @@ int compressor_ui_active(void){return compressor_overlay;}
 static unsigned char project_screen[0x2000];
 static _Alignas(8) unsigned char tempo_app[0xe0],tempo_audio[0x150],tempo_core[0x590],tempo_control[0x30],tempo_seq[0xac8];
 static void set_tempo(void *p,float bpm){assert(p==tempo_control);F(tempo_seq,0xac0,float)=bpm;}
+#ifdef SEQ_COLOUR_ONLY
+static _Alignas(8) unsigned char fixture_metro[0x338];
+static _Alignas(8) unsigned char fixture_music_owner[0x600],fixture_midi_engine[0x800],fixture_music_clock[0x100];
+static unsigned metro_set_calls;
+static float set_metro_level(void *p,const float *v){assert(p==fixture_metro+0x288&&*v>=0&&*v<=1);++metro_set_calls;return *v;}
+#endif
 static unsigned draws,repaints,primes;static char captions[8192];static unsigned current_pad=18;
 static unsigned char fx_screen[0x300],fx_header[0x240];
 static uintptr_t value_source[7][2],value_vtable[3],var_vtable[24],var_type;
@@ -153,7 +160,7 @@ int main(int argc,char**argv){
  phase="Note Repeat overlay excludes custom Sample controls";
  F(screen,0x7f0+0x218,int)=1;paint_ui();assert(key(0x0d,1)&&key(0x0d,0)&&music_ui_owns(0x10));
  music_ui_requested(0x0b,1);assert(!music_ui_owns(0x10)&&!key(0x0d,1));paint_ui();assert(!strstr(captions,"Set Orig Note"));music_ui_requested(0x0b,0);
- phase="real Seq vtable slots and Shift K1 colour selection";
+ phase="real Seq vtable slots and Shift K3 colour selection, native Bars preserved";
  F((void*)base,0x6d3ba84,uint32_t)=0x529848e9;F((void*)base,0x6d3ba88,uint32_t)=0x72bfffe9;
  memcpy((void*)(base+0x6d3b400),lighting_project_before,sizeof(lighting_project_before));
  memcpy((void*)(base+0x1643908),lighting_dispatch_before,4);memcpy((void*)(base+0x1644ff4),lighting_rows_before,4);
@@ -214,17 +221,58 @@ int main(int argc,char**argv){
  F(empty_clip,0x710,uint64_t)=0;assert(music_ui_sequence_presence(0)==(1u<<11));
  F(sequence_model,0x6f8,uint64_t)=0;assert(!music_ui_sequence_presence(0));F(sequence_model,0x6f8,uint64_t)=1;
  unsigned last_colour=music_identity_choice(music_identity_count()-1);
- sequence_only=1;paint_sequence(sequence_screen,screen);assert(music_ui_sequence_visible()&&music_ui_active());music_ui_requested(0x31,1);knob(0x10,127);assert(music_sequence_colour(11)==(int)last_colour&&music_sequence_colour(12)==0);
- music_ui_requested(0x31,0); /* Shift released while its K1 edit waits in FIFO. */
- unsigned char queued_colour[16]={[8]=0x10,[9]=0};
+ sequence_only=1;paint_sequence(sequence_screen,screen);assert(music_ui_sequence_visible()&&music_ui_active());music_ui_requested(0x31,1);
+ assert(!music_ui_owns(0x10)&&!music_ui_owns(0x11)&&music_ui_owns(0x12));
+ for(unsigned v=0;v<128;++v){unsigned char bars[16]={[8]=0x10,[9]=(unsigned char)v};assert(!music_ui_control_at(bars,1)&&music_sequence_colour(11)==0);}
+ assert(!music_ui_reset_knob(0,1));
+ knob(0x12,127);assert(music_sequence_colour(11)==(int)last_colour&&music_sequence_colour(12)==0);
+ music_ui_requested(0x31,0); /* Shift released while its K3 edit waits in FIFO. */
+ unsigned char queued_colour[16]={[8]=0x12,[9]=0};
  assert(music_ui_control_at(queued_colour,1));assert(music_sequence_colour(11)==0);
  queued_colour[9]=127;assert(!music_ui_control_at(queued_colour,0));assert(music_sequence_colour(11)==0);
- music_ui_requested(0x31,1);knob(0x10,127);assert(music_sequence_colour(11)==(int)last_colour);
- F(sequence_model,0x480,int)=12;knob(0x10,0);assert(music_sequence_colour(12)==0&&music_sequence_colour(11)==(int)last_colour);
+ music_ui_requested(0x31,1);knob(0x12,127);assert(music_sequence_colour(11)==(int)last_colour);
+ F(sequence_model,0x480,int)=12;knob(0x12,0);assert(music_sequence_colour(12)==0&&music_sequence_colour(11)==(int)last_colour);
  captions[0]=0;paint_sequence(sequence_screen,screen);assert(strstr(captions,"Seq Colour")&&strstr(captions,"Default"));
  music_ui_requested(0x31,0);assert(!music_ui_owns(0x10));current_context=NULL;
 #ifdef SEQ_COLOUR_ONLY
- puts("PASS Seq Colour: Shift+K1 edits selected sequence; queued edit survives Shift release; unshifted K1 is not claimed");return 0;
+ assert(F((void*)base,0x14ee964,uint32_t)==0xf9028f93u); /* Core+518 = live owner */
+ assert(F((void*)base,0x18dbf0c,uint32_t)==0xf942e260u); /* owner+5c0 = MIDI engine */
+ assert(F((void*)base,0x21259b8,uint32_t)==0xf943a660u); /* engine+748 = metronome */
+ assert(F((void*)base,0x21016d4,uint32_t)==0xbd4282a0u); /* serialized level at metro+280 */
+ puts("PASS Seq Colour: Shift+K3 edits selected sequence; queued edit survives Shift release; all128 Shift+K1 values and structural reset pass through to native Bars");
+ /* The native serializer reads metro+280; native 21024a4 publishes this
+  * same float property after invoking its DSP scheduling callback. */
+ F((void*)base,0x71e3dc8,void*)=tempo_app;F(tempo_app,0,uintptr_t)=base+0x6e07288;
+ F(tempo_app,0xd8,void*)=tempo_audio;F(tempo_audio,0,uintptr_t)=base+0x6e0c430;
+ F(tempo_audio,0x148,void*)=tempo_core;F(tempo_core,0,uintptr_t)=base+0x6e0cf38;
+ F(tempo_core,0x588,void*)=tempo_control;F(tempo_control,0,uintptr_t)=base+0x6d95318;
+ F(tempo_control,0x28,void*)=tempo_seq;F(tempo_seq,0xac0,float)=120;
+ /* TempoController+28 is the project model, not the live MIDI engine.
+  * Leave the old, erroneous route empty and bind the actual render owner. */
+ F(tempo_seq,0x748,void*)=NULL;
+ F(tempo_core,0x518,void*)=fixture_music_owner;
+ F(fixture_music_owner,0x5c0,void*)=fixture_midi_engine;
+ F(fixture_music_owner,0x588,void*)=fixture_music_clock;
+ F(fixture_midi_engine,0x788,void*)=fixture_music_clock;
+ F(fixture_midi_engine,0x748,void*)=fixture_metro;F(fixture_metro,0x280,float)=.5f;
+ F(fixture_metro,0x298,uintptr_t)=1;F(fixture_metro,0x2a0,uintptr_t)=(uintptr_t)set_metro_level;
+ F(fixture_metro,0x238,void*)=fixture_metro+0x238;F(fixture_metro,0x240,void*)=fixture_metro+0x238;
+ assert(!pthread_mutex_init((pthread_mutex_t*)(fixture_metro+0x250),NULL));
+ F(project_screen,0,uintptr_t)=base+0x6e1f788;F(project_screen,0x100,void*)=controller;project_open=1;
+ music_ui_project(project_screen,screen);music_ui_request_project((void*)((uintptr_t)project_screen|2));music_ui_tick();
+ knob(0x64,6);captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"Metronome volume")&&strstr(captions,"50 %"));
+ for(unsigned v=0;v<128;++v){knob(0x10,v);float expected=(v*101/128)/100.f;assert(fabsf(F(fixture_metro,0x280,float)-expected)<1e-6f);}
+ assert(metro_set_calls==128&&music_sequence_colour(11)==(int)last_colour);
+ assert(key(0x6f,1)&&key(0x6f,0));knob(0x64,127);assert(fabsf(F(fixture_metro,0x280,float)-.99f)<1e-6f);
+ assert(music_set_pad_lighting_mode(MUSIC_LIGHTING_STANDARD));knob(0x10,0);assert(F(fixture_metro,0x280,float)==0);
+ assert(music_set_pad_lighting_mode(MUSIC_LIGHTING_MOD));
+ unsigned calls_before=metro_set_calls;F(fixture_metro,0x280,float)=NAN;knob(0x10,127);assert(metro_set_calls==calls_before);
+ captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"Unavailable"));
+ F(fixture_metro,0x280,float)=.5f;F(fixture_metro,0x298,uintptr_t)=0;knob(0x10,127);assert(metro_set_calls==calls_before);
+ F(fixture_metro,0x298,uintptr_t)=1;F(fixture_midi_engine,0x748,void*)=NULL;knob(0x10,127);assert(metro_set_calls==calls_before);
+ F(fixture_midi_engine,0x748,void*)=fixture_metro;F(fixture_midi_engine,0x788,void*)=NULL;knob(0x10,127);assert(metro_set_calls==calls_before);
+ assert(!pthread_mutex_destroy((pthread_mutex_t*)(fixture_metro+0x250)));
+ puts("PASS Quick > Metronome volume: real native float-property publication, DSP-setter fixture, all128 K1 values, relative DATA, Standard lighting, unavailable/NaN/missing-setter guards, sequence colours unchanged");return 0;
 #endif
  sequence_only=0;F(screen,0x7f0+0x218,int)=1;paint_ui();assert(key(0x0d,1)&&key(0x0d,0)&&music_ui_owns(0x10));
  F(project_screen,0,uintptr_t)=base+0x6e1f788;F(project_screen,0x100,void*)=controller;project_open=1;music_ui_project(project_screen,screen);
@@ -389,7 +437,7 @@ int main(int argc,char**argv){
  assert(music_get_sample("Shared",&layout)&&layout.transpose==24&&layout.mode==MUSIC_PIANO);
  puts("PASS Standard retains Lights mode/key/scale and Transpose16 controls, Repeat priority and settings across lighting switches");
  puts("PASS Project Lighting entry and B2/B3/K1 controls; global mode preserves colours and disables Standard Seq Colour interception");
- puts("PASS native Seq screen hook: twelve colours by native sequence index, global and clip event presence, empty initialized slots excluded, Shift K1 only; Note Repeat keeps its controls");char path[128];
+ puts("PASS native Seq screen hook: colours by native sequence index, global and clip event presence, empty initialized slots excluded, Shift K3 only; native Bars and Note Repeat keep their controls");char path[128];
  snprintf(path,sizeof(path),"%s/.am-mod-palette",preferences);assert(!unlink(path));
  snprintf(path,sizeof(path),"%s/.am-mod-settings",preferences);assert(!unlink(path));
  snprintf(path,sizeof(path),"%s/.am-mod-piano-roll",preferences);assert(!unlink(path));

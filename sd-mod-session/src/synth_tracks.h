@@ -12,6 +12,7 @@ int am_synth_tracks_publish(const char*program,uint64_t epoch,uint64_t generatio
 void am_synth_tracks_clear(void);
 void am_synth_tracks_stop(void);
 int am_synth_track_binding(uint64_t id,uint64_t epoch,unsigned*carrier);
+int am_synth_track_identity(uint64_t epoch,uint64_t id,struct am_track_synth_route*);
 int am_synth_track_slot(uint64_t id,uint64_t epoch,unsigned*slot);
 int am_synth_track_route(uint64_t generation,const char*program,unsigned carrier,struct am_track_synth_route*);
 typedef int (*am_synth_track_emit)(void*,unsigned,const float*,const float*,unsigned);

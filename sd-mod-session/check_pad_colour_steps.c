@@ -12,6 +12,7 @@ static int row_selection;
 static uint32_t draw_ink,frame_mask,label_ink[16];
 static int drawn_numbers[16];
 static unsigned frame_edges;
+static uint32_t grid_fills[16];
 static void text_make(uint64_t*out,const char*s){*out=(uintptr_t)s;}
 static void font_make(uint64_t*out,int style,float size){(void)style;(void)size;*out=0;}
 static void font_use(void*g,const uint64_t*font){(void)g;(void)font;}
@@ -19,7 +20,7 @@ static void font_end(uint64_t*font){(void)font;}
 static void ink_set(void*g,uint32_t ink){(void)g;draw_ink=ink;}
 static void grid_rect(void*g,int x,int y,int w,int h){
  (void)g;assert(x>=0&&y>=5&&x+w<=320&&y+h<=240);
- if(w==75&&h==22)return;
+ if(w==75&&h==22){int row=(y-86)/25,col=(x-4)/79;grid_fills[(3-row)*4+col]=draw_ink;return;}
  assert(draw_ink==WHITE);++frame_edges;
  if(w==77&&h==1&&y>=85&&(y-85)%25==0&&x>=3&&(x-3)%79==0){
   int row=(y-85)/25,col=(x-3)/79;assert(row<4&&col<4);frame_mask|=1u<<((3-row)*4+col);
@@ -371,6 +372,21 @@ int main(void){assert(music_set_led_vivid(0));
   for(unsigned key=0;key<16;++key)assert(label_ink[key]==(((3-key/4)*4+key%4)==logical?WHITE:GREY));
  }
  puts("PASS production Steps grid: physical-pad frame and fill aligned at all16 positions on two pages; chronological numbering, event-label state and cursor hide/page bounds");
+ /* The hardware cursor may pulse white; the LCD already has an outline.
+  * Exercise real palette + painter together, including both pulse phases. */
+ page=cursor=sound=menu=was_playing=show_other_sounds=0;cursor_visible=1;
+ memset(slots,0,sizeof(slots));slots[0].count=slots[1].count=1;
+ for(unsigned mode=0;mode<4;++mode){
+  assert(music_set_mod_setting(MUSIC_SETTING_BLINK,mode));
+  for(unsigned phase=0;phase<2400;phase+=20){
+   palette_at(phase);frame_mask=frame_edges=0;steps_grid_paint((void*)1);
+   assert(frame_mask==(1u<<12)&&frame_edges==8);
+   assert(grid_fills[12]==grid_fills[13]&&grid_fills[12]!=0xffe5e5e5u);
+   assert((uint32_t)atomic_load(&lights[12])==(music_cursor_on(phase,150)?PAD_SELECT:music_pad_rgb(0)));
+  }
+ }
+ assert(music_set_mod_setting(MUSIC_SETTING_BLINK,2));
+ puts("PASS LCD Steps selected fill remains assigned colour across all cursor pulse modes; white outline and physical LED pulse preserved");
  showing=1;steps=0;menu=0;publish();assert(step_native_sound_layout());
  menu=1;publish();assert(!step_native_sound_layout());menu=0;steps=1;publish();assert(!step_native_sound_layout());showing=0;publish();assert(!step_native_sound_layout());
  unsigned char screen[0x2200]={0},model[0xa8]={0},columns[48]={0};root=screen;

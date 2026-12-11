@@ -36,13 +36,14 @@ static void capture_midi(void *p,void *message,int max)
 static struct step_event window[512],old_command,new_command;
 static uintptr_t guard=0x10203040;
 static int add_calls,change_calls,delete_calls,group_delete_calls,group_mute_calls,refresh_calls,selected_index;
+static struct step_event piano_preview_notes[16];static unsigned piano_preview_mask;
 static unsigned audition_starts,audition_stops;static struct step_event audition_event;
 static void audition_on(void*p,const struct step_event*e){assert(p==(void*)atomic_load(&native_audition));audition_event=*e;++audition_starts;}
 static void audition_off(void*p){assert(p==(void*)atomic_load(&native_audition));++audition_stops;}
 int workflow_event_preview(void*p,const void*e,unsigned key,unsigned mode){assert(p==program&&key<16&&mode<10);audition_event=*(const struct step_event*)e;++audition_starts;return 1;}
 void workflow_event_preview_stop(int cancel){assert(cancel==0||cancel==1);++audition_stops;}
 unsigned workflow_event_preview_pending(void){return 0;}
-int workflow_piano_input(void*p,const void*e,unsigned key){assert(key<16);if(e){assert(p==program);audition_event=*(const struct step_event*)e;++audition_starts;}else ++audition_stops;return 1;}
+int workflow_piano_input(void*p,const void*e,unsigned key){assert(key<16);if(e){assert(p==program);audition_event=*(const struct step_event*)e;piano_preview_notes[key]=audition_event;piano_preview_mask|=1u<<key;++audition_starts;}else {piano_preview_mask&=~(1u<<key);++audition_stops;}return 1;}
 void workflow_piano_input_stop(void){++audition_stops;}
 
 static int execution_kind;
@@ -353,13 +354,13 @@ int main(int argc,char **argv)
     button(0x0b,1);button(0x0b,0);button(0x23,1);button(0x23,0);assert(steps && want_steps);
     step_native_requested(0x31,0);hold(2);sound=2;step_native_tick();
     before=tree()->size;s_pad(2,step_native_ticket());assert(tree()->size==before); /* multi-note not erased */
-    /* K1 no longer changes sound; Shift+K1 is deliberately unassigned. */
-    unsigned char knob[16]={0};knob[8]=0x10;knob[9]=1;
+    /* K1 changes length in powers of two; Shift+K1 selects exact bars. */
+    unsigned char knob[16]={0};knob[8]=0x10;knob[9]=16;
     int before_bank=browse_bank;
     FIELD(seq,0x200,int)=1;
     step_native_control(knob,step_native_ticket());assert(sound==2&&FIELD(seq,0x200,int)==2);
     knob[9]=127;
-    step_native_requested(0x31,1);step_native_control(knob,step_native_ticket());assert(sound==2&&browse_bank==before_bank&&FIELD(seq,0x200,int)==2);
+    step_native_requested(0x31,1);step_native_control(knob,step_native_ticket());assert(sound==2&&browse_bank==before_bank&&FIELD(seq,0x200,int)==128);
     step_native_requested(0x31,0);
     sound=15;step_native_tick();
     int before_grid=grid,before_velocity=velocity;int old_cursor=cursor;

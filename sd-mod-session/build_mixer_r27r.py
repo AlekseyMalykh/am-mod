@@ -58,8 +58,16 @@ audio_dsp_profile = os.environ.get('AM_MOD_AUDIO_DSP_PROFILE') == '1'
 assert not shadow_trial or (arrange_pcm_trial and pattern_tools_trial), 'Shadow transport requires Arrange PCM and Pattern Store'
 if shadow_trial:sources += ['src/arrange_frame_bridge.c','src/arrange_frame_shadow.c']
 independent_trial = os.environ.get('AM_MOD_ARRANGE_INDEPENDENT_TRIAL') == '1'
+assert not independent_trial or native_sampler_trial, 'Independent playback requires native lifecycle observation'
 assert not independent_trial or (arrange_pcm_trial and pattern_tools_trial), 'Independent Arrange requires Arrange PCM and Pattern Store'
-if independent_trial:sources += ['src/arrange_independent.c']
+if arrange_pcm_trial and not independent_trial:sources += ['src/arrange_tempo_prepared.c','src/arrange_tempo_map.c']
+if independent_trial:sources += ['src/arrange_independent.c','src/arrange_music_owner.cc','src/arrange_tempo_clock.c','src/arrange_playback_plan.cc','src/arrange_playback_store.cc','src/arrange_event_plan.cc','src/arrange_timeline_transport.c','src/arrange_timeline_bridge.c','src/arrange_tempo_prepared.c','src/arrange_tempo_runtime.c','src/arrange_tempo_map.c']
+if independent_trial:
+    sources += ['src/arrange_pad_backend.cc','src/arrange_pad_native.cc','src/arrange_playback_live.cc','src/arrange_synth_backend.cc','src/arrange_playback_session.cc','src/arrange_executor.cc',
+                'src/arrange_voice_scheduler.cc','src/arrange_event_scheduler.cc',
+                'src/arrange_event_gate.c','src/arrange_event_clock.c',
+                'src/arrange_probability.c','src/arrange_ratchet.c']
+    if not native_sampler_trial:sources += ['src/arrange_sampler_adapter.cc']
 if native_sampler_trial:
     sources += [
         'src/arrange_sampler_native.c',
@@ -87,6 +95,9 @@ for name in ('src/fx_advanced.h','src/fx_advanced.inc','src/fx_advanced_visual.i
     hashes[name]=sha((R/name).read_bytes())
 hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.h')})
 hashes.update({str(s.relative_to(R)):sha(s.read_bytes()) for s in (R/'src').rglob('*.inc')})
+if independent_trial:
+    for name in ('src/arrange_music_owner.h','src/arrange_tempo_clock.h','src/arrange_independent.h','src/arrange_playback_plan.h','src/arrange_event_plan.h','src/arrange_timeline_transport.h','src/arrange_timeline_bridge.h','src/arrange_tempo_prepared.h'):
+        hashes[name]=sha((R/name).read_bytes())
 for name in ('src/midi_file.h','src/midi_file_native.h','src/piano_roll_midi.inc'):hashes[name]=sha((R/name).read_bytes())
 hashes['src/usb_drive_lights.h']=sha((R/'src/usb_drive_lights.h').read_bytes())
 hashes['src/internal_storage.h']=sha((R/'src/internal_storage.h').read_bytes())
@@ -137,7 +148,7 @@ if pattern_source_trial:
         hashes[name]=sha((R/name).read_bytes())
 if pattern_tools_trial:
     common.append('-DMPC_PATTERN_TOOLS_TRIAL=1')
-    for name in ('src/pattern_model.h','src/pattern_library.h','src/pattern_tools.h','src/pattern_roll.inc','src/pattern_host.inc','src/pattern_manager.inc','src/arrange_library_ui.inc','src/arrangement.h','src/block_instruments.h','src/pattern_instruments.inc','src/arrangement_native_plan.h','src/arrangement_native_material.h','src/arrangement_native_queue.h','src/arrangement_ui.inc','src/arrange_track_record.inc'):
+    for name in ('src/pattern_model.h','src/pattern_library.h','src/pattern_tools.h','src/pattern_roll.inc','src/pattern_host.inc','src/pattern_manager.inc','src/arrange_library_ui.inc','src/arrangement.h','src/block_instruments.h','src/pattern_instruments.inc','src/arrangement_native_plan.h','src/arrangement_native_material.h','src/arrangement_native_queue.h','src/arrangement_ui.inc','src/arrange_track_record.inc','src/arrange_tempo_ui.inc','src/arrange_tempo_map.h','src/arrange_tempo_runtime.h'):
         hashes[name]=sha((R/name).read_bytes())
 if synth_channels_trial:common+=['-DMPC_SYNTH_CHANNELS_TRIAL=1']
 if pad_midi_trial:

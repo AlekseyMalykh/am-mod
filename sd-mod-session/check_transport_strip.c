@@ -4,7 +4,11 @@
 static unsigned char edit_context[0x1d0],edit_sequence[0x490];
 void *note_native_context(void){return edit_context;}
 static struct step_transport_view native_view;
-static int arranging;
+static int arranging,independent;
+static struct am_arrange_transport_view arrange_view;
+int song_ui_arrange_transport_read(struct am_arrange_transport_view*out){if(!independent){memset(out,0,sizeof *out);out->flags=native_view.state&3u;out->recording=(native_view.state&4u)!=0;out->position=(int64_t)native_view.bar*3840+native_view.beat*960;return (native_view.state&3u)==3u;}*out=arrange_view;return (out->flags&3u)==3u;}
+static int edit_valid;static int64_t edit_tick_mock,edit_length_mock=7680;static uint64_t edit_serial_mock;
+int step_native_edit_progress(int64_t*p,int64_t*d,uint64_t*s){*p=edit_tick_mock;*d=edit_length_mock;*s=edit_serial_mock;return edit_valid;}
 static int progress_valid;static int64_t progress_position,progress_duration;
 int step_native_transport_progress(int64_t*p,int64_t*d){*p=progress_position;*d=progress_duration;return progress_valid;}
 int song_ui_arrange_progress(int64_t*p,int64_t*d){return step_native_transport_progress(p,d);}
@@ -59,7 +63,21 @@ int main(int argc,char**argv){
     for(int row=0;row<TRANSPORT_STRIP_NATIVE_HEIGHT;++row)for(int col=0;col<320;++col)assert(strip_pixels[row][col]!=0xff42ce88u);
     native_view.state=7;progress_position=9600;transport_paint(display,(void*)1);assert(fill_width==320&&strip_colour==0xffff4747u);
     progress_position=10000;transport_paint(display,(void*)1);assert(fill_width==320);
-    native_view.state=2;fill_width=-1;transport_paint(display,(void*)1);assert(fill_width==-1&&strip_colour==0xff242930u);
+    native_view.state=2;fill_width=-1;transport_paint(display,(void*)1);assert(fill_width==320&&strip_colour==0xffffc247u);
+    independent=1;native_view.state=2;native_view.sequence=2;arrange_view=(struct am_arrange_transport_view){.flags=3,.position=7200};
+    progress_position=7200;fill_width=-1;transport_paint(display,(void*)1);assert(fill_width==240&&strip_colour==0xffffc247u);
+    arrange_view.recording=1;transport_paint(display,(void*)1);assert(strip_colour==0xffff4747u&&fill_width==240);
+    arrange_view.flags=2;arrange_view.recording=0;fill_width=-1;transport_paint(display,(void*)1);assert(fill_width==240&&strip_colour==0xffffc247u);
+    arranging=0;native_view.state=3;progress_position=4800;transport_paint(display,(void*)1);assert(fill_width==160&&strip_colour==0xff42ce88u);
+    native_view.state=2;fill_width=-1;transport_paint(display,(void*)1);assert(fill_width==160&&strip_colour==0xff42ce88u);
     assert(transport_strip_width(-1,9600)==-1&&transport_strip_width(0,0)==-1&&transport_strip_width(INT64_MAX/2,INT64_MAX)==160);
+    edit_valid=1;edit_tick_mock=240;edit_serial_mock=1;native_view.state=3;progress_position=4800;transport_paint(display,(void*)1);assert(fill_width==160);
+    native_view.state=2;edit_tick_mock=0;fill_width=-1;transport_paint(display,(void*)1);assert(fill_width==160&&strip_colour==0xff42ce88u);
+    edit_serial_mock=2;edit_tick_mock=960;transport_paint(display,(void*)1);assert(fill_width==40&&strip_colour==0xff42ce88u);
+    edit_serial_mock=3;edit_tick_mock=1920;transport_paint(display,(void*)1);assert(fill_width==80&&strip_colour==0xff42ce88u);
+    edit_valid=0;transport_paint(display,(void*)1);assert(fill_width==80); 
+    char pref[]="/tmp/step-preview-ui-XXXXXX";assert(mkdtemp(pref)&&music_lighting_preferences_open(pref));mod_tab=3;mod_row=2;
+    assert(mod_rows()==3&&steppreview_row(mod_row)&&!mod_value()&&!row_disabled(mod_row));mod_change(127,0);assert(mod_value()==1&&music_step_preview());mod_change(0,0);assert(!mod_value());
+    char path[512];snprintf(path,sizeof path,"%s/.am-mod-step-preview",pref);assert(!unlink(path)&&!rmdir(pref));
     assert(strip_labels==0);fclose(trace);puts("PASS transport strip: native source independent of editor, Arrange/Seq/Song/record/stopped colours, no service number, bounded shared-display paint, clock repaint and invalid geometry");return 0;
 }

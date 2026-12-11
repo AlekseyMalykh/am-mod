@@ -20,11 +20,14 @@
 #include "native_meter.h"
 extern int song_ui_record_meter(unsigned*,unsigned*) __attribute__((weak));
 #include "song_ui.h"
+#include "arrange_transport.h"
 #pragma weak step_native_transport_view
 #pragma weak song_ui_arrange_playback
 #pragma weak song_ui_arrange_position
 #pragma weak song_ui_arrange_progress
+#pragma weak song_ui_arrange_transport_read
 #pragma weak step_native_transport_progress
+#pragma weak step_native_edit_progress
 #ifdef MPC_MULTI_INPUT_STAGE3
 #include "sample_record.h"
 #include "sample_record_native.h"
@@ -176,7 +179,7 @@ int music_ui_owns(unsigned cc)
 #ifdef MPC_MIDI_TOOLS
     if(am_midi_ui_owns(cc,0))return 1;
 #endif
- return !music_ui_repeat_active() && ((music_pad_lighting_mode()&&atomic_load(&seq_active)&&atomic_load(&global_shift)&&cc==0x10) || (atomic_load(&custom) && (cc==0x10 || cc==0x11 || cc==0x12 || cc==0x64))); }
+ return !music_ui_repeat_active() && ((music_pad_lighting_mode()&&atomic_load(&seq_active)&&atomic_load(&global_shift)&&cc==0x12) || (atomic_load(&custom) && (cc==0x10 || cc==0x11 || cc==0x12 || cc==0x64))); }
 int music_ui_button_owns(unsigned code)
 {
 #ifdef MPC_MIDI_TOOLS
@@ -625,7 +628,9 @@ static int sequence_index(void){
     return index>=0&&index<128?index:-1;
 }
 int music_ui_sequence_selected(void){return sequence_index();}
+extern int song_ui_arrange_tempo(float*) __attribute__((weak));
 float record_count_in_tempo(void){float value=0,*bpm=&value;
+    if(song_ui_arrange_tempo&&song_ui_arrange_tempo(bpm))return *bpm;
     void*app=FIELD((void*)(base+0x71e3dc8),0,void*);if(!app||FIELD(app,0,uintptr_t)!=base+0x6e07288)return 0;
     void*audio=FIELD(app,0xd8,void*);if(!audio||FIELD(audio,0,uintptr_t)!=base+0x6e0c430)return 0;
     void*core=FIELD(audio,0x148,void*);if(!core||FIELD(core,0,uintptr_t)!=base+0x6e0cf38)return 0;
@@ -645,15 +650,26 @@ int record_count_in_meter(unsigned*beats,unsigned*unit){
  void*seq=FN(0x2909be0,void*(*)(void*,int))(sq,index);unsigned run=0;int64_t tick=step_native_clock_ticks(NULL,&run);
  return am_native_meter(base,seq,run&&tick>=0?tick:0,beats,unit);
 }
+static struct {int valid,fill;} transport_hold[2];
+static unsigned transport_hold_source;
+static uint64_t transport_hold_epoch,transport_edit_serial;
+extern uint64_t pt_epoch(void) __attribute__((weak));
 static void transport_paint(void*p,void*g){
     /* AC50Display owns every LCD screen. Paint after its children, so native
      * and custom screens share exactly one persistent source indication. */
     if(FIELD(p,0,uintptr_t)!=base+0x6e17160||FIELD(p,0x28,int)!=320||FIELD(p,0x2c,int)!=240)return;
     transport_display=p;
+    if(pt_epoch){uint64_t epoch=pt_epoch();if(epoch!=transport_hold_epoch){memset(transport_hold,0,sizeof transport_hold);transport_hold_epoch=epoch;transport_edit_serial=0;}}
     struct step_transport_view native={0,0,-1,-1,-1,0};
     if(step_native_transport_view)step_native_transport_view(&native);
     int arrange=song_ui_arrange_playback&&song_ui_arrange_playback();
-    if(arrange&&native.sequence==127&&song_ui_arrange_position)song_ui_arrange_position(&native.bar,&native.beat);
+    if(arrange&&song_ui_arrange_transport_read){
+        struct am_arrange_transport_view own={0};
+        int valid=song_ui_arrange_transport_read(&own);
+        native.state=2u|(valid?(own.flags&1u):0u)|(own.recording?4u:0u);
+        native.bar=valid?(int)(own.position/3840):-1;
+        native.beat=valid?(int)(own.position%3840/960):-1;
+    }else if(arrange&&song_ui_arrange_position)song_ui_arrange_position(&native.bar,&native.beat);
     int recording=0;
 #ifdef MPC_MULTI_INPUT_STAGE3
     recording=(sample_record_native_state?sample_record_native_state():sample_record_state?sample_record_state():SAMPLE_RECORD_IDLE)==SAMPLE_RECORD_RUNNING;
@@ -664,6 +680,18 @@ static void transport_paint(void*p,void*g){
         int valid=arrange?(song_ui_arrange_progress&&song_ui_arrange_progress(&position,&duration)):
             (step_native_transport_progress&&step_native_transport_progress(&position,&duration));
         if(valid)fill=transport_strip_width(position,duration);
+    }
+    int64_t edit_position=0,edit_duration=0;uint64_t edit_serial=0;
+    int have_edit=step_native_edit_progress&&step_native_edit_progress(&edit_position,&edit_duration,&edit_serial);
+    int edit_moved=have_edit&&edit_serial!=transport_edit_serial;
+    transport_edit_serial=have_edit?edit_serial:0;
+    if(!arrange&&!(native.state&1u)&&!recording&&have_edit&&(edit_moved||!transport_hold[transport_hold_source].valid)){
+        fill=transport_strip_width(edit_position,edit_duration);
+        if(fill>=0){transport_hold_source=0;transport_hold[0].valid=1;transport_hold[0].fill=fill;view.background=0xff42ce88u;}
+    }else if((native.state&3u)==3u&&fill>=0){transport_hold_source=arrange?1u:0u;transport_hold[transport_hold_source].valid=1;transport_hold[transport_hold_source].fill=fill;}
+    else if(!(native.state&1u)&&!recording&&transport_hold[transport_hold_source].valid){
+        fill=transport_hold[transport_hold_source].fill;
+        view.background=transport_hold_source?0xffffc247u:0xff42ce88u;
     }
     /* Stock NowPosition paints y0..4. Clear its complete footprint before
      * drawing our thinner replacement, including when its old colour was
@@ -742,14 +770,14 @@ static void sequence_paint(void*p,void*g){
     if(!music_pad_lighting_mode())return;
     int c=music_sequence_colour((unsigned)index);
     colour(g,0xff000000|music_identity_rgb(c));rect(g,304,43,7,24);
+    /* Shift + K1 belongs to native Bars. Keep its controls and labels visible. */
     if(atomic_load(&global_shift)){
-        int saved=focus;focus=0;
-        cell(g,0,"Seq Colour","",1,1,1,(int)music_identity_index((unsigned)c),(int)music_identity_count());
-        /* Swatch beside the name, as in Pad Colour. */
-        colour(g,0xff000000|music_identity_rgb(c));rect(g,6,218,11,11);
-        colour(g,0xffffc247);text(g,music_identity_name((unsigned)c),18,214,84,19,16);
+        int saved=focus;focus=2;
+        cell(g,2,"Seq Colour","",1,1,1,(int)music_identity_index((unsigned)c),(int)music_identity_count());
+        colour(g,0xff000000|music_identity_rgb(c));rect(g,219,218,11,11);
+        colour(g,0xffffc247);text(g,music_identity_name((unsigned)c),231,214,84,19,16);
         focus=saved;
-    }else shift_badge(g,94,200,0);
+    }else shift_badge(g,307,200,0);
 }
 #ifdef MPC_PAD_EQ
 static void eq_rect(void*g,int x,int y,int w,int h,uint32_t ink){colour(g,ink);rect(g,x,y,w,h);}
@@ -951,6 +979,35 @@ static int group_row(unsigned row){return mod_tab==0&&row==2;}
 static int textin_row(unsigned row){return mod_tab==0&&row==3;}
 static int usbaudio_row(unsigned row){return mod_tab==0&&row==4;}
 static int usbfiles_row(unsigned row){return mod_tab==0&&row==5;}
+static int metrovolume_row(unsigned row){return mod_tab==0&&row==6;}
+/* Same native property path as 21023f4..21024a4. The setter schedules the
+ * sampler gain update; 13bb930 publishes its accepted value to listeners. */
+static void *metrovolume_property(float *value){
+ if(!base)return NULL;
+ void*app=FIELD((void*)base,0x71e3dc8,void*);if(!app||FIELD(app,0,uintptr_t)!=base+0x6e07288)return NULL;
+ void*audio=FIELD(app,0xd8,void*);if(!audio||FIELD(audio,0,uintptr_t)!=base+0x6e0c430)return NULL;
+ void*core=FIELD(audio,0x148,void*);if(!core||FIELD(core,0,uintptr_t)!=base+0x6e0cf38)return NULL;
+ /* Core ctor 14ee960/14ee964 stores the live owner at +518. The live
+  * music call reads owner+5c0 (18dbf0c), not TempoController+28 (project).
+  * 21259b8 reads engine+748 for the very same native metronome. */
+ void*owner=FIELD(core,0x518,void*);if(!owner)return NULL;
+ void*engine=FIELD(owner,0x5c0,void*),*clock=FIELD(owner,0x588,void*);
+ if(!engine||!clock||FIELD(engine,0x788,void*)!=clock)return NULL;
+ void*metro=FIELD(engine,0x748,void*);if(!metro)return NULL;
+ void*property=(char*)metro+0x230;
+ if(!FIELD(property,0x68,uintptr_t)||!FIELD(property,0x70,uintptr_t))return NULL;
+ *value=FIELD(property,0x50,float);
+ return isfinite(*value)&&*value>=0.f&&*value<=1.f?property:NULL;
+}
+static int metrovolume_percent(void){float v;return metrovolume_property(&v)?(int)lroundf(v*100.f):-1;}
+static int metrovolume_set(unsigned percent){
+ typedef float (*metro_setter_fn)(void*,const float*);
+ float value;void*property=metrovolume_property(&value);if(!property||percent>100)return 0;
+ float requested=percent/100.f;
+ float accepted=FIELD(property,0x70,metro_setter_fn)((char*)property+0x58,&requested);
+ if(!isfinite(accepted)||accepted<0.f||accepted>1.f)return 0;
+ FN(0x13bb930,void(*)(void*,float))(property,accepted);return 1;
+}
 static unsigned usb_audio_choice(void){return music_fx_mode_active()==1?music_usb_audio():0;}
 static int usbfiles_enabled(void){return access("/run/mpc-trial-app/usb-files.on",F_OK)==0;}
 static int usbfiles_set(unsigned on){
@@ -960,6 +1017,7 @@ static int usbfiles_set(unsigned on){
  return fd>=0&&close(fd)==0;
 }
 static int rec_row(unsigned row){(void)row;return 0;} /* Record routing now lives in Mixer > Input > ROUTE */
+static int steppreview_row(unsigned row){return mod_tab==3&&row==2;}
 static int hidecursor_row(unsigned row){return mod_tab==3&&row==1;}
 static int rollcol_row(unsigned row){return mod_tab==1&&row==4;}
 static int trackcol_row(unsigned row){return mod_tab==1&&row==3;}
@@ -992,16 +1050,17 @@ static uint32_t colour_row_rgb(unsigned row){return relation_row(row)?music_pale
  * (Pad Link, Mute Group, every Colours row) are greyed and locked in Standard. */
 static unsigned mod_rows(void);
 static int row_disabled(unsigned row){
+ if(metrovolume_row(row))return metrovolume_percent()<0;
  if(usbaudio_row(row)&&music_fx_mode_active()!=1)return 1; /* Stock exposes only its stereo master. */
  if(rec_row(row)&&music_fx_mode_active()!=1)return 1; /* Record routing works only in Am MOD */
  if(trackcol_row(row)&&music_fx_mode_active()!=1)return 1; /* Track colours exist only in Am MOD */
  if(music_pad_lighting_mode())return 0;
  return hidecursor_row(row)||trackcol_row(row)||link_row(row)||group_row(row)||(mod_tab==2&&row<mod_rows());
 }
-static unsigned mod_rows(void){return mod_tab==MOD_ABOUT_TAB?0:mod_tab==2?MUSIC_SERVICE_COUNT+MUSIC_RELATION_COUNT+3:mod_tab==1?5:mod_tab==0?6:2;}
+static unsigned mod_rows(void){return mod_tab==MOD_ABOUT_TAB?0:mod_tab==2?MUSIC_SERVICE_COUNT+MUSIC_RELATION_COUNT+3:mod_tab==1?5:mod_tab==0?7:3;}
 static unsigned mod_field(unsigned row){return mod_tab==1?(row==2?MUSIC_SETTING_TAIL:MUSIC_SETTING_WAVE+row):mod_tab==3?MUSIC_SETTING_BLINK:MUSIC_SETTING_LIGHTING;}
 static int palette_row(unsigned row){return mod_tab==2&&row==0;}
-static unsigned mod_value(void){if(hidecursor_row(mod_row))return music_hide_play_cursor();if(rollcol_row(mod_row))return music_piano_roll_colour();if(reserved_row(mod_row))return music_palette_reserved();return usbaudio_row(mod_row)?usb_audio_choice():usbfiles_row(mod_row)?(unsigned)usbfiles_enabled():trackcol_row(mod_row)?music_pad_colour_source():rec_row(mod_row)?music_rec_get(mod_row-6):textin_row(mod_row)?music_text_input():vivid_row(mod_row)?music_led_vivid():relation_row(mod_row)?music_relation_colour(relation_role(mod_row)):link_row(mod_row)?(unsigned)music_pad_link_lighting():group_row(mod_row)?(unsigned)music_mute_group_lighting():mod_tab==2?music_service_colour(mod_row-1):(unsigned)music_mod_setting(mod_field(mod_row));}
+static unsigned mod_value(void){if(metrovolume_row(mod_row)){int v=metrovolume_percent();return v<0?0:(unsigned)v;}if(steppreview_row(mod_row))return music_step_preview();if(hidecursor_row(mod_row))return music_hide_play_cursor();if(rollcol_row(mod_row))return music_piano_roll_colour();if(reserved_row(mod_row))return music_palette_reserved();return usbaudio_row(mod_row)?usb_audio_choice():usbfiles_row(mod_row)?(unsigned)usbfiles_enabled():trackcol_row(mod_row)?music_pad_colour_source():rec_row(mod_row)?music_rec_get(mod_row-6):textin_row(mod_row)?music_text_input():vivid_row(mod_row)?music_led_vivid():relation_row(mod_row)?music_relation_colour(relation_role(mod_row)):link_row(mod_row)?(unsigned)music_pad_link_lighting():group_row(mod_row)?(unsigned)music_mute_group_lighting():mod_tab==2?music_service_colour(mod_row-1):(unsigned)music_mod_setting(mod_field(mod_row));}
 static unsigned palette_select(unsigned value,unsigned current,int relative,int system){
  unsigned slots[MUSIC_PALETTE_SLOTS],count=0,index=0;
  for(unsigned s=0;s<MUSIC_PALETTE_SLOTS;++s)if(system?music_palette_present(s):music_palette_available(s)){
@@ -1013,7 +1072,8 @@ static unsigned palette_select(unsigned value,unsigned current,int relative,int 
 static void choice_rect(void*g,int x,int y,int w,int h,uint32_t ink){colour(g,ink);rect(g,x,y,w,h);}
 static unsigned mod_directions(void){
  unsigned value=mod_value();
- if(hidecursor_row(mod_row)||rollcol_row(mod_row)||reserved_row(mod_row)||trackcol_row(mod_row)||usbaudio_row(mod_row)||usbfiles_row(mod_row)||textin_row(mod_row))return ui_choice_directions((int)value,0,1);
+ if(metrovolume_row(mod_row))return ui_choice_directions((int)value,0,100);
+ if(steppreview_row(mod_row)||hidecursor_row(mod_row)||rollcol_row(mod_row)||reserved_row(mod_row)||trackcol_row(mod_row)||usbaudio_row(mod_row)||usbfiles_row(mod_row)||textin_row(mod_row))return ui_choice_directions((int)value,0,1);
  if(relation_row(mod_row)||(mod_tab==2&&!vivid_row(mod_row)&&!reserved_row(mod_row)))
   return (palette_select(127,value,1,!relation_row(mod_row))!=value?1u:0u)|(palette_select(1,value,1,!relation_row(mod_row))!=value?2u:0u);
  unsigned hi=rec_row(mod_row)?(mod_row==6?2:mod_row==7?7:1):vivid_row(mod_row)?2:link_row(mod_row)||group_row(mod_row)||mod_tab==3?3:mod_field(mod_row)==MUSIC_SETTING_TAIL?MUSIC_TAIL_CHOICES-1:1;
@@ -1021,6 +1081,8 @@ static unsigned mod_directions(void){
 }
 static void mod_change(unsigned value,int relative){
  if(mod_tab==MOD_ABOUT_TAB||palette_row(mod_row)||mod_row==mod_rows()||row_disabled(mod_row))return;
+ if(metrovolume_row(mod_row)){lighting_save_error=!metrovolume_set((unsigned)choice(value,(int)mod_value(),0,100,relative));repaint(project);return;}
+ if(steppreview_row(mod_row)){lighting_save_error=!music_set_step_preview((unsigned)choice(value,(int)music_step_preview(),0,1,relative));repaint(project);return;}
  if(hidecursor_row(mod_row)){lighting_save_error=!music_set_hide_play_cursor((unsigned)choice(value,(int)music_hide_play_cursor(),0,1,relative));repaint(project);return;}
  if(rollcol_row(mod_row)){lighting_save_error=!music_set_piano_roll_colour((unsigned)choice(value,(int)music_piano_roll_colour(),0,1,relative));repaint(project);return;}
  if(reserved_row(mod_row)){lighting_save_error=!music_set_palette_reserved((unsigned)choice(value,(int)music_palette_reserved(),0,1,relative));repaint(project);return;}
@@ -1185,12 +1247,12 @@ static void mod_settings_paint(void*g){
    if(current){k1_label="Restore";k1_value="Press";}
    continue;
   }
-  const char*label=hidecursor_row(i)?"Hide cursor on Play":reserved_row(i)?"Reserve system colours":usbaudio_row(i)?"USB audio":usbfiles_row(i)?"SD files via USB":mod_tab==0?(rec_row(i)?rec_label(i):link_row(i)?"Pad Link":group_row(i)?"Mute Group":textin_row(i)?"Text input":"Pad lighting"):mod_tab==1?sample_labels[i]:mod_tab==2?(vivid_row(i)?"LED strength":services[i-1]):"Cursor pulse";
+  const char*label=metrovolume_row(i)?"Metronome volume":steppreview_row(i)?"Step preview":hidecursor_row(i)?"Hide cursor on Play":reserved_row(i)?"Reserve system colours":usbaudio_row(i)?"USB audio":usbfiles_row(i)?"SD files via USB":mod_tab==0?(rec_row(i)?rec_label(i):link_row(i)?"Pad Link":group_row(i)?"Mute Group":textin_row(i)?"Text input":"Pad lighting"):mod_tab==1?sample_labels[i]:mod_tab==2?(vivid_row(i)?"LED strength":services[i-1]):"Cursor pulse";
   unsigned field=mod_field(i);
-  unsigned value=hidecursor_row(i)?music_hide_play_cursor():rollcol_row(i)?music_piano_roll_colour():reserved_row(i)?music_palette_reserved():usbaudio_row(i)?usb_audio_choice():usbfiles_row(i)?(unsigned)usbfiles_enabled():trackcol_row(i)?music_pad_colour_source():rec_row(i)?music_rec_get(i-6):textin_row(i)?music_text_input():vivid_row(i)?music_led_vivid():relation_row(i)?music_relation_colour(relation_role(i)):link_row(i)?(unsigned)music_pad_link_lighting():group_row(i)?(unsigned)music_mute_group_lighting():mod_tab==2?music_service_colour(i-1):(unsigned)music_mod_setting(field);
+  unsigned value=metrovolume_row(i)?(unsigned)(metrovolume_percent()<0?0:metrovolume_percent()):steppreview_row(i)?music_step_preview():hidecursor_row(i)?music_hide_play_cursor():rollcol_row(i)?music_piano_roll_colour():reserved_row(i)?music_palette_reserved():usbaudio_row(i)?usb_audio_choice():usbfiles_row(i)?(unsigned)usbfiles_enabled():trackcol_row(i)?music_pad_colour_source():rec_row(i)?music_rec_get(i-6):textin_row(i)?music_text_input():vivid_row(i)?music_led_vivid():relation_row(i)?music_relation_colour(relation_role(i)):link_row(i)?(unsigned)music_pad_link_lighting():group_row(i)?(unsigned)music_mute_group_lighting():mod_tab==2?music_service_colour(i-1):(unsigned)music_mod_setting(field);
   char duration[16];
-  if(field==MUSIC_SETTING_TAIL){if(music_tail_ms(value))snprintf(duration,sizeof(duration),"%u ms",music_tail_ms(value));else snprintf(duration,sizeof(duration),"Off");}
-  const char*name=hidecursor_row(i)?(value?"On":"Off"):rollcol_row(i)?(value?"Pad":"Amber"):reserved_row(i)?(value?"On":"Off"):usbaudio_row(i)?(value?"Master + A-H":"Stereo"):usbfiles_row(i)?(value?"On":"Off"):trackcol_row(i)?(value?"Track":"Pad"):mod_tab==0?(rec_row(i)?rec_name(i,value):link_row(i)?link_modes[value]:group_row(i)?link_modes[value]:textin_row(i)?textin_names[value]:(value?"Am MOD":"Standard")):field==MUSIC_SETTING_TAIL?duration:mod_tab==1?(value?"Pad colour":"Original"):mod_tab==2?(vivid_row(i)?vivid_names[value]:music_palette_name(value)):speeds[value];
+  if(metrovolume_row(i)){int v=metrovolume_percent();if(v<0)snprintf(duration,sizeof(duration),"Unavailable");else snprintf(duration,sizeof(duration),"%d %%",v);}else if(field==MUSIC_SETTING_TAIL){if(music_tail_ms(value))snprintf(duration,sizeof(duration),"%u ms",music_tail_ms(value));else snprintf(duration,sizeof(duration),"Off");}
+  const char*name=metrovolume_row(i)?duration:steppreview_row(i)?(value?"On":"Off"):hidecursor_row(i)?(value?"On":"Off"):rollcol_row(i)?(value?"Pad":"Amber"):reserved_row(i)?(value?"On":"Off"):usbaudio_row(i)?(value?"Master + A-H":"Stereo"):usbfiles_row(i)?(value?"On":"Off"):trackcol_row(i)?(value?"Track":"Pad"):mod_tab==0?(rec_row(i)?rec_name(i,value):link_row(i)?link_modes[value]:group_row(i)?link_modes[value]:textin_row(i)?textin_names[value]:(value?"Am MOD":"Standard")):field==MUSIC_SETTING_TAIL?duration:mod_tab==1?(value?"Pad colour":"Original"):mod_tab==2?(vivid_row(i)?vivid_names[value]:music_palette_name(value)):speeds[value];
   colour(g,off?0xff606060:0xffffffff);text_aligned(g,label,14,y,190,21,13,0x21);
   int value_width=110;
   if(mod_tab==2&&!vivid_row(i)&&!reserved_row(i)){
@@ -1203,9 +1265,9 @@ static void mod_settings_paint(void*g){
   if(current){k1_label=label;snprintf(value_text,sizeof(value_text),"%s",name);k1_value=value_text;}
  }
  colour(g,((usbaudio_row(mod_row)&&music_fx_mode_active()==1))?0xffff6060:0xffa0a0a0);
- text_aligned(g,hidecursor_row(mod_row)?"Sample / Chop / 16 Levels: selection returns on Stop":reserved_row(mod_row)?"On: system colours are hidden from other selectors":usbaudio_row(mod_row)?(music_fx_mode_active()==1?"Restart to apply. Stereo is recommended for phones":"Stock: stereo Master L/R for phones and computers"):usbfiles_row(mod_row)?"Browser: http://192.168.155.1:8082":trackcol_row(mod_row)&&row_disabled(mod_row)?"Needs Am MOD and Pad lighting: Am MOD":trackcol_row(mod_row)?"Sample window: Pad = own colour, Track = its Mixer track colour":rec_row(mod_row)&&row_disabled(mod_row)?"Am MOD only: Stock records through its own effects":rec_row(mod_row)?(mod_row==6?"Input: Input FX. Track: + Track FX, fader, pan. Master: + Master FX":mod_row==7?"Track used by Record via Track or Master":"Dry: record and monitor without effects"):textin_row(mod_row)?"Naming, search and export windows open in Pads or Encoder":row_disabled(mod_row)?"Off: set Pad lighting to Am MOD (Quick tab)":mod_tab==2?(relation_row(mod_row)||vivid_row(mod_row)?(music_pad_lighting_mode()?(vivid_row(mod_row)?"Washed-out colours: Strong or Max":"Blinks with the pad's own colour"):"Used only with Pad lighting: Am MOD"):music_service_colours_fallback()?"Missing system colour: using default":"Shift + B2: edit RGB palette"):mod_tab==1?"Hold STOP and tap a pad to hear its end":mod_tab==3?"Sequence pulses still follow tempo":link_row(mod_row)?"Sample: selected links / playing double pulse":group_row(mod_row)?"Sample: group blinks when selected / flashes when playing":"Standard keeps Piano, Scale and Degrees",12,172,300,13,11,0x21);
+ text_aligned(g,metrovolume_row(mod_row)?"Native metronome level for Seq and Arrange":hidecursor_row(mod_row)?"Sample / Chop / 16 Levels: selection returns on Stop":reserved_row(mod_row)?"On: system colours are hidden from other selectors":usbaudio_row(mod_row)?(music_fx_mode_active()==1?"Restart to apply. Stereo is recommended for phones":"Stock: stereo Master L/R for phones and computers"):usbfiles_row(mod_row)?"Browser: http://192.168.155.1:8082":trackcol_row(mod_row)&&row_disabled(mod_row)?"Needs Am MOD and Pad lighting: Am MOD":trackcol_row(mod_row)?"Sample window: Pad = own colour, Track = its Mixer track colour":rec_row(mod_row)&&row_disabled(mod_row)?"Am MOD only: Stock records through its own effects":rec_row(mod_row)?(mod_row==6?"Input: Input FX. Track: + Track FX, fader, pan. Master: + Master FX":mod_row==7?"Track used by Record via Track or Master":"Dry: record and monitor without effects"):textin_row(mod_row)?"Naming, search and export windows open in Pads or Encoder":row_disabled(mod_row)?"Off: set Pad lighting to Am MOD (Quick tab)":mod_tab==2?(relation_row(mod_row)||vivid_row(mod_row)?(music_pad_lighting_mode()?(vivid_row(mod_row)?"Washed-out colours: Strong or Max":"Blinks with the pad's own colour"):"Used only with Pad lighting: Am MOD"):music_service_colours_fallback()?"Missing system colour: using default":"Shift + B2: edit RGB palette"):mod_tab==1?"Hold STOP and tap a pad to hear its end":mod_tab==3?"Sequence pulses still follow tempo":link_row(mod_row)?"Sample: selected links / playing double pulse":group_row(mod_row)?"Sample: group blinks when selected / flashes when playing":"Standard keeps Piano, Scale and Degrees",12,172,300,13,11,0x21);
  colour(g,lighting_save_error?0xffff4040:0xffa0a0a0);
- text_aligned(g,lighting_save_error?"Could not change setting":usbfiles_row(mod_row)?"Off after restart; new WAV files go to USB Inbox":usbaudio_row(mod_row)?(music_fx_mode_active()==1?"Master 1-2; stereo tracks A-H 3-18":"Track outputs are available in Am MOD mode"):hidecursor_row(mod_row)||trackcol_row(mod_row)||rec_row(mod_row)||link_row(mod_row)||group_row(mod_row)||textin_row(mod_row)?"Saved on this card; applies to all projects":"Saved in the project and as card default",12,185,300,13,11,0x21);
+ text_aligned(g,lighting_save_error?"Could not change setting":metrovolume_row(mod_row)?"Uses the native metronome setting":usbfiles_row(mod_row)?"Off after restart; new WAV files go to USB Inbox":usbaudio_row(mod_row)?(music_fx_mode_active()==1?"Master 1-2; stereo tracks A-H 3-18":"Track outputs are available in Am MOD mode"):hidecursor_row(mod_row)||trackcol_row(mod_row)||rec_row(mod_row)||link_row(mod_row)||group_row(mod_row)||textin_row(mod_row)?"Saved on this card; applies to all projects":"Saved in the project and as card default",12,185,300,13,11,0x21);
  /* K1 changes the selected row directly; the encoder selects and edits. */
  colour(g,0xff000000);rect(g,0,198,320,42);
  colour(g,mod_edit?0xffffc247:0xffffffff);text(g,k1_label,4,200,98,12,12);text(g,k1_value,4,214,98,19,16);
@@ -1332,7 +1394,7 @@ int music_ui_control_at(void *event,unsigned event_shift)
 #ifdef MPC_MIDI_TOOLS
     if(am_midi_ui_control(event,event_shift))return 1;
 #endif
-    if(music_pad_lighting_mode()&&atomic_load(&seq_active)&&event_shift&&FIELD(event,8,unsigned char)==0x10){
+    if(music_pad_lighting_mode()&&atomic_load(&seq_active)&&event_shift&&FIELD(event,8,unsigned char)==0x12){
         int index=sequence_index();if(index>=0)music_set_sequence_colour((unsigned)index,music_identity_choice(FIELD(event,9,unsigned char)*music_identity_count()/128u));
         repaint(seq_screen);return 1;
     }
@@ -1420,7 +1482,7 @@ int music_ui_control_at(void *event,unsigned event_shift)
 }
 int music_ui_reset_knob(unsigned column,unsigned shift){
  if(column>2||music_ui_repeat_active())return 0;
- if(music_pad_lighting_mode()&&atomic_load(&seq_active)&&shift&&column==0){
+ if(music_pad_lighting_mode()&&atomic_load(&seq_active)&&shift&&column==2){
   int index=sequence_index();if(index>=0)music_set_sequence_colour((unsigned)index,0);repaint(seq_screen);return 1;
  }
  if(!atomic_load(&custom))return 0;

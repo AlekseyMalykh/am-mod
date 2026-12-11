@@ -11,6 +11,8 @@
 #include <string.h>
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #include "arrange_audio_player.h"
+extern int am_arrange_playback_audio(unsigned,unsigned,arrange_audio_emit,void*) __attribute__((weak));
+#pragma weak arrange_audio_player_render_at
 #include "arrange_pcm_clock.h"
 #include "synth_tracks.h"
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
@@ -137,7 +139,14 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     unsigned solo,previous,position,total;am_synth_mixer_begin(s->synth,offline_kit_vptr!=0,&solo,&previous,&position,&total);
 #endif
 #ifdef MPC_ARRANGE_PCM_TRIAL
-    {_Alignas(8) unsigned char position[88];int have=0;uint64_t block=0;
+    {int own=0;
+        if(!offline_kit_vptr&&am_arrange_playback_audio){
+            uint64_t start=am_dsp_begin();
+            own=am_arrange_playback_audio(frames,(unsigned)s->rate,arrange_emit,destination);
+            am_dsp_end(AM_DSP_ARRANGE_PCM,start);
+            if(own<0){am_dsp_stage_failure(AM_DSP_ARRANGE_PCM);return 0;}
+        }
+        if(!own){_Alignas(8) unsigned char position[88];int have=0;uint64_t block=0;
         if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
         else if(!offline_kit_vptr)have=mixer_live_native_position(s->epoch,position,&block)&&position[56];
         if(have){double bpm,ppq;memcpy(&bpm,position,8);memcpy(&ppq,position+40,8);
@@ -153,8 +162,9 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
                 if(tick>=0){
                     uint64_t start=offline_kit_vptr?0:am_dsp_begin();
 
-                    int result=arrange_audio_player_render(
-                        tick,step,frames,arrange_emit,destination);
+                    int64_t sample_frame;memcpy(&sample_frame,position+16,8);
+                    int result=arrange_audio_player_render_at?arrange_audio_player_render_at(
+                        tick,step,frames,(unsigned)s->rate,sample_frame,arrange_emit,destination):arrange_audio_player_render(tick,step,frames,arrange_emit,destination);
 
                     am_dsp_end(AM_DSP_ARRANGE_PCM,start);
 
@@ -164,7 +174,7 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
                         return 0;
                     }
                 }}}
-        else s->arrange_clock.valid=0;}
+        else s->arrange_clock.valid=0;}else s->arrange_clock.valid=0;}
 #endif
     /* Audio blocks belong to the same program content as captured pads.
      * Gate them BEFORE adding selected Sources/Synths, including explicit Out. */

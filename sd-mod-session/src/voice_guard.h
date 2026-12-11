@@ -5,6 +5,12 @@
 int voice_guard_install(uintptr_t base);
 void voice_guard_lock(void);
 void voice_guard_unlock(void);
+/* Short live Program fence, acquired only AFTER the host's music/model
+ * admission. Release All also takes it, including its legacy render-lock
+ * timeout path. It is not a Track/Project lifetime lease. */
+int voice_guard_program_enter(void);
+void voice_guard_program_leave(void);
+int voice_guard_program_owned(void);
 void voice_guard_stats(unsigned out[3]);
 
 /* True only inside the guarded live render on this thread. */

@@ -10,7 +10,7 @@ static void check_track_record(void){
  arrange_row=1;tick_record=0;arrange_play_forward_until=0;press_record(0x50,0);assert(sample_record_ui_armed());press_record(0x52,0);
  arrange_play_ready_at=0;arrange_play_tick();arrange_midi_tick();assert(atomic_load(&arrange_midi_phase)==2&&arrange_midi_track==pads.id&&arrange_midi_lane==0);
  struct step_event note={.type=3};note.data[32]=36;note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);
- tick_record=120;assert(song_ui_arrange_midi_input(0,&note));tick_record=480;press_record(0x51,0);
+ tick_record=120;assert(song_ui_arrange_midi_input(0,&note));tick_record=480;press_record(0x50,0);
  assert(!atomic_load(&arrange_midi_phase)&&arrange_arm_midi==pads.id&&!sample_record_ui_armed()&&pt_serial()==before+1);
  struct pt_arr_clip clip;assert(pt_arr_clip_by_id(arrange_selected,&clip)&&clip.track==pads.id);
  assert(pt_history(-1));arrange_play_stop(0);tr=2;arrange_selected=arrange_multi_count=0;arrange_track_focus=1;
@@ -40,5 +40,28 @@ static void check_track_record(void){
  press_record(B3,0);assert(arrange_menu==1&&sample_record_ui_minimized());press_record(B1,0);assert(!arrange_menu);
  press_record(0x50,0);assert(sample_record_ui_armed()&&sample_record_ui_minimized());press_record(0x50,0);assert(!sample_record_ui_armed()&&sample_record_ui_minimized());
  sample_record_arrange_close();arrange_tick();
+ /* Existing blocks never select the next recording source for an old row. */
+ uint64_t universal;assert(pt_arr_add_track("Universal",&universal));
+ struct pt_track_instrument preferred={.synth=1};assert(pt_arr_set_instrument(universal,&preferred,pt_epoch(),pt_serial()));
+ uint64_t original;assert(pt_arr_new_pattern(universal,0,0,960,&original));
+ struct pt_track_instrument original_sound;assert(pt_arr_clip_instrument(original,&original_sound)&&original_sound.synth);
+ assert(!arrange_track_record_kind(universal));
+ assert(arrange_track_record_set(universal,1)&&arrange_track_record_kind(universal)==1);
+ struct pt_arrangement song;assert(pt_arr_info(&song));
+ struct pt_arr_audio_take overlay={.track=0,.pad=9,.sources=2,.tap=1,.rate=44100,.frames=88200,.start=0,.length=3840};strcpy(overlay.asset,"RecordInputs-test/Overlay.wav");
+ uint64_t overlay_id;unsigned destinations[3];assert(pt_arr_add_audio(&overlay,1,pt_epoch(),song.revision,&overlay_id,destinations));
+ assert(arrange_track_record_kind(universal)==1);
+ arrange_row=0;arrange_cursor=960;arrange_track_focus=1;tick_record=0;arrange_play_forward_until=0;
+ press_record(0x50,0);press_record(0x52,1);arrange_play_ready_at=0;arrange_play_tick();arrange_midi_tick();
+ assert(atomic_load(&arrange_midi_phase)==2&&arrange_midi_track==universal);
+ tick_record=120;assert(song_ui_arrange_midi_input(0,&note));tick_record=480;press_record(0x50,0);
+ struct pt_arr_clip saved;struct pt_track_instrument sound;
+ assert(pt_arr_clip_by_id(arrange_selected,&saved)&&saved.track==universal&&saved.start==960);
+ assert(pt_arr_clip_instrument(saved.id,&sound)&&!sound.synth&&!sound.program[0]);
+ assert(pt_arr_clip_instrument(original,&sound)&&sound.id==original_sound.id);
+ assert(pt_arr_clip_by_id(overlay_id,&clip)&&clip.audio&&pt_arr_info(&song)&&song.tracks==1&&song.clips==3);
+ assert(pt_history(-1)&&pt_arr_info(&song)&&song.clips==2&&pt_history(1));
+ sample_record_arrange_close();arrange_play_stop(0);tr=2;
+ puts("PASS universal recording row: no source inferred from Synth/Audio blocks; explicit Pads capture over Audio on the same row preserves the old Synth binding, one Undo/Redo");
  puts("PASS track record preparation: Sample Rec toggles stable IDs, browse/reorder keep the MIDI destination, real note recording and one Undo, Stop keeps preparation, one MIDI plus existing Synth/audio, explicit audio routing, Shift source and Shift return, selected Audio moves on NR release with retained MIDI recorder, deletion/Undo and project change clear arms");
 }

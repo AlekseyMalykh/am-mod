@@ -9,7 +9,9 @@ O=R/'build/synth-live-native';O.mkdir(exist_ok=True);proof=O/'verification.json'
 sources=['check_synth_live_native.c','check_synth_drain_exception.cc','check_arrangement_native_choices.cc','src/arrangement.cc','src/arrangement_native_plan.cc','src/pattern_model.cc','src/pattern_library.cc','src/synth.c','src/synth_tracks.c','src/synth_sequence.c','src/synth_binding.c','src/synth_route.c','src/synth_accept_native.cc','src/midi_context.c','src/midi_event.c','src/midi_wire.c','src/midi_voice.c','src/midi_route.c','src/midi_tools.c']
 tracked=sources+['check_synth_repeat.inc','src/midi_native.c','src/midi_live.inc','src/synth_live.inc','src/synth_accept_native.h','src/synth_route.h','src/synth_binding.h','src/synth_sequence.h','src/synth.h','src/synth_archive.h','check_fx_native.c','verify_synth_live_native.py']
 sources+=['src/resample_fast_native.cc','src/resample_fast_plan.c','src/resample_fault.c','src/pad_source_abi.S']
-sources+=['src/arrangement_native_material.cc']
+sources+=['src/arrangement_native_material.cc','src/arrange_independent.c','src/arrange_music_owner.cc','check_arrange_music_owner.S','src/arrange_tempo_clock.c','src/arrange_tempo_runtime.c','src/arrange_tempo_map.c']
+tracked+=['src/arrange_music_owner.h','check_arrange_music_owner.inc']
+tracked+=['src/arrange_tempo_clock.h','src/arrange_independent.h','src/arrange_tempo_runtime.h','src/arrange_tempo_map.h']
 tracked+=['src/arrangement_native_material.h']
 tracked+=sources+['src/arrangement.h','src/arrangement_native_plan.h','src/pattern_model.h','src/pattern_library.h','src/midi_event.h','src/step_native.h','src/synth_phone_gate.h','src/resample_fast_native.h','src/resample_fast_plan.h','src/resample_fault.h','src/resample_output_file.h','src/resample_file_probe.h']
 tracked+=['src/synth_tracks.h','src/synth_values.h','check_synth_track_native.inc','src/arrange_voice_key.h','src/midi_native.h','check_arrange_voice_reconcile.inc']
@@ -19,7 +21,7 @@ for mode,extra in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libub
     objects=[]
     for source in sources:
         cpp=source.endswith('.cc');obj=O/(mode+'-'+Path(source).name+'.o');objects.append(str(obj))
-        subprocess.run(['aarch64-linux-gnu-g++' if cpp else 'aarch64-linux-gnu-gcc','-std=c++11' if cpp else '-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-mbranch-protection=standard','-DMPC_FAST_RESAMPLE=1','-DMPC_PAD_MIDI_RECORDING_TRIAL=1','-DMPC_SYNTH_NATIVE_PLAYBACK_TRIAL=1',*extra,'-c',source,'-o',str(obj)],cwd=R,check=True)
+        subprocess.run(['aarch64-linux-gnu-g++' if cpp else 'aarch64-linux-gnu-gcc','-std=c++11' if cpp else '-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-mbranch-protection=standard','-DMPC_FAST_RESAMPLE=1','-DMPC_PAD_MIDI_RECORDING_TRIAL=1','-DMPC_SYNTH_NATIVE_PLAYBACK_TRIAL=1','-DMPC_ARRANGE_INDEPENDENT_TRIAL=1',*extra,'-c',source,'-o',str(obj)],cwd=R,check=True)
     target=O/mode;subprocess.run(['aarch64-linux-gnu-g++',*extra,*objects,'-ldl','-pthread','-lm','-o',str(target)],cwd=R,check=True)
     result=subprocess.run(['qemu-aarch64','-L',os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808'),str(target),str(stock)],cwd=R,text=True,capture_output=True,timeout=50)
     (O/(mode+'.log')).write_text(result.stdout+result.stderr);print(mode,result.stdout+result.stderr,flush=True);result.check_returncode();assert 'PASS native Synth:' in result.stdout and 'PASS Arrange Engine:' in result.stdout;checks.append(mode)

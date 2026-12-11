@@ -1,6 +1,7 @@
 #ifndef AM_ARRANGEMENT_H
 #define AM_ARRANGEMENT_H
 #include "pattern_library.h"
+#include "arrange_tempo_map.h"
 namespace am_pattern {
 /* Value model on the control owner. No native pointers, transport thread,
  * audio callback or native Sequence mutations. Pattern IDs refer to Library. */
@@ -16,6 +17,7 @@ struct ArrangementClip {
     Id id=0,track=0,pattern=0;
     std::int64_t start=0,length=0,offset=0;
     bool muted=false;
+    double source_bpm=0; /* Captured sequence tempo; never a playback override. */
     /* Audio is backed by a project sample assigned to a reserved free pad.
      * asset is a stable take identity, not an absolute SD mount path. */
     std::string audio_asset;
@@ -27,6 +29,8 @@ struct Arrangement {
     Id next=1;std::uint64_t revision=1;
     std::int64_t length=30720; /* Eight 4/4 bars initially; all data is ticks. */
     std::vector<ArrangementTrack>tracks;std::vector<ArrangementClip>clips;
+    /* Empty in legacy songs: inherit the selected sequence until explicitly set. */
+    std::vector<am_arrange_tempo_point>tempo;
     Result validate(const Library&)const;
     Result add_track(const std::string&,const Library&,Id&);
     Result add_clip(Id,Id,std::int64_t,std::int64_t,std::int64_t,const Library&,Id&);

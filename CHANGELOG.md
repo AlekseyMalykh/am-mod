@@ -1,5 +1,11 @@
 # Changelog
 
+## r32e — 2026-12-11
+
+Arrange Step/Linear tempo maps, independent Pads/Synth/WAV playback and Loop Continue; six original Guitar pedals; stable Steps colours, cyclic navigation, Stop+DATA edges, Chop insertion with Write Off, stopped preview and cursor strip. Steps K1 power-of-two Bars / Shift+K1 exact Bars. Seq native Shift+K1 restored, colour moved to Shift+K3, metronome volume moved to Mod Settings and its live binding fixed. Recording/transport and FX shortcuts clarified.
+
+Author-tested latest fixes. Arrange remains beta; variable-tempo export and full recording/export independence are unfinished. [English](docs/RELEASE_NOTES-r32e.md) · [Русский](docs/RELEASE_NOTES-r32e.ru.md).
+
 ## r32c — 2026-12-02
 
 Independent new MIDI clips; Synth melody editing; joint MIDI/audio capture; direct WAV region playback and export; live mute/move/trim; Tracks focus and Add track; duplicate collision fallback; colour swatches; cursor Shift+Play; recorder context and microphone monitoring fixes; 16 Levels K panel; Caps Lock; four Am MOD DSP effects and 16 permitted Henry Skillz FX with distinct displays.

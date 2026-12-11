@@ -7,11 +7,8 @@ static void arrange_track_record_hint(uint64_t id,unsigned kind){
 }
 static unsigned arrange_track_record_kind(uint64_t id){
  for(unsigned i=0;i<32;++i)if(arrange_record_hints[i].id==id)return arrange_record_hints[i].kind;
- struct pt_track_instrument v;if(pt_arr_instrument(id,&v)&&v.synth)return 2;
- struct pt_arrangement a;unsigned audio=0,midi=0;if(!pt_arr_info(&a))return 0;
- for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;if(pt_arr_clip_at(i,&c)&&c.track==id){if(c.audio)audio=1;else midi=1;}}
- if(audio!=midi)return audio?3:1;
- return 0; /* empty/ambiguous old row: ask for its source in the recorder */
+ /* Recording preferences belong to the row, never to its existing blocks. */
+ return 0;
 }
 static int arrange_track_record_prepare(void){
  if(arrange_arm_setup){say("Close source settings before recording");return 0;}
@@ -80,10 +77,16 @@ static int arrange_track_record_button(unsigned settings){
  }else if(arrange_track_record_set(t.id,kind))say("Track prepared / Seq Rec then Play");
  repaint(screen);return 1;
 }
-static void arrange_track_record_paint(void*g,uint64_t id,int y){
- if(!id)return; /* recorder preview rows do not have a persisted track ID */
- if(id!=arrange_arm_midi&&id!=arrange_arm_audio)return;
- unsigned recording=(id==arrange_arm_midi&&atomic_load(&arrange_midi_phase)==2)||(id==arrange_arm_audio&&arrange_record_take&&sample_record_state()==SAMPLE_RECORD_RUNNING);
+static void arrange_track_record_paint(void*g,uint64_t id,unsigned index,int y){
+ unsigned phase=atomic_load(&arrange_midi_phase);
+ unsigned prepared=id&&(id==arrange_arm_midi||id==arrange_arm_audio);
+ unsigned recording=(id&&id==arrange_arm_midi&&phase==2);
+ if(phase&&index==arrange_midi_lane){prepared=1;if(phase==2)recording=1;}
+ struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);
+ for(unsigned i=0;i<preview.count;++i)if(preview.group[i].track==index){
+  prepared=1;if(arrange_record_take&&preview.state==SAMPLE_RECORD_RUNNING)recording=1;
+ }
+ if(!prepared)return;
  colour(g,0xffff5050u);rect(g,60,y+3,5,1);rect(g,59,y+4,7,5);rect(g,60,y+9,5,1);
  if(!recording){colour(g,0xff181818u);rect(g,61,y+5,3,3);}
 }

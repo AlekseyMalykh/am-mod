@@ -10,8 +10,9 @@
  *
  * The audio thread holds a recursive lock for the whole engine render
  * (0x18d7630 from the live audio callback); release-all takes the same lock. The UI side
- * waits at most 250 ms and otherwise runs unguarded as before, so a native
- * lock order we cannot see can never deadlock the device. */
+ * keeps its 250 ms whole-render timeout. A separate short Program fence
+ * protects admitted Program/voice operations after that timeout without
+ * taking the native model/render lock order backwards. */
 #include "voice_guard.h"
 #ifdef MPC_REAR_ROUTING
 #include "rear_native.h"
@@ -27,7 +28,8 @@ extern float workflow_main_output_gain(void) __attribute__((weak));
 #include <unistd.h>
 #define F(p,o,T) (*(T*)((char*)(p)+(o)))
 static uintptr_t image,release_original;
-static pthread_mutex_t render_lock;
+static pthread_mutex_t render_lock,program_lock;
+static _Thread_local unsigned program_owner_depth;
 static _Thread_local unsigned audio_owner_depth;
 
 
@@ -117,7 +119,13 @@ static void release_all(void *player){
         );
     }
 
+    /* Do not replace the outer timed lock by an unconditional wait: a UI
+     * writer may own the native model mutex that audio is waiting to enter.
+     * Program scope begins only after that admission, so it remains free in
+     * this lock-order case. It fences the short active-voice operations. */
+    if(pthread_mutex_lock(&program_lock))_exit(122);
     ((void(*)(void*))release_original)(player);
+    pthread_mutex_unlock(&program_lock);
 
     if(!locked){
         atomic_fetch_sub_explicit(
@@ -132,6 +140,9 @@ static void release_all(void *player){
  * arpeggiator timer) take the same lock as the render. No-op until installed. */
 void voice_guard_lock(void){if(image)pthread_mutex_lock(&render_lock);}
 void voice_guard_unlock(void){if(image)pthread_mutex_unlock(&render_lock);}
+int voice_guard_program_enter(void){if(!image||!audio_owner_depth)return 0;if(pthread_mutex_lock(&program_lock))return 0;++program_owner_depth;return 1;}
+void voice_guard_program_leave(void){if(!program_owner_depth)return;--program_owner_depth;pthread_mutex_unlock(&program_lock);}
+int voice_guard_program_owned(void){return program_owner_depth!=0;}
 void voice_guard_stats(unsigned out[3]){for(int i=0;i<3;++i)out[i]=atomic_load_explicit(&guard_stats[i],memory_order_relaxed);}
 static int patch_bl(uintptr_t site,uintptr_t target,uintptr_t to){
     uint32_t want=0x94000000u|((uint32_t)((target-site)/4)&0x3ffffffu);
@@ -159,7 +170,7 @@ int voice_guard_install(uintptr_t base){
     if(memcmp((void*)(base+0x21012f0),metro_expected,sizeof metro_expected))return 0;
     pthread_mutexattr_t attr;pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr,PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&render_lock,&attr);pthread_mutexattr_destroy(&attr);
+    pthread_mutex_init(&render_lock,&attr);pthread_mutex_init(&program_lock,&attr);pthread_mutexattr_destroy(&attr);
     /* Relay page within BL range of the render call sites. */
     void *relay=MAP_FAILED;
     for(uintptr_t off=0x7700000;off-site<0x7ff0000;off+=0x10000){

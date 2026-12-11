@@ -1,6 +1,10 @@
 #include "src/synth_accept_native.h"
 #include <cassert>
 #include <stdexcept>
+extern "C" void check_music_throw_pulse(){throw std::runtime_error("fixture: native pulse interrupted");}
+extern "C" void check_music_catch_clock(void(*clock)(void*,void*,unsigned),void*c,void*owner,unsigned frames){
+ bool caught=false;try{clock(c,owner,frames);}catch(const std::runtime_error&){caught=true;}assert(caught);
+}
 extern "C" void check_synth_mark_partial_drain(void*);
 extern "C" void check_synth_throw_drain(void*engine,uint64_t,unsigned){
  check_synth_mark_partial_drain(engine);

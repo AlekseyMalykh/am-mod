@@ -1,60 +1,58 @@
-# Am MOD r32c
+# Am MOD r32e
 
-**Arranger, joint MIDI/audio recording, Mixer, Synth and effects for Akai MPC Sample.**
+**Mixer, effects, Synth and arranger for Akai MPC Sample.**
 
-[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [r32c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32c)
+[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32e](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e)
 
-Firmware **1.3.0.12**. SD-card application, running in RAM; no firmware flashing. Boot without the mod card to return to stock firmware.
+Firmware **1.3.0.12**. Runs from SD in RAM, without firmware flashing. Boot without the mod card to return to stock.
 
-## Changes in r32c
+Step/Linear tempo maps, independent Arrange playback, Continue inside Loop and six guitar pedals. Steps fixes cover flashing colours, time navigation and chop insertion; fine sequence length and keyboard shortcuts are restored/reorganised.
 
-Independent MIDI patterns, yellow-cursor playback, Add track, colour swatches, live mute and direct WAV regions without helper pads. Recorder transitions, Mic monitoring after Synth and 16 Levels K controls are fixed. Four Am MOD DSP effects and 16 Henry Skillz FX are included.
+[Release notes](docs/RELEASE_NOTES-r32e.md) · [r32e user guide](docs/USER_GUIDE-r32e.md)
 
-[Full release notes](docs/RELEASE_NOTES-r32c.md) · [Arrange](docs/ARRANGE_GUIDE.md) · [Roadmap](docs/ROADMAP.md)
+| Control | r32e |
+|---|---|
+| Steps: K1 / Shift+K1 | 1, 2, 4, 8…128 bars / exact 1…128 |
+| Steps/Events: Stop+DATA | Left: start; right: final step |
+| Steps/Events: Stop+Play | Audition without starting transport |
+| Seq: Shift+K1 / Shift+K3 | Native Bars / sequence colour |
+| Mod Settings → Quick | Metronome volume, 0…100% |
+| Arrange: hold Tempo | Tempo map |
 
-![Arrange](docs/media/r32/arrange-r32.png)
+## Mixer
+
+![Mixer r32e](docs/media/r32e/mixer-r32e.png)
+
+## Am MOD FX + Guitar
+
+Dynamic EQ · Multiband Compressor · Space Verb · De-esser.
+
+**AM Hush · Squeeze · Lift · Copper · Gravel · Wool**.
+
+![Am MOD DSP and pedals](docs/media/r32e/own-fx-r32e.png)
 
 ## Henry Skillz FX
 
-**Thank you Henry Skillz for permission to include your effects in Am MOD!** [Henry Skillz / hs-mpc-plugins](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins).
+**Thank you Henry Skillz for permission to bundle all 16 effects!** Author DSP is unchanged; private sources are not published. [Henry Skillz](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins). [NOTICE](NOTICE.md).
 
-![16 Henry Skillz FX](docs/media/r32c/henry-skillz-fx.png)
+![16 Henry Skillz effects](docs/media/r32c/henry-skillz-fx.png)
 
-Production renderers, test PCM and replacement fonts; not a device photograph. All 16 effects are bundled. Author DSP is unchanged; private author sources are not published. [NOTICE](NOTICE.md).
+## Arrange
 
-## Installation
+![Arrange](docs/media/r32/arrange-r32.png)
 
-Back up projects and the card. Download `am-mod-r32c.zip` and the installer from the release; macOS/Linux can use the Python installer. Select ZIP and card: the installer detects regular SD, SampleBoot, D.S.B or mpc-boot-thingy. Keep the boot menu root autorun intact. Safely eject and reboot. Use exFAT with an ASCII volume label such as MPC. Installer backups cover autorun, not projects.
+Mixer: A–H, Master, separate Synth/input channels, routing and up to four FX per chain. Knob FX opens it; B1 Exit returns. Open Arrange from stopped **Song → Shift+B1**. Fader selects track, DATA time, sequence pads insert. **Play** starts at the beginning/Loop left edge; **Shift+Play** at the cursor, including inside Loop.
 
-[Install and recovery](docs/INSTALL.md) · [Bootloaders](docs/BOOTLOADERS.md)
+Illustrations use production painters, fixture data and a substitute font, not device photographs. Mixer/original FX were rebuilt from current code; Henry Skillz/Arrange galleries are retained from earlier versions and do not show the new tempo editor. [Image provenance](docs/media/r32e/provenance.json).
 
-## Arrange in six steps
+## Install and status
 
-1. Stop in Song, then **Shift+B1**.
-2. DATA selects time, fader selects row; a sequence pad inserts an independent clip immediately.
-3. **Play** starts from the beginning; **Shift+Play** uses the yellow cursor. Loop starts at its window boundary.
-4. **Shift+Note Repeat** selects Tracks; click DATA on **+ Add track** to create a track. Erase deletes it immediately; Shift− undoes.
-5. **Seq Rec** → sources/destinations → Play records Synth MIDI and audio together. Stop/Seq Rec ends the take; B3 minimizes.
-6. Stop to open a clip. **Shift+B1** exports Arrange. Save the project with its WAVs.
+Back up projects and the card. Select the r32e ZIP and card in the installer, safely eject and restart the MPC. Keep a boot menu's root autorun intact. [Install](docs/INSTALL.md) · [USB](docs/USB_GUIDE.md).
 
-## Guides
+The author tested the latest fixes on the MPC. Arrange and its recorder remain beta. Variable-tempo export is unavailable; see [limits](docs/RELEASE_NOTES-r32e.md#limits-and-status) and [validation status (RU)](docs/RELEASE_READINESS-r32e.ru.md).
 
-| Topic | Documentation |
-|---|---|
-| Arrange | [Controls, recording, colours, Loop](docs/ARRANGE_GUIDE.md) |
-| Piano Roll | [Write, notes, K, selection](docs/PIANO_ROLL_CONTROLS.ru.md) |
-| Sample/Seq recording | [Auto / Button, pads, Routing](docs/SAMPLE_RECORD_START.ru.md) |
-| Synth | [Synth guide](docs/SYNTH_GUIDE.ru.md) |
-| Mixer / FX | [Gallery](docs/FX_GALLERY.md), [K controls](docs/FX_KNOB_LAYOUT.ru.md), [new DSP](docs/ADVANCED_FX.ru.md), [HS](docs/HENRY_SKILLZ_BUNDLE.ru.md) |
-| USB | [USB guide](docs/USB_GUIDE.ru.md) |
-| Troubleshooting | [Feedback](docs/FEEDBACK.ru.md), [known limits](docs/KNOWN_ISSUES.ru.md) |
+Next: independent recording/export, audio-block editing and multi-Synth controls, then automation.
 
-Knob FX opens Mixer during Song/Arrange playback; B1 Exit returns. USB defaults to Stereo Master; Mod Settings → Quick → USB audio → Master + A–H plus restart enables 18 channels. SD Card Access stops sound while sharing the card. Logs are in `Logs/` inside the mod directory; the installer can collect a bug report.
+[CHANGELOG](CHANGELOG.md) · [Build](docs/BUILD.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
 
-## Status and roadmap
-
-Arrange and Arrange recording are beta. Host/ARM/QEMU/UBSan checks pass; final r32c hardware validation is pending. Older versions can discard new project fields when saving. Limits: 32 tracks/library patterns, 512 clips, 128 bars, 256 MiB decoded audio without streaming. Overdub, multiple Synth instances, automation and VST are future work.
-
-[Roadmap](docs/ROADMAP.md) · [CHANGELOG](CHANGELOG.md) · [Build](docs/BUILD.md) · [LICENSE](LICENSE)
-
-Unofficial project, not affiliated with Akai/inMusic. Thanks to Leusha, Henry Skillz, D.S.B, SampleBoot, Virtual MPC Sample and the community. Third-party components retain their own terms: [NOTICE](NOTICE.md).
+Unofficial project, not affiliated with Akai/inMusic. Thanks to Leusha, Henry Skillz, bootloader authors, Virtual MPC Sample and the community.

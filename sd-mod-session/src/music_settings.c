@@ -48,7 +48,8 @@ unsigned music_fx_view(void){return 1;}
  * card (.am-mod-fx-mode); the value in force is latched at start-up, so a change
  * applies after a restart. */
 static _Atomic unsigned rec_route[3]={0,0,1};
-static _Atomic unsigned pad_colour_source,piano_roll_colour,hide_play_cursor;
+static _Atomic unsigned pad_colour_source,piano_roll_colour,hide_play_cursor,step_preview;
+unsigned music_step_preview(void){return atomic_load(&step_preview);}
 unsigned music_hide_play_cursor(void){return atomic_load(&hide_play_cursor);}
 unsigned music_piano_roll_colour(void){return atomic_load(&piano_roll_colour);}
 /* One audio backend; legacy Stock preferences never disable Arrange audio. */
@@ -276,6 +277,8 @@ int music_lighting_preferences_open(const char *directory){
    if(!fstat(pf,&st)&&S_ISREG(st.st_mode)&&n==16&&!memcmp(text,"AM_PLAYCURSOR ",14)&&text[14]>='0'&&text[14]<='1'&&text[15]=='\n')value=(unsigned)(text[14]-'0');
    close(pf);}
   atomic_store(&hide_play_cursor,value);}
+ {unsigned value=0;char text[3]={0};int pf=openat(dir,".am-mod-step-preview",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(pf>=0){struct stat st;ssize_t n=read(pf,text,sizeof text);if(!fstat(pf,&st)&&S_ISREG(st.st_mode)&&n==2&&(text[0]=='0'||text[0]=='1')&&text[1]=='\n')value=(unsigned)(text[0]-'0');close(pf);}atomic_store(&step_preview,value);}
  load_palette(dir);
  atomic_store(&extended_roles,0);atomic_store(&reserve_system,0);
  unsigned char roles[14]={0};int rf=openat(dir,".am-mod-colour-roles",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -471,6 +474,12 @@ int music_set_fx_view(unsigned view){
 }
 int music_pad_colour_locked(void){return atomic_load(&pad_colour_source)&&music_pad_lighting_mode()&&music_fx_mode_active()==1;}
 unsigned music_pad_colour_source(void){return atomic_load(&pad_colour_source);}
+int music_set_step_preview(unsigned value){
+ if(value>1)return 0;
+ char text[2]={(char)('0'+value),'\n'};
+ if(!save_preference(".am-mod-step-preview",text,2))return 0;
+ atomic_store(&step_preview,value);return 1;
+}
 int music_set_hide_play_cursor(unsigned value){
  if(value>1)return 0;
  char text[17];snprintf(text,sizeof(text),"AM_PLAYCURSOR %u\n",value);
@@ -540,7 +549,7 @@ int music_mod_restore_recommended(unsigned section){
  uint64_t mask=section==0?1:section==1?6|TAIL_MASK:section==2?UINT64_C(0x1fffffffffffffe0):section==3?24:0;
  if(section>3)return 0;
  if(section==1&&!music_set_piano_roll_colour(0))return 0;
- if(section==3&&!music_set_hide_play_cursor(0))return 0;
+ if(section==3&&(!music_set_hide_play_cursor(0)||!music_set_step_preview(0)))return 0;
  if(section==2&&!save_global_roles(100,0,0))return 0;
  return save_card_settings((atomic_load(&mod_settings)&~mask)|(MOD_DEFAULT&mask),
      section==0?5:atomic_load(&relation_lighting),

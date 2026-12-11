@@ -52,6 +52,9 @@ struct step_transport_view {unsigned state,song;int sequence,bar,beat;int64_t ti
 void step_native_transport_view(struct step_transport_view *out);
 /* UI playback position in the active Sequence, excluding Song's offset. */
 int step_native_transport_progress(int64_t *position,int64_t *duration);
+/* UI-only editor cursor in either Events list or Steps grid. Serial changes
+ * with cursor/session, independently of native playback/NowPosition. */
+int step_native_edit_progress(int64_t *position,int64_t *duration,uint64_t *serial);
 /* Sample Record > To Seq: add a note of pad at tick (<0: now) to the playing sequence. current_sequence
  * (0 unknown) is the project's sequence when the take started; a pending note is kept for that one. */
 int step_native_insert_pad_note_at(unsigned pad,int64_t tick,uintptr_t current_sequence);
@@ -60,6 +63,8 @@ int step_native_render_arrangement(int confirm,char*msg,unsigned msg_size);
 int step_native_render_arrangement_slot(void*sequencer,int slot,int confirm,char*msg,unsigned msg_size);
 int step_native_project_tempo(float*bpm);
 float step_native_sequence_tempo(void*seq);
+float step_native_selected_tempo(void);
+float step_native_read_seq_tempo(void);
 int step_native_set_sequence_tempo(void*seq,float bpm);
 int step_native_render_arrangement_live(void*sequencer,int slot,char*msg,unsigned msg_size);
 void step_native_set_render_from(int64_t from);
@@ -82,6 +87,7 @@ uint64_t step_native_ticket(void);
 void step_native_requested(unsigned code,unsigned down);
 int step_native_owns(unsigned cc);
 int step_native_button_owns(unsigned code);
+int step_native_step_audition_requested(void); /* producer: Stop held in Step Edit */
 int step_native_control(void *event,uint64_t ticket);
 int step_native_button(void *event,uint64_t ticket); /* 0=unclaimed, 1=consumed, 2=observed; forward native */
 int step_native_button_at(void *event,uint64_t ticket,uint64_t when_ms);

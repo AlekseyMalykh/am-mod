@@ -3,6 +3,7 @@
 #include "step_native.h"
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
 #include "arrange_independent.h"
+#include "arrange_tempo_runtime.h"
 #endif
 #include "piano_roll.h"
 #ifdef MPC_MIDI_TOOLS
@@ -74,6 +75,8 @@
 #define T_PICKER (UINT64_C(1)<<50)
 #define T_MUTE (UINT64_C(1)<<51)
 #define T_PIANO (UINT64_C(1)<<52)
+#define T_STOP (UINT64_C(1)<<53)
+static _Atomic unsigned step_stop_held;
 static _Atomic unsigned piano_active,roll_write_armed;
 static int roll_rows_held,roll_rows_used,roll_move_held;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
@@ -122,6 +125,12 @@ static pthread_t ui_thread;
 static int ui_known,steps,want_steps,menu,menu_index,focus,sound,grid=2,velocity=100,follow=1;
 static int show_other_sounds=1;
 static int cursor_visible=1;
+static unsigned step_preview_pending,step_preview_keys,step_preview_epoch;
+static uint32_t step_cursor_serial;
+static uint64_t step_preview_deadline,step_preview_off[16];
+static void step_preview_request(void),step_preview_service(void);
+extern int song_ui_arrange_playback(void) __attribute__((weak));
+extern int song_ui_arrange_recording(void) __attribute__((weak));
 static unsigned other_sound_steps;
 static int page,cursor,showing,shift,was_playing;
 static int64_t length,play_tick,edit_tick;
@@ -463,7 +472,7 @@ static void publish(void)
 {
     uint64_t t=0;
     if (showing) t=T_VISIBLE|(atomic_load(&piano_active)?T_PIANO:0)|(steps ? T_STEPS : 0)|(menu ? T_MENU : 0)|(menu==3 ? T_PICKER : 0)
-        |(atomic_load(&requested_shift) ? T_SHIFT : 0)|epoch
+        |(atomic_load(&requested_shift) ? T_SHIFT : 0)|(atomic_load(&step_stop_held)?T_STOP:0)|epoch
         |((steps && !menu && atomic_load(&requested_sound)) ? T_SOUND_SELECT : 0)
         |(atomic_load(&requested_erase) ? T_ERASE : 0)
         |(steps && !menu && atomic_load(&mute_active) ? T_MUTE : 0)
@@ -512,7 +521,7 @@ uint64_t step_native_ticket(void) { return atomic_load(&ticket); }
 static void cursor_play_stop_requested(void);
 void step_native_requested(unsigned code,unsigned down)
 {
-    if(code==BUTTON_STOP&&down)cursor_play_stop_requested();
+    if(code==BUTTON_STOP){atomic_store(&step_stop_held,!!down);if(down){cursor_play_stop_requested();atomic_fetch_or(&ticket,T_STOP);}else atomic_fetch_and(&ticket,~T_STOP);}
     if(code==BUTTON_MUTE){
         uint64_t t=atomic_load(&ticket);
         if(down && (t&T_STEPS) && !(t&(T_SHIFT|T_MENU)))atomic_fetch_or(&ticket,T_MUTE);
@@ -542,6 +551,7 @@ int step_native_owns(unsigned cc)
     if ((t&T_STEPS)||(t&T_MENU)||(t&T_PIANO)) return cc==0x10 || cc==0x11 || cc==0x12 || cc==0x64 || cc==0x14;
     return cc==0x64 || (cc==0x12 && (t&T_SHIFT));
 }
+int step_native_step_audition_requested(void){uint64_t t=atomic_load(&ticket);return (t&(T_VISIBLE|T_STOP))==(T_VISIBLE|T_STOP)&&!(t&T_PIANO);}
 int step_native_button_owns(unsigned code)
 {
     if (code<112 && atomic_load(&piano_forwarded_buttons[code])) return 1;
@@ -549,6 +559,7 @@ int step_native_button_owns(unsigned code)
     if (code<112 && atomic_load(&owned_buttons[code])) return 1;
     uint64_t t=atomic_load(&ticket);
     if (!(t&T_VISIBLE)) return 0;
+    if(code==BUTTON_PLAY&&step_native_step_audition_requested())return 1;
     if(t&T_PIANO)return code!=0x31; /* Ordered musical Stop/Play/Record and paired releases. */
     if(code==0x00&&!(t&T_MENU))return 1;
     /* In either event view these buttons are contextual. An unavailable
@@ -1072,6 +1083,7 @@ void step_native_playback_context(void *things,int transpose,int sample_visible)
      * depend on opening Step Edit first to discover the UI thread. */
     if(!ui_known){ui_thread=pthread_self();ui_known=1;}
     if (!on_ui()) return;
+    step_preview_service();
     uint64_t now=milliseconds();unsigned mask=0;
     int picker=showing && menu==3;
     if(picker)picker_gate_update();
@@ -1290,7 +1302,7 @@ static void picker_start(int kind,const struct step_event *source,int inserting)
     if(picker_muted)picker_set_muted(0);
     picker_mute_failed=0;
     struct step_event selected=*source;
-    if(!(event_categories(&selected)&(kind==15?1u:2u)) || (!inserting&&!choose_exact(&selected))){
+    if(!(event_categories(&selected)&(kind==15?1u:3u)) || (!inserting&&!choose_exact(&selected))){
         menu=0;invalidate();say("Event changed: select again");return;}
     picker_insert=inserting;
     detail_old=selected;
@@ -1313,20 +1325,33 @@ static void picker_start(int kind,const struct step_event *source,int inserting)
     invalidate();report("EVENT_PICKER_OPEN staged_no_sample_edit");
 }
 static void picker_begin(int kind,const struct step_event *source){picker_start(kind,source,0);}
+static int step_draft(struct step_event *e)
+{
+    int note=FN(0x157f800,int(*)(void*,int))(controller,sound);
+    if(note<0||note>=128)return 0;
+    *e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))
+        ((unsigned)note,(int64_t)cursor*grid_ticks[grid],grid_ticks[grid],100,0,velocity/127.0f);
+    return 1;
+}
 static void picker_open(int kind)
 {
     if(steps){
         picker_source_kind=kind;
         if(!collect_picker_sources(kind)){say("Too many events: use Events");return;}
+        /* Slice is also a 16 Levels type. Prefer L events when present,
+         * otherwise let that button reopen this step's Chop events. */
+        if(!picker_source_count&&kind!=15&&!collect_picker_sources(15)){say("Too many events: use Events");return;}
         if(!picker_source_count){
             struct slot at[16];
-            if(kind!=15 && atomic_load(&write_armed) && scan_page(cursor/16,sound,grid,at) && !at[cursor%16].count){
-                unsigned note=(unsigned)FN(0x157f800,int(*)(void*,int))(controller,sound);
-                struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))
-                    (note,(int64_t)cursor*grid_ticks[grid],grid_ticks[grid],100,0,velocity/127.0f);
-                event_choice_set(&e,0,0);picker_start(kind,&e,1);return;
+            if(scan_page(cursor/16,sound,grid,at) && !at[cursor%16].count){
+                struct step_event e;if(!step_draft(&e)){say("Sound unavailable");return;}
+                int slices=event_slices(&e);
+                if(kind==15&&!slices){say("Selected sound has no chops");return;}
+                /* This remains a draft until Apply, independently of Write.
+                 * A sliced sound starts at Slice in either editor. */
+                event_choice_set(&e,slices?15:0,slices?1:0);picker_start(kind,&e,1);return;
             }
-            say(kind==15?"No C event on this step":"No L event; Write On for empty step");return;
+            say(kind==15?"No C event on this step":"No C/L event on this step");return;
         }
         if(picker_source_count==1)picker_begin(kind,&picker_sources[0]);
         else{picker_source_index=0;menu=4;invalidate();report("STEP_EVENT_CHOOSER_OPEN");}
@@ -1474,7 +1499,8 @@ void step_native_set_render_from(int64_t from){step_native_set_render_range(from
 #include "pattern_tools.h"
 static _Atomic unsigned render_audio_direct; /* 0 native, 1 live Arrange, 2 offline Arrange */
 int step_native_arrange_audio_export(void){return atomic_load(&render_audio_direct)==2;}
-void step_native_arrange_audio_collect(void){arrange_audio_player_collect(pt_epoch(),render_audio_direct);}
+extern int am_arrange_playback_owns_clock(void) __attribute__((weak));
+void step_native_arrange_audio_collect(void){arrange_audio_player_collect(pt_epoch(),render_audio_direct||(am_arrange_playback_owns_clock&&am_arrange_playback_owns_clock()));}
 void step_native_arrange_audio_enable(int on){arrange_audio_player_enable(on&&render_audio_direct);}
 void step_native_set_audio_direct(int on){if(am_synth_tracks_export_enabled)am_synth_tracks_export_enabled(on==2);render_audio_direct=on==1||on==2?(unsigned)on:0;if(!on)arrange_audio_player_enable(0);}
 #endif
@@ -1660,10 +1686,12 @@ static int step_native_edit_seq(int slot,const struct pr_plan*plan,char*msg,unsi
 #endif
 /* Arrange v2 stage 2: copy a stock sequence's musical notes for a live Seq block.
  * slot<0 reads the current sequence. Returns the sequence index, -1 unavailable, -2 too many. */
+static float read_seq_bpm;
+float step_native_read_seq_tempo(void){return read_seq_bpm;}
 int step_native_read_seq(void *sequencer,int slot,struct step_event*out,unsigned cap,unsigned*count,int64_t*len,const char**key,int pad_note[128])
 {
     if(!out||!count||!len||!key||!pad_note||!on_ui())return -1;
-    *count=0;*len=0;*key=NULL;
+    *count=0;*len=0;*key=NULL;read_seq_bpm=0;
     void *c=core_step_controller();
     void *things=c?FIELD(c,0x248,void*):NULL,*track=things?FIELD(things,0x368,void*):NULL;
     void *program=things?FIELD(things,0xb8,void*):NULL;
@@ -1673,6 +1701,7 @@ int step_native_read_seq(void *sequencer,int slot,struct step_event*out,unsigned
     else{if(!sequencer||slot>=128)return -1;seq=FN(0x2909be0,void*(*)(void*,int))(sequencer,slot);
         if(seq&&FIELD(seq,0,uintptr_t)==base+0x6ecdff0)list=FN(0x2957ae0,void*(*)(void*,void*,int))(seq,track,0);else seq=NULL;}
     if(!seq)return -1;
+    read_seq_bpm=step_native_sequence_tempo(seq);
     const char *k=FIELD(program,0xdc8,const char*);
     if(!k||!k[0]||strnlen(k,128)>=128)return -1;
     *key=k;*len=FN(0x29571f0,int64_t(*)(void*))(seq);
@@ -1715,6 +1744,11 @@ float step_native_sequence_tempo(void*seq){
     if(!seq||FIELD(seq,0,uintptr_t)!=base+0x6ecdff0)return 0.f;
     return FIELD(seq,0x188,float);
 }
+float step_native_selected_tempo(void){
+    if(!on_ui())return 0;
+    void*c=core_step_controller(),*things=c?FIELD(c,0x248,void*):NULL;
+    return step_native_sequence_tempo(things?FIELD(things,0x1c8,void*):NULL);
+}
 int step_native_set_sequence_tempo(void*seq,float bpm){
     if(!on_ui()||!seq||FIELD(seq,0,uintptr_t)!=base+0x6ecdff0||!(bpm>=20.f&&bpm<=999.f))return 0;
     char*setter=(char*)seq+0x190;
@@ -1723,7 +1757,7 @@ int step_native_set_sequence_tempo(void*seq,float bpm){
     if(old==bpm)return 1;
     const float value=bpm;
     ((void(*)(void*,const float*))FIELD(setter,24,void*))(setter,&value);
-    FN(0x13bb930,void(*)(void*))((char*)seq+0x138);
+    FN(0x13bb930,void(*)(void*,float))((char*)seq+0x138,bpm);
     float now=FIELD(seq,0x188,float);
     char text[128];snprintf(text,sizeof text,"ARRANGE_TEMPO seq_old=%.3f target=%.3f now=%.3f",old,bpm,now);report(text);
     return now==bpm;
@@ -1741,7 +1775,19 @@ int step_native_render_arrangement_slot(void *sequencer,int slot,int confirm,cha
     if(!seq||FIELD(seq,0,uintptr_t)!=base+0x6ecdff0){snprintf(msg,msg_size,"Seq %d unavailable",slot+1);return -1;}
     void *list=FN(0x2957ae0,void*(*)(void*,void*,int))(seq,track,0);
     {char text[96];snprintf(text,sizeof text,"ARRANGE_SLOT seq=%d list=%d",slot+1,list!=NULL);report(text);}
-    {float bpm;if(step_native_project_tempo(&bpm)&&!step_native_set_sequence_tempo(seq,bpm)){snprintf(msg,msg_size,"Arrange tempo could not be applied");return -1;}}
+    {float bpm=0;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+     double value=0;if(pt_arr_tempo_at(render_from,&value))bpm=(float)value;
+#endif
+     if(!(bpm>=20&&bpm<=999)){bpm=step_native_selected_tempo();if(!(bpm>=20&&bpm<=999))step_native_project_tempo(&bpm);}
+     if(!(bpm>=20&&bpm<=999)||!step_native_set_sequence_tempo(seq,bpm)){snprintf(msg,msg_size,"Arrange tempo could not be applied");return -1;}
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+     struct am_arrange_tempo_point points[128];unsigned count=0;
+     if(!pt_arr_tempo_points(points,128,&count)){snprintf(msg,msg_size,"Arrange tempo unavailable");return -1;}
+     if(!count){points[0]=(struct am_arrange_tempo_point){0,bpm,AM_TEMPO_STEP};count=1;}
+     if(!am_arrange_tempo_publish(points,count,render_from)){snprintf(msg,msg_size,"Arrange tempo invalid");return -1;}
+#endif
+    }
     if(!list){snprintf(msg,msg_size,"Seq %d is empty: record any note into it once",slot+1);return -1;}
     return render_into(c,things,seq,list,confirm,msg,msg_size);
 }
@@ -1961,10 +2007,61 @@ static int collect_picker_sources(int kind)
     if(node!=end){picker_source_count=0;return 0;}
     return 1;
 }
+/* Preview owns only Piano-input keys reserved while Step Edit is stopped.
+ * Copy every note in the quantized cursor slot before issuing any command. */
+static void step_preview_release(void){
+ for(unsigned k=0;k<16;++k)if(step_preview_keys&(1u<<k))workflow_piano_input(NULL,NULL,k);
+ step_preview_keys=0;
+}
+static void step_preview_request(void){
+ if(!showing||menu||atomic_load(&piano_active))return;
+ if((step_native_transport_state()&4u)||(song_ui_arrange_recording&&song_ui_arrange_recording())){say("Finish recording before step preview");return;}
+ ++step_cursor_serial;
+ step_preview_pending=1;step_preview_epoch=epoch;step_preview_deadline=milliseconds()+2000;
+ {static unsigned logged;if(logged++<80)fprintf(stderr,"STEP_PREVIEW request view=%s tick=%lld epoch=%u run=%u\n",steps?"Steps":"Events",(long long)edit_tick,epoch,step_native_transport_state());}
+}
+static void step_preview_service(void){
+ uint64_t now=milliseconds();
+ if(!showing||menu||atomic_load(&piano_active)||atomic_load(&project_reset)||step_preview_epoch!=epoch){step_preview_pending=0;step_preview_release();return;}
+ for(unsigned k=0;k<16;++k)if((step_preview_keys&(1u<<k))&&now>=step_preview_off[k]){workflow_piano_input(NULL,NULL,k);step_preview_keys&=~(1u<<k);}
+ if((step_native_transport_state()&1u)&&step_preview_keys)step_preview_release();
+ if(!step_preview_pending)return;
+ if(now>step_preview_deadline){step_preview_pending=0;say("Step preview: transport still stopping");return;}
+ if((step_native_transport_state()&1u)||(song_ui_arrange_playback&&song_ui_arrange_playback()))return;
+ step_preview_pending=0;step_preview_release();
+ if(step_native_transport_state()&4u)return;
+ if(!event_list||!controller||!current(atomic_load(&ticket)))return;
+ struct step_event notes[16];unsigned n=0,budget=4096;
+ int64_t unit=steps?grid_ticks[grid]:FIELD(controller,0x78,int64_t);
+ if(unit<=0||unit>length)unit=grid_ticks[grid];
+ int64_t at=steps?(int64_t)cursor*unit:edit_tick,low=at-unit/2,high=at+unit-unit/2;
+ if(low<0)low=0;
+ if(high>length)high=length;
+ void*end=(char*)event_list+0x68,*node=FN(0x27d00f0,void*(*)(void*,int64_t))((char*)event_list+0x60,low);
+ while(node&&node!=end&&budget--){struct step_event e;memcpy(&e,(char*)node+0x20,sizeof e);if(e.time>=high||e.time>=length)break;
+  if(e.time<low){say("Step preview: invalid event list");return;}
+  if(musical(&e)&&!event_muted(&e)){if(n==16){say("Step preview: more than 16 notes");return;}e.time=0;e.type&=~0x300u;notes[n++]=e;}
+  node=FN(0xb51738,void*(*)(void*))(node);
+ }
+ if(!node||!budget){say("Step preview: invalid event list");return;}
+ void*things=FIELD(controller,0x248,void*),*program=things?FIELD(things,0xb8,void*):NULL;
+ float bpm=step_native_selected_tempo();if(!(bpm>=20&&bpm<=999))bpm=120;
+ for(unsigned k=0;k<n;++k){if(!workflow_piano_input(program,notes+k,k)){step_preview_release();say("Step preview unavailable");return;}
+  step_preview_keys|=1u<<k;int64_t gate;memcpy(&gate,notes[k].data+24,8);double duration=gate*60000./(bpm*960.);if(duration<10)duration=10;if(duration>10000)duration=10000;step_preview_off[k]=now+(uint64_t)duration;
+ }
+ say(n?"Step preview":"Step is empty");
+}
+int step_native_edit_progress(int64_t*position,int64_t*duration,uint64_t*serial){
+ if(!on_ui()||!position||!duration||!serial||!showing||atomic_load(&piano_active)||length<=0||!current(atomic_load(&ticket)))return 0;
+ *position=edit_tick;*duration=length;*serial=((uint64_t)epoch<<32)|step_cursor_serial;return 1;
+}
 static void hold(int step)
 {
+    int previous_cursor=cursor;
     cursor=clamp(step,0,count()-1); edit_tick=(int64_t)cursor*grid_ticks[grid];
     page=cursor/16; follow=0; choose_native(edit_tick,sound);
+    if(previous_cursor!=cursor)++step_cursor_serial;
+    if(previous_cursor!=cursor&&music_step_preview()&&!(step_native_transport_state()&1u)&&!(song_ui_arrange_playback&&song_ui_arrange_playback()))step_preview_request();
 }
 static void leave(void)
 {
@@ -2213,7 +2310,16 @@ int step_native_tick(void)
         steps?(cursor/16==page?(scan_ok?slots[cursor%16].categories:0u):
             scan_page(cursor/16,sound,grid,cursor_slots)?cursor_slots[cursor%16].categories:0u):
         selected_event(&selected)?event_categories(&selected):0u;
-    atomic_store(&event_edit_mask,category_buttons(categories));
+    unsigned buttons=category_buttons(categories);
+    if(steps&&!menu){
+        const struct slot *at=cursor/16==page?(scan_ok?slots:NULL):
+            scan_page(cursor/16,sound,grid,cursor_slots)?cursor_slots:NULL;
+        if(at&&!at[cursor%16].count){
+            struct step_event draft;
+            if(step_draft(&draft))buttons|=event_slices(&draft)?3u:1u;
+        }else if(categories&1u)buttons|=1u;
+    }
+    atomic_store(&event_edit_mask,buttons);
     publish();
     uint64_t visual=(uint64_t)(unsigned)page|((uint64_t)(unsigned)cursor<<16)
         |((uint64_t)(unsigned)play_tick<<32)|((uint64_t)(unsigned)shift<<60)
@@ -2293,6 +2399,21 @@ int step_native_control(void *event,uint64_t t)
         }
         step_native_tick();repaint();return 1;
     }
+    /* Stop + DATA is navigation even while Shift is held: never move notes. */
+    if(rel&&!menu&&(t&T_STOP)){
+        int delta=v>64?(int)v-128:(int)v;
+        if(!delta)return 1;
+        if(steps)hold(delta<0?0:count()-1);
+        else{
+            int64_t unit=FIELD(controller,0x78,int64_t),previous_tick=edit_tick;
+            if(unit<=0||length<=0)return 1;
+            int64_t time=delta<0?0:((length-1)/unit)*unit;
+            FN(0x15814a0,void(*)(void*,int64_t))(controller,time);
+            step_native_tick();
+            if(edit_tick!=previous_tick){++step_cursor_serial;if(music_step_preview()&&!(step_native_transport_state()&1u)&&!(song_ui_arrange_playback&&song_ui_arrange_playback()))step_preview_request();}
+        }
+        step_native_tick();repaint();return 1;
+    }
     if (!steps && !menu) {
         if (cc==0x12 && event_shift) {
             struct step_event old;
@@ -2311,6 +2432,7 @@ int step_native_control(void *event,uint64_t t)
         if (unit<=0 || unit>length || !delta) return 1;
         struct step_event old;
         int have=event_shift && selected_event(&old);
+        int64_t previous_tick=edit_tick;
         int64_t time=((have ? old.time : edit_tick)+(int64_t)delta*unit)%length;
         if (time<0) time+=length;
         if (have) {
@@ -2323,6 +2445,8 @@ int step_native_control(void *event,uint64_t t)
             FN(0x15814a0,void(*)(void*,int64_t))(controller,time);
             if (event_shift) say("No selected note: cursor moved");
         }
+        step_native_tick();
+        if(!event_shift&&edit_tick!=previous_tick){++step_cursor_serial;if(music_step_preview()&&!(step_native_transport_state()&1u)&&!(song_ui_arrange_playback&&song_ui_arrange_playback()))step_preview_request();}
         repaint();return 1;
     }
     if (menu==1) {if (rel || cc==0x12) menu_index=choose(v,menu_index,0,3,rel);repaint();return 1;}
@@ -2342,10 +2466,10 @@ int step_native_control(void *event,uint64_t t)
     }
     if (cc==0x14) return 1; /* Native fader target is not the Step selection. */
     if (cc!=0x10 && cc!=0x11 && cc!=0x12 && !rel) return 0;
-    if (cc==0x10 && event_shift) return 1;
     if (!rel) focus=(int)cc-0x10+1;
     if (rel) {
         int d=v>64 ? (int)v-128 : (int)v;
+        if(!d)return 1;
         int64_t time=edit_tick+(int64_t)d*grid_ticks[grid];
         if(event_shift){
             if(!d)return 1;
@@ -2359,10 +2483,14 @@ int step_native_control(void *event,uint64_t t)
                 say("Step notes moved: Shift+encoder");
             }else say("Empty step: cursor moved");
         }
-        hold((int)(clamp_tick(time)/grid_ticks[grid]));
+        if(event_shift)hold((int)(clamp_tick(time)/grid_ticks[grid]));
+        else{
+            int next=(cursor+d)%count();if(next<0)next+=count();
+            hold(next);
+        }
     } else if (cc==0x10) {
         int bars=sequence?FIELD(sequence,0x200,int):0;
-        int next=choose(v,bars,1,128,rel);
+        int next=event_shift?choose(v,bars,1,128,0):(1<<choose(v,0,0,7,0));
         message[0]=0;
         if(bars>=1&&bars<=128&&next!=bars){
             /* Event command factory 19500e0 dereferences this context's
@@ -2426,6 +2554,9 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
     step_native_tick(); if (!current(t)) return 0;
     if (!down) return 0;
     int event_shift=!!(t&T_SHIFT);
+    if(code==BUTTON_PLAY&&(t&T_STOP)&&!atomic_load(&piano_active)){
+        if(menu)say("Close menu before step preview");else step_preview_request();atomic_store(&owned_buttons[code],1);atomic_fetch_add(&held_buttons,1);step_preview_service();publish();return 1;
+    }
     if(atomic_load(&piano_active)){int result=roll_button(code,event_shift);if(result==1){atomic_store(&owned_buttons[code],1);atomic_fetch_add(&held_buttons,1);}else if(result==2)atomic_store(&piano_forwarded_buttons[code],1);publish();return result;}
     if(code==0x00&&!menu){roll_open();atomic_store(&owned_buttons[code],1);atomic_fetch_add(&held_buttons,1);return 1;}
     if (code==BUTTON_ERASE && !steps && !menu) {
@@ -2609,6 +2740,14 @@ static void steps_grid_paint(void*g)
         int i=(3-row)*4+col,x=4+col*79,y=86+row*25,w=75,h=22;
         int slot=pad_step((unsigned)i);
         uint64_t light=atomic_load(&lights[i]);uint32_t rgb=(uint32_t)light;float bright;uint32_t bits=(uint32_t)(light>>32);memcpy(&bright,&bits,4);
+        /* LCD selection has a permanent outline. Do not copy the hardware
+         * cursor's white pulse into the content fill as well. */
+        if(cursor_visible&&cursor==page*16+slot&&cursor<count()){
+            light=step_palette_value(slots[slot].count,slots[slot].muted,
+                atomic_load(&mute_active)!=0,atomic_load(&requested_erase)!=0,0,
+                was_playing&&(int)(play_tick/grid_ticks[grid])==cursor,milliseconds());
+            rgb=(uint32_t)light;bits=(uint32_t)(light>>32);memcpy(&bright,&bits,4);
+        }
         if(!(bright>=0.f&&bright<=1.f))bright=0.f;
         int lit=bright>=.2f&&rgb;
         int valid=page*16+slot<count();
@@ -2670,14 +2809,14 @@ void step_native_paint(void *p,void *g)
         }
         char value[24];
         int bars=clamp(sequence?FIELD(sequence,0x200,int):1,1,128);
-        if(shift)snprintf(value,sizeof(value),"--");else snprintf(value,sizeof(value),"%d",bars);
-        cell(g,0,shift ? "" : "Bars",shift?"":value,!shift&&focus==1,shift?0:bars-1,shift?1:0,0);
+        snprintf(value,sizeof(value),"%d",bars);
+        cell(g,0,shift ? "Bars Fine" : "Bars",value,focus==1,bars-1,0,1);
         cell(g,106,shift ? "Triplet" : "Grid",shift ? (grid>=5 ? "On" : "Off") : grid_names[grid],focus==2,shift ? grid>=5 : grid%5,shift ? 2 : 5,1);
         int vel=scan_ok && cursor/16==page && slots[cursor%16].count==1
             ? (int)lroundf(FIELD(&slots[cursor%16].first,0x10,float)*127) : velocity;
         if(shift)cell(g,213,"Other Sounds",show_other_sounds?"On":"Off",focus==3,show_other_sounds,2,1);
         else{snprintf(value,sizeof(value),"%d",vel);cell(g,213,"Velocity",value,focus==3,vel,0,1);}
-        shift_badge(g,200,200,shift);shift_badge(g,306,200,shift);
+        shift_badge(g,94,200,shift);shift_badge(g,200,200,shift);shift_badge(g,306,200,shift);
     }
     if (menu) {
         colour(g,0xff000000);rect(g,0,5,320,235);

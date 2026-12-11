@@ -438,7 +438,11 @@ static void observe_ownership(void){
     );
 }
 
+extern void am_arrange_pad_initialized(void*) __attribute__((weak));
+extern void am_arrange_pad_registered(void*,void*) __attribute__((weak));
+extern void am_arrange_pad_retired(void*) __attribute__((weak));
 void am_sampler_init_seen(void* voice){
+    if(am_arrange_pad_initialized)am_arrange_pad_initialized(voice);
     observe_ownership();
     registry_init_seen(voice);
     observe_thread(&foreign_init);
@@ -450,6 +454,7 @@ void am_sampler_init_seen(void* voice){
 }
 
 void am_sampler_register_seen(void* owner,void* voice){
+    if(am_arrange_pad_registered)am_arrange_pad_registered(owner,voice);
     observe_ownership();
     registry_register_seen(owner,voice);
     observe_thread(&foreign_register);
@@ -461,6 +466,7 @@ void am_sampler_register_seen(void* owner,void* voice){
 }
 
 void am_sampler_retire_seen(void* pool,void* voice){
+    if(am_arrange_pad_retired)am_arrange_pad_retired(voice);
     observe_ownership();
     registry_retire_seen(voice);
     observe_thread(&foreign_retire);

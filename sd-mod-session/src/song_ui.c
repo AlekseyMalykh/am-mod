@@ -46,6 +46,17 @@ static _Atomic unsigned arrangement_editor;
 static _Atomic unsigned arrange_audio_preparing;
 static _Atomic unsigned arrange_service_busy,arrange_return_available,arrange_return_requested;
 static _Atomic unsigned arrange_mixer_buttons,arrange_repeat_down,arrange_repeat_buttons;
+static _Atomic unsigned arrange_transport_claim,arrange_external_buttons;
+static unsigned arrange_switch_kind,arrange_switch_shift;
+static uint64_t arrange_switch_epoch,arrange_switch_deadline;
+static int64_t arrange_switch_from;
+static uint64_t arrange_project_ticket_floor;
+static void arrange_global_tick(void),arrange_global_stop(void);
+static int arrange_external_valid(void);
+extern void phone_native_play_continue(void) __attribute__((weak));
+extern void phone_native_play_from_start(void) __attribute__((weak));
+extern void phone_native_transport_stop(void) __attribute__((weak));
+extern int step_native_step_audition_requested(void) __attribute__((weak));
 static int arrange_repeat_visible(void);
 extern int phone_native_arrange_mixer(void) __attribute__((weak));
 static int arrange_mixer_transport(void);
@@ -225,6 +236,7 @@ static unsigned button_bit(unsigned code)
     if(code==0x2b)return 8192u;
     if(code==0x0b)return 16384u;
     if(code==0x4a)return 32768u;
+    if(code==0x35)return 262144u;
 #endif
     return code==B2?1u:code==B3?2u:code==PLUS?4u:code==MINUS?8u:code==B1?16u:0u;
 }
@@ -426,6 +438,11 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if(code==0x6f)return 0;
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(atomic_load(&arrange_external_buttons)&bit)return 1;
+    if(code==0x52&&step_native_step_audition_requested&&step_native_step_audition_requested())return 0;
+    if((code==0x51||code==0x52)&&atomic_load(&arrange_transport_claim)&&!atomic_load(&shown)&&!arrange_mixer_transport()){
+        atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_external_buttons,bit);return 1;
+    }
     if((code==0x51||code==0x52)&&arrange_mixer_transport()){
         atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_mixer_buttons,bit);return 1;
     }
@@ -435,10 +452,11 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if(atomic_load(&shown)&&atomic_load(&arrangement_active)){
 #ifdef MPC_MULTI_INPUT_STAGE4
         if(arrange_repeat_visible()&&code>=B1&&code<=B3){atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_repeat_buttons,bit);return 1;}
-        if(code==0x51){if(!sample_record_ui_arranging()&&!atomic_load(&arrange_audio_preparing))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if(code==0x51){atomic_fetch_or(&owned_buttons,bit);return 1;} /* UI chooses independent Stop or paired native forwarding. */
         if(code==0x49){if(atomic_load(&arrangement_editor))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
         if((code==0x28||code==0x4b)&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif
+        if(code==0x35&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
         if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&code!=0x2b&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;
     }
@@ -683,6 +701,16 @@ int song_ui_control_ticket(void *e,int shift,uint64_t value){
 }
 int song_ui_button_ticket(void *e,int shift,uint64_t value){
     if(value!=song_ui_ticket()){
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+        unsigned code=FIELD(e,8,unsigned char),down=FIELD(e,9,unsigned char)!=0,bit=button_bit(code);
+        /* Transport belongs to the retained session, not a particular window.
+         * Navigation may retire the UI ticket after input captured the press.
+         * Never carry that exception across a new Arrange/project session. */
+        if(down&&value>=arrange_project_ticket_floor&&value<song_ui_ticket()&&arrange_external_valid()){
+            if(code==0x51&&(atomic_load(&arrange_transport_claim)||song_ui_arrange_playback())){arrange_switch_kind=0;arrange_global_stop();return 1;}
+            if(code==0x52&&(atomic_load(&arrange_external_buttons)&bit))return song_ui_button(e,shift);
+        }
+#endif
         if(!FIELD(e,9,unsigned char)){
             unsigned bit=button_bit(FIELD(e,8,unsigned char));atomic_fetch_and(&owned_buttons,~bit);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
@@ -693,7 +721,7 @@ int song_ui_button_ticket(void *e,int shift,uint64_t value){
             atomic_fetch_and(&arrange_repeat_buttons,~bit);
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
-            atomic_fetch_and(&arrange_mixer_buttons,~bit);
+            atomic_fetch_and(&arrange_mixer_buttons,~bit);atomic_fetch_and(&arrange_external_buttons,~bit);
 #endif
         }
         return 1;
@@ -708,6 +736,7 @@ int song_ui_button(void *e,int shift)
 #ifdef MPC_PATTERN_TOOLS_TRIAL
         if(code==0x6f&&arrange_data_release_owned())return 1;
         atomic_fetch_and(&arrange_mixer_buttons,~bit);
+        if(atomic_fetch_and(&arrange_external_buttons,~bit)&bit)return 1;
         if(atomic_fetch_and(&arrange_repeat_buttons,~bit)&bit)return 1;
         if(code==0x0b&&atomic_exchange(&arrange_repeat_down,0)){repaint(screen);return 1;}
         int release=arrange_forwarded_release(code);if(release)return release==2?1:0; /* matched owner: consume chord or forward stock transport */
@@ -720,6 +749,12 @@ int song_ui_button(void *e,int shift)
         return 1;
     }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(atomic_load(&arrange_external_buttons)&bit){
+        if(!arrange_external_valid())return 1;
+        if(code==0x51){arrange_switch_kind=0;arrange_global_stop();}
+        else if(code==0x52){arrange_switch_kind=1;arrange_switch_shift=!!shift;arrange_switch_epoch=pt_epoch();arrange_switch_deadline=now_ms()+3000;arrange_global_stop();}
+        return 1;
+    }
     if(atomic_load(&arrange_mixer_buttons)&bit){
         /* A queued Mixer gesture cannot become native Seq Play after exit. */
         if(!arrange_mixer_transport()||!atomic_load(&arrangement_active))return 1;
@@ -839,6 +874,34 @@ static void text_at(void *g,const char *s,int x,int y,int w,int h,float height,i
 }
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "arrangement_ui.inc"
+/* UI owns handoff. No transport may start until the other owner acknowledged
+ * Stop and the native clock agrees; keep the physical press/release local. */
+static int arrange_external_valid(void){return atomic_load(&arrangement_active)&&arrange_epoch==pt_epoch();}
+static void arrange_global_stop(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ if(atomic_load(&arrange_midi_phase)){arrange_midi_finish();sample_record_ui_arm(0);}
+ if(arrange_record_take&&rear_native_busy())arrange_record_stop_capture();
+#endif
+ arrange_restart_at=arrange_restart_own=0;
+ if(arrange_play_state)arrange_transport_stop(1);
+}
+static void arrange_global_tick(void){
+ if(arrange_switch_kind){
+  if(arrange_switch_epoch!=pt_epoch()||now_ms()>arrange_switch_deadline){arrange_switch_kind=0;report("TRANSPORT_SWITCH cancelled: epoch/timeout");}
+  else if(!arrange_play_state&&(!am_arrange_playback_state||!am_arrange_playback_state())&&(!step_native_transport_state||!(step_native_transport_state()&(arrange_switch_kind==1?1u:5u)))){
+   unsigned kind=arrange_switch_kind;arrange_switch_kind=0;
+   if(kind==1){
+    report("TRANSPORT_SWITCH Arrange -> Sequence acknowledged");
+    if(arrange_switch_shift&&phone_native_play_continue)phone_native_play_continue();
+    else if(phone_native_play_from_start)phone_native_play_from_start();
+   }else if(atomic_load(&shown)||arrange_mixer_transport()){
+    arrange_cursor_request=arrange_switch_shift;arrange_transport_play(arrange_switch_from);
+   }
+  }
+ }
+ atomic_store(&arrange_transport_claim,arrange_play_state||arrange_switch_kind);
+}
+
 #endif
 /* One-time probe (lab/device log): locate the step list rows so the sequence
  * colour can be drawn in each row. Reads only Component parent/bounds/child
@@ -1186,6 +1249,7 @@ void song_ui_tick(void)
     }else{if(arrange_detached){arrange_detached=0;report("ARRANGE_PLAY attached");}if(atomic_load(&arrangement_active))arrange_tick();}
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
+    arrange_global_tick();
     if(arrange_export_pending){ /* restore the user's Song after the Arrange export */
         int busy=!v||atomic_load(&export_menu_active)||export_route_stage||exporting||atomic_load(&stems_name_stage)||atomic_load(&stems_modal_visible)||
             (step_native_transport_state&&(step_native_transport_state()&1u));

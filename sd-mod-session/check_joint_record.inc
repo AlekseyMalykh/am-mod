@@ -18,7 +18,7 @@ static void check_joint_record(void){
   assert(arrange_midi_audio&&song_ui_arrange_midi_status(NULL)==1);
   if(split){assert(native_starts==old_starts&&record_count_in_active()==RCI_SAMPLE);count_wall+=2000;sample_record_ui_tick(1);}
   wait_state(SAMPLE_RECORD_WAITING);arrange_play_ready_at=0;arrange_play_tick();
-  if(cancel){assert(record_count_in_active()==RCI_ARRANGE);press_record(0x51,0);assert(!arrange_midi_audio&&!song_ui_arrange_midi_status(NULL));
+  if(cancel){assert(record_count_in_active()==RCI_ARRANGE);press_record(0x50,0);assert(!arrange_midi_audio&&!song_ui_arrange_midi_status(NULL));
    wait_state(SAMPLE_RECORD_IDLE);sample_record_release(0);assert(pt_serial()==before);struct pt_arrangement empty;assert(pt_arr_info(&empty)&&!empty.clips);assert(record_count_in_set(0));continue;}
   arrange_midi_tick();
   assert(song_ui_arrange_midi_status(NULL)==2&&busy_record&&native_starts==old_starts+1&&!captured.row[0].enabled);
@@ -31,7 +31,7 @@ static void check_joint_record(void){
    sample_record_audio_timing(120,(double)(split?480:0)/960+(double)b*1024*2/44100);sample_record_audio_commit(1,1,(split?480:0)+(int64_t)llround((double)b*1024*1920/44100));}
   struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==split+1&&preview.frames==30720);
   tick_record=arrange_midi.from+960;if(!no_notes)assert(song_ui_arrange_midi_input(0,NULL));tick_record=arrange_midi.from+1440;
-  assert(pt_serial()==before);press_record(0x51,0);assert(!song_ui_arrange_midi_status(NULL)&&arrange_midi_pending==!no_notes&&pt_serial()==before);
+  assert(pt_serial()==before);press_record(0x50,0);assert(!song_ui_arrange_midi_status(NULL)&&arrange_midi_pending==!no_notes&&pt_serial()==before);
   wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();assert(!arrange_midi_audio&&!arrange_midi_pending&&!arrange_record_take);
   struct pt_arrangement a;assert(pt_arr_info(&a)&&a.clips==split+2-no_notes&&a.tracks==split+2-no_notes&&pt_count()==!no_notes&&pt_serial()==before+1);
   unsigned audio=0,midi=0;for(unsigned i=0;i<a.clips;++i){struct pt_arr_clip c;assert(pt_arr_clip_at(i,&c));

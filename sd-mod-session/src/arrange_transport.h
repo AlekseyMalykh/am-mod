@@ -3,7 +3,7 @@
 #include <stdint.h>
 /* UI/control owner only. No native Sequence, Song or GUI pointers in the
  * consumer contract. A backend may acknowledge Play/Stop asynchronously. */
-enum am_arrange_transport_backend_kind {AM_ARRANGE_TRANSPORT_NATIVE_SEQUENCE=1};
+enum am_arrange_transport_backend_kind {AM_ARRANGE_TRANSPORT_NATIVE_SEQUENCE=1,AM_ARRANGE_TRANSPORT_INDEPENDENT_SYNTH=2};
 enum am_arrange_transport_flags {AM_ARRANGE_RUNNING=1,AM_ARRANGE_CLOCK_VALID=2,AM_ARRANGE_NATIVE_RECORDING=4};
 enum am_arrange_transport_phase {AM_ARRANGE_IDLE=0,AM_ARRANGE_WAITING=1,AM_ARRANGE_PLAYING=2,AM_ARRANGE_STOPPING=3,AM_ARRANGE_PREPARING=4};
 struct am_arrange_transport_backend {

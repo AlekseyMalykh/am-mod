@@ -3174,6 +3174,17 @@ void phone_native_inject_button(unsigned code,unsigned down){
 /* A Piano Roll locate is acknowledged by the native clock before this call.
  * Continue must then use that position even if physical Shift was released
  * during the seek. Do not synthesize physical/requested Shift state. */
+void phone_native_transport_stop(void){
+    if(!on_ui())return;
+    unsigned char event[16]={0};if(atomic_load(&button_template_ready))memcpy(event,button_template,16);
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+    workflow_synth_pad_queue_cancel();atomic_fetch_add(&synth_record_stop_serial,1);
+#ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
+    am_synth_route_stop();
+#endif
+#endif
+    event[8]=0x51;event[9]=1;forward_buttons(event);event[9]=0;forward_buttons(event);
+}
 void phone_native_play_continue(void){
     unsigned char event[16]={0};
     if(atomic_load(&button_template_ready))memcpy(event,button_template,16);

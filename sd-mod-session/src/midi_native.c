@@ -2,6 +2,9 @@
 #include "midi_native.h"
 #include "midi_context.h"
 #include "midi_wire.h"
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+#include "arrange_music_owner.h"
+#endif
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
 #include "synth_accept_native.h"
 #include "synth_archive.h"
@@ -89,6 +92,8 @@ static void event(void *track,uint64_t offset,const struct step_event *incoming,
 #endif
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
 #include "arrange_independent.h"
+#include "arrange_tempo_runtime.h"
+#include "arrange_tempo_clock.h"
 #endif
 
 struct hook {uintptr_t offset,callback;uint32_t expected[4];void **saved;};
@@ -185,6 +190,10 @@ static int install_call(uintptr_t base,uintptr_t offset,uintptr_t callback,const
 int am_midi_native_install(uintptr_t base){
  if(image)return image==base;
  if(!base||sysconf(_SC_PAGESIZE)!=4096)return 0;
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+ if(!am_arrange_tempo_clock_supported(base))return 0;
+ if(!am_arrange_music_owner_supported(base))return 0;
+#endif
  const struct hook hooks[]={
 #ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
   {AM_SAMPLER_NATIVE_INIT,
@@ -203,6 +212,7 @@ int am_midi_native_install(uintptr_t base){
 
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
   {0x2118c20,(uintptr_t)am_arrange_independent_tick,{0xd503233f,0xd10583ff,0x90028264,0xf941cc84},(void**)&am_arrange_independent_original},
+  {0x2118ed0,(uintptr_t)am_arrange_independent_tick2,{0xd503233f,0xa9b97bfd,0x90028264,0xf941cc84},(void**)&am_arrange_independent_original2},
 #endif
   {0x29caa30,(uintptr_t)event,{0xd503233f,0xd10783ff,0xd0023cc4,0xf941cc84},(void**)&original},
   {0x28a8d00,(uintptr_t)live_on,{0xd503233f,0xd10243ff,0xa9057bfd,0x910143fd},(void**)&native_on},
@@ -235,6 +245,16 @@ int am_midi_native_install(uintptr_t base){
  for(unsigned i=0;i<sizeof extra_calls/sizeof *extra_calls;++i)if(memcmp((void*)(base+extra_calls[i].offset),extra_calls[i].words,extra_calls[i].size))return 0;
 #endif
  image=base;
+#ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
+ am_arrange_music_owner_bind(base);
+ extern void am_arrange_playback_bind(uintptr_t) __attribute__((weak));
+ if(am_arrange_playback_bind)am_arrange_playback_bind(base);
+ /* Preserve the native live clock call, adding its fresh owner and frame
+  * count from the proven callee-saved registers at this exact callsite. */
+ const uint32_t music[]={0xd503245f,0xaa1303e1,0x2a1503e2,0x58000070,0xd61f0200,0xd503201f};
+ if(!install_call(base,0x18dbf08,(uintptr_t)am_arrange_music_owner_clock,music,6,4))_exit(121);
+#endif
+
  for(unsigned i=0;i<sizeof hooks/sizeof *hooks;++i){
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
   if(hooks[i].offset==0x2119d00&&phone_engine_gate(base)){

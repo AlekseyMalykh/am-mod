@@ -18,11 +18,11 @@ tracked+=['src/arrange_loop_clock.h','src/arrange_loop_record.inc']
 
 tracked+=['src/synth_values.h','src/synth_tracks.h','check_arrange_selection.inc']
 
-tracked+=['src/arrange_transport.h','src/arrange_transport_native.inc']
+tracked+=['src/arrange_playback_live.h','src/arrange_transport.h','src/arrange_transport_native.inc']
 tracked+=['src/arrange_audio_asset.h']
 tracked+=['src/pattern_manager.inc', 'src/arrange_library_ui.inc', 'check_arrange_library.inc']
 tracked+=['src/arrange_track_record.inc','check_block_titles.inc','check_block_instrument_ui.inc','check_arrange_zoom.inc']
-digest=lambda:{s:sha(R/s) for s in tracked};tracked+=['src/synth_channel.h'];before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
+digest=lambda:{s:sha(R/s) for s in tracked};tracked+=['src/synth_channel.h','src/arrange_tempo_ui.inc','src/arrange_tempo_map.h','check_tempo_ui.inc'];before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808');checks=[]
 def run(args):subprocess.run(args,cwd=R,check=True)
 for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
@@ -42,4 +42,4 @@ tree=ast.parse((R/'build_mixer_r27r.py').read_text());common=next(ast.literal_ev
 for flags in [[],['-DMPC_PATTERN_TOOLS_TRIAL=1'],['-DMPC_PATTERN_TOOLS_TRIAL=1','-DMPC_MIDI_TOOLS=1']]:
     run(['aarch64-linux-gnu-gcc','-std=c11',*common,*flags,'-Ibuild','-fsyntax-only','src/song_ui.c'])
 assert before==digest()
-proof.write_text(json.dumps(dict(passed=True,checks=checks,sources_sha256=before,application_built=False,hardware_tested=False,arrangement_playback_connected=False,pattern_drill_down_connected=True,direct_new_pattern=True,selection_via_data=True,block_edit_preview=True,range_length=True,variation_one_clip=True,separated_part_focus=True,editor_handoff='Song fixture here; real editor with poisoned Events pointers in verify_pattern_tools.py',graphics='production layout; recorded native graphics fixtures, substituted font'),indent=2)+'\n')
+proof.write_text(json.dumps(dict(passed=True,checks=checks,sources_sha256=before,application_built=False,hardware_tested=False,arrangement_playback_connected='independent C facade; Synth/Pads render separate',pattern_drill_down_connected=True,direct_new_pattern=True,song_length_editor=True,selection_via_data=True,block_edit_preview=True,range_length=True,variation_one_clip=True,separated_part_focus=True,editor_handoff='Song fixture here; real editor with poisoned Events pointers in verify_pattern_tools.py',graphics='production layout; recorded native graphics fixtures, substituted font'),indent=2)+'\n')

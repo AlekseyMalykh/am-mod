@@ -1,0 +1,84 @@
+#include "src/arrange_playback_live.h"
+#include "src/arrange_music_owner.h"
+#include "src/pattern_tools.h"
+#include "src/synth_tracks.h"
+#include <cassert>
+#include <cstdio>
+#include <cmath>
+#include <cstring>
+#include <cstdlib>
+#include <new>
+static thread_local bool realtime=false;
+void*operator new(std::size_t n){assert(!realtime);if(void*p=std::malloc(n))return p;throw std::bad_alloc();}
+void operator delete(void*p)noexcept{assert(!realtime);std::free(p);}
+void operator delete(void*p,std::size_t)noexcept{assert(!realtime);std::free(p);}
+extern "C" {
+void check_synth_trace_begin(uint64_t);
+void check_synth_trace_reset(void);
+unsigned check_synth_ons(void),check_synth_offs(void);
+uint64_t check_synth_on_frame(unsigned);
+}
+static double energy;
+static int emit(void*,unsigned,const float*l,const float*r,unsigned n){for(unsigned i=0;i<n;++i){assert(std::isfinite(l[i])&&std::isfinite(r[i]));energy+=std::fabs(l[i])+std::fabs(r[i]);}return 1;}
+static uint64_t frame;
+static void block(unsigned frames=128,unsigned rate=44100){
+ am_arrange_music_block b{};b.frames=frames;b.rate=rate;b.frame=frame;
+ check_synth_trace_begin(frame);realtime=true;
+ am_arrange_music_owner_before(&b);
+ assert(am_synth_tracks_render(frames,emit,nullptr));realtime=false;
+ frame+=frames;
+}
+static void drain(){am_arrange_playback_stop();for(unsigned i=0;i<16&&am_arrange_playback_state();++i){block();}
+ assert(!am_arrange_playback_state());am_arrange_playback_collect();}
+static step_event note(int64_t at){step_event e{};e.type=3;e.time=at;float v=.7f;int64_t gate=240;std::memcpy(e.data,&v,4);std::memcpy(e.data+24,&gate,8);e.data[34]=100;return e;}
+static void setup(){
+ pt_reset();pt_expect_epoch(0);int map[128];for(int i=0;i<128;++i)map[i]=i;
+ uint64_t clip=0;step_event notes[]={note(0),note(960),note(1440)};
+ assert(pt_arr_add_sequence_copy_tempo(0,0,0,notes,3,1920,"program",map,120,&clip));
+ pt_track_instrument synth{};synth.synth=1;
+ for(unsigned p=0;p<36;++p)synth.parameters[p]=am_synth_instance_param_get(0,p);
+ assert(pt_arr_set_clip_instrument(clip,&synth,pt_epoch(),pt_serial()));
+ pt_track_synth instruments[8];int count=pt_arr_synths(instruments,8);assert(count==1);
+ am_track_synth v{};v.id=instruments[0].id;v.carrier=127;std::memcpy(v.parameters,instruments[0].parameters,36);
+ assert(am_synth_tracks_publish("program",pt_epoch(),1,&v,1));
+ assert(pt_arr_length(1920));
+ am_arrange_tempo_point tempo[]={{0,120,AM_TEMPO_LINEAR},{960,90,AM_TEMPO_STEP}};
+ assert(pt_arr_tempo_set(tempo,2,pt_epoch(),pt_serial()));
+ block();check_synth_trace_reset();frame=0;energy=0;
+}
+int main(){
+ pt_init(0x100000);setup();
+ const auto receipt=pt_serial();
+ for(unsigned run=0;run<6;++run){
+  check_synth_trace_reset();frame=0;
+  assert(am_arrange_playback_start(960,1920,1440,1,77)==1);
+  for(unsigned k=0;k<600;++k)block(k&1?37:128);
+  assert(energy>0&&check_synth_ons()>=3);
+  assert(check_synth_on_frame(0)==0&&check_synth_on_frame(1)==14700&&check_synth_on_frame(2)==29400);
+  assert(am_arrange_playback_state()==2);unsigned running=0;uint64_t serial=0;
+  auto tick=am_arrange_playback_clock(&serial,&running);assert(running&&tick>=960&&tick<1920&&serial);
+  drain();assert(pt_serial()==receipt);
+ }
+ setup();assert(am_arrange_playback_start(0,0,0,0,120)==1);
+ for(unsigned k=0;k<900;++k){block();}
+ assert(!am_arrange_playback_state());
+ assert(check_synth_ons()==3&&check_synth_offs()==3);
+ assert(check_synth_on_frame(0)==0);
+ const auto linear=(uint64_t)std::ceil(-2*std::log(.75)*44100);assert(check_synth_on_frame(1)==linear);
+ am_arrange_playback_collect();
+ // Cancellation before the first block creates no On, then a fresh Play works.
+ setup();assert(am_arrange_playback_start(0,0,0,0,120)==1);drain();assert(!check_synth_ons());
+ assert(am_arrange_playback_start(0,0,0,0,120)==1);block();assert(check_synth_ons()==1);drain();
+ // Admission discontinuity and project handoff stop rather than playing late.
+ setup();assert(am_arrange_playback_start(0,0,0,1,120)==1);block();frame+=128;block();
+ for(unsigned k=0;k<8&&am_arrange_playback_state();++k){block();}
+ assert(!am_arrange_playback_state());am_arrange_playback_collect();
+ setup();assert(am_arrange_playback_start(0,0,0,1,120)==1);block();pt_reset();
+ for(unsigned k=0;k<8&&am_arrange_playback_state();++k){block();}
+ assert(!am_arrange_playback_state());am_arrange_playback_collect();
+ // Whole-song preflight preserves the legacy path; never accept partial Synth.
+ pt_expect_epoch(0);uint64_t clip;int map[128];for(int i=0;i<128;++i)map[i]=i;auto n=note(0);
+ assert(pt_arr_add_sequence_copy_tempo(0,0,0,&n,1,1920,"program",map,120,&clip));
+ assert(am_arrange_playback_start(0,0,0,0,120)==0);
+ puts("PASS live independent Synth: real Store -> published Start -> music consumer -> production track renderer -> real PCM; six Stop/Play, analytic Linear timing, Continue full Loop exact frames0/14700/29400, natural end, cancelled Start, epoch/frame discontinuity drain, unsupported source fallback, no Store writes or RT allocation/free; no Song/Sequence dependency");
+}
