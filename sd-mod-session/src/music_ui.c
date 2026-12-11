@@ -346,9 +346,11 @@ static void palette_bank_step(int direction){
  palette_publish();
 }
 static void knob_fx_research(void*);
+static void metrovolume_restore(void);
 extern int compressor_ui_active(void) __attribute__((weak));
 int music_ui_tick(void)
 {
+    metrovolume_restore(); /* UI owner: retry until the native audio engine exists. */
     if(!atomic_load(&exit_blocked))atomic_store(&usb_transfer_confirmed,0);
     atomic_store(&knob_fx_visible,visible(knob_fx_root));
     if(knob_fx_root)knob_fx_research(knob_fx_root); /* r29g: poll while the stock screen exists, not only on paint */
@@ -1000,13 +1002,30 @@ static void *metrovolume_property(float *value){
  return isfinite(*value)&&*value>=0.f&&*value<=1.f?property:NULL;
 }
 static int metrovolume_percent(void){float v;return metrovolume_property(&v)?(int)lroundf(v*100.f):-1;}
-static int metrovolume_set(unsigned percent){
+static int metrovolume_apply(unsigned percent){
  typedef float (*metro_setter_fn)(void*,const float*);
  float value;void*property=metrovolume_property(&value);if(!property||percent>100)return 0;
  float requested=percent/100.f;
  float accepted=FIELD(property,0x70,metro_setter_fn)((char*)property+0x58,&requested);
  if(!isfinite(accepted)||accepted<0.f||accepted>1.f)return 0;
  FN(0x13bb930,void(*)(void*,float))(property,accepted);return 1;
+}
+static void *metrovolume_restored;
+static uint64_t metrovolume_generation=UINT64_MAX;
+static void metrovolume_restore(void){
+ float value;void*property=metrovolume_property(&value);
+ if(!property){metrovolume_restored=NULL;return;}
+ uint64_t generation=music_generation();
+ if(property==metrovolume_restored&&generation==metrovolume_generation)return;
+ int saved=music_metronome_volume();
+ if(saved>=0&&metrovolume_apply((unsigned)saved)){metrovolume_restored=property;metrovolume_generation=generation;}
+}
+static int metrovolume_set(unsigned percent){
+ if(!metrovolume_apply(percent))return 0;
+ /* Save the accepted native level in the project, including zero, rather than a default
+  * or a requested value that the native setter may have clamped. */
+ int accepted=metrovolume_percent();
+ return accepted>=0&&music_set_metronome_volume((unsigned)accepted);
 }
 static unsigned usb_audio_choice(void){return music_fx_mode_active()==1?music_usb_audio():0;}
 static int usbfiles_enabled(void){return access("/run/mpc-trial-app/usb-files.on",F_OK)==0;}

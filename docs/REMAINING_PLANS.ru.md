@@ -1,4 +1,6 @@
-> Актуальный полный маршрут обновлён 6 декабря 2026 в [едином плане](ARRANGE_SYNTH_ACTION_PLAN.ru.txt), раздел «ПОЛНЫЙ АКТУАЛЬНЫЙ МАРШРУТ». Текущая карта — padtune3. Педали — 10 отдельных FX, Amp Sim/Cab уже существует. Нижний текст — историческая сводка 4 декабря; его старые очереди и сообщения о незакрытом треске не переопределяют новый план.
+> r32e1: all ten Guitar pedals and Radio are implemented; supported Arrange recording/Count-in/Loop use its own timeline. Seamless playback of new passes, export, the remaining Arrange UI and 1.4 port are next. [Current release limits](RELEASE_NOTES-r32e1.md). Older status entries below are historical.
+
+> Актуальная опубликованная база: **r32e**, 11 декабря 2026, на основе предрелизной r32e14 (коммит `1306245`). r32e11 — предрелизная сборка. [Текущий статус](ARRANGE_PLAN_STATUS.ru.txt), [полный план](ARRANGE_SYNTH_ACTION_PLAN.ru.txt). Готовы шесть из десяти Guitar FX; запись/count-in/export ещё используют прежний backend. Нижний текст — историческая сводка.
 
 # Дальнейшие планы после r32c
 

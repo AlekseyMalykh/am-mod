@@ -91,12 +91,26 @@ static void preview_colour(void*g,uint32_t ink){(void)g;preview_ink=ink;}
 static void preview_rect(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);assert(!(x==3&&w==4&&h==4&&preview_ink==0xff1fd8a0u));if(x==0&&y==4&&w==320&&h==34&&preview_ink==0xffffc247u)++preview_repeat_shutters;if(h==1&&w&&preview_ink==0xff1fd8a0u)++preview_meters;if(preview_ink==0xff542626u){++preview_clips;preview_record_width=w;}if(preview_trace&&w&&h)fprintf(preview_trace,"R %d %d %d %d %08x\n",x,y,w,h,preview_ink);}
 static void preview_make_font(uint64_t*f,int face,float size){(void)face;*f=0;preview_font=size;}
 static void preview_label(void*g,const uint64_t*s,int x,int y,int w,int h,int align,int lines,float scale){(void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(y==6&&preview_ink==0xff000000u&&(!strcmp(drawn,"1/8")||!strcmp(drawn,"1/8T")||!strcmp(drawn,"1/16")||!strcmp(drawn,"1/16T")||!strcmp(drawn,"1/32")||!strcmp(drawn,"1/32T")))++preview_repeat_labels;if(preview_trace)fprintf(preview_trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,(unsigned)preview_font,preview_ink,align==0x24,drawn);}
-static unsigned independent_status,independent_stops;
-static uint64_t independent_frame;
+static unsigned independent_status,independent_stops,own_record_test,own_record_starts,own_record_beats;
+static int64_t own_record_tick,own_record_start_tick,own_record_to;static uint64_t independent_frame;
+int step_native_arrange_synth_prepare(void){return 1;}
+int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm){(void)from;(void)to;(void)at;(void)loop;(void)bpm;return 0;}
+int am_arrange_playback_record_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm,unsigned beats,unsigned ticks,unsigned per_bar){
+ (void)bpm;if(!own_record_test)return 0;assert(from==at&&(!loop||to>from)&&ticks==960&&per_bar==4);own_record_to=loop?to:0;
+ ++own_record_starts;own_record_beats=beats;own_record_start_tick=own_record_tick=at;independent_frame=0;independent_status=1;return 1;
+}
+
+int am_arrange_playback_capture_start(int64_t f,int64_t t,int64_t a,unsigned l,double b,unsigned n,unsigned u,unsigned p){return am_arrange_playback_record_start(f,t,a,l,b,n,u,p);}
 void am_arrange_playback_stop(void){++independent_stops;independent_status=0;}
 unsigned am_arrange_playback_state(void){return independent_status;}
 void am_arrange_playback_collect(void){}
-int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){if(serial)*serial=independent_frame;if(running)*running=independent_status==2;return 9600;}
+int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){if(serial)*serial=independent_frame;if(running)*running=independent_status==2;return own_record_test?own_record_tick:9600;}
+int64_t am_arrange_playback_clock_lap(uint64_t*serial,unsigned*running,uint64_t*lap){
+ int64_t tick=am_arrange_playback_clock(serial,running);if(lap)*lap=0;
+ if(own_record_test&&own_record_to>own_record_start_tick){int64_t length=own_record_to-own_record_start_tick,raw=tick-own_record_start_tick;if(lap)*lap=(uint64_t)(raw/length);tick=own_record_start_tick+raw%length;}
+ return tick;
+}
+uint64_t am_arrange_playback_count_in_frames(void){return own_record_test?independent_frame:0;}
 static unsigned handoff_test,native_handoff_starts;
 void phone_native_transport_stop(void){phone_native_inject_button(0x51,1);phone_native_inject_button(0x51,0);}
 void phone_native_play_from_start(void){if(handoff_test){assert(!arrange_play_state&&!independent_status);++native_handoff_starts;}phone_native_inject_button(0x52,1);phone_native_inject_button(0x52,0);}
@@ -131,6 +145,8 @@ static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_c
 #include "check_track_record.inc"
 #include "check_record_levels.inc"
 #include "check_audio_over_midi.inc"
+#include "check_own_record.inc"
+#include "check_own_audio_loop.inc"
 #include "check_tempo_ui.inc"
 int main(int argc,char**argv){
  record_count_in_set(0);record_count_in_arrange_set(0); /* fixtures start without Count-in; Arrange default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
@@ -316,5 +332,5 @@ int main(int argc,char**argv){
  atomic_store(&shown,1);arrange_play_forward_until=0;assert(arrange_button(0x52,0)&&arrange_switch_kind==2&&tr==2&&!arrange_play_state);arrange_global_tick();assert(arrange_play_state==1&&!arrange_switch_kind);arrange_play_stop(0);tr=2;
  puts("PASS transport ownership across Sample/Seq: exit keeps Arrange, Stop ends it, Play waits for drain before native start, returning Arrange stops green first");
  puts("PASS independent Stop input owner with recorder closed, paired release, own UI frame repaint/clock while native stopped; MIDI Stop beats block editor and saves before stopping transport");
- assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
+ check_own_record();check_own_audio_loop();assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

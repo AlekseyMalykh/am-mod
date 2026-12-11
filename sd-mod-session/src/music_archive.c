@@ -140,6 +140,12 @@ void music_archive_load(void *data,void *archive,void (*original)(void*,void*))
         if(mutes&&!music_seqmutes_decode(mutes,strnlen(mutes,SEQ_MUTES_PAYLOAD_BYTES),loading))report("INVALID_SEQ_MUTES_IGNORED");
     }
     loading_seen=1;
+    {const char*level=optional_named_payload(archive,"amModMetronomeV1",16);
+     if(level&&strlen(level)==4&&level[0]>='0'&&level[0]<='1'&&level[1]>='0'&&level[1]<='9'&&
+        level[2]>='0'&&level[2]<='9'&&level[3]=='\n'){
+      unsigned v=(unsigned)((level[0]-'0')*100+(level[1]-'0')*10+level[2]-'0');
+      if(v<=100)loading->metronome_volume=v;
+     }}
 }
 
 int music_archive_read(void *data,void *json,int (*original)(void*,void*))
@@ -251,6 +257,10 @@ static void music_archive_save_inner(void *data,void *archive,void (*original)(v
      * 0x1d27d90 only reads data/size; it neither owns nor modifies this view. */
     struct { const char *data; size_t size,capacity,unused; } text={payload,(size_t)length,(size_t)length,0};
     FN(0x1d27d90,void(*)(void*,const char*,const void*))(archive,extension,&text);
+    {char level[5];unsigned v=snapshot->metronome_volume<=100?snapshot->metronome_volume:80;
+     snprintf(level,sizeof(level),"%03u\n",v);
+     struct {const char*data;size_t size,capacity,unused;} value={level,4,4,0};
+     FN(0x1d27d90,void(*)(void*,const char*,const void*))(archive,"amModMetronomeV1",&value);}
 #ifdef MPC_MIDI_TOOLS
     if(midi_size){struct {const char*data;size_t size,capacity,unused;} value={midi_payload,(size_t)midi_size,(size_t)midi_size,0};
         FN(0x1d27d90,void(*)(void*,const char*,const void*))(archive,"amModMidiMapV1",&value);}

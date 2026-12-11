@@ -1,4 +1,6 @@
-> The authoritative full roadmap was updated on 6 December 2026 in [the consolidated Russian plan](ARRANGE_SYNTH_ACTION_PLAN.ru.txt). Installed: padtune3. Guitar effects are ten separate Mixer FX; Amp Sim/Cab already exists. The older queues below are historical and do not override the new route.
+> r32e1: all ten Guitar pedals and Radio are implemented; supported Arrange recording/Count-in/Loop use its own timeline. Seamless playback of new passes, export, the remaining Arrange UI and 1.4 port are next. [Current release limits](RELEASE_NOTES-r32e1.md). Older status entries below are historical.
+
+> Current published baseline: **r32e**, 11 December 2026, based on prerelease r32e14 (commit `1306245`). r32e11 was a prerelease. See [current status](ARRANGE_PLAN_STATUS.ru.txt) and [full plan](ARRANGE_SYNTH_ACTION_PLAN.ru.txt). Six of ten Guitar FX are implemented. Recording/count-in/export still retain the legacy backend. Older queues below are historical.
 
 # After r32c
 

@@ -13,7 +13,7 @@ static int arrange_loop_sync(void){
  unsigned running=0;int64_t raw=arrange_transport_clock(NULL,&running);
  if(!running)return 0; /* an ordinary Stop may clear its native clock */
  uint64_t now=now_ms();
- if(raw<0||(arrange_loop_ms&&now-arrange_loop_ms>arrange_loop_half_ms)){arrange_midi.fault=1;return -1;}
+ if(raw<0||(!arrange_own&&arrange_loop_ms&&now-arrange_loop_ms>arrange_loop_half_ms)){arrange_midi.fault=1;return -1;}
  arrange_loop_ms=now;int edge=am_arrange_loop_poll(&arrange_loop_clock,raw);
  if(edge<0){arrange_midi.fault=1;return -1;}
  if(edge){

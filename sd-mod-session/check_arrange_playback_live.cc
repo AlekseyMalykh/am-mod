@@ -76,6 +76,18 @@ int main(){
  setup();assert(am_arrange_playback_start(0,0,0,1,120)==1);block();pt_reset();
  for(unsigned k=0;k<8&&am_arrange_playback_state();++k){block();}
  assert(!am_arrange_playback_state());am_arrange_playback_collect();
+ // Record pre-roll runs on the real music consumer before the first note.
+ setup();assert(am_arrange_playback_record_start(960,0,960,0,77,4,960,4)==1);
+ const uint64_t count_end=117600; // stored tempo at tick 960 = 90, not caller 77
+ while(frame<count_end){block();assert(!check_synth_ons()&&am_arrange_playback_state()==1);}
+ const auto admitted_frame=frame;assert(admitted_frame-count_end<128&&am_arrange_playback_count_in_frames()==frame);
+ block();assert(check_synth_ons()==1&&check_synth_on_frame(0)==admitted_frame);drain();
+ setup();assert(am_arrange_playback_record_start(0,0,0,0,120,4,960,4)==1);block();drain();assert(!check_synth_ons());
+ assert(am_arrange_playback_record_start(0,0,0,0,120,0,960,4)==1);block();assert(check_synth_ons()==1);drain();
+ setup();assert(am_arrange_playback_record_start(0,0,0,0,120,4,960,4)==1);block();pt_reset();
+ for(unsigned k=0;k<8&&am_arrange_playback_state();++k)block();
+ assert(!am_arrange_playback_state()&&am_arrange_playback_fault()&&!check_synth_ons());am_arrange_playback_collect();
+ puts("PASS record PCM pre-roll: initial map BPM overrides UI BPM, exact count length rounded once to buffer boundary, no notes before downbeat, Stop during count, restart without count, project change cancels; no RT allocation");
  // Whole-song preflight preserves the legacy path; never accept partial Synth.
  pt_expect_epoch(0);uint64_t clip;int map[128];for(int i=0;i<128;++i)map[i]=i;auto n=note(0);
  assert(pt_arr_add_sequence_copy_tempo(0,0,0,&n,1,1920,"program",map,120,&clip));

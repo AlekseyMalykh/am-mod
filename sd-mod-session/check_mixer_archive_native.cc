@@ -78,18 +78,24 @@ extern "C" int mixer_archive_native_probe(uintptr_t base)
     project.output[127]=8;project.track[3].mix.level_db=-9;project.input.fx.count=1;project.input.fx.stage[0].kind=FX_STAGE_NATIVE;project.input.fx.stage[0].native_id=0x61465444;project.input.fx_bypass=1;assert(mixer_archive_replace(&project,revision)==MIXER_EDIT_OK);
     assert(mixer_archive_snapshot(&project,&revision,&mode));project.source_split=1;project.source_output[0]=8;project.source_output[1]=2;project.source_output[2]=1;project.source_output[3]=7;project.source_monitor[0]=0;project.source[3].mix.solo=1;project.source[3].mix.level_db=-6;project.source[3].mix.pan=.3f;
     project.source[3].fx.count=1;project.source[3].fx.stage[0].kind=FX_STAGE_EQ;project.source[3].fx.stage[0].eq.output_db=3;assert(mixer_archive_replace(&project,revision)==MIXER_EDIT_OK);
+    assert(music_set_metronome_volume(23));
     std::string payload=payload_of_model(),known=save();assert(known.find(payload)!=std::string::npos&&payload.substr(5,4)=="0500");
-    mixer_archive_reset();music_reset();Input loaded(payload,music_payload);read(loaded);
+    mixer_archive_reset();music_reset();Input loaded(payload,music_payload);std::string volume="023\n";loaded.add("amModMetronomeV1",volume);read(loaded);
+    assert(music_metronome_volume()==23&&known.find("\"amModMetronomeV1\":\"023\\n\"")!=std::string::npos);
     assert(mixer_archive_snapshot(&project,&revision,&mode)&&mode==MIXER_ARCHIVE_KNOWN&&project.output[127]==8&&project.track[3].mix.level_db==-9&&project.input.fx.count==1&&project.input.fx_bypass);
     assert(project.source_split&&project.source_output[0]==8&&project.source_output[1]==2&&project.source_output[2]==1&&project.source_output[3]==7&&!project.source_monitor[0]&&project.source[3].mix.solo&&project.source[3].mix.level_db==-6&&project.source[3].mix.pan==.3f&&project.source[3].fx.count==1&&project.source[3].fx.stage[0].eq.output_db==3);
     music_snapshot(&musical);assert(musical.tonic==9&&musical.scale==1&&musical.pad_colours[127]==12);
     assert(payload_of_model()==payload);
+    for(const std::string &level:{std::string("000\n"),std::string("100\n"),std::string("101\n"),std::string("023\nJUNK")}){Input test(payload,music_payload);test.add("amModMetronomeV1",level);read(test);assert(music_metronome_volume()==(level=="000\n"?0:level=="100\n"?100:80));}
+    read(loaded);
     succeed=0;Input discarded("future",music_payload);read(discarded);succeed=1;
-    assert(mixer_archive_snapshot(&project,&revision,&mode)&&mode==MIXER_ARCHIVE_KNOWN&&project.output[127]==8);
+    assert(mixer_archive_snapshot(&project,&revision,&mode)&&mode==MIXER_ARCHIVE_KNOWN&&project.output[127]==8&&music_metronome_volume()==23);
     /* Exercise the actual native writer's size-based (not strlen) escaping
      * and the bridge's opaque retention, including embedded NUL. */
     std::string future("X\0\n\"\\Z",6);Input unsupported(future,music_payload);read(unsupported);
     assert(mixer_archive_snapshot(&project,&revision,&mode)&&mode==MIXER_ARCHIVE_OPAQUE);
+    assert(music_metronome_volume()==80);
+    std::puts("PASS project metronome field: native Save/Load, 80 legacy default, 0/100, malformed rejection and failed-read isolation");
     std::string opaque=save();assert(opaque.find("\"amMixerV1\":\"X\\u0000\\n\\\"\\\\Z\"")!=std::string::npos);
     /* Verify declared lengths in native RapidJSON long strings against the
      * firmware's own std::string reader for an ordinary V1 payload. */

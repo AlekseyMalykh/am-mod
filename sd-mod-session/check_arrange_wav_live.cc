@@ -60,6 +60,12 @@ static void exercise(bool loop,long long at,bool step,long long left=960){
 }
 int main(int argc,char**argv){
  assert(argc==2);wav();check_pad_native_init(argv[1],&image,&program);am_arrange_playback_bind(image);pt_init(0x100000);
+ setup(false,"take.wav",true);uint64_t count_origin=frame;
+ assert(am_arrange_playback_record_start(480,0,480,0,120,4,960,4)==1);ready();
+ while(frame-count_origin<88200){auto o=block();assert(!o.calls);}
+ auto first_record_audio=block();assert(first_record_audio.calls&&std::fabs(first_record_audio.l[0]-pcm(0))<.0001f);drain();
+ puts("PASS record pre-roll with WAV: asynchronous preparation, silent count-in, original first PCM at independent start, no native clock");
+
  for(unsigned i=0;i<6;++i){setup(false,"take.wav",i&1);std::unique_ptr<am_pattern::ArrangePlaybackPlan> p;assert(am_pattern::prepare_current_arrange_playback(0,0,0,44100,0,120,p)&&p->events().events.empty()&&p->events().targets.empty());exercise(true,1440,i&1);}
  setup();exercise(true,1440,false,0);setup();exercise(false,0,false);setup();exercise(false,1440,false);setup();assert(pt_arr_length(2400));exercise(false,0,false);
  // Trimmed source offsets remain frames in the original WAV, not stretched PPQ.
@@ -73,4 +79,5 @@ int main(int argc,char**argv){
  setup(true);unsigned before=check_pad_native_ons();assert(am_arrange_playback_start(0,0,0,1,120)==1);ready();double energy=0;for(unsigned i=0;i<300;++i){auto o=block();for(float x:o.l)energy+=std::fabs(x);}assert(energy>0&&check_pad_native_ons()>before);drain();
  arrange_audio_player_collect(pt_epoch(),0);
  puts("PASS independent WAV: real decoder/PCM through live C Start, six Stop/Play, analytic sample-by-sample Linear/Step, Continue and nonzero full Loop, pre-loop clip source offset, short natural tail, trim, async cancel/stale/corrupt/missing, missing Mixer fault, Pads+Synth+WAV; no WAV pad trigger or Seq128");
+ return 0;
 }

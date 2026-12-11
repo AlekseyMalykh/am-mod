@@ -1,16 +1,18 @@
-# Am MOD r32e
+# Am MOD r32e1
+
+Четыре новые педали (Tide, Orbit, Echo, Coil), Radio с режимами Telephone/Walkie/Radio, громкость метронома в проекте (по умолчанию 80%) и запись Arrange на собственных часах. Новые проходы слышны после Stop и нового Play. [Изменения и ограничения](docs/RELEASE_NOTES-r32e1.ru.md).
 
 **Микшер, эффекты, Synth и аранжировщик для Akai MPC Sample.**
 
-[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Скачать r32e](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e)
+[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Скачать r32e1](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e1)
 
 Прошивка **1.3.0.12**. Запуск с SD-карты в RAM, без перепрошивки. Без карты мода загружается штатная система.
 
-Карта темпа Step/Linear, самостоятельное воспроизведение Arrange, продолжение внутри Loop, шесть гитарных педалей. В Steps исправлены мерцание, навигация времени и вставка чопов; возвращена точная длина секвенции и изменены сочетания клавиш.
+Карта темпа Step/Linear, самостоятельное воспроизведение Arrange, продолжение внутри Loop, десять гитарных педалей. В Steps исправлены мерцание, навигация времени и вставка чопов; возвращена точная длина секвенции и изменены сочетания клавиш.
 
-[Все изменения](docs/RELEASE_NOTES-r32e.ru.md) · [Инструкция r32e](docs/USER_GUIDE-r32e.ru.md)
+[Все изменения](docs/RELEASE_NOTES-r32e1.ru.md) · [Инструкция r32e1](docs/USER_GUIDE-r32e1.ru.md)
 
-| Управление | r32e |
+| Управление | r32e1 |
 |---|---|
 | Steps: K1 / Shift+K1 | 1, 2, 4, 8…128 тактов / точно 1…128 |
 | Steps и Events: Stop+DATA | Влево — начало, вправо — последний шаг |
@@ -27,9 +29,13 @@
 
 Dynamic EQ · Multiband Compressor · Space Verb · De-esser.
 
-**AM Hush · Squeeze · Lift · Copper · Gravel · Wool**.
+**AM Hush · Squeeze · Lift · Copper · Gravel · Wool · Tide · Orbit · Echo · Coil**.
 
 ![Am MOD DSP and pedals](docs/media/r32e/own-fx-r32e.png)
+
+![Tide, Orbit, Echo, Coil](docs/media/r32e1/pedals-r32e1.png)
+
+![Telephone, Walkie, Radio](docs/media/r32e1/radio-r32e1.png)
 
 ## Henry Skillz FX
 
@@ -47,9 +53,9 @@ Dynamic EQ · Multiband Compressor · Space Verb · De-esser.
 
 ## Установка и статус
 
-Сохраните копии проектов и карты. Выберите ZIP r32e и карту в установщике, безопасно извлеките её и перезагрузите MPC. Не заменяйте корневой autorun меню загрузки вручную. [Установка](docs/INSTALL.ru.md) · [USB](docs/USB_GUIDE.ru.md).
+Сохраните копии проектов и карты. Выберите ZIP r32e1 и карту в установщике, безопасно извлеките её и перезагрузите MPC. Не заменяйте корневой autorun меню загрузки вручную. [Установка](docs/INSTALL.ru.md) · [USB](docs/USB_GUIDE.ru.md).
 
-Arrange и его запись остаются бета. Экспорт переменного темпа пока недоступен. [Ограничения релиза](docs/RELEASE_NOTES-r32e.ru.md#ограничения).
+Arrange и его запись остаются бета. Экспорт переменного темпа пока недоступен. [Ограничения релиза](docs/RELEASE_NOTES-r32e1.ru.md#ограничения).
 
 [CHANGELOG](CHANGELOG.md) · [Сборка](docs/BUILD.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
 

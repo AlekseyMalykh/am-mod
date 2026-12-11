@@ -815,6 +815,8 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
                 fx_advanced_text(e->id,(unsigned)index,stage->parameter[index],value[knob],sizeof value[knob]);
             else if(e&&fx_guitar_is(e->id))
                 fx_guitar_text(e->id,(unsigned)index,stage->parameter[index],value[knob],sizeof value[knob]);
+            else if(e&&e->id==FX_OWN_RADIO)
+                fx_radio_text((unsigned)index,stage->parameter[index],value[knob],sizeof value[knob]);
             else if(e&&e->id==0x6153436c&&index==0)
                 snprintf(value[knob],sizeof(value[knob]),"%+.1f dB",80.f*stage->parameter[0]-40.f);
             else if(fx_catalog_choice_count(e,(unsigned)index))

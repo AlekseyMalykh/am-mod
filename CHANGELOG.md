@@ -1,5 +1,9 @@
 # Changelog
 
+## r32e1 — 2026-12-11
+
+Tide chorus, Orbit phaser, Echo delay, Coil spring reverb and Radio with three voices/illustrations. Project metronome volume defaults to 80% and survives project Save/Load. Supported Arrange MIDI/audio/Loop recording and Count-in use the independent timeline. Newly recorded passes still require Stop and a new Play; export and remaining limits are documented in the [release notes](docs/RELEASE_NOTES-r32e1.md).
+
 ## r32e — 2026-12-11
 
 Arrange Step/Linear tempo maps, independent Pads/Synth/WAV playback and Loop Continue; six original Guitar pedals; stable Steps colours, cyclic navigation, Stop+DATA edges, Chop insertion with Write Off, stopped preview and cursor strip. Steps K1 power-of-two Bars / Shift+K1 exact Bars. Seq native Shift+K1 restored, colour moved to Shift+K3, metronome volume moved to Mod Settings and its live binding fixed. Recording/transport and FX shortcuts clarified.

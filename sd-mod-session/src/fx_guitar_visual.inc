@@ -12,6 +12,10 @@ static const struct fxv_pedal_style fxv_pedals[]={
  {FX_OWN_GTR_COPPER, 0xffb56a35u,0xff1b120cu,0xff5a3518u,3,0,150,2,1,"OVERDRIVE"},
  {FX_OWN_GTR_GRAVEL, 0xff2b2b2bu,0xffff8a3du,0xffb86a33u,3,1,150,0,0,"DISTORTION"},
  {FX_OWN_GTR_WOOL,   0xff7d2f7du,0xfff2f2f2u,0xffc79ac7u,4,0,184,1,0,"FUZZ"},
+ {FX_OWN_GTR_TIDE,   0xff54aebdu,0xff092b36u,0xff276477u,3,1,150,2,0,"STEREO CHORUS"},
+ {FX_OWN_GTR_ORBIT,  0xffd58b39u,0xff301b11u,0xff8a4b20u,3,0,150,0,0,"SIX STAGE PHASER"},
+ {FX_OWN_GTR_ECHO,   0xff527b4au,0xfff1efcfu,0xffbbd0a6u,3,0,150,2,0,"DAMPED ECHO"},
+ {FX_OWN_GTR_COIL,   0xffd2c1a0u,0xff34291fu,0xff80725fu,3,0,150,0,1,"SPRING REVERB"},
 };
 static const uint32_t fxv_caps[3][5]={ /* rim, skirt, cap, highlight, pointer */
  {0xff3c3c3cu,0xff161616u,0xff2c2c2cu,0xff5c5c5cu,0xfff2f2f2u},

@@ -1,6 +1,7 @@
 #ifndef AM_SAMPLE_RECORD_H
 #define AM_SAMPLE_RECORD_H
 #include <stdint.h>
+#include "arrange_capture_clock.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,6 +18,7 @@ struct sample_record_config {
  uintptr_t sequence;
  unsigned to_arrange;
  unsigned arrange_punch; /* Use the running song clock, not the input recorder PPQ. */
+ unsigned arrange_count_in_ticks,arrange_count_in_unit;
  unsigned loop_count,loop_wait_wrap;
  int64_t loop_ticks;double loop_bpm;
  unsigned loop_pads[SAMPLE_RECORD_LOOP_PASSES][3];
@@ -56,6 +58,9 @@ int sample_record_audio_matches(const void*destination);
 void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gain_l,float gain_r);
 void sample_record_audio_track(unsigned output,const float*l,const float*r);
 void sample_record_audio_timing(double bpm,double ppq);
+/* Independent Arrange owns this block even while preparing/counting in.
+ * An empty span must not fall through to a stopped native clock. */
+void sample_record_audio_timeline(const struct am_arrange_capture_span*);
 void sample_record_audio_commit(int good,int playing,int64_t tick);
 #ifdef __cplusplus
 }

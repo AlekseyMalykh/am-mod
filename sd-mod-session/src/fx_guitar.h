@@ -5,10 +5,42 @@
 #include "fx_own.h"
 #include <math.h>
 #include <stdio.h>
-static inline int fx_guitar_is(uint32_t id){return id>=FX_OWN_GTR_HUSH&&id<=FX_OWN_GTR_WOOL;}
+static inline int fx_guitar_is(uint32_t id){return id>=FX_OWN_GTR_HUSH&&id<=FX_OWN_GTR_COIL;}
+static inline int fx_pedal_time_is(uint32_t id){return id>=FX_OWN_GTR_TIDE&&id<=FX_OWN_GTR_COIL;}
 static inline float fx_guitar_clamp(float v){return fmaxf(0.f,fminf(1.f,isfinite(v)?v:0.f));}
 static inline float fx_guitar_value(uint32_t id,unsigned i,float v){
  v=fx_guitar_clamp(v);
+ if(id==FX_OWN_GTR_TIDE)switch(i){
+  case 0:return .08f*powf(100.f,v); /* Rate, Hz */
+  case 1:return 100.f*v;           /* Depth */
+  case 2:return 100.f*v;           /* Mix */
+  case 3:return 5.f+20.f*v;        /* Delay, ms */
+  case 4:return 100.f*v;           /* Stereo width */
+  default:return -18.f+24.f*v;     /* Output, dB */
+ }
+ if(id==FX_OWN_GTR_ORBIT)switch(i){
+  case 0:return .04f*powf(200.f,v); /* Rate, Hz */
+  case 1:case 2:return 100.f*v;    /* Depth / Mix */
+  case 3:return 75.f*v;            /* Feedback, % */
+  case 4:return 200.f*powf(10.f,v); /* Centre, Hz */
+  default:return -18.f+24.f*v;
+ }
+ if(id==FX_OWN_GTR_ECHO)switch(i){
+  case 0:return 25.f*powf(60.f,v); /* Time, ms; free-running, no native clock */
+  case 1:return 90.f*v;            /* Feedback, % */
+  case 2:return 100.f*v;           /* Mix */
+  case 3:return 700.f*powf(14.f,v); /* Tone, Hz */
+  case 4:return 100.f*v;           /* Ping-pong width */
+  default:return -18.f+24.f*v;
+ }
+ if(id==FX_OWN_GTR_COIL)switch(i){
+  case 0:return .3f*powf(20.f,v);   /* Decay, seconds */
+  case 1:return 900.f*powf(10.f,v); /* Tone, Hz */
+  case 2:return 100.f*v;           /* Mix */
+  case 3:return 100.f*v;           /* Dispersion */
+  case 4:return 100.f*v;           /* Width */
+  default:return -18.f+24.f*v;
+ }
  if(id==FX_OWN_GTR_HUSH)switch(i){
   case 0:return -80.f+60.f*v;              /* Threshold, dBFS */
   case 1:return 10.f*powf(100.f,v);        /* Release, ms */
@@ -59,6 +91,16 @@ static inline float fx_guitar_value(uint32_t id,unsigned i,float v){
 static inline void fx_guitar_ms(float v,char*out,size_t size){snprintf(out,size,v<10.f?"%.1f ms":"%.0f ms",v);}
 static inline void fx_guitar_text(uint32_t id,unsigned i,float n,char*out,size_t size){
  float v=fx_guitar_value(id,i,n);
+ if(fx_pedal_time_is(id)){
+  int hz=(id==FX_OWN_GTR_TIDE&&i==0)||(id==FX_OWN_GTR_ORBIT&&(i==0||i==4))||
+         (id==FX_OWN_GTR_ECHO&&i==3)||(id==FX_OWN_GTR_COIL&&i==1);
+  if(i==5)snprintf(out,size,"%+.1f dB",v);
+  else if(id==FX_OWN_GTR_COIL&&i==0)snprintf(out,size,"%.2f s",v);
+  else if((id==FX_OWN_GTR_ECHO&&i==0)||(id==FX_OWN_GTR_TIDE&&i==3))fx_guitar_ms(v,out,size);
+  else if(hz){if(v>=1000.f)snprintf(out,size,"%.1f kHz",v*.001f);else snprintf(out,size,v<10.f?"%.2f Hz":"%.0f Hz",v);}
+  else snprintf(out,size,"%.0f%%",v);
+  return;
+ }
  if(id==FX_OWN_GTR_HUSH){
   if(i==0){snprintf(out,size,"%.0f dB",v);return;}
   if(i==2){snprintf(out,size,"-%.0f dB",v);return;}

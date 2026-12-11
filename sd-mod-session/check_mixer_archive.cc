@@ -1,4 +1,5 @@
 #include "src/mixer_archive.h"
+#include "src/fx_own.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -58,12 +59,24 @@ void roundtrip(){
     snapshot(MIXER_ARCHIVE_LEGACY);uint64_t revision;unsigned mode;
     assert(mixer_archive_snapshot(&model,&revision,&mode));model.track[0].mix.level_db=-3;model.output[113]=8;model.input.fx.count=1;model.input.fx.stage[0].kind=FX_STAGE_NATIVE;model.input.fx.stage[0].native_id=0x61465444;model.input.fx_bypass=1;
     model.scene_count=1;model.scene[0].part_id=1003;model.scene[0].fields[0]=MIXER_SCENE_MUTE;model.scene[0].track[0].mute=1;
+    model.track[0].fx.count=4;model.master.fx.count=1;
+    for(unsigned i=0;i<5;++i){
+        fx_stage &stage=i<4?model.track[0].fx.stage[i]:model.master.fx.stage[0];
+        stage.kind=FX_STAGE_NATIVE;stage.native_id=FX_OWN_GTR_TIDE+i;stage.bypass=i&1;
+        for(unsigned k=0;k<FX_CHAIN_PARAMETERS;++k)stage.parameter[k]=(k+1.f)/(FX_CHAIN_PARAMETERS+1.f);
+    }
     assert(mixer_archive_replace(&model,revision)==MIXER_EDIT_OK);
     assert(mixer_archive_replace(&model,revision)==MIXER_EDIT_STALE);
     uint64_t serial=mixer_archive_saved_count();save();assert(mixer_archive_saved_count()==serial+1&&key=="amMixerV1");
     std::string payload=written;assert(mixer_decode(payload.data(),payload.size(),&before)==MIXER_OK);
     mixer_archive_reset();snapshot(MIXER_ARCHIVE_LEGACY);Input next;next.append(payload);read(next);snapshot(MIXER_ARCHIVE_KNOWN);
     assert(model.output[113]==8&&model.track[0].mix.level_db==-3&&model.scene[0].part_id==1003&&model.input.fx.count==1&&model.input.fx_bypass);
+    for(unsigned i=0;i<5;++i){
+        const fx_stage &stage=i<4?model.track[0].fx.stage[i]:model.master.fx.stage[0];
+        assert(stage.native_id==FX_OWN_GTR_TIDE+i&&stage.bypass==(i&1));
+        for(unsigned k=0;k<FX_CHAIN_PARAMETERS;++k)assert(stage.parameter[k]==(k+1.f)/(FX_CHAIN_PARAMETERS+1.f));
+    }
+    puts("PASS all four new pedal IDs and Radio parameters/bypass survive archive Save/Load callbacks");
     save();assert(written==payload);
     edit_on_save=true;save();edit_on_save=false;
     assert(written==payload);snapshot(MIXER_ARCHIVE_KNOWN);assert(model.track[0].mix.level_db==-30);

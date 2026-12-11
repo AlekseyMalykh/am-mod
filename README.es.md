@@ -1,16 +1,18 @@
-# Am MOD r32e
+# Am MOD r32e1
+
+Cuatro pedales nuevos (Tide, Orbit, Echo, Coil), Radio con modos Telephone/Walkie/Radio, nivel del metrónomo por proyecto (80% inicial) y grabación con el reloj de Arrange. Los pases nuevos se oyen tras Stop y un nuevo Play. [Cambios y límites](docs/RELEASE_NOTES-r32e1.es.md).
 
 **Mezclador, efectos, Synth y arreglador para Akai MPC Sample.**
 
-[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Descargar r32e](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e)
+[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Descargar r32e1](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e1)
 
 Firmware **1.3.0.12**. Desde SD en RAM, sin modificar firmware. Sin la tarjeta del mod se inicia el sistema original.
 
 Mapa de tempo Step/Linear, reproducción independiente de Arrange, inicio dentro de Loop y seis pedales. Correcciones de colores, navegación circular y chops en Steps; ajuste exacto de compases y nuevos atajos.
 
-[Cambios (EN)](docs/RELEASE_NOTES-r32e.md) · [Manual r32e (EN)](docs/USER_GUIDE-r32e.md)
+[Cambios (EN)](docs/RELEASE_NOTES-r32e1.md) · [Manual r32e1 (EN)](docs/USER_GUIDE-r32e1.md)
 
-| Control | r32e |
+| Control | r32e1 |
 |---|---|
 | Steps K1 / Shift+K1 | 1, 2, 4, 8…128 compases / exacto 1…128 |
 | Steps/Events Stop+DATA | Izquierda: inicio; derecha: último paso |
@@ -27,9 +29,13 @@ Mapa de tempo Step/Linear, reproducción independiente de Arrange, inicio dentro
 
 Dynamic EQ · Multiband Compressor · Space Verb · De-esser.
 
-**AM Hush · Squeeze · Lift · Copper · Gravel · Wool**.
+**AM Hush · Squeeze · Lift · Copper · Gravel · Wool · Tide · Orbit · Echo · Coil**.
 
 ![Am MOD DSP and pedals](docs/media/r32e/own-fx-r32e.png)
+
+![Tide, Orbit, Echo, Coil](docs/media/r32e1/pedals-r32e1.png)
+
+![Telephone, Walkie, Radio](docs/media/r32e1/radio-r32e1.png)
 
 ## Henry Skillz FX
 
@@ -47,9 +53,9 @@ Imágenes de los dibujantes reales con datos de prueba y fuente sustituida, no f
 
 ## Instalación y estado
 
-Haz una copia de proyectos y tarjeta. Usa el ZIP r32e y el instalador, expulsa la tarjeta con seguridad y reinicia. No reemplaces el autorun raíz de un menú de arranque. [Instalación](docs/INSTALL.es.md).
+Haz una copia de proyectos y tarjeta. Usa el ZIP r32e1 y el instalador, expulsa la tarjeta con seguridad y reinicia. No reemplaces el autorun raíz de un menú de arranque. [Instalación](docs/INSTALL.es.md).
 
-Arrange y su grabación siguen en beta; no hay exportación con tempo variable. [Límites (EN)](docs/RELEASE_NOTES-r32e.md#limits).
+Arrange y su grabación siguen en beta; no hay exportación con tempo variable. [Límites (EN)](docs/RELEASE_NOTES-r32e1.md#limits).
 
 [CHANGELOG](CHANGELOG.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
 

@@ -2,6 +2,16 @@
 #include "check_mixer_live_native.c"
 #include "src/source_channel.h"
 #include "src/sample_record.h"
+static unsigned own_capture_mode;static uint64_t own_capture_frame;
+int64_t step_native_clock_ticks(uint64_t*serial,unsigned*running){assert(!own_capture_mode);if(serial)*serial=0;if(running)*running=0;return -1;}
+int am_arrange_playback_capture_clock(unsigned frames,unsigned rate,struct am_arrange_capture_span*out){
+ if(!own_capture_mode)return 0;
+ assert(frames==N&&rate==48000);memset(out,0,sizeof *out);out->rate=rate;
+ if(own_capture_mode==2)return 1;
+ static const struct am_arrange_tempo_segment tempo={0,0,120,0};
+ out->epoch=11;out->frame=own_capture_frame;own_capture_frame+=frames;out->frames=frames;out->from=960;out->to=1920;
+ out->begin_seconds=.5L;out->end_seconds=1;out->tempo=(struct am_arrange_tempo_prepared){&tempo,1};return 1;
+}
 static void wait_record(unsigned state){for(unsigned i=0;i<2000;++i){if(sample_record_state()==state)return;usleep(1000);}fprintf(stderr,"record state=%u expected=%u error=%s\n",sample_record_state(),state,sample_record_error());assert(0);}
 static float wav_sample(const char*path,unsigned frame,unsigned channel){FILE*f=fopen(path,"rb");assert(f);assert(!fseek(f,44+(long)(frame*2+channel)*3,SEEK_SET));unsigned char b[3];assert(fread(b,1,3,f)==3);fclose(f);unsigned bits=b[0]|(unsigned)b[1]<<8|(unsigned)b[2]<<16;int value=bits&0x800000?(int)bits-0x1000000:(int)bits;return value/8388607.f;}
 static unsigned silent_input_calls;
@@ -36,6 +46,15 @@ int main(int argc,char**argv){
  assert(fabsf(wav_sample(sample_record_file(2),63,0))<2e-6f&&fabsf(wav_sample(sample_record_file(2),63,1)+.1f)<2e-6f);
  for(unsigned g=0;g<2;++g){struct mixer_pcm_view v;assert(mixer_live_bus_view(s,g,&v));for(unsigned ch=0;ch<2;++ch)assert(fabsf(v.channel[ch][N-1]-track_baseline[g][ch])<2e-6f);}
  sample_record_release(0);
+ /* Exercise the production Mixer commit branch with the native clock forbidden,
+  * first during silent pre-roll, then while an Arrange source take runs. */
+ cfg.to_seq=cfg.to_arrange=1;own_capture_mode=2;own_capture_frame=0;
+ assert(sample_record_begin(argv[2],&cfg));wait_record(SAMPLE_RECORD_WAITING);
+ assert(source_monitor_begin(N));source_monitor_accumulate(0,synth[0],synth[1],N,48000);source_monitor_accumulate(1,rear[0],rear[1],N,48000);live_fixture();run_live();assert(source_monitor_end());
+ assert(!sample_record_frames()&&sample_record_state()==SAMPLE_RECORD_WAITING);
+ own_capture_mode=1;assert(source_monitor_begin(N));source_monitor_accumulate(0,synth[0],synth[1],N,48000);source_monitor_accumulate(1,rear[0],rear[1],N,48000);live_fixture();run_live();assert(source_monitor_end());wait_record(SAMPLE_RECORD_READY);
+ assert(sample_record_frames()==64&&sample_record_start_tick()==0&&sample_record_end_tick()==3);sample_record_release(0);own_capture_mode=0;
+ puts("PASS production Mixer own-clock capture: owned pre-roll stays silent, Arrange PCM source files use supplied frame span, native clock fallback forbidden");
  /* The real native processor adapter must still invoke the live engine for
   * a silent ADC buffer. Only its lock/service shell is a fixture. */
  service(0xf40e60,allow_input_guard);service(0xf40e90,release_input_guard);

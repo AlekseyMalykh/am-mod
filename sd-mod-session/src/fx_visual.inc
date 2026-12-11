@@ -1229,6 +1229,7 @@ static void fxv_hs_bass(const struct resample_painter*p,const struct fx_stage*st
 }
 #include "fx_advanced_visual.inc"
 #include "fx_guitar_visual.inc"
+#include "fx_radio_visual.inc"
 static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct fx_catalog_entry*e,
                            const struct fx_stage*stage,const struct mixer_fx_monitor*m,double rate,
                            uint32_t identity,uint64_t now_ms)
@@ -1238,6 +1239,7 @@ static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct
     if(stage->kind!=FX_STAGE_NATIVE)return 0;
     if(fx_advanced_is(e->id)){fxv_advanced(p,stage,m,rate,identity,now_ms);return 1;}
     if(fx_guitar_is(e->id)){fxv_history_push(identity,now_ms,m);fxv_guitar(p,e,stage,m);return 1;}
+    if(e->id==FX_OWN_RADIO){fxv_radio(p,stage,m);return 1;}
     switch(e->id){
     case 0x41435663:fxv_filter(p,stage,0,m,rate);return 1; /* HP Filter */
     case 0x41435662:fxv_filter(p,stage,1,m,rate);return 1; /* LP Filter */

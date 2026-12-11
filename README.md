@@ -1,16 +1,18 @@
-# Am MOD r32e
+# Am MOD r32e1
+
+Four new pedals (Tide, Orbit, Echo, Coil), Radio with Telephone/Walkie/Radio voices, project metronome level (default 80%) and Arrange recording on its own clock. New loop passes become audible after Stop and a new Play. [What changed and limits](docs/RELEASE_NOTES-r32e1.md).
 
 **Mixer, effects, Synth and arranger for Akai MPC Sample.**
 
-[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32e](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e)
+[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Download r32e1](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e1)
 
 Firmware **1.3.0.12**. Runs from SD in RAM, without firmware flashing. Boot without the mod card to return to stock.
 
-Step/Linear tempo maps, independent Arrange playback, Continue inside Loop and six guitar pedals. Steps fixes cover flashing colours, time navigation and chop insertion; fine sequence length and keyboard shortcuts are restored/reorganised.
+Step/Linear tempo maps, independent Arrange playback, Continue inside Loop and ten guitar pedals. Steps fixes cover flashing colours, time navigation and chop insertion; fine sequence length and keyboard shortcuts are restored/reorganised.
 
-[Release notes](docs/RELEASE_NOTES-r32e.md) · [r32e user guide](docs/USER_GUIDE-r32e.md)
+[Release notes](docs/RELEASE_NOTES-r32e1.md) · [r32e1 user guide](docs/USER_GUIDE-r32e1.md)
 
-| Control | r32e |
+| Control | r32e1 |
 |---|---|
 | Steps: K1 / Shift+K1 | 1, 2, 4, 8…128 bars / exact 1…128 |
 | Steps/Events: Stop+DATA | Left: start; right: final step |
@@ -27,9 +29,13 @@ Step/Linear tempo maps, independent Arrange playback, Continue inside Loop and s
 
 Dynamic EQ · Multiband Compressor · Space Verb · De-esser.
 
-**AM Hush · Squeeze · Lift · Copper · Gravel · Wool**.
+**AM Hush · Squeeze · Lift · Copper · Gravel · Wool · Tide · Orbit · Echo · Coil**.
 
 ![Am MOD DSP and pedals](docs/media/r32e/own-fx-r32e.png)
+
+![Tide, Orbit, Echo, Coil](docs/media/r32e1/pedals-r32e1.png)
+
+![Telephone, Walkie, Radio](docs/media/r32e1/radio-r32e1.png)
 
 ## Henry Skillz FX
 
@@ -47,9 +53,9 @@ Illustrations use production painters, fixture data and a substitute font, not d
 
 ## Install and status
 
-Back up projects and the card. Select the r32e ZIP and card in the installer, safely eject and restart the MPC. Keep a boot menu's root autorun intact. [Install](docs/INSTALL.md) · [USB](docs/USB_GUIDE.md).
+Back up projects and the card. Select the r32e1 ZIP and card in the installer, safely eject and restart the MPC. Keep a boot menu's root autorun intact. [Install](docs/INSTALL.md) · [USB](docs/USB_GUIDE.md).
 
-Arrange and its recorder remain beta. Variable-tempo export is unavailable; see [limits](docs/RELEASE_NOTES-r32e.md#limits).
+Arrange and its recorder remain beta. Variable-tempo export is unavailable; see [limits](docs/RELEASE_NOTES-r32e1.md#limits).
 
 [CHANGELOG](CHANGELOG.md) · [Build](docs/BUILD.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
 

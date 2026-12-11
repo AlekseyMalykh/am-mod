@@ -153,8 +153,8 @@ static void amp_models(const char*out){
         assert(fx_amp_model_index(accepted.track[0].fx.stage)==voice&&!accepted.track[0].mix.solo);
         key(c,MIXER_B3);ack(c);assert(accepted.track[0].mix.solo&&fx_amp_model_index(accepted.track[0].fx.stage)==voice);
         key(c,MIXER_B3);ack(c);assert(!accepted.track[0].mix.solo);
-        shift(c,1);key(c,MIXER_B3);shift(c,0);ack(c);assert(accepted.track[0].fx_bypass);
-        shift(c,1);key(c,MIXER_B3);shift(c,0);ack(c);assert(!accepted.track[0].fx_bypass);
+        shift(c,1);key(c,MIXER_B2);shift(c,0);ack(c);assert(accepted.track[0].fx_bypass);
+        shift(c,1);key(c,MIXER_B2);shift(c,0);ack(c);assert(!accepted.track[0].fx_bypass);
         size_t bytes;assert(mixer_encode(&accepted,encoded,sizeof encoded,&bytes)==MIXER_OK);
         assert(mixer_decode(encoded,bytes,&restored)==MIXER_OK);
         assert(!memcmp(accepted.track[0].fx.stage,restored.track[0].fx.stage,sizeof(struct fx_stage)));
@@ -234,17 +234,17 @@ static void shift_mapping(void){
         assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
         mixer_control_set_fx_editing(c,1);key(c,MIXER_KNOB);key(c,MIXER_SELECT);shift(c,1);
         struct mixer_view_state v=get_view(c);mixer_view_paint(&v,&p);
-        assert(!strcmp(top_labels[1],"Paste")&&!strcmp(top_labels[2],"Chain Bypass"));
+        assert(!strcmp(top_labels[1],"Chain Bypass")&&!strcmp(top_labels[2],"Paste"));
         key(c,MIXER_ERASE);assert(!strcmp(mixer_control_message(c),"Effect copied"));
-        key(c,MIXER_B3);ack(c);assert(accepted.track[0].fx_bypass&&!memcmp(&original,accepted.track[0].fx.stage,sizeof original));
-        key(c,MIXER_B3);ack(c);assert(!accepted.track[0].fx_bypass);
+        key(c,MIXER_B2);ack(c);assert(accepted.track[0].fx_bypass&&!memcmp(&original,accepted.track[0].fx.stage,sizeof original));
+        key(c,MIXER_B2);ack(c);assert(!accepted.track[0].fx_bypass);
         shift(c,0);assert(mixer_control_cc(c,0x10,127,mixer_control_ticket(c)));ack(c);
-        shift(c,1);key(c,MIXER_B2);shift(c,0);ack(c);
+        shift(c,1);key(c,MIXER_B3);shift(c,0);ack(c);
         assert(!accepted.track[0].fx_bypass&&!get_view(c).fx_parameters&&!get_view(c).fx_catalog);
         assert(!memcmp(&original,accepted.track[0].fx.stage,sizeof original));
         mixer_control_destroy(c);
     }
-    puts("PASS all catalog effects including EQ: matching Shift+B2 Paste / Shift+B3 Chain Bypass labels and actions; copy/paste restores parameters without touching the chain");
+    puts("PASS all catalog effects including EQ: matching Shift+B2 Chain Bypass / Shift+B3 Paste labels and actions; copy/paste restores parameters without touching the chain");
 }
 static void export_layout(const char*out){
     char path[1024];snprintf(path,sizeof path,"%s/layout.md",out);FILE*f=fopen(path,"w");assert(f);

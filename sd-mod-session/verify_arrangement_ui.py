@@ -22,7 +22,8 @@ tracked+=['src/arrange_playback_live.h','src/arrange_transport.h','src/arrange_t
 tracked+=['src/arrange_audio_asset.h']
 tracked+=['src/pattern_manager.inc', 'src/arrange_library_ui.inc', 'check_arrange_library.inc']
 tracked+=['src/arrange_track_record.inc','check_block_titles.inc','check_block_instrument_ui.inc','check_arrange_zoom.inc']
-digest=lambda:{s:sha(R/s) for s in tracked};tracked+=['src/synth_channel.h','src/arrange_tempo_ui.inc','src/arrange_tempo_map.h','check_tempo_ui.inc'];before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
+digest=lambda:{s:sha(R/s) for s in tracked};tracked+=['src/synth_channel.h','src/arrange_tempo_ui.inc','src/arrange_tempo_map.h','check_tempo_ui.inc'];tracked+=['src/arrange_capture_clock.h', 'src/arrange_tempo_prepared.h', 'src/sample_record.h', 'src/sample_record_timeline.inc', 'src/record_count_in.h']
+before=digest();proof=O/'verification.json';proof.unlink(missing_ok=True)
 sysroot=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808');checks=[]
 def run(args):subprocess.run(args,cwd=R,check=True)
 for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:

@@ -38,7 +38,7 @@ void ArrangePlaybackSession::retire() noexcept {
 void ArrangePlaybackSession::publish() noexcept {
  generation_.fetch_add(1,std::memory_order_seq_cst);
  ticket_.store(music_.ticket);stopped_.store(music_.stopped);epoch_.store(music_.epoch);
- frame_.store(music_.frame);tick_.store(bits(music_.tick));bpm_.store(bits(music_.bpm));
+ frame_.store(music_.frame);lap_.store(music_.lap);tick_.store(bits(music_.tick));bpm_.store(bits(music_.bpm));
  state_.store(music_.state);accepted_.store(music_.accepted);fault_.store(music_.fault);
  generation_.fetch_add(1,std::memory_order_seq_cst);
 }
@@ -47,7 +47,7 @@ bool ArrangePlaybackSession::read(PlaybackSessionSnapshot&out) const noexcept {
   auto g=generation_.load();if(g&1)continue;
   PlaybackSessionSnapshot s;
   s.ticket=ticket_.load();s.stopped=stopped_.load();s.epoch=epoch_.load();s.frame=frame_.load();
-  s.tick=value(tick_.load());s.bpm=value(bpm_.load());s.state=state_.load();
+  s.lap=lap_.load();s.tick=value(tick_.load());s.bpm=value(bpm_.load());s.state=state_.load();
   s.accepted=accepted_.load();s.fault=fault_.load();
   if(g==generation_.load()){out=s;return true;}
  }
@@ -98,7 +98,7 @@ bool ArrangePlaybackSession::process(std::uint64_t epoch,unsigned rate,unsigned 
   storage.pending=next->pending.data();storage.pending_capacity=next->pending.size();
   storage.sampler=next->sampler.data();storage.sampler_capacity=next->sampler.size();
   const bool ok=arrange_executor_start(executor_,p.timeline(),p.events(),storage,backend,context,p.start());
-  music_.ticket=next->ticket;music_.epoch=epoch;music_.accepted=ok;music_.fault=!ok;music_.frame=0;
+  music_.ticket=next->ticket;music_.epoch=epoch;music_.accepted=ok;music_.fault=!ok;music_.frame=0;music_.lap=0;
   queued_.store(nullptr,std::memory_order_release);
   if(!ok){next->state.store(Retired,std::memory_order_release);publish();return false;}
   active_=next;active_->state.store(Active,std::memory_order_release);music_.state=1;
@@ -107,7 +107,7 @@ bool ArrangePlaybackSession::process(std::uint64_t epoch,unsigned rate,unsigned 
  if(!arrange_executor_process(executor_,epoch,rate,frames,out)){
   music_.state=2;music_.fault=executor_.faulted;publish();return false;
  }
- music_.frame=executor_.timeline.frames;music_.tick=double(out.next_tick);music_.bpm=double(out.next_bpm);
+ music_.frame=executor_.timeline.frames;music_.lap=out.next_lap;music_.tick=double(out.next_tick);music_.bpm=double(out.next_bpm);
  music_.state=out.ended?2:1;publish();return true;
 }
 }

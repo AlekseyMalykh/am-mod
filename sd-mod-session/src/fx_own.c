@@ -60,6 +60,8 @@ static float pitch_tick(struct pitchc *s,float in,double ratio,double window)
 }
 #include "fx_advanced.inc"
 #include "fx_guitar.inc"
+#include "fx_pedal_time.inc"
+#include "fx_radio.inc"
 void fx_own_opto_config(const float *p,struct comp_config *c)
 {
     float v[7];for(unsigned i=0;i<7;++i)v[i]=fminf(1.f,fmaxf(0.f,p[i]));
@@ -75,6 +77,8 @@ void fx_own_destroy(void *object)
 {
     struct fx_own *s=object;if(!s)return;
     if(fx_advanced_is(s->id)){adv_destroy(object);return;}
+    if(fx_pedal_time_is(s->id)){pedal_destroy(object);return;}
+    if(s->id==FX_OWN_RADIO){free(object);return;}
     if(fx_guitar_is(s->id)){gtr_destroy(object);return;}
     if(FX_ADDON_ID(s->id)){fx_addon_destroy(object);return;}
     if(hs_id(s->id)){fx_hs_destroy(object);return;}
@@ -87,6 +91,8 @@ void *fx_own_create(uint32_t id,double rate,const float *parameters)
     if(FX_ADDON_ID(id))return parameters&&isfinite(rate)&&rate>=8000&&rate<=192000?fx_addon_create(id,rate,parameters):NULL;
     if(!fx_own_is(id)||!parameters||!isfinite(rate)||rate<8000||rate>192000)return NULL;
     if(fx_advanced_is(id))return adv_create(id,rate,parameters);
+    if(fx_pedal_time_is(id))return pedal_create(id,rate,parameters);
+    if(id==FX_OWN_RADIO)return radio_create(rate,parameters);
     if(fx_guitar_is(id))return gtr_create(id,rate,parameters);
     if(id>=FX_OWN_HS_SATURATOR)return hs_id(id)?fx_hs_create(id,rate,parameters):NULL;
     struct fx_own *s=calloc(1,sizeof(*s));if(!s)return NULL;
@@ -246,6 +252,8 @@ void fx_own_update(void*object,const float*p)
 {
     struct fx_own*s=object;if(!s)return;
     if(fx_advanced_is(s->id)){adv_update(object,p);return;}
+    if(fx_pedal_time_is(s->id)){pedal_update(object,p);return;}
+    if(s->id==FX_OWN_RADIO){radio_update(object,p);return;}
     if(fx_guitar_is(s->id)){gtr_update(object,p);return;}
     if(FX_ADDON_ID(s->id)){fx_addon_update(object,p);return;}
     if(hs_id(s->id)){fx_hs_update(object,p);return;}
@@ -256,6 +264,8 @@ float fx_own_process(void*object,float*samples,size_t frames)
 {
     struct fx_own*s=object;if(!s||!samples)return 1;
     if(fx_advanced_is(s->id))return adv_process(object,samples,frames);
+    if(fx_pedal_time_is(s->id))return pedal_process(object,samples,frames);
+    if(s->id==FX_OWN_RADIO)return radio_process(object,samples,frames);
     if(fx_guitar_is(s->id))return gtr_process(object,samples,frames);
     if(FX_ADDON_ID(s->id))return fx_addon_process(object,samples,frames);
     if(hs_id(s->id))return fx_hs_process(object,samples,frames);

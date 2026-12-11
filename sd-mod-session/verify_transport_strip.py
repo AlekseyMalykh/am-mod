@@ -5,6 +5,7 @@ R=Path(__file__).resolve().parent;O=R/'build/transport-strip';O.mkdir(parents=Tr
 sources=['src/arrange_transport.h','src/music_ui.c','src/music_ui.h','src/transport_strip.h','src/step_native.h','src/song_ui.h','src/music_settings.c','check_transport_strip.c','check_headers.c',Path(__file__).name]
 sources+=['src/arrange_midi_take.h','src/arrange_midi_ui.inc']
 digest=lambda:{s:hashlib.sha256((R/s).read_bytes()).hexdigest() for s in sources}
+sources+=['src/arrange_capture_clock.h', 'src/arrange_tempo_prepared.h', 'src/sample_record.h', 'src/sample_record_timeline.inc', 'src/record_count_in.h']
 before=digest();checks=[]
 for name,flags in [('arm',[]),('arm-ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
     target=O/name

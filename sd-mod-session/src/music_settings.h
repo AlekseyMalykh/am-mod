@@ -15,7 +15,7 @@ enum { MUSIC_ROOT, MUSIC_MODE, MUSIC_TRANSPOSE, MUSIC_COLOUR0, MUSIC_COLOUR1, MU
 #define MUSIC_DEFAULT_FOURTH_COLOUR 3
 #define MUSIC_DEFAULT_FIFTH_COLOUR 8
 struct music_sample { char name[MUSIC_NAME_BYTES]; int root,mode,transpose,colour[3],tonic,scale,original_colour,fifth_colour,fourth_colour; };
-struct music_project { int tonic,scale; unsigned count; struct music_sample samples[MUSIC_MAX_SAMPLES]; uint64_t pad_eq[128]; unsigned char sequence_colours[128]; unsigned char pad_colours[128]; uint64_t sequence_mutes[128][2]; };
+struct music_project { int tonic,scale; unsigned count; struct music_sample samples[MUSIC_MAX_SAMPLES]; uint64_t pad_eq[128]; unsigned char sequence_colours[128]; unsigned char pad_colours[128]; uint64_t sequence_mutes[128][2]; unsigned metronome_volume; };
 #define MUSIC_SEQUENCE_COLOURS 48
 extern const char *const music_sequence_colour_names[MUSIC_SEQUENCE_COLOURS];
 extern const uint32_t music_sequence_colours[MUSIC_SEQUENCE_COLOURS];
@@ -36,6 +36,9 @@ uint32_t music_relation_rgb(unsigned role);
 /* Mixer effect screens: 1 Illustrated (default), 0 Classic (plain traces). Card-wide. */
 /* Default text input in naming/search windows: 1 Pads (default), 0 Encoder. Card-wide. */
 unsigned music_text_input(void);
+/* Project metronome level, 0..100. New/legacy projects default to 80. */
+int music_metronome_volume(void);
+int music_set_metronome_volume(unsigned percent);
 int music_set_text_input(unsigned pads);
 unsigned music_fx_view(void); /* always Illustrated (1); legacy Classic preferences ignored */
 int music_set_fx_view(unsigned view);

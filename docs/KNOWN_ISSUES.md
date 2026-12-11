@@ -1,3 +1,5 @@
+> **r32e1:** see the [current release limits](RELEASE_NOTES-r32e1.md#limits-and-validation). Recorded Arrange passes require Stop and a new Play. Combined MIDI+audio Loop and variable-tempo export remain unavailable. Linear crackle and Save/USB EIO are not claimed fixed. Final-build hardware validation is pending. Older records below are historical.
+
 > **Current r32c status.** Use the [current Arrange guide](ARRANGE_GUIDE.md) and [r32c release notes](RELEASE_NOTES-r32c.md). Older reports below describe earlier versions. Bundled HS effects, independent new MIDI copies, direct WAV playback and joint MIDI/audio recording supersede their former limitations. Hardware validation of the final build is still pending.
 
 # Known limitations and status — r32

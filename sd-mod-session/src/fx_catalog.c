@@ -1,6 +1,7 @@
 #include "fx_catalog.h"
 #include "fx_advanced.h"
 #include "fx_guitar.h"
+#include "fx_radio.h"
 #include "fx_own.h"
 #include "fx_addon.h"
 #include <math.h>
@@ -79,7 +80,7 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
     if(e&&e->id==0x61464153u&&index==FX_CONTROL_AMP_MODEL)return "Amp Model";
     if(!e||index>=e->count||!e->parameter[index])return "";
     const char*label=e->parameter[index];
-    if(fx_advanced_is(e->id)||fx_guitar_is(e->id))return label;
+    if(fx_advanced_is(e->id)||fx_guitar_is(e->id)||e->id==FX_OWN_RADIO)return label;
     static const char*const short_names[][2]={
         {"Freq","Frequency"},{"Res","Resonance"},{"Thresh","Threshold"},
         {"Rels","Release"},{"DryWet","Mix"},{"Feedbk","Feedback"},
@@ -95,6 +96,7 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
     return label;
 }
 unsigned fx_catalog_choice_count(const struct fx_catalog_entry*e,unsigned index){
+    if(e&&e->id==FX_OWN_RADIO&&index==0)return 3;
     if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return 3;
     if(e&&index==6&&e->id==FX_OWN_DEESSER)return 2;
     if(e&&index==5&&e->id==FX_OWN_GTR_LIFT)return 2;
@@ -103,6 +105,7 @@ unsigned fx_catalog_choice_count(const struct fx_catalog_entry*e,unsigned index)
 }
 const char *fx_catalog_choice_name(const struct fx_catalog_entry*e,unsigned index,float v)
 {
+    if(e&&e->id==FX_OWN_RADIO&&index==0)return fx_radio_name(fx_radio_mode(v));
     if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return v<.25f?"Hall":v<.75f?"Plate":"Shimmer";
     if(e&&index==6&&e->id==FX_OWN_DEESSER)return v<.5f?"Split":"Wideband";
     if(e&&index==5&&e->id==FX_OWN_GTR_LIFT)return v<.5f?"Clean":"Fat";
@@ -158,6 +161,11 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
  {FX_OWN_GTR_COPPER,"Copper","Guitar",6,{"Drive","Tone","Level","Mid","Bass Cut","Mix"},{.4f,.5f,.7692308f,.5f,.4f,1}},
  {FX_OWN_GTR_GRAVEL,"Gravel","Guitar",6,{"Gain","Filter","Level","Low","Presence","Gate"},{.5f,.35f,.7692308f,.5f,.5f,0}},
  {FX_OWN_GTR_WOOL,"Wool","Guitar",6,{"Fuzz","Tone","Volume","Bias","Gate","Mix"},{.6f,.5f,.7692308f,.2f,0,1}},
+ {FX_OWN_GTR_TIDE,"Tide","Guitar",6,{"Rate","Depth","Mix","Delay","Width","Output"},{.45f,.55f,.5f,.35f,.85f,.75f}},
+ {FX_OWN_GTR_ORBIT,"Orbit","Guitar",6,{"Rate","Depth","Mix","Feedback","Centre","Output"},{.4f,.65f,.5f,.35f,.5f,.75f}},
+ {FX_OWN_GTR_ECHO,"Echo","Guitar",6,{"Time","Feedback","Mix","Tone","Width","Output"},{.65f,.45f,.35f,.65f,0,.75f}},
+ {FX_OWN_GTR_COIL,"Coil","Guitar",6,{"Decay","Tone","Mix","Spring","Width","Output"},{.5f,.65f,.3f,.6f,.8f,.75f}},
+ {FX_OWN_RADIO,"Radio","Emulator",6,{"Mode","Tone","Drive","Noise","Mix","Output"},{0,.5f,.2f,0,1,.75f}},
 };
 /* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
 static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}

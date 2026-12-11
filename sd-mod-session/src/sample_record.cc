@@ -1,4 +1,5 @@
 #include "sample_record.h"
+#include "record_count_in.h"
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -31,12 +32,15 @@ struct Recorder {
  std::atomic<unsigned> loop_completed{0},loop_ready{0},loop_acknowledged{0},loop_done{0};
  unsigned loop_pass=0;double loop_phase=-1,loop_duration=0,loop_duration_error=0;
  double loop_tempo=0; /* playhead tempo of the first block heard while the loop plays */
+ bool own_seen=false,own_wait_seen=false;
+ uint64_t own_epoch=0,own_next_frame=0,own_start_frame=0,own_boundary=0;
+ long double own_punch_tick=0;
  ~Recorder(){cancel.store(1);if(worker.joinable())worker.join();std::free(ring);}
 } recorders[4];
 /* Control/worker context 0 is the grouped Arrange/legacy take; 1..3 are
  * independent Sample destinations. The render owner visits every live context. */
 thread_local unsigned context=0;
-struct Block {unsigned frames=0;double bpm=0,ppq=0;const void*destination=nullptr;unsigned tracks[3]{};} ;
+struct Block {unsigned frames=0;double bpm=0,ppq=0;const void*destination=nullptr;unsigned tracks[3]{};bool own=false;am_arrange_capture_span timeline{};} ;
 thread_local Block blocks[4];
 std::atomic_flag owners[4]={ATOMIC_FLAG_INIT,ATOMIC_FLAG_INIT,ATOMIC_FLAG_INIT,ATOMIC_FLAG_INIT};
 thread_local unsigned audio_mask=0;
@@ -56,6 +60,7 @@ bool sync_directory(const char*path){int fd=open(path,O_RDONLY|O_DIRECTORY|O_CLO
 static std::atomic<unsigned> block_reason{0};
 static void block_fail(unsigned why){block_reason.store(why,std::memory_order_relaxed);rec.failure.store(BLOCK_ERROR);}
 #include "sample_record_loop.inc"
+#include "sample_record_timeline.inc"
 void writer(unsigned index){
  context=index;
  if(rec.config.loop_count){loop_writer();return;}
@@ -89,6 +94,7 @@ void writer(unsigned index){
 void add(unsigned g,const float*l,const float*r,float gl,float gr){for(unsigned n=0;n<block_frames;++n){rec.mix[g][0][n]+=finite(l?l[n]:0)*gl;rec.mix[g][1][n]+=finite(r?r[n]:0)*gr;}}
 }
 extern "C" unsigned sample_record_groups(const sample_record_config*c,unsigned pads[3]){
+ if(c&&c->arrange_count_in_ticks&&(!c->to_arrange||c->arrange_count_in_ticks>64u*3840||!c->arrange_count_in_unit||c->arrange_count_in_unit>3840))return 0;
  if(!c||!pads||c->tap>SAMPLE_RECORD_TRACK_FX||c->to_seq>1||c->to_arrange>1||c->arrange_punch>1||(c->arrange_punch&&!c->to_arrange)||(c->to_arrange&&!c->to_seq)||c->rate<8000||c->rate>192000||!std::isfinite(c->threshold)||c->threshold<0||c->threshold>1||(c->to_seq&&!c->to_arrange&&!c->sequence))return 0;
  unsigned count=0,seen=0;
  for(const auto&r:c->row){if(r.enabled>1||r.source>=4||r.output>8||r.pad>=128)return 0;if(!r.enabled)continue;if(seen&(1u<<r.source))return 0;seen|=1u<<r.source;unsigned g=0;while(g<count&&pads[g]!=r.pad)++g;if(g==count)pads[count++]=r.pad;}
@@ -113,6 +119,7 @@ extern "C" int sample_record_begin(const char*directory,const sample_record_conf
  if(std::snprintf(rec.directory,sizeof rec.directory,"%s/RecordInputs-XXXXXX",directory)>=(int)sizeof rec.directory||!mkdtemp(rec.directory)){std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;return 0;}
  char path_directory[1024];std::memcpy(path_directory,rec.directory,sizeof path_directory);
  for(unsigned g=0;g<count;++g)std::snprintf(rec.paths[g],sizeof rec.paths[g],"%.1023s/Take-%c%02u.wav",path_directory,'A'+pads[g]/16,pads[g]%16+1);
+ rec.own_seen=rec.own_wait_seen=false;rec.own_epoch=rec.own_next_frame=rec.own_start_frame=rec.own_boundary=0;rec.own_punch_tick=0;
  rec.loop_pass=0;rec.loop_phase=-1;rec.loop_duration=rec.loop_duration_error=0;rec.loop_tempo=0;rec.loop_completed.store(0);rec.loop_ready.store(0);rec.loop_acknowledged.store(0);rec.loop_done.store(0);
  for(unsigned p=0;p<c->loop_count;++p){rec.loop_lengths[p].store(c->loop_ticks);for(unsigned g=0;g<count;++g){unsigned pad=c->loop_pads[p][g];std::snprintf(rec.loop_paths[p][g],1100,"%.1023s/Loop-%02u-%c%02u.wav",path_directory,p+1,'A'+pad/16,pad%16+1);}}
  for(unsigned i=0;i<3;++i){rec.group[i]=0;while(rec.group[i]<count&&pads[rec.group[i]]!=c->row[i].pad)++rec.group[i];}
@@ -151,7 +158,7 @@ static int context_audio_begin(unsigned frames,unsigned rate){
  rec.users.fetch_add(1,std::memory_order_acq_rel);unsigned state=rec.state.load(std::memory_order_acquire);
  if((state!=SAMPLE_RECORD_WAITING&&state!=SAMPLE_RECORD_RUNNING)||rec.stop.load()||(rec.config.loop_count&&rec.loop_done.load())||rec.cancel.load()){rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
  if(!frames||frames>max_block||rate!=rec.config.rate){if(rate!=rec.config.rate)rec.failure.store(RATE_CHANGED);else block_fail(1);rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return 0;}
- block_bpm=0;block_frames=frames;block_destination=nullptr;for(unsigned g=0;g<rec.count;++g){seen_tracks[g]=0;for(unsigned ch=0;ch<2;++ch)std::memset(rec.mix[g][ch],0,frames*sizeof(float));}return 1;
+ blocks[context].own=false;block_bpm=0;block_frames=frames;block_destination=nullptr;for(unsigned g=0;g<rec.count;++g){seen_tracks[g]=0;for(unsigned ch=0;ch<2;++ch)std::memset(rec.mix[g][ch],0,frames*sizeof(float));}return 1;
 }
 static void context_audio_bind(const void*destination){if(block_frames&&!block_destination)block_destination=destination;}
 static int context_audio_matches(const void*destination){return block_frames&&block_destination==destination;}
@@ -167,6 +174,7 @@ static void context_audio_timing(double bpm,double ppq){if(block_frames&&std::is
 static void context_audio_commit(int good,int playing,int64_t tick){
  if(!block_frames)return;
  for(unsigned g=0;g<rec.count;++g)for(unsigned ch=0;ch<2;++ch){float peak=0;for(unsigned n=0;n<block_frames;++n)peak=std::max(peak,std::fabs(finite(rec.mix[g][ch][n])));uint32_t bits;std::memcpy(&bits,&peak,4);rec.peaks[g][ch].store(bits,std::memory_order_relaxed);}
+ if(rec.config.to_arrange&&blocks[context].own){timeline_audio_commit(good);block_frames=0;block_destination=nullptr;rec.users.fetch_sub(1,std::memory_order_release);audio_owner.clear(std::memory_order_release);return;}
  if(rec.config.to_seq&&tick<0)playing=0;
  /* 4 Dec 2026: before Play (Arrange preparing, count-in) a block is not written, so a missing
   * song position there is not an error; only blocks that become audio need it. */
@@ -201,4 +209,5 @@ extern "C" int sample_record_audio_matches(const void*destination){unsigned prio
 extern "C" void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gl,float gr){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_source(source,tap,l,r,gl,gr);context=prior;}
 extern "C" void sample_record_audio_track(unsigned output,const float*l,const float*r){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_track(output,l,r);context=prior;}
 extern "C" void sample_record_audio_timing(double bpm,double ppq){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_timing(bpm,ppq);context=prior;}
+extern "C" void sample_record_audio_timeline(const am_arrange_capture_span*s){if(!s)return;unsigned prior=context;for(context=0;context<4;++context)if((audio_mask&(1u<<context))&&rec.config.to_arrange){blocks[context].timeline=*s;blocks[context].own=true;}context=prior;}
 extern "C" void sample_record_audio_commit(int good,int playing,int64_t tick){unsigned prior=context,mask=audio_mask;for(context=0;context<4;++context)if(mask&(1u<<context))context_audio_commit(good,playing,tick);context=prior;audio_mask=0;}

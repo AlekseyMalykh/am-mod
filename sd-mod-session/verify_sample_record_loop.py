@@ -2,6 +2,7 @@ from pathlib import Path
 import hashlib,json,os,subprocess
 R=Path(__file__).resolve().parent;O=R/'build/sample-record-loop';O.mkdir(exist_ok=True,parents=True)
 tracked=['src/sample_record.h','src/sample_record.cc','src/sample_record_loop.inc','check_sample_record_loop.cc',Path(__file__).name]
+tracked+=['src/arrange_capture_clock.h', 'src/arrange_tempo_prepared.h', 'src/sample_record.h', 'src/sample_record_timeline.inc', 'src/record_count_in.h']
 before={n:hashlib.sha256((R/n).read_bytes()).hexdigest() for n in tracked};checks=[]
 for name,cc,flags,runner in [('host','g++',[],[]),('host-asan','g++',['-fsanitize=address,undefined','-fno-sanitize-recover=all'],[]),('arm','aarch64-linux-gnu-g++',[],['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808']),('arm-ubsan','aarch64-linux-gnu-g++',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'],['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808'])]:
  target=O/name;directory=O/(name+'-takes');directory.mkdir(exist_ok=True)

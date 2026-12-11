@@ -7,6 +7,10 @@
 #include "pattern_tools.h"
 #include "arrange_tempo_runtime.h"
 #include "arrange_audio_asset.h"
+#include "arrange_record_preroll.h"
+#include "arrange_metronome_native.h"
+#include "record_count_in.h"
+#include "sample_record.h"
 extern "C" {
 #include "arrange_tempo_clock.h"
 }
@@ -19,6 +23,10 @@ extern "C" {
 #include <pthread.h>
 using namespace am_pattern;
 extern "C" int am_synth_archive_loading(void) __attribute__((weak));
+extern "C" unsigned song_ui_arrange_midi_status(unsigned*) __attribute__((weak));
+extern "C" int song_ui_arrange_recording(void) __attribute__((weak));
+extern "C" unsigned sample_record_state(void) __attribute__((weak));
+extern "C" int sample_record_ui_arranging(void) __attribute__((weak));
 namespace {
 struct Runtime {
  ArrangePlaybackSession session;
@@ -38,6 +46,12 @@ struct Runtime {
  std::int64_t start_at=0;
  am_arrange_timeline_transport preview{};
  std::atomic<unsigned> stopping{0};
+ am_arrange_record_preroll preroll{};
+ std::atomic<std::uint64_t> preroll_frames{0};
+ bool wait_capture=false;
+ long double capture_begin=0,capture_end=0;
+ bool preroll_expected=false;
+ std::uint64_t preroll_next_frame=0;
  unsigned block_frames=0;
  am_arrange_timeline_span block_span{};
  // UI writes packet only after state==0, music publishes 0 after final use.
@@ -65,6 +79,12 @@ bool read_kit(char*out,std::uint64_t epoch){
  }return false;
 }
 thread_local Runtime* audio_runtime=nullptr;
+struct CountClick {const am_arrange_music_block*block;unsigned per_bar;};
+void count_click(void*user,unsigned offset,unsigned accent){
+ const auto&c=*static_cast<CountClick*>(user);if(!image||!c.block->engine)return;
+ void*m=nullptr;std::memcpy(&m,(char*)c.block->engine+0x748,sizeof m);if(!m)return;
+ am_arrange_metronome_count_click(image,m,offset,accent,c.per_bar);
+}
 bool validate(void*,std::uint64_t epoch,const ArrangeSynthBinding&b){
  am_track_synth_route r{};
  return am_synth_track_identity(epoch,b.id,&r)&&r.serial==b.revision&&r.slot==b.slot;
@@ -90,10 +110,11 @@ void clicks(Runtime&r,const am_arrange_music_block&b,const am_arrange_timeline_s
    const auto offset=std::ceil((elapsed-s.elapsed)*b.rate-1e-7L);
    if(offset>=s.frames)break;
    if(offset<0)continue;
-   alignas(8) unsigned char transport[0x118]={},bar[0xe8]={};
-   transport[0x88]=1;std::memcpy(transport+0xb8,&tick,8);
-   const int beats=4,ticks=960;std::memcpy(bar+0xe0,&beats,4);std::memcpy(bar+0xe4,&ticks,4);
-   ((void(*)(void*,unsigned,void*,void*,unsigned))(image+0x21012f0))(m,(unsigned)offset,transport,bar,0);
+   unsigned recording=(song_ui_arrange_midi_status&&song_ui_arrange_midi_status(nullptr))||
+       (song_ui_arrange_recording&&song_ui_arrange_recording())||
+       (sample_record_state&&sample_record_state()==SAMPLE_RECORD_WAITING&&
+         (r.wait_capture||(sample_record_ui_arranging&&sample_record_ui_arranging())));
+   am_arrange_metronome_click(image,m,(unsigned)offset,tick,4,960,recording);
   }
   if(lap==UINT64_MAX)break;
  }
@@ -102,7 +123,7 @@ void clicks(Runtime&r,const am_arrange_music_block&b,const am_arrange_timeline_s
 extern "C" void am_arrange_playback_bind(uintptr_t base){image=base;}
 extern "C" int am_arrange_playback_owns_clock(void){auto*r=runtime.load(std::memory_order_acquire);return r&&r->state.load(std::memory_order_acquire);}
 extern "C" void am_arrange_playback_invalid(void){auto*r=audio_runtime;if(r&&r->configured){r->render_ready=false;r->failed=true;}}
-extern "C" int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm){
+static int playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm,unsigned beats,unsigned ticks,unsigned per_bar,bool capture){
  try{
   if(observed_rate.load(std::memory_order_acquire)!=44100)return 0;
   struct pt_arrangement a;if(!pt_arr_info(&a))return -1;
@@ -128,10 +149,16 @@ extern "C" int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsi
   if(!preflight.configure(p->timeline().epoch,r->bindings,n,validate,nullptr,
        image?reinterpret_cast<am_midi_choice_get>(image+0x27e4230):nullptr)||!preflight.supports(p->events(),true))return -1;
   if(pt_serial()!=p->receipt()||pt_epoch()!=p->timeline().epoch)return -1;
+  long double initial_bpm=0;
+  if(!am_arrange_prepared_bpm(&p->timeline().tempo,p->start(),&initial_bpm)||
+     !am_arrange_record_preroll_begin(&r->preroll,beats,ticks,per_bar,(double)initial_bpm,44100))return -1;
+  r->preroll_expected=false;r->preroll_frames.store(0);
   r->uses_pads=pads;std::memcpy(r->pad_key,key,128);r->start_at=p->start();r->stopping.store(0,std::memory_order_release);
   r->count=n;r->epoch=p->timeline().epoch;r->timeline=p->timeline();
   std::copy(p->timeline().tempo.segments,p->timeline().tempo.segments+p->timeline().tempo.count,r->segments);
   r->timeline.tempo.segments=r->segments;
+  r->wait_capture=capture;
+  if(!am_arrange_prepared_seconds(&r->timeline.tempo,r->timeline.from,&r->capture_begin)||!am_arrange_prepared_seconds(&r->timeline.tempo,r->timeline.to,&r->capture_end))return -1;
   am_arrange_tempo_point tempo[128];unsigned count=0;
   if(!pt_arr_tempo_points(tempo,128,&count))return -1;
   if(!count){tempo[0]={0,bpm,AM_TEMPO_STEP};count=1;}
@@ -155,6 +182,10 @@ extern "C" int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsi
   r->state.store(1,std::memory_order_release);return 1;
  }catch(...){return -1;}
 }
+extern "C" int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm){return playback_start(from,to,at,loop,bpm,0,960,4,false);}
+extern "C" int am_arrange_playback_record_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm,unsigned beats,unsigned ticks,unsigned per_bar){return playback_start(from,to,at,loop,bpm,beats,ticks,per_bar,false);}
+extern "C" int am_arrange_playback_capture_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm,unsigned beats,unsigned ticks,unsigned per_bar){return playback_start(from,to,at,loop,bpm,beats,ticks,per_bar,true);}
+extern "C" uint64_t am_arrange_playback_count_in_frames(void){auto*r=runtime.load(std::memory_order_acquire);return r?r->preroll_frames.load(std::memory_order_acquire):0;}
 extern "C" void am_arrange_playback_stop(void){auto*r=runtime.load(std::memory_order_acquire);if(r&&r->state.load(std::memory_order_acquire)==4){r->pending.reset();r->state.store(0,std::memory_order_release);return;}if(r&&r->state.load(std::memory_order_acquire)){r->stopping.store(1,std::memory_order_release);r->session.stop();/* Session stop request is the cross-thread command. */}}
 extern "C" void am_arrange_playback_collect(void){
  auto*r=runtime.load(std::memory_order_acquire);if(!r)return;
@@ -171,15 +202,18 @@ extern "C" void am_arrange_playback_collect(void){
 }
 extern "C" unsigned am_arrange_playback_fault(void){auto*r=runtime.load(std::memory_order_acquire);PlaybackSessionSnapshot s;return r?(r->preparation_fault.load()||(r->session.read(s)&&s.fault)):0;}
 extern "C" unsigned am_arrange_playback_state(void){auto*r=runtime.load(std::memory_order_acquire);return r?r->state.load(std::memory_order_acquire):0;}
-extern "C" int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){
+extern "C" int64_t am_arrange_playback_clock_lap(uint64_t*serial,unsigned*running,uint64_t*lap){
  if(serial)*serial=0;
  if(running)*running=0;
+ if(lap)*lap=0;
  auto*r=runtime.load(std::memory_order_acquire);PlaybackSessionSnapshot s;
- if(!r||(r->state.load(std::memory_order_acquire)<2||r->state.load(std::memory_order_acquire)==4)||!r->session.read(s)||!s.accepted)return -1;
+ if(!r||r->state.load(std::memory_order_acquire)==1||r->state.load(std::memory_order_acquire)==4||!r->session.read(s)||!s.accepted)return -1;
  if(serial)*serial=s.frame;
  if(running)*running=s.state==1;
+ if(lap)*lap=s.lap;
  return (int64_t)s.tick;
 }
+extern "C" int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){return am_arrange_playback_clock_lap(serial,running,nullptr);}
 namespace {
 bool combined_on(void*p,const InstrumentTarget&t,const IndependentEvent&e,std::uint64_t id,unsigned offset,SamplerVoiceCollector c,void*user){auto&r=*static_cast<Runtime*>(p);return t.synth_track?r.synth.backend().on(&r.synth,t,e,id,offset,c,user):r.pads.backend().on(&r.pads,t,e,id,offset,c,user);}
 SamplerOffResult combined_off(void*p,const SamplerVoiceToken&t,unsigned offset){auto&r=*static_cast<Runtime*>(p);return t.owner==reinterpret_cast<std::uintptr_t>(&r.synth)?r.synth.backend().off(&r.synth,t,offset):r.pads.backend().off(&r.pads,t,offset);}
@@ -203,7 +237,28 @@ bool process(Runtime&r,unsigned frames,am_arrange_timeline_span&span){
 extern "C" void am_arrange_music_owner_before(const am_arrange_music_block*b){
  observed_rate.store(b->rate,std::memory_order_release);
  auto*r=runtime.load(std::memory_order_acquire);if(!r||!r->state.load(std::memory_order_acquire)||r->state.load(std::memory_order_acquire)==4)return;
+ if(r->wait_capture&&!r->configured&&!r->stopping.load(std::memory_order_acquire)){
+  unsigned state=sample_record_state?sample_record_state():(unsigned)SAMPLE_RECORD_ERROR;
+  if(state==SAMPLE_RECORD_PREPARING){audio_runtime=nullptr;return;}
+  if(state!=SAMPLE_RECORD_WAITING&&state!=SAMPLE_RECORD_RUNNING){r->preparation_fault.store(1);r->stopping.store(1);r->session.stop();}
+ }
+ if(r->preroll.elapsed<r->preroll.end&&!r->configured){
+  if(b->rate!=44100||!b->frames||b->frames>8192||pt_epoch()!=r->epoch||pt_serial()!=r->receipt||
+     (r->preroll_expected&&r->preroll_next_frame!=b->frame)||r->stopping.load(std::memory_order_acquire)){
+   if(!r->stopping.load(std::memory_order_acquire))r->preparation_fault.store(1);
+   r->preroll.elapsed=r->preroll.end;r->stopping.store(1);r->session.stop();
+  }else{
+   r->preroll_expected=true;r->preroll_next_frame=b->frame+b->frames;
+   CountClick c{b,r->preroll.per_bar};
+   /* Native click positions express beat/accent; duration is driven only by PCM. */
+   am_arrange_record_preroll_process(&r->preroll,b->frames,count_click,&c);
+   r->preroll_frames.store(r->preroll.elapsed,std::memory_order_release);
+   if(record_count_in_audio_progress)record_count_in_audio_progress(RCI_ARRANGE,am_arrange_record_preroll_left(&r->preroll));
+   audio_runtime=nullptr;am_arrange_tempo_position(-1);return;
+  }
+ }
  audio_runtime=r;r->render_ready=false;
+ if(!r->configured&&r->preroll_expected&&r->preroll_next_frame!=b->frame){r->preparation_fault.store(1);r->stopping.store(1);r->session.stop();}
  if(!r->configured){
   r->failed=false;r->has_expected=false;r->owner=pthread_self();r->preview_ready=false;
   auto get=image?reinterpret_cast<am_midi_choice_get>(image+0x27e4230):nullptr;
@@ -277,4 +332,17 @@ extern "C" int am_arrange_playback_audio(unsigned frames,unsigned rate,arrange_a
  int result=arrange_audio_player_render_timeline(&r->timeline,&r->audio_span,r->receipt,frames,emit,user);
  if(result!=1){r->failed=true;return -1;}
  return 1;
+}
+extern "C" int am_arrange_playback_capture_clock(unsigned frames,unsigned rate,am_arrange_capture_span*out){
+ if(!out)return -1;
+ *out={};out->rate=rate;
+ auto*r=runtime.load(std::memory_order_acquire);
+ if(!r||(!r->state.load(std::memory_order_acquire)&&!(audio_runtime==r&&r->audio_ready)))return 0;
+ if(audio_runtime!=r||!r->configured||!r->audio_ready)return 1; // waiting for preparation/count-in/drain
+ if(!pthread_equal(r->owner,pthread_self())||frames!=r->block_frames||rate!=44100||pt_epoch()!=r->epoch||r->failed){out->fault=1;return -1;}
+ if(r->stopping.load(std::memory_order_acquire))return 1;
+ const auto&s=r->audio_span;
+ out->epoch=s.epoch;out->frame=s.frame;out->frames=s.frames;out->looping=r->timeline.looping;out->ended=s.ended;
+ out->from=r->timeline.from;out->to=r->timeline.to;out->origin=s.elapsed-(long double)s.frame/rate;
+ out->begin_seconds=r->capture_begin;out->end_seconds=r->capture_end;out->tempo=r->timeline.tempo;return 1;
 }

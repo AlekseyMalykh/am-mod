@@ -29,7 +29,12 @@ extern "C" {
 #define FX_OWN_GTR_COPPER  0x414d4f13u /* overdrive */
 #define FX_OWN_GTR_GRAVEL  0x414d4f14u /* distortion */
 #define FX_OWN_GTR_WOOL    0x414d4f15u /* fuzz */
-#define FX_OWN_COUNT 21u
+#define FX_OWN_GTR_TIDE    0x414d4f16u /* stereo chorus */
+#define FX_OWN_GTR_ORBIT   0x414d4f17u /* six-stage phaser */
+#define FX_OWN_GTR_ECHO    0x414d4f18u /* damped echo */
+#define FX_OWN_GTR_COIL    0x414d4f19u /* dispersive spring reverb */
+#define FX_OWN_RADIO       0x414d4f1au /* Telephone / Walkie / Radio */
+#define FX_OWN_COUNT 26u
 /* Audio-owner meter handoff, copied into the existing monitor packet. */
 void fx_own_meter_reset(void);
 uint32_t fx_own_meter(float bands[3]);

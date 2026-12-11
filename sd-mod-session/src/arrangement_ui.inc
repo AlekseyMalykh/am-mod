@@ -241,9 +241,13 @@ static void arrange_mix_short(const struct pt_arr_track*t,char*s,size_t n){char 
     if(!t->pan)snprintf(p,sizeof p,"C");else snprintf(p,sizeof p,"%c%d",t->pan<0?'L':'R',(t->pan<0?-t->pan:t->pan)*2);
     snprintf(s,n,"%s %s %s",o,l,p);}
 static int64_t arrange_play_from,arrange_play_to;
+static uint64_t arrange_own_countin_frame;
 static int64_t arrange_own_clock(uint64_t*serial,unsigned*running){
- int64_t tick=am_arrange_playback_clock?am_arrange_playback_clock(serial,running):-1;
- return tick>=arrange_play_from?tick-arrange_play_from:-1;
+ uint64_t lap=0;int64_t tick=am_arrange_playback_clock_lap?am_arrange_playback_clock_lap(serial,running,&lap):am_arrange_playback_clock?am_arrange_playback_clock(serial,running):-1;
+ if(tick<arrange_play_from)return -1;
+ int64_t length=arrange_play_to-arrange_play_from,raw=tick-arrange_play_from;
+ if(length>0){if(lap>(uint64_t)((INT64_MAX-raw)/length))return -1;raw+=(int64_t)lap*length;}
+ return raw;
 }
 
 static unsigned arrange_follow=1;
@@ -417,7 +421,14 @@ static void arrange_song_restore(void){
 extern unsigned arrange_audio_cache_missing(void) __attribute__((weak));
 extern void arrange_audio_cache_abandon(void) __attribute__((weak));
 static void arrange_play_stop(int inject_stop){
- if(arrange_own){if(arrange_play_state==3)return;if(am_arrange_playback_stop)am_arrange_playback_stop();arrange_play_state=3;return;}
+ if(arrange_own){
+#ifdef MPC_MULTI_INPUT_STAGE4
+  if(arrange_record_take&&rear_native_busy())rear_native_stop();
+#endif
+  if(record_count_in_cancel)record_count_in_cancel();
+  if(arrange_play_state==3)return;
+  if(am_arrange_playback_stop)am_arrange_playback_stop();
+  arrange_play_state=3;return;}
 
 #ifdef MPC_ARRANGE_SHADOW_TRIAL
     am_arrange_shadow_stop();
@@ -534,24 +545,46 @@ static void arrange_play_start(int64_t from){
     int64_t requested=from;arrange_play_offset=0;
     if(am_arrange_playback_start
 #ifdef MPC_MULTI_INPUT_STAGE4
-       &&!sample_record_ui_arranging()&&!sample_record_ui_armed()&&!rear_native_busy()&&!atomic_load(&arrange_midi_phase)
+       &&(!rear_native_busy()||arrange_record_take||arrange_midi_audio)
+       &&(!arrange_record_take||am_arrange_playback_capture_start)
+       &&(!(arrange_record_take||atomic_load(&arrange_midi_phase))||(am_arrange_playback_record_start&&record_count_in_audio_prepare))
 #endif
        &&!(arrange_transport_state()&5u)){
         struct song_ref link;if(song_ref_any(&link))arrange_sync_links(link.sequencer);
         int loop=atomic_load(&arrangement_editor)?arrange_roll_loop:arrange_loop;
         int64_t left=0,right=0,at=from_cursor?requested:0;
+#ifdef MPC_MULTI_INPUT_STAGE4
+        unsigned midi_record=atomic_load(&arrange_midi_phase)!=0||arrange_record_take;
+        if(midi_record){at=requested;left=at;}
+#endif
         if(loop){arrange_loop_bounds(&left,&right);if(!from_cursor||at<left||at>=right)at=left;}
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(midi_record&&arrange_record_loop_to>arrange_record_loop_from){left=arrange_record_loop_from;right=arrange_record_loop_to;loop=1;at=left;}
+#endif
         if(!step_native_arrange_synth_prepare||!step_native_arrange_synth_prepare()){say("Synth routing unavailable");return;}
         float bpm=120.f;(void)arrange_bpm(&bpm);
-        int own=am_arrange_playback_start(left,right,at,loop,bpm);
+        int own;
+#ifdef MPC_MULTI_INPUT_STAGE4
+        unsigned beats=0,ticks=960,per_bar=4;
+        if(midi_record){
+            if(record_count_in_audio_prepare(RCI_ARRANGE,&beats,&ticks,&per_bar)<0){say("Count-in: choose tempo / meter");return;}
+            own=arrange_record_take?am_arrange_playback_capture_start(left,right,at,loop,bpm,beats,ticks,per_bar):am_arrange_playback_record_start(left,right,at,loop,bpm,beats,ticks,per_bar);
+            if(own<=0&&record_count_in_cancel)record_count_in_cancel();
+        }else
+#endif
+        own=am_arrange_playback_start(left,right,at,loop,bpm);
         if(own<0){say("Independent Arrange could not start");return;}
         if(own>0){
             if(am_arrange_independent_clear)am_arrange_independent_clear();
-            arrange_own=1;arrange_own_receipt=pt_serial();arrange_own_painted_frame=0;arrange_play_state=1;
+            arrange_own=1;arrange_own_receipt=pt_serial();arrange_own_painted_frame=0;arrange_own_countin_frame=0;arrange_play_state=1;
             arrange_play_from=left;arrange_play_to=right;arrange_play_looping=loop;arrange_play_offset=at-left;
             struct pt_arrangement own_song;arrange_play_end=pt_arr_info(&own_song)?own_song.length:0;
             if(am_arrange_playback_state&&am_arrange_playback_state()==4){arrange_play_state=4;arrange_play_deadline=now_ms()+60000;atomic_store(&arrange_audio_preparing,1);say("Preparing Arrange audio...");}
-            else {arrange_play_deadline=now_ms()+3000;say("Arrange independent Play");}
+            else {arrange_play_deadline=now_ms()+3000;
+#ifdef MPC_MULTI_INPUT_STAGE4
+                if(arrange_record_take)arrange_play_deadline=now_ms()+60000;
+#endif
+                say("Arrange independent Play");}
             report("ARRANGE_PLAY independent; no Song swap or Seq128");return;
         }
     }
@@ -624,6 +657,12 @@ void sample_record_arrange_close(void){
 int sample_record_arrange_prepare(struct sample_record_config*c){
  arrange_audio_loop_pending=arrange_audio_once_pending=0;
  if(c)c->arrange_punch=sample_record_ui_arranging()&&arrange_play_state==2&&!arrange_play_looping;
+ if(c){c->arrange_count_in_ticks=0;c->arrange_count_in_unit=960;}
+ if(c&&arrange_play_state==2&&arrange_own){
+  unsigned beats=0,ticks=960,per_bar=4;
+  if(!record_count_in_audio_prepare||record_count_in_audio_prepare(RCI_ARRANGE,&beats,&ticks,&per_bar)<0){say("Count-in: choose tempo / meter");return 0;}
+  c->arrange_count_in_ticks=beats*ticks;c->arrange_count_in_unit=ticks;
+ }
  /* 4 Dec 2026: Resample (Input Config) is not an Arrange input; Bounce will cover it. */
  if(c&&sample_record_ui_arranging()&&(c->row[1].enabled||c->row[2].enabled)){int src=rear_native_source();if(!(src==0||src==1||(src>=5&&src<=7))){say("Resample is not an Arrange input: Settings > Input");return 0;}}if(!c||!sample_record_ui_arranging()||(!arrange_loop&&!arrange_play_looping))return 1;
  if(sample_record_ui_loop_once()&&arrange_play_state){say("Stop playback before One pass recording");return 0;}
@@ -734,7 +773,16 @@ static void arrange_play_tick(void){
     if(arrange_own){
         if(am_arrange_playback_collect)am_arrange_playback_collect();
         unsigned state=am_arrange_playback_state?am_arrange_playback_state():0;
+        if(!state){
+#ifdef MPC_MULTI_INPUT_STAGE4
+            if(atomic_load(&arrange_midi_phase)){
+                if(am_arrange_playback_fault&&am_arrange_playback_fault())arrange_midi.fault=1;
+                arrange_midi_finish();
+            }
+#endif
+        }
         if(!state){if(am_arrange_playback_fault&&am_arrange_playback_fault()){say("Arrange stopped: audio binding changed");report("ARRANGE_PLAY independent fault; inspect route/rate/music-render continuity");}arrange_own=0;atomic_store(&arrange_audio_preparing,0);arrange_play_state=0;arrange_play_from=arrange_play_to=arrange_play_offset=0;arrange_play_looping=0;atomic_store(&arrange_transport_claim,arrange_switch_kind!=0);repaint(screen);return;}
+        if(state==1&&am_arrange_playback_count_in_frames){uint64_t f=am_arrange_playback_count_in_frames();if(f!=arrange_own_countin_frame){arrange_own_countin_frame=f;arrange_play_deadline=now_ms()+3000;repaint(screen);}}
         if(arrange_play_state==4&&state!=4&&arrange_play_state!=3){atomic_store(&arrange_audio_preparing,0);arrange_play_state=1;arrange_play_deadline=now_ms()+3000;}
         if(state==4&&now_ms()>arrange_play_deadline){arrange_transport_stop(0);say("Audio preparation timed out");return;}
         if(state==2&&arrange_play_state!=3){
@@ -904,7 +952,7 @@ static void arrange_tick(void){
 #endif
     if(arrange_play_state)arrange_play_tick();
 #ifdef MPC_MULTI_INPUT_STAGE4
- if(arrange_record_take&&arrange_play_state==2&&(arrange_transport_state()&1u)&&record_count_in_finish)record_count_in_finish(RCI_ARRANGE);
+ if(arrange_record_take&&arrange_play_state==2&&sample_record_state()==SAMPLE_RECORD_RUNNING&&(arrange_transport_state()&1u)&&record_count_in_finish)record_count_in_finish(RCI_ARRANGE);
 #endif
 #ifdef MPC_MULTI_INPUT_STAGE4
     arrange_midi_tick();
@@ -1208,7 +1256,11 @@ static int arrange_button(unsigned code,int shifted){
     if((code==0x28&&(arrange_levels_owned&1u))||(code==0x4b&&(arrange_levels_owned&2u)))return 1; /* repeated Down keeps its original owner */
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
     pt_expect_epoch(arrange_epoch);
-    if(arrange_own&&(code==0x50||code==0x53)){say("Stop playback before recording");return 1;}
+    if(arrange_own&&(code==0x50||code==0x53)
+#ifdef MPC_MULTI_INPUT_STAGE4
+       &&code!=0x50
+#endif
+       ){say("Stop playback before audio recording");return 1;}
     if(arrange_own&&code==0x51){arrange_restart_at=0;arrange_transport_stop(0);repaint(screen);return 1;}
 
     if(!atomic_load(&arrangement_editor)&&arrange_track_switch(code,shifted))return 1;

@@ -41,6 +41,8 @@ static _Atomic unsigned reserve_system; /* Off: every colour may be reused. */
 static _Atomic unsigned led_vivid=1;
 unsigned music_led_vivid(void){return atomic_load(&led_vivid);}
 static _Atomic unsigned text_input=1; /* 1 Pads (default), 0 Encoder; card file .am-mod-text-input */
+static _Atomic int metronome_volume=80;
+int music_metronome_volume(void){return atomic_load(&metronome_volume);}
 unsigned music_text_input(void){return atomic_load(&text_input);}
 /* Illustrated animated effects are the only presentation. */
 unsigned music_fx_view(void){return 1;}
@@ -564,6 +566,12 @@ const uint32_t music_colours[12]={0x00e060,0x00c8ff,0x2030ff,0x8830ff,0xff20b0,0
 static const uint16_t scale_masks[8]={0xab5,0x5ad,0x6ad,0x5ab,0xad5,0x6b5,0x56b,0xfff};
 static pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
 static struct music_project project;
+int music_set_metronome_volume(unsigned percent){
+ if(percent>100)return 0;
+ pthread_mutex_lock(&mutex);project.metronome_volume=percent;atomic_store(&metronome_volume,(int)percent);pthread_mutex_unlock(&mutex);
+ return 1;
+}
+
 static _Atomic uint64_t generation=1, published;
 static _Atomic int key_edited;
 /* 0 is the stock colour (the native pad colour passes through); the old
@@ -650,13 +658,13 @@ static void sample_default(struct music_sample *p,const char *name)
     p->fifth_colour=MUSIC_DEFAULT_FIFTH_COLOUR;p->fourth_colour=MUSIC_DEFAULT_FOURTH_COLOUR;
     if (name) memcpy(p->name,name,strlen(name)+1);
 }
-void music_defaults(struct music_project *p) { memset(p,0,sizeof(*p)); }
+void music_defaults(struct music_project *p) { memset(p,0,sizeof(*p));p->metronome_volume=80; }
 void music_reset(void)
 {
 #ifdef MPC_MIDI_TOOLS
     am_midi_reset();
 #endif
-    pthread_mutex_lock(&mutex); music_defaults(&project); pthread_mutex_unlock(&mutex);
+    pthread_mutex_lock(&mutex); music_defaults(&project);atomic_store(&metronome_volume,80); pthread_mutex_unlock(&mutex);
 #ifdef MPC_PAD_EQ
     uint64_t empty[128]={0};pad_eq_publish_all(empty);
 #endif
@@ -723,10 +731,10 @@ int music_set_sample(const char *name,int field,int value)
     pthread_mutex_unlock(&mutex); atomic_fetch_add(&generation,1); return 1;
 }
 void music_snapshot(struct music_project *out)
-{ pthread_mutex_lock(&mutex); *out=project; pthread_mutex_unlock(&mutex); }
+{ pthread_mutex_lock(&mutex); *out=project;out->metronome_volume=(unsigned)atomic_load(&metronome_volume); pthread_mutex_unlock(&mutex); }
 void music_replace(const struct music_project *p)
 {
-    pthread_mutex_lock(&mutex); project=*p; pthread_mutex_unlock(&mutex);
+    pthread_mutex_lock(&mutex); project=*p;atomic_store(&metronome_volume,p->metronome_volume<=100?(int)p->metronome_volume:80); pthread_mutex_unlock(&mutex);
 #ifdef MPC_PAD_EQ
     pad_eq_publish_all(p->pad_eq);
 #endif

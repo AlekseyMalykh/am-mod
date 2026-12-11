@@ -6,7 +6,7 @@
 #include <vector>
 namespace am_pattern {
 struct PlaybackSessionSnapshot {
- std::uint64_t ticket=0,stopped=0,epoch=0,frame=0;
+ std::uint64_t ticket=0,stopped=0,epoch=0,frame=0,lap=0;
  double tick=0,bpm=0;
  unsigned state=0,accepted=0,fault=0;
 };
@@ -55,7 +55,7 @@ private:
  PlaybackSessionSnapshot music_{};
  void publish() noexcept;
  void retire() noexcept;
- std::atomic<unsigned long long> generation_{0},ticket_{0},stopped_{0},epoch_{0},frame_{0},tick_{0},bpm_{0};
+ std::atomic<unsigned long long> generation_{0},ticket_{0},stopped_{0},epoch_{0},frame_{0},lap_{0},tick_{0},bpm_{0};
  std::atomic<unsigned> state_{0},accepted_{0},fault_{0};
 };
 }

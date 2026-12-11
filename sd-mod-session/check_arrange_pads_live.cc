@@ -38,6 +38,11 @@ int main(int argc,char**argv){
   assert(am_arrange_playback_state()==2&&pt_serial()==receipt);if(run&1)assert(energy>0);
   drain();assert(pt_serial()==receipt);
  }
+ setup(true);unsigned count_before=check_pad_native_ons();uint64_t count_origin=frame;
+ assert(am_arrange_playback_record_start(0,0,0,0,120,4,480,4)==1);
+ while(frame-count_origin<44100){block(128);assert(check_pad_native_ons()==count_before);}
+ block();assert(check_pad_native_ons()==count_before+1&&am_arrange_playback_state()==2);drain();
+ puts("PASS mixed Pads/Synth record pre-roll: no native On before PCM count ends, Program callback starts both sources, drain retained");
  setup(false);assert(am_arrange_playback_start(0,0,0,0,120)==1);for(unsigned n=0;n<900;++n)block();assert(!am_arrange_playback_state());am_arrange_playback_collect();
  setup(false);unsigned before=check_pad_native_ons();assert(am_arrange_playback_start(0,0,0,0,120)==1);drain();assert(check_pad_native_ons()==before);
  setup(true);assert(am_arrange_playback_start(0,0,0,1,120)==1);block();block(128,false);block();drain();
