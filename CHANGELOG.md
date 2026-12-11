@@ -4,7 +4,7 @@
 
 Arrange Step/Linear tempo maps, independent Pads/Synth/WAV playback and Loop Continue; six original Guitar pedals; stable Steps colours, cyclic navigation, Stop+DATA edges, Chop insertion with Write Off, stopped preview and cursor strip. Steps K1 power-of-two Bars / Shift+K1 exact Bars. Seq native Shift+K1 restored, colour moved to Shift+K3, metronome volume moved to Mod Settings and its live binding fixed. Recording/transport and FX shortcuts clarified.
 
-Author-tested latest fixes. Arrange remains beta; variable-tempo export and full recording/export independence are unfinished. [English](docs/RELEASE_NOTES-r32e.md) · [Русский](docs/RELEASE_NOTES-r32e.ru.md).
+Arrange remains beta; variable-tempo export and full recording/export independence are unfinished. [English](docs/RELEASE_NOTES-r32e.md) · [Русский](docs/RELEASE_NOTES-r32e.ru.md).
 
 ## r32c — 2026-12-02
 
@@ -105,7 +105,6 @@ Fixes on top of r30d-beta1:
 **Beta:** compatibility with other mods (Stock, SampQOL, D.S.B) still needs testing; hardware verification is ongoing.
 
 - Mixer: new effects HS Saturator, HS Bass Focus and HS Heat, DSP by Henry Skillz ([hs-mpc-plugins](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins), included with permission); credited in NOTICE.md. Not yet tested on hardware.
-
 
 - MIDI Input B3 cycles Drum map, Channels and Selected pad without losing channel assignments; Selected pad exposes incoming channel and root note, with Shift+B3 reset.
 - Input Config has a B3 MIDI In entry sharing the existing channel and Map/Learn settings.
@@ -304,7 +303,6 @@ White browser selection follows the native load-target index, including empty pa
   hold Pad Bank, then Shift, and turn K for its Shift parameter. Further
   turns are consumed until Pad Bank is released. Native held-Pad-Bank
   selection using pads 1–8 is preserved.
-
 
 ## r27b — prepared test release, unpublished
 

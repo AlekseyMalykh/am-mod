@@ -31,11 +31,9 @@ Retained from r32c: Dynamic EQ, Multiband Compressor, Space Verb, De-esser and a
 
 Mixer physical pads: 1–8 = A–H, 9 = Synth, 10/11 = L/R, 12 = Master, 13–16 = FX 1–4. Keyboard and sound-assignment modes have their own pad actions.
 
-## Limits and status
+## Limits
 
-The author tested the latest fixes on the MPC and approved publication on 11 December 2026. The release is based on r32e14. Full ARM compilation/preload and 24 mandatory current software check sets passed. Historical reports are labelled separately, not presented as newly rerun tests.
-
-Arrange and its recorder remain beta. Recent acceptance does not close every older scenario:
+Arrange and its recorder remain beta:
 
 - Variable-tempo export is blocked; use constant BPM for export. Full recording/count-in/export independence from Seq128 is unfinished.
 - Stop is required for tempo edits and opening clips. Material/map changes may require Stop and a new Play; seamless republishing of all edits is not promised.
@@ -44,5 +42,3 @@ Arrange and its recorder remain beta. Recent acceptance does not close every old
 - Multi-Synth runtime exists, but complete instance creation/selection UI is unfinished. Freeze/Bounce, a Sample-like audio-block editor, full automation, direct Browser MIDI/WAV import and VST hosting are not implemented.
 
 Save projects with their WAVs and keep a copy before opening in stock firmware or older mods, which may discard new fields on save.
-
-Next: independent recording/export, audio-block editing, multi-Synth controls, then automation.

@@ -49,9 +49,7 @@ Imágenes de los dibujantes reales con datos de prueba y fuente sustituida, no f
 
 Haz una copia de proyectos y tarjeta. Usa el ZIP r32e y el instalador, expulsa la tarjeta con seguridad y reinicia. No reemplaces el autorun raíz de un menú de arranque. [Instalación](docs/INSTALL.es.md).
 
-El autor probó las últimas correcciones en el MPC. Arrange y su grabación siguen en beta; no hay exportación con tempo variable. [Límites (EN)](docs/RELEASE_NOTES-r32e.md#limits-and-status).
-
-Próximos pasos: grabación/exportación independientes, editor de audio, controles multi-Synth y automatización.
+Arrange y su grabación siguen en beta; no hay exportación con tempo variable. [Límites (EN)](docs/RELEASE_NOTES-r32e.md#limits).
 
 [CHANGELOG](CHANGELOG.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
 

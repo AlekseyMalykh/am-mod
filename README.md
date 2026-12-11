@@ -49,9 +49,7 @@ Illustrations use production painters, fixture data and a substitute font, not d
 
 Back up projects and the card. Select the r32e ZIP and card in the installer, safely eject and restart the MPC. Keep a boot menu's root autorun intact. [Install](docs/INSTALL.md) · [USB](docs/USB_GUIDE.md).
 
-The author tested the latest fixes on the MPC. Arrange and its recorder remain beta. Variable-tempo export is unavailable; see [limits](docs/RELEASE_NOTES-r32e.md#limits-and-status) and [validation status (RU)](docs/RELEASE_READINESS-r32e.ru.md).
-
-Next: independent recording/export, audio-block editing and multi-Synth controls, then automation.
+Arrange and its recorder remain beta. Variable-tempo export is unavailable; see [limits](docs/RELEASE_NOTES-r32e.md#limits).
 
 [CHANGELOG](CHANGELOG.md) · [Build](docs/BUILD.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
 
