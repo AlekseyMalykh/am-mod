@@ -1,3 +1,4 @@
+#define MPC_MULTI_INPUT_STAGE3 1
 #define main header_main
 #include "check_headers.c"
 #undef main
@@ -20,13 +21,25 @@ static int fill_width=-1;
 static uint32_t strip_pixels[TRANSPORT_STRIP_NATIVE_HEIGHT][320];
 static char playing_text[96],editing_text[96];
 static FILE *trace;
+static unsigned count_active,count_left,recorder_state;
+unsigned record_count_in_active(void){return count_active;}
+unsigned record_count_in_left(void){return count_left;}
+unsigned sample_record_state(void){return recorder_state;}
+static char count_title[96],count_hint[96];
 static void strip_rect(void*g,int x,int y,int w,int h){
+    if(y==74){assert(x==80&&w==160&&h==79);return;}
     (void)g;assert(x==0&&((y==0&&w==320&&(h==TRANSPORT_STRIP_NATIVE_HEIGHT||h==TRANSPORT_STRIP_HEIGHT||h==1))||(y==1&&w>0&&w<=320&&h==2)));++strip_boxes;strip_colour=last_ink;
     for(int row=y;row<y+h;++row)for(int col=0;col<w;++col)strip_pixels[row][col]=last_ink;
     if(y==1)fill_width=w;
     if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,last_ink);
 }
 static void strip_label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
+    if(y>=77){
+        assert(x==84&&w==152);
+        if(y==77)snprintf(count_title,sizeof count_title,"%s",(const char*)(uintptr_t)*s);
+        if(y==132)snprintf(count_hint,sizeof count_hint,"%s",(const char*)(uintptr_t)*s);
+        return;
+    }
     (void)g;(void)flags;(void)lines;(void)scale;assert(y==0&&h==TRANSPORT_STRIP_HEIGHT&&x>=0&&x+w<=320);
     char *dest=x<200?playing_text:editing_text;snprintf(dest,96,"%s",(const char*)(uintptr_t)*s);++strip_labels;
     if(trace)fprintf(trace,"T %d %d %d %d %08x 8 @24 %s\n",x,y,w,h,last_ink,dest);
@@ -79,5 +92,11 @@ int main(int argc,char**argv){
     char pref[]="/tmp/step-preview-ui-XXXXXX";assert(mkdtemp(pref)&&music_lighting_preferences_open(pref));mod_tab=3;mod_row=2;
     assert(mod_rows()==3&&steppreview_row(mod_row)&&!mod_value()&&!row_disabled(mod_row));mod_change(127,0);assert(mod_value()==1&&music_step_preview());mod_change(0,0);assert(!mod_value());
     char path[512];snprintf(path,sizeof path,"%s/.am-mod-step-preview",pref);assert(!unlink(path)&&!rmdir(pref));
-    assert(strip_labels==0);fclose(trace);puts("PASS transport strip: native source independent of editor, Arrange/Seq/Song/record/stopped colours, no service number, bounded shared-display paint, clock repaint and invalid geometry");return 0;
+    assert(strip_labels==0);
+    count_active=RCI_ARRANGE;count_left=0;arranging=independent=1;arrange_view.flags=3;
+    recorder_state=SAMPLE_RECORD_WAITING;transport_paint(display,(void*)1);
+    assert(!strcmp(count_title,"Waiting for input")&&!strcmp(count_hint,"Check source / Stop: cancel"));
+    count_left=4;transport_paint(display,(void*)1);assert(!strcmp(count_title,"Count-in"));
+    count_left=0;arrange_view.flags=2;transport_paint(display,(void*)1);assert(!strcmp(count_title,"Starting..."));
+    count_active=0;fclose(trace);puts("PASS transport strip: native source independent of editor, Arrange/Seq/Song/record/stopped colours, no service number, bounded shared-display paint, clock repaint and invalid geometry; count-in versus running transport waiting for input");return 0;
 }

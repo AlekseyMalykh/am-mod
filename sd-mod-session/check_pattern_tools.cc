@@ -77,8 +77,15 @@ int main(){
     assert(roll.notes[0].event.time==240);pt_entry unchanged;assert(pt_info(0,&unchanged)&&unchanged.revision==original_entry.revision);
     assert(pt_history(-1));load(roll);assert(roll.notes[0].event.time==0);assert(pt_history(1));load(roll);assert(roll.notes[0].event.time==240);
     assert(pt_extract(1,0,3840)&&pt_count()==4);pr_note extracted[4];assert(pt_notes(3,extracted,4,nullptr)==1);int64_t tail;std::memcpy(&tail,extracted[0].event.data+24,8);assert(tail==10000);
-    assert(pt_capture(notes,3,7680,1,"program",map,outputs,3));editing=4;pr_reset_view(&roll);load(roll);assert(!roll.count&&roll.clip_count==2);assert(pr_paste(&roll));load(roll);assert(roll.count==2);
-    assert(pr_delete(&roll,0));load(roll);assert(!roll.count);assert(pt_info(0,&unchanged)&&unchanged.count==2);
+    assert(pt_capture(notes,3,240,1,"program",map,outputs,3));editing=4;pr_reset_view(&roll);load(roll);assert(!roll.count&&roll.clip_count==2);
+    roll.clipboard[1].event.time=1920;
+    assert(!pr_paste(&roll)&&!roll.count&&roll.length==240); /* Native-style bounded editor. */
+    roll.paste_extend=1;assert(pr_paste(&roll));load(roll);assert(roll.count==2&&roll.length==2400);
+    assert(pt_history(-1));load(roll);assert(!roll.count&&roll.length==240);
+    assert(pt_history(1));load(roll);assert(roll.count==2&&roll.length==2400);
+    assert(pt_info(0,&unchanged)&&unchanged.length==original_entry.length&&unchanged.revision==original_entry.revision);
+    puts("PASS pattern paste growth: short empty destination fits all selected onsets/gates, atomic length+notes Undo/Redo, source unchanged, native bounded path preserved");
+    pr_select_all(&roll);assert(pr_delete(&roll,0));load(roll);assert(!roll.count);assert(pt_info(0,&unchanged)&&unchanged.count==2);
     pt_archive_save(nullptr,nullptr,original);assert(writes==1&&written.compare(0,5,"AMP1 ")==0);std::string saved=written;
     Library decoded;assert(library_decode(saved,nullptr,decoded)==Result::ok&&decoded.entries.size()==5);
     assert(decoded.entries[2].pattern.parent()==decoded.entries[0].pattern.id());

@@ -315,6 +315,7 @@ static int roll_refresh(int force){
  roll_last_scan=now;unsigned n;uint64_t revision;unsigned char loaded[128];
  if(step_native_transport_state()&4u){atomic_store(&roll_write_armed,0);pr_cancel(&roll);roll_editing=roll_actions=0;}
  if(!roll_read(&n,&revision,loaded)){roll_close();say("Piano Roll: event limit or unreadable data");return 0;}
+ roll.paste_extend=0;
  if(!pr_load(&roll,roll_snapshot,n,length,revision,loaded)){roll_close();say("Piano Roll: unsupported event data");return 0;}
  if(roll.layer!=PR_PADS){int chops=0;int original=roll_native_synth_pad(roll.sound)?60:roll_sample_meta(roll.sound,&chops);
   if((roll.layer==PR_TUNE&&original<0)||(roll.layer==PR_CHOP&&chops<2)){

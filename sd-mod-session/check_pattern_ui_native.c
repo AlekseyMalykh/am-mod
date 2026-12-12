@@ -262,6 +262,19 @@ roll_patterns_paint((void*)1);
  for(unsigned k=0;k<16;++k){int pitch=(int)k-3;assert(music_layout_pad_pitch(saved_light,k,3,&pitch));assert(roll_pad_rows[k]==pitch+120);}
  step_pattern_close();pt_reset();sample_context_available=0;assert(music_set_sample("Roll keys",MUSIC_MODE,MUSIC_MONO)&&music_set_sample("Roll keys",MUSIC_TRANSPOSE,0));
  puts("PASS Arrange Sample layout: matched source Program/sample restores saved Degrees/Transpose; unknown or poisoned host retains safe fallback; Synth keeps its keyboard");
+ /* Cross-pattern clipboard through the actual reused editor and Store. */
+ pt_expect_epoch(pt_epoch());assert(pt_capture(row_notes,4,7680,1,"row-ui",identity,direct,2));
+ struct pt_entry paste_source;assert(pt_info(0,&paste_source)&&step_pattern_open(paste_source.id,0,host_redraw));
+ assert(roll.paste_extend&&roll.layer==PR_PADS);pr_select_all(&roll);assert(pr_copy(&roll));step_pattern_close();
+ uint64_t paste_destination;assert(pt_arr_new_pattern(0,paste_source.id,0,240,&paste_destination));
+ struct pt_arr_clip paste_clip;assert(pt_arr_clip_by_id(paste_destination,&paste_clip)&&step_pattern_open(paste_clip.pattern,0,host_redraw));
+ assert(roll.paste_extend&&!roll.count&&roll.length==240&&roll.clip_count==4);
+ host_action(2);assert(roll_refresh(1)&&roll.count==4&&roll.length==12880);
+ host_press(BUTTON_MINUS,1);assert(!roll.count&&roll.length==240);
+ host_press(BUTTON_PLUS,1);assert(roll.count==4&&roll.length==12880);
+ struct pt_entry paste_unchanged;assert(pt_info(0,&paste_unchanged)&&paste_unchanged.length==paste_source.length&&paste_unchanged.revision==paste_source.revision);
+ step_pattern_close();pt_reset();
+ puts("PASS short-pattern paste UI: copy selection, create 240-tick empty pattern, paste all onsets and gates, one Undo/Redo restores length and notes, original unchanged");
  root=old_root;controller=old_controller;sequence=old_sequence;event_list=old_list;
  unsigned native_ordinal=0;for(void*n=tree()->left;n!=&tree()->colour;n=FN(0xb51738,void*(*)(void*))(n))assert(!memcmp((char*)n+0x20,source+native_ordinal++,sizeof(struct step_event)));assert(native_ordinal==count);
  free(saved_patterns);saved_patterns=NULL;fclose(draw_file);draw_file=NULL;

@@ -365,6 +365,7 @@ static void forward_controller(void*event){
 }
 enum { TAP_TEMPO_BUTTON = 0x35 };
 static _Atomic unsigned tap_tempo_mod_palette, tap_tempo_hold, step_confirm_forwarded, step_confirm_waiting;
+static _Atomic unsigned step_question_pairs;
 
 enum { SAMPLE_MODE_BUTTON = 0x06, SEQ_MODE_BUTTON = 0x07,
        LEVELS_MODE_BUTTON = 0x28, CHOP_MODE_BUTTON = 0x4b };
@@ -1316,6 +1317,16 @@ static void set_cursor(void)
     FN(0x11685a0,void(*)(void*,const int*))(editor,range);
 }
 
+static void name_input_mode(int enabled)
+{
+    phone_enable(&state,enabled);
+    /* A newly opened native editor still owns its character-selection
+     * range. Establish the Pads insertion range before the first frame,
+     * just as a cursor move does, without moving or rewriting the name.
+     * Switching back to Encoder restores its one-character range. */
+    ++internal;set_cursor();--internal;
+}
+
 static void write_native(void)
 {
     char text[PHONE_MAX_CHARS * 4 + 1];
@@ -1768,7 +1779,7 @@ static void activate(void *p, size_t editor_offset)
         /* Default input is a Mod Setting (Pads unless set to Encoder). The
          * window repaints on its own; K1 still switches at any time. */
         if(music_text_input()&&!atomic_load(&input_fault)&&state.length<=PHONE_MAX_CHARS){
-            phone_enable(&state,1);
+            name_input_mode(1);
             atomic_store(&requested_pads,1); /* same routing flag K1 sets */
             lights();
             note("PADS_ON default");
@@ -2212,7 +2223,6 @@ static void paint_mode(void *p, void *g, size_t editor_offset)
               214,20,15.0f,state.enabled ? 0xff00b8ff : 0xffffffff);
 }
 static void name_cursor_paint(void*p,void*g){
-    FN(0x1134ad0,void(*)(void*,void*))(p,g);
 #ifdef MPC_SONG_UI
     /* TextEditor::paint is shared by all native naming dialogs. For a
      * Stems request, bind the very same encoder/pad bridge used by Sample
@@ -2222,6 +2232,9 @@ static void name_cursor_paint(void*p,void*g){
         activate(p,0);
         if(editor==p){song_ui_stems_name_opened();song_ui_stems_input_mode(state.enabled);}
     }
+#endif
+    FN(0x1134ad0,void(*)(void*,void*))(p,g);
+#ifdef MPC_SONG_UI
     if(on_ui()&&p==editor&&song_ui_stems_modal_visible())
         song_ui_stems_name_modal_attach(p);
 #endif
@@ -2443,7 +2456,7 @@ static void controller_ui(void *event,uint64_t route)
             if (atomic_load(&input_fault)) enable = 0;
             if (enable != state.enabled) {
                 if (!read_native()) { enable = 0; queue_failed(); }
-                phone_enable(&state,enable);
+                name_input_mode(enable);
 #ifdef MPC_SONG_UI
                 song_ui_stems_input_mode(state.enabled);
 #endif
@@ -3002,7 +3015,9 @@ static void buttons(void *event)
      * mapped in the repo yet), with the 16 Levels/Chop state, 300 presses. */
     {static unsigned logged;if(native_down&&logged<300){++logged;unsigned on=0,mode=0,origin=0;music_lighting_levels_state(&on,&mode,&origin);
         fprintf(stderr,"BUTTON_DOWN code=%02x levels=%u/%u\n",native_code,on,mode);}}
-    if(native_code==0x0e&&(atomic_load(&step_confirm_waiting)||(!native_down&&atomic_load(&step_confirm_forwarded)))){
+    if((native_code==0x0c||native_code==0x0e)&&
+       (step_native_active()||atomic_load(&step_question_pairs)||
+        atomic_load(&step_confirm_waiting)||(!native_down&&atomic_load(&step_confirm_forwarded)))){
         if(queue_native(event,PHONE_BUTTON))return;
         atomic_store(&step_confirm_forwarded,0);
     }
@@ -3430,6 +3445,26 @@ static void pad_event(void *event)
 static uint64_t step_confirm_deadline;
 static _Alignas(8) unsigned char step_confirm_event[16];
 static unsigned step_confirm_deferred; /* 1 down, 2 both edges */
+static int step_question_to_native(void *event,unsigned route)
+{
+    unsigned code=FIELD(event,8,unsigned char),down=FIELD(event,9,unsigned char)!=0;
+    unsigned bit=code==0x0c?1u:code==0x0e?2u:0u;
+    if(!bit)return 0;
+    if(!down){
+        if(!(atomic_fetch_and(&step_question_pairs,~bit)&bit))return 0;
+        forward_buttons(event);return 1;
+    }
+    if(atomic_load(&step_question_pairs)&bit)return 1;
+    if(atomic_load(&naming_active)||(!(route&4u)&&!step_native_active()))return 0;
+    /* UI owner only. Erase+pad in Events posts a native QuestionScreen.
+     * Its buttons take priority even after the shortcut's 350 ms window. */
+    void *question=FN(0x10f87a0,void*(*)(int))(0);
+    if(!question||FIELD(question,0,uintptr_t)!=base+0x6e1fe48)return 0;
+    atomic_store(&step_confirm_waiting,0);atomic_store(&step_confirm_forwarded,0);
+    step_confirm_deferred=0;
+    atomic_fetch_or(&step_question_pairs,bit);
+    forward_buttons(event);return 1;
+}
 static void step_confirm_tick(void)
 {
     if(!atomic_load(&step_confirm_waiting))return;
@@ -3581,6 +3616,7 @@ static unsigned process_events(void)
                        ) controller_ui(e.native,e.step_ticket);
             else forward_controller(e.native);
         } else if (e.kind == PHONE_BUTTON) {
+            if(step_question_to_native(e.native,e.pad))continue;
             close_background_knob_fx(e.native,e.pad);
             if(step_confirm_to_native(e.native,e.pad))continue;
             if (current && !(seen&2)) { seen|=2; note("FIFO_BUTTON_ON_UI"); }

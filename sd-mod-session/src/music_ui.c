@@ -707,9 +707,13 @@ static void transport_paint(void*p,void*g){
     }
     if(record_count_in_active&&record_count_in_active()){
         unsigned left=record_count_in_left();char count[24];snprintf(count,sizeof count,"%u",left);
-        colour(g,0xff181b20u);rect(g,80,74,160,79);colour(g,0xffffc247u);text(g,left?"Count-in":"Starting...",84,77,152,20,14);
+        int waiting_input=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+        waiting_input=!left&&arrange&&(native.state&1u)&&sample_record_state&&sample_record_state()==SAMPLE_RECORD_WAITING;
+#endif
+        colour(g,0xff181b20u);rect(g,80,74,160,79);colour(g,0xffffc247u);text(g,left?"Count-in":waiting_input?"Waiting for input":"Starting...",84,77,152,20,14);
         if(left){colour(g,0xffffffffu);text(g,count,84,98,152,31,26);}
-        colour(g,0xffaaaaaau);text(g,"Stop: cancel",84,132,152,16,11);
+        colour(g,0xffaaaaaau);text(g,waiting_input?"Check source / Stop: cancel":"Stop: cancel",84,132,152,16,11);
     }
 
 }

@@ -105,7 +105,8 @@ static void receive_pad(void *e)
 }
 static void receive_cc(void *e) { (void)e; ++stock_cc; }
 static int modal_open;
-static void *top_modal(int i) { assert(!i); return modal_open?(void*)1:NULL; }
+static uintptr_t modal_vptr;
+static void *top_modal(int i) { assert(!i); return modal_open?&modal_vptr:NULL; }
 static int midi_down(void *e,int z) { assert(!z); return FIELD(e,0,unsigned char)==1; }
 static int midi_up(void *e,int one) { assert(one==1); return FIELD(e,0,unsigned char)==0; }
 static void stub(uintptr_t offset,void *fn)
@@ -192,6 +193,42 @@ int main(void)
     assert(stock_down[0x0e]==1&&stock_up[0x0e]==1);
     modal_open=1;step_confirm_tick();modal_open=0;
     assert(stock_down[0x0e]==2&&stock_up[0x0e]==2);
+
+    /* Events Erase+pad: real QuestionScreen after the shortcut timeout.
+     * B3 confirms, B1 cancels; each release keeps its original owner. */
+    unsigned b1_down_before=stock_down[0x0c],b1_up_before=stock_up[0x0c];
+    unsigned b3_down_before=stock_down[0x0e],b3_up_before=stock_up[0x0e];
+    fixture_step_active=1;modal_open=1;modal_vptr=base+0x6e1fe48;
+    for(unsigned code=0x0c;code<=0x0e;code+=2){
+        unsigned downs=stock_down[code],ups=stock_up[code];
+        confirm[8]=(unsigned char)code;confirm[9]=1;
+        assert(step_question_to_native(confirm,0));
+        assert(step_question_to_native(confirm,0)&&stock_down[code]==downs+1);
+        modal_open=0;fixture_step_active=0;confirm[9]=0;
+        assert(step_question_to_native(confirm,0)&&stock_up[code]==ups+1);
+        assert(!step_question_to_native(confirm,0));
+        fixture_step_active=1;modal_open=1;
+    }
+    confirm[9]=1;modal_vptr=base+0x6e1fe40;
+    assert(!step_question_to_native(confirm,4));
+    modal_vptr=base+0x6e1fe48;atomic_store(&naming_active,1);
+    assert(!step_question_to_native(confirm,4));atomic_store(&naming_active,0);
+    fixture_step_active=0;assert(!step_question_to_native(confirm,0));
+    fixture_step_active=1;fixture_step_owned=0x0e;
+    unsigned queued_down=stock_down[0x0e],queued_up=stock_up[0x0e];
+    button(0x0e,1);button(0x0e,1);button(0x0e,0);
+    assert(stock_down[0x0e]==queued_down&&stock_up[0x0e]==queued_up);
+    struct phone_event question_event;unsigned question_edges=0;
+    while(phone_events_pop(&question_event)){
+        assert(question_event.kind==PHONE_BUTTON&&step_question_to_native(question_event.native,question_event.pad));
+        ++question_edges;
+    }
+    assert(question_edges==3&&stock_down[0x0e]==queued_down+1&&stock_up[0x0e]==queued_up+1);
+    fixture_step_active=0;fixture_step_owned=~0u;
+    modal_open=0;
+    stock_down[0x0c]=b1_down_before;stock_up[0x0c]=b1_up_before;
+    stock_down[0x0e]=b3_down_before;stock_up[0x0e]=b3_up_before;
+    puts("PASS Events Erase+pad QuestionScreen: single B3/B1, duplicate DOWN suppressed, paired UP after modal and Step close, other modal/naming isolation");
 
 
     struct mixer_project project;

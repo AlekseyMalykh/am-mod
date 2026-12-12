@@ -14,6 +14,7 @@ static _Alignas(8) unsigned char pad_template_down[40],pad_template_up[40];
 #include "src/phone_events.c"
 #include <assert.h>
 int workflow_blocks_sample_controls(void){return 0;}
+int note_native_sample_visible(void){return 1;}
 int step_native_browser_bank(int bank){return bank<0?0:bank;}
 unsigned step_native_transport_state(void){return 2;}
 static unsigned native_calls,rebuilds,invalidates,other_routes,claim_background;
@@ -82,13 +83,23 @@ static void make_string(uint64_t*p,const char*s){*p=(uintptr_t)s;}
 static void no_string(uint64_t*p){(void)p;}
 static void write_text(void*p,const uint64_t*s,int notify){assert(p==editor&&notify==1);snprintf(text_buffer,sizeof(text_buffer),"%s",(char*)(uintptr_t)*s);}
 static void glyph_rebuild(void*p){assert(p==editor);++rebuilds;for(unsigned i=0;i<128;++i){FIELD(glyphs,i*8,int)=(int)i;FIELD(glyphs,i*8+4,unsigned char)=0;}}
-static void cursor_range(void*p,const int*r){assert(p==editor&&r[1]==r[0]+!state.enabled);}
+static unsigned range_calls;static int selected_range[2];
+static void cursor_range(void*p,const int*r){assert(p==editor&&r[1]==r[0]+!state.enabled);++range_calls;selected_range[0]=r[0];selected_range[1]=r[1];}
 static void invalidate_screen(void*p,uint64_t a,uint64_t n){(void)a;(void)n;assert(p==screen);++invalidates;}
 static void stub(uintptr_t off,void*fn){uint32_t w[]={0x58000050,0xd61f0200};memcpy((void*)(base+off),w,8);memcpy((void*)(base+off+8),&fn,8);}
 int main(void){void*p=mmap(NULL,0x7500000,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);assert(p!=MAP_FAILED);base=(uintptr_t)p;
  unsigned char naming[0x400]={0},parent[0x40]={0};editor=naming;screen=parent;ui_thread=pthread_self();ui_known=1;
  FIELD(editor,0,uintptr_t)=base+0x6e18e20;FIELD(editor,0x2c8,int)=128;FIELD(editor,0x2e0,void*)=glyphs;FIELD(editor,0x2e8,void*)=glyphs+128;FIELD(editor,0x2d0,void*)=text_buffer;FIELD(editor,0x2c0,int)=4;
  stub(0x112fd50,shown);stub(0x112f6b0,unblocked);stub(0x1149880,invalidate_screen);stub(0x11685a0,cursor_range);stub(0xf535c0,make_string);stub(0xf0a290,no_string);stub(0x11c4ec0,write_text);stub(phone_hooks[H_REBUILD].trampoline,glyph_rebuild);stub(phone_hooks[H_BUTTONS].trampoline,native_shift);__builtin___clear_cache((char*)base,(char*)(base+0x7500000));
+ phone_init(&state,128);strcpy(text_buffer,"Song");assert(phone_sync(&state,text_buffer,0));
+ glyph_rebuild(editor);selected_range[0]=0;selected_range[1]=1;unsigned initial_rebuilds=rebuilds;
+ FIELD(glyphs,0,int)=19;FIELD(editor,0x2c4,int)=77;
+ name_input_mode(1);
+ assert(range_calls==1&&selected_range[0]==0&&selected_range[1]==0);
+ assert(state.cursor==0&&FIELD(editor,0x2c0,int)==0&&FIELD(editor,0x2c4,int)==19&&!strcmp(text_buffer,"Song")&&rebuilds==initial_rebuilds&&!internal);
+ name_input_mode(0);assert(selected_range[0]==0&&selected_range[1]==1);
+ name_input_mode(1);assert(selected_range[0]==0&&selected_range[1]==0);
+ rebuilds=range_calls=0;
  phone_init(&state,128);strcpy(text_buffer,"abcd_E#");assert(phone_sync(&state,text_buffer,4));phone_enable(&state,1);state.uppercase=1;
  unsigned char event[16]={0};event[8]=0x31;
  for(unsigned edge=0;edge<2;++edge){event[9]=(unsigned char)!edge;buttons_ui(event,0);assert(state.shift==(int)!edge);assert(!strcmp(text_buffer,"abcd_E#")&&state.cursor==4&&state.uppercase&&state.enabled&&FIELD(editor,0x2c0,int)==4);}

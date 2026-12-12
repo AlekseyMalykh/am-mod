@@ -28,8 +28,9 @@ int pr_init(struct piano_roll*p,struct pr_ops ops){
  p->plan.capacity=PR_MAX_EVENTS;pr_reset(p);return 1;
 }
 void pr_destroy(struct piano_roll*p){if(p){free(p->notes);free(p->clipboard);free(p->plan.removed);free(p->plan.added);memset(p,0,sizeof(*p));}}
-void pr_cancel(struct piano_roll*p){p->preview_valid=0;memset(p->preview_rows,0,sizeof(p->preview_rows));p->plan.removed_count=p->plan.added_count=0;p->plan.title=NULL;p->error[0]=0;}
+void pr_cancel(struct piano_roll*p){p->preview_valid=0;memset(p->preview_rows,0,sizeof(p->preview_rows));p->plan.removed_count=p->plan.added_count=0;p->plan.paste_length=0;p->plan.title=NULL;p->error[0]=0;}
 void pr_reset(struct piano_roll*p){
+ p->paste_extend=0;
  p->count=p->clip_count=p->pending_commit=p->selection_after_count=0;p->revision=0;p->length=1;p->cursor_tick=p->left=0;p->span=3840;
  p->cursor_row=p->top=p->layer=p->sound=p->range=0;p->rows_visible=6;p->row_height=19;p->zoom=2;p->grid=2;p->chop_count=128;
  p->layout_low=120;p->layout_high=135;p->follow=p->note_focus=0;p->focused=-1;
@@ -182,8 +183,15 @@ int pr_paste(struct piano_roll*p){
  if(p->count+p->clip_count>p->capacity)return fail(p,"Too many events for editor");
  pr_cancel(p);p->plan.title="Piano Roll Paste";p->plan.revision=p->revision;
  for(unsigned i=0;i<p->clip_count;++i){struct pr_note n=p->clipboard[i];
+  const int64_t limit=INT64_C(960)*128*64;
+  if(n.event.time<p->clip_tick||p->cursor_tick<0||p->cursor_tick>limit||n.event.time-p->clip_tick>limit-p->cursor_tick)return fail(p,"Paste exceeds editor capacity");
   int64_t t=p->cursor_tick+(n.event.time-p->clip_tick);
-  if(t<0||t>=p->length)return fail(p,"Paste exceeds sequence length");
+  if(t>=p->length&&!p->paste_extend)return fail(p,"Paste exceeds sequence length");
+  if(p->paste_extend){
+   int64_t gate=duration(&n.event);if(gate<1)gate=1;
+   if(t>=limit||gate>limit-t)return fail(p,"Paste exceeds editor capacity");
+   if(t+gate>p->length&&t+gate>p->plan.paste_length)p->plan.paste_length=t+gate;
+  }
   int row=p->rows[p->cursor_row]+pr_note_row(p,&n)-p->clip_row;
   if(p->layer==PR_PADS)n.sound=row;else {n.sound=p->sound;if(p->layer==PR_TUNE)n.tune=row-120;else n.slice=row+1;}
   if(n.sound<0||n.sound>127||n.tune< -120||n.tune>120||n.slice<0||n.slice>128||(p->layer==PR_CHOP&&n.slice>p->chop_count))return fail(p,"Paste exceeds row range");

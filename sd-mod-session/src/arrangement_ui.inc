@@ -1327,7 +1327,7 @@ static int arrange_button(unsigned code,int shifted){
      * same press below arms/punches it, without exposing a settings pane. */
     if(code==0x49){
         if(!shifted){
-            if(!arrange_menu&&!arrange_editing&&arrange_track_focus&&
+            if(!arrange_menu&&!arrange_editing&&
                (!sample_record_ui_arranging()||sample_record_ui_minimized())&&
                !rear_native_busy()&&!atomic_load(&arrange_midi_phase))return arrange_track_record_button(0);
             return 1;
@@ -1335,7 +1335,7 @@ static int arrange_button(unsigned code,int shifted){
         if(sample_record_ui_arranging()&&!sample_record_ui_minimized()){
             sample_record_ui_minimize(1);arrange_track_record_tick();repaint(screen);return 1;
         }
-        if(!arrange_menu&&!arrange_editing&&arrange_track_focus&&
+        if(!arrange_menu&&!arrange_editing&&
            !sample_record_ui_armed()&&!rear_native_busy()&&!atomic_load(&arrange_midi_phase)){
             struct pt_arr_track t;if(pt_arr_track_at((unsigned)arrange_row,&t))return arrange_track_record_button(1);
         }

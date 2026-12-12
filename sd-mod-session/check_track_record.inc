@@ -6,6 +6,10 @@ static void check_track_record(void){
  assert(arrange_create_track(1)&&pt_arr_track_at(2,&synth));assert(arrange_create_track(2)&&pt_arr_track_at(3,&audio));
  arrange_row=0;uint64_t before=pt_serial();press_record(0x49,0);
  assert(arrange_arm_midi==pads.id&&!arrange_arm_audio&&arrange_arm_owned&&sample_record_ui_minimized()&&!sample_record_ui_armed()&&sample_record_ui_pads_requested()&&pt_serial()==before);
+ /* The same stable row can be prepared from the block workspace. */
+ arrange_track_focus=0;press_record(0x49,0);assert(!arrange_arm_midi);
+ press_record(0x49,0);assert(arrange_arm_midi==pads.id&&sample_record_ui_pads_requested()&&pt_serial()==before);
+ arrange_track_record_paint(NULL,pads.id,0,40);assert(preview_ink==0xff181818u);
  /* Browse another row; the prepared destination still records the first row. */
  arrange_row=1;tick_record=0;arrange_play_forward_until=0;press_record(0x50,0);assert(sample_record_ui_armed());press_record(0x52,0);
  arrange_play_ready_at=0;arrange_play_tick();arrange_midi_tick();assert(atomic_load(&arrange_midi_phase)==2&&arrange_midi_track==pads.id&&arrange_midi_lane==0);
@@ -24,8 +28,12 @@ static void check_track_record(void){
  /* Physical audio keeps its explicit destination even when the row has audio. */
  uint64_t audio_clip;struct pt_arrangement a;assert(pt_arr_info(&a));struct pt_arr_audio_take take={.track=3,.pad=9,.sources=2,.tap=1,.rate=44100,.frames=44100,.start=0,.length=1920};strcpy(take.asset,"RecordInputs-test/Audio.wav");unsigned resolved[3];assert(pt_arr_add_audio(&take,1,pt_epoch(),a.revision,&audio_clip,resolved));
  arrange_record_retarget(0);sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==3);
- /* Only Shift opens settings; the same chord prepares the row on return. */
+ /* Workspace Shift opens settings bound to the selected stable row. */
+ arrange_track_focus=0;
  arrange_row=2;press_record(0x49,1);assert(!sample_record_ui_minimized()&&arrange_arm_setup==synth.id);press_record(0x49,1);arrange_tick();assert(!arrange_arm_setup&&sample_record_ui_minimized()&&arrange_arm_midi==synth.id);
+ assert(!sample_record_ui_pads_requested()&&sample_record_ui_midi_requested());
+ arrange_row=3;press_record(0x49,0);assert(!arrange_arm_audio);
+ press_record(0x49,0);assert(arrange_arm_audio==audio.id&&arrange_arm_midi==synth.id&&sample_record_ui_audio_requested());
  /* The minimized recorder must not steal a selected block's move gesture. */
  arrange_track_focus=0;arrange_row=3;arrange_selected=audio_clip;arrange_multi_count=0;arrange_tick();assert(!song_ui_arrange_repeat_enabled());
  unsigned char nr[16]={0};nr[8]=0x0b;nr[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(nr,0)&&arrange_nr_multi&&!arrange_editing);

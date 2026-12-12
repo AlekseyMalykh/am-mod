@@ -223,6 +223,13 @@ extern "C" int pt_commit(unsigned index,const pr_plan*plan){if(!plan||plan->remo
     std::vector<step_event>removed,added;if(plan->removed_count)removed.assign(plan->removed,plan->removed+plan->removed_count);if(plan->added_count)added.assign(plan->added,plan->added+plan->added_count);
     if(index>=l.entries.size())return Result::invalid;
     auto&p=l.entries[index].pattern;bool needs_routes=false;for(const auto&e:added){bool found=false;for(const auto&r:p.routes())if(r.source_note==e.data[32])found=true;if(!found)needs_routes=true;}
+    if(plan->paste_length){
+        if(plan->revision!=p.revision())return Result::stale;
+        if(plan->paste_length<=p.length()||plan->paste_length>INT64_C(960)*128*64||!plan->added_count||plan->removed_count)return Result::invalid;
+        Pattern value;auto result=Pattern::restore(p.id(),p.parent(),p.revision(),plan->paste_length,p.routes(),p.events(),getter(),value);
+        if(result!=Result::ok)return result;
+        p=std::move(value);
+    }
     if(needs_routes){std::vector<Route>routes;if(!pad_route_extension(p,routes))return Result::stale;Pattern value;auto result=Pattern::restore(p.id(),p.parent(),p.revision(),p.length(),routes,p.events(),getter(),value);if(result!=Result::ok)return result;p=std::move(value);}
     return l.edit(index,plan->revision,removed,added,getter());
 });}

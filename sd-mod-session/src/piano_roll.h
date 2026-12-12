@@ -16,6 +16,7 @@ struct pr_plan {
  unsigned removed_count,added_count,capacity;
  uint64_t revision;
  const char *title;
+ int64_t paste_length; /* Optional atomic growth of an independent pattern. */
 };
 struct pr_ops {
  void *user;
@@ -28,6 +29,7 @@ struct piano_roll {
  struct pr_note *notes,*clipboard;
  unsigned count,clip_count,capacity;
  unsigned pending_commit,selection_after_count;
+ unsigned paste_extend; /* Independent Store patterns only; native Seq stays bounded. */
  uint64_t revision;
  int64_t length,cursor_tick,left,span,clip_tick;
  int cursor_row,top,rows_visible,layer,sound,grid,zoom,row_height,range,chop_count;
