@@ -103,6 +103,9 @@ static int sample_synth_input(void){
 #endif
 #ifdef MPC_STARTUP_SPLASH
 #include "startup_splash.h"
+#ifdef MPC_STARTUP_METRICS
+#include "startup_metrics.h"
+#endif
 #ifdef MPC_EARLY_STARTUP
 #include "startup_project.h"
 #endif
@@ -1586,6 +1589,9 @@ static void tick(void *unused)
 {
     (void)unused;
     if (!on_ui()) { atomic_store(&requested_pads,0); atomic_store(&input_fault,1); return; }
+#ifdef MPC_STARTUP_METRICS
+    am_startup_metrics_flush();
+#endif
 #ifdef PHONE_T4_MUTATION_TRACE
     am_t4_trace_dump(base);
 #endif
@@ -1918,6 +1924,10 @@ static void music_sample_paint(void *p,void *g)
 #endif
 #ifdef MPC_STARTUP_SPLASH
     if(workflow_startup_loading())startup_splash_draw(base,g);
+#ifdef MPC_STARTUP_METRICS
+    am_startup_mark(AM_START_PAINT);
+    if(!workflow_startup_loading())am_startup_mark(AM_START_UI_READY);
+#endif
 #endif
 #ifdef MPC_POWER_BUTTON
     power_control_paint(p,g);
@@ -1929,6 +1939,10 @@ static void music_project_paint(void *p,void *g)
     if (!ui_known) { ui_thread=pthread_self(); ui_known=1; }
     if (!on_ui()) return;
     music_ui_project(p,g);
+#ifdef MPC_STARTUP_METRICS
+    am_startup_mark(AM_START_PAINT);
+    if(!workflow_startup_loading())am_startup_mark(AM_START_UI_READY);
+#endif
 #ifdef MPC_POWER_BUTTON
     power_control_paint(p,g);
 #endif

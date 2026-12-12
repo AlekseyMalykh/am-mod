@@ -2,6 +2,9 @@
  * loader still owns sample staging, events, effects, errors and Temp-Project
  * autosave. No project bytes or persistent preferences are rewritten here. */
 #include "startup_project.h"
+#ifdef MPC_STARTUP_METRICS
+#include "startup_metrics.h"
+#endif
 #include "internal_storage.h"
 extern "C" int internal_storage_project_path(const char*) __attribute__((weak));
 extern "C" int internal_storage_enabled(void) __attribute__((weak));
@@ -351,6 +354,9 @@ extern "C" void startup_project_ready(void){
  unsigned waiting=1;
  if(phase.compare_exchange_strong(waiting,3))std::fprintf(stderr,"STARTUP_PROJECT NATIVE_NEW_PROJECT_READY no_extra_load\n");
  if(phase.load()==3&&!workspace_checked.exchange(true))prepare_workspace();
+#ifdef MPC_STARTUP_METRICS
+ if(phase.load()==3)am_startup_mark(AM_START_PROJECT);
+#endif
 }
 extern "C" void startup_project_changed(void){
  /* Screen action is synchronous on the UI owner; also verify once when its

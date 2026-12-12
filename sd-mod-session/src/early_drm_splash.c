@@ -28,7 +28,8 @@
 #define STOP EARLY_DRM_ROOT "/boot-splash-stop"
 struct screen {int fd;uint32_t handle,fb,crtc,connector,pitch;uint64_t size;void*map;struct drm_mode_modeinfo mode;};
 static volatile sig_atomic_t stopping;
-static void stop(int sig){(void)sig;stopping=1;}
+static volatile sig_atomic_t signal_sender,signal_number;
+static void stop(int sig,siginfo_t*info,void*context){(void)context;signal_number=sig;signal_sender=info?info->si_pid:0;stopping=1;}
 static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static int failed(const char*stage){fprintf(stderr,"EARLY_DRM FAILED stage=%s errno=%d\n",stage,errno);return 0;}
 static int choose(struct screen*s){
@@ -119,7 +120,7 @@ static int ready(const struct screen*s){
 int main(int argc,char**argv){
  if(argc!=4||strcmp(argv[1],"--hold")||strcmp(argv[2],READY)||strcmp(argv[3],STOP))return 2;
  struct stat root;if(lstat(EARLY_DRM_ROOT,&root)||!S_ISDIR(root.st_mode)||S_ISLNK(root.st_mode)||root.st_uid)return 1;
- setbuf(stderr,NULL);struct sigaction action={.sa_handler=stop};sigemptyset(&action.sa_mask);sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);
+ setbuf(stderr,NULL);struct sigaction action={.sa_sigaction=stop,.sa_flags=SA_SIGINFO};sigemptyset(&action.sa_mask);sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);
  struct screen s={.fd=-1};if(!show(&s)||!ready(&s)){cleanup(&s);return 1;}
  uint64_t shown_since=now_ms(),deadline=shown_since+120000;const char*reason="timeout";
  while(now_ms()<deadline){
@@ -128,5 +129,5 @@ int main(int argc,char**argv){
   if(!ioctl(s.fd,DRM_IOCTL_MODE_GETCRTC,&current)&&current.mode_valid&&current.fb_id&&current.fb_id!=s.fb){reason="native_frame_took_over";break;}
   struct timespec pause={.tv_nsec=100000000};while(nanosleep(&pause,&pause)&&errno==EINTR&&!stopping){}
  }
- fprintf(stderr,"EARLY_DRM RELEASE reason=%s shown_ms=%llu\n",reason,(unsigned long long)(now_ms()-shown_since));cleanup(&s);return 0;
+ fprintf(stderr,"EARLY_DRM RELEASE reason=%s shown_ms=%llu mono_ms=%llu signal=%d sender_pid=%d\n",reason,(unsigned long long)(now_ms()-shown_since),(unsigned long long)now_ms(),(int)signal_number,(int)signal_sender);cleanup(&s);return 0;
 }

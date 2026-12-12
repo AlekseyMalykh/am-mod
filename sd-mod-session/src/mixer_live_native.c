@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
 #include "mixer_live.h"
+#ifdef MPC_STARTUP_METRICS
+#include "startup_metrics.h"
+#endif
 #ifdef MPC_SAMPLE_LIVE_TUNER
 #include "sample_live_tuner.h"
 #endif
@@ -578,6 +581,9 @@ finished:
 #endif
 #ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
     am_sampler_render_leave(sampler_previous_context);
+#endif
+#ifdef MPC_STARTUP_METRICS
+    if(clock_scope&&!previous_scope&&n&&clock_rate>0)am_startup_mark(AM_START_AUDIO);
 #endif
     clock_scope=previous_scope;clock_epoch=previous_epoch;clock_rate=previous_rate;
     block_kit=previous_kit;block_kits=previous_kits;

@@ -23,11 +23,14 @@ def main():
     p.add_argument('--release', type=Path, required=True)
     p.add_argument('--stock', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--version', choices=['r32e1-ui1', 'r32e1-ui2'], default='r32e1-ui1')
+    p.add_argument('--version', choices=['r32e1-ui1', 'r32e1-ui2', 'r32e1-start1'], default='r32e1-ui1')
     a = p.parse_args()
     changed = CHANGED + (['src/arrange_midi_ui.inc', 'src/arrange_track_record.inc',
                           'src/pattern_tools.h', 'src/sample_record_ui.c',
-                          'src/sample_record_ui.h'] if a.version == 'r32e1-ui2' else [])
+                          'src/sample_record_ui.h'] if a.version in ('r32e1-ui2', 'r32e1-start1') else [])
+    if a.version == 'r32e1-start1':
+        changed += ['src/mixer_live_native.c', 'src/startup_project.cc',
+                    'src/startup_metrics.c', 'src/startup_metrics.h']
     assert sha(a.release.read_bytes()) == '584a7e84726e43fd81a616544726af1773bc395f28a89758bfd7e1a0b9d80f48'
     stock = a.stock.read_bytes()
     assert sha(stock) == 'b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
@@ -59,7 +62,8 @@ def main():
         bridges = z.read(prefix + 'phone-code.bin')
     changes = {}
     for n in changed:
-        before, after = (source / n).read_bytes(), (ROOT / 'sd-mod-session' / n).read_bytes()
+        before = (source / n).read_bytes() if (source / n).exists() else b''
+        after = (ROOT / 'sd-mod-session' / n).read_bytes()
         assert before != after, n
         changes[n] = dict(before=sha(before), after=sha(after))
         (source / n).write_bytes(after)
@@ -87,6 +91,9 @@ def main():
     flags = list(envelope['compiler_flags'])
     flags[flags.index('-DAM_MOD_VERSION="r32e1"')] = '-DAM_MOD_VERSION="' + a.version + '"'
     linked = envelope['linked_sources']
+    if a.version == 'r32e1-start1':
+        flags.append('-DMPC_STARTUP_METRICS=1')
+        linked.append('src/startup_metrics.c')
     digests = {n: sha((source / n).read_bytes()) for n in linked + changed}
     objects = []
     for i, n in enumerate(linked):
