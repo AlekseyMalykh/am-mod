@@ -133,6 +133,7 @@ int pt_arr_record_into(uint64_t clip,int64_t start,int64_t end,const struct step
 int pt_arr_record_bundle(unsigned lane,int64_t start,int64_t length,const struct step_event*,unsigned,
  const char*program,unsigned carrier,const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first,unsigned resolved[3]);
 int pt_arr_record_bundle_setup(unsigned,int64_t,int64_t,const struct step_event*,unsigned,const char*,unsigned,const struct pt_track_instrument*,const struct pt_arr_audio_take*,unsigned,uint64_t,uint64_t,uint64_t*,unsigned[3]);
+int pt_arr_record_pads_bundle(unsigned,int64_t,int64_t,const struct step_event*,unsigned,const char*,const int[128],const struct pt_arr_audio_take*,unsigned,uint64_t,uint64_t,uint64_t*,unsigned[3]);
 int pt_arr_variation(uint64_t clip);
 int pt_arr_edit_clip(uint64_t clip,uint64_t track,int64_t start,int64_t length,uint64_t expected_revision);
 int pt_pattern_assigned(unsigned index);

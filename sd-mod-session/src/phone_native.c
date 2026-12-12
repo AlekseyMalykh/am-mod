@@ -3455,7 +3455,7 @@ static int step_question_to_native(void *event,unsigned route)
         forward_buttons(event);return 1;
     }
     if(atomic_load(&step_question_pairs)&bit)return 1;
-    if(atomic_load(&naming_active)||(!(route&4u)&&!step_native_active()))return 0;
+    if(atomic_load(&naming_active)||(!(route&4u)&&!step_native_active()&&!atomic_load(&step_confirm_waiting)))return 0;
     /* UI owner only. Erase+pad in Events posts a native QuestionScreen.
      * Its buttons take priority even after the shortcut's 350 ms window. */
     void *question=FN(0x10f87a0,void*(*)(int))(0);
@@ -3468,13 +3468,19 @@ static int step_question_to_native(void *event,unsigned route)
 static void step_confirm_tick(void)
 {
     if(!atomic_load(&step_confirm_waiting))return;
-    if(step_confirm_deferred&&FN(0x10f87a0,void*(*)(int))(0)){
+    void *question=FN(0x10f87a0,void*(*)(int))(0);
+    if(step_confirm_deferred&&question){
         unsigned released=step_confirm_deferred==2;
         step_confirm_deferred=0;
         atomic_store(&step_confirm_waiting,0);
         atomic_store(&step_confirm_forwarded,!released);
         forward_buttons(step_confirm_event);
         if(released){step_confirm_event[9]=0;forward_buttons(step_confirm_event);}
+    }else if(question&&FIELD(question,0,uintptr_t)==base+0x6e1fe48&&!atomic_load(&naming_active)){
+        /* Erase+pad's actual QuestionScreen is now the owner, even when it
+         * blocks the Events parent and clears Step's active/ticket flags.
+         * The short deadline bounds waiting for creation, not user choice. */
+        return;
     }else if(now_ms()>=step_confirm_deadline){
         step_confirm_deferred=0;
         atomic_store(&step_confirm_waiting,0);

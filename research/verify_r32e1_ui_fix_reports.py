@@ -1,17 +1,36 @@
-"""Validate completed UI1 checks against current sources and the full library."""
+"""Validate completed UI candidate checks against current sources and library."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 src = root / 'sd-mod-session'
-out = root / 'out/starting-stepedit-diagnostics'
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('--build', type=Path, default=root / 'out/r32e1-ui1')
+p.add_argument('--output', type=Path, default=root / 'out/starting-stepedit-diagnostics')
+p.add_argument('--naming-log', type=Path)
+p.add_argument('--pattern-log', type=Path)
+p.add_argument('--step-log', type=Path)
+a = p.parse_args()
+out = a.output
+out.mkdir(parents=True, exist_ok=True)
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
-build = root / 'out/r32e1-ui1'
+build = a.build
 full = json.loads((build / 'verification.json').read_text())
 assert full['passed'] and full['full_preload_constructor']
 assert sha(build / 'phone-input.so') == full['library_sha256']
 newline_differences = {}
+# Included headers and .inc files matter just as much as linked translation units.
+production_sources = {}
+for compiled in sorted((build / 'source/sd-mod-session/src').rglob('*')):
+    if not compiled.is_file():
+        continue
+    n = compiled.relative_to(build / 'source/sd-mod-session').as_posix()
+    current = src / n
+    assert current.is_file(), n
+    assert current.read_bytes().replace(b'\r\n', b'\n') == compiled.read_bytes().replace(b'\r\n', b'\n'), n
+    production_sources[n] = sha(current)
 for n, h in full['sources_sha256'].items():
     compiled = build / 'source/sd-mod-session' / n
     assert sha(compiled) == h, n
@@ -25,16 +44,27 @@ for suite in ('arrange-record-ui', 'mixer-fx-policy', 'transport-strip', 'piano-
     report = src / 'build' / suite / 'verification.json'
     data = json.loads(report.read_text())
     assert data['passed'] and data['checks'], suite
+    if suite == 'pattern-tools':
+        assert {'host', 'host-asan', 'arm', 'arm-ubsan', 'ui', 'ui-ubsan',
+                'pattern-rgb', 'pattern-rgb-ubsan'} <= set(data['checks'])
     for n, h in data['sources_sha256'].items():
         assert sha(src / n) == h, (suite, n)
     checks[suite] = dict(passed=True, checks=data['checks'], report_sha256=sha(report))
-naming = out / 'naming-final.log'
+naming = a.naming_log or out / 'naming-final.log'
 assert 'PASS production naming Shift down/up' in naming.read_text()
-assert 'PASS short-pattern paste UI:' in (out / 'pattern-final.log').read_text()
-assert 'PASS Events Erase+pad QuestionScreen:' in (out / 'step-final.log').read_text()
+assert 'PASS short-pattern paste UI:' in (a.pattern_log or out / 'pattern-final.log').read_text()
+assert 'PASS Events Erase+pad QuestionScreen:' in (a.step_log or out / 'step-final.log').read_text()
+if full['version'] == 'r32e1-ui2':
+    for mode in ('arm', 'arm-ubsan'):
+        log = (src / 'build/arrange-record-ui' / (mode + '.log')).read_text()
+        assert 'PASS parallel per-track sources:' in log, mode
+    for mode in ('host', 'host-asan', 'arm', 'arm-ubsan'):
+        log = (src / 'build/pattern-tools' / (mode + '.log')).read_text()
+        assert 'PASS Pads+two-input bundle Store:' in log, mode
 checks['naming-arm-ubsan'] = dict(passed=True, log_sha256=sha(naming),
     sources_sha256={n: sha(src / n) for n in ('check_naming_shift.c', 'src/phone_native.c', 'src/phone_input.c')})
-result = dict(passed=True, library_sha256=full['library_sha256'], checks=checks,
+result = dict(passed=True, version=full['version'], library_sha256=full['library_sha256'], checks=checks,
+              production_sources_sha256=production_sources,
               release_archive_crlf_differences=newline_differences,
               full_preload_constructor=True, hardware_tested=False, installed=False,
               count_in_cause='User confirmed USB source selected while playing Synth; selecting Synth starts recording')

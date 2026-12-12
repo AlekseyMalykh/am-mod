@@ -86,7 +86,6 @@ static int arrange_midi_start(int64_t from){
  if(arrange_midi_mode&&sample_record_ui_audio_requested()){if(arrange_midi_mode==3){say("Loop MIDI + audio is not enabled yet");return 0;}arrange_midi_mode=0;}
  arrange_midi_pads=sample_record_ui_pads_requested();
  if(arrange_midi_pads){
-  if(sample_record_ui_audio_requested()){say("Pads MIDI: disable audio input rows first");return 0;}
   if(!pt_arr_info(&a)||a.read_only||!workflow_pads_record_prepare||!workflow_pads_record_prepare(arrange_midi_binding.program_key,sizeof arrange_midi_binding.program_key,arrange_midi_pad_notes)){say("Pads program unavailable");return 0;}
  }else if(!pt_arr_info(&a)||a.read_only||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0||
     !am_synth_archive_snapshot||!am_synth_archive_snapshot(&arrange_midi_binding,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN){say("Synth MIDI binding unavailable");return 0;}
@@ -235,7 +234,8 @@ static int arrange_joint_complete(const struct sample_record_take_info*info,cons
  for(unsigned i=0;i<info->count;++i){takes[i].track=tracks[i];takes[i].pad=info->pads[i];takes[i].sources=info->sources[i];takes[i].tap=info->tap;takes[i].rate=info->rate;takes[i].frames=info->frames;takes[i].start=arrange_record_from+info->start;takes[i].length=info->end-info->start;snprintf(takes[i].asset,sizeof takes[i].asset,"%s",info->assets[i]);}
  unsigned notes=arrange_midi_pending?arrange_midi.count:0;arrange_midi_pending=0;uint64_t first=0;unsigned resolved[3];
  int64_t length=arrange_midi.last-arrange_midi.from;if(length<1)length=1;pt_expect_epoch(arrange_record_epoch);
- int ok=pt_arr_record_bundle_setup(arrange_midi_lane,arrange_midi.from,length,arrange_midi.events,notes,arrange_midi_binding.program_key,arrange_midi_binding.carrier,&arrange_midi_instrument,
+ int ok=arrange_midi_pads?pt_arr_record_pads_bundle(arrange_midi_lane,arrange_midi.from,length,arrange_midi.events,notes,arrange_midi_binding.program_key,arrange_midi_pad_notes,
+  takes,info->count,arrange_record_epoch,arrange_midi_revision,&first,resolved):pt_arr_record_bundle_setup(arrange_midi_lane,arrange_midi.from,length,arrange_midi.events,notes,arrange_midi_binding.program_key,arrange_midi_binding.carrier,&arrange_midi_instrument,
   takes,info->count,arrange_record_epoch,arrange_midi_revision,&first,resolved);
  if(ok){struct pt_arrangement a;sample_record_ui_arrange_committed(resolved,info->count);arrange_selected=first;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);say(notes?"Audio + MIDI saved; save project":"Audio saved; no valid MIDI notes");}
  else{say(pt_error()[0]?pt_error():"Take not added; WAV pads retained");report("ARRANGE_JOINT commit refused; WAV pads retained");}

@@ -1,9 +1,13 @@
+static unsigned own_distinct_sources;
 static void own_audio_feed(unsigned first,unsigned count){
  static const struct am_arrange_tempo_segment tempo={0,0,120,0};float l[128],r[128];
  for(unsigned at=first;at<first+count;){unsigned frames=first+count-at;if(frames>128)frames=128;
   for(unsigned n=0;n<frames;++n){l[n]=.2f;r[n]=-.1f;}
   if(sample_record_audio_begin(frames,44100)){
-   for(unsigned row=0;row<3;++row)if(captured.row[row].enabled)sample_record_audio_source(captured.row[row].source,captured.tap,l,r,1,1);
+   for(unsigned row=0;row<3;++row)if(captured.row[row].enabled){
+    if(own_distinct_sources)for(unsigned n=0;n<frames;++n)l[n]=r[n]=.25f*row;
+    sample_record_audio_source(captured.row[row].source,captured.tap,l,r,1,1);
+   }
    struct am_arrange_capture_span s={0};s.epoch=pt_epoch();s.frame=at;s.frames=frames;s.rate=44100;s.looping=captured.loop_count!=0;s.from=own_record_start_tick;s.to=s.looping?own_record_to:15360;
    s.begin_seconds=s.from/1920.L;s.end_seconds=s.to/1920.L;s.tempo=(struct am_arrange_tempo_prepared){&tempo,1};
    sample_record_audio_timeline(&s);sample_record_audio_commit(1,0,-1);

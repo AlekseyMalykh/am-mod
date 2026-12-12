@@ -1291,6 +1291,13 @@ static int arrange_button(unsigned code,int shifted){
         arrange_track_focus^=1u;arrange_selected=0;arrange_range=arrange_multi_count=arrange_data_held=0;
         say(arrange_track_focus?"Tracks: DATA selects / K1 Level / K2 Pan / K3 Out":"Blocks: DATA moves time / B1: Tracks");repaint(screen);return 1;
     }
+    if(arrange_menu==18){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(code==B1||code==B2||code==0x51){arrange_arm_setup=0;arrange_source_apply=0;arrange_menu=0;if(code==B2)sample_record_ui_minimize(0);}
+        else if(code==B3||code==0x6f||(code==0x49&&shifted)){arrange_source_apply=1;arrange_track_record_tick();}
+#endif
+        repaint(screen);return 1;
+    }
     if(arrange_menu==17){
         if(code==B1||code==B2)arrange_menu=1;
         else if(code==B3||code==0x6f){
@@ -1610,6 +1617,13 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
 #endif
     if(arrange_track_focus)lane_tracks+=3;
     int delta=value>64?(int)value-128:value==64?0:(int)value;
+    if(arrange_menu==18){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(cc==DATA_ENCODER)arrange_source_pick=(unsigned)arrange_clamp((int)arrange_source_pick+delta,0,10);
+        else if(cc==K1||cc==0x14)arrange_source_pick=(unsigned)ui_list_fader(value,10);
+#endif
+        repaint(screen);return 1;
+    }
     if(arrange_menu==17){
         if(cc==DATA_ENCODER)arrange_length_draft+=(int64_t)delta*3840*(shifted?4:1);
         else if(cc==K1)arrange_length_draft=(1+(int64_t)value*2047/127)*3840;
@@ -1762,9 +1776,9 @@ static void arrange_paint(void*g){
     char track_solo_label[20]="Solo";if(arrange_track_focus&&!arrange_menu&&!arrange_editing&&!arrange_loop_edit){struct pt_arr_track t;if(atomic_load(&export_shift))snprintf(track_solo_label,sizeof track_solo_label,"Unsolo all");else if(pt_arr_track_at((unsigned)arrange_row,&t)&&t.solo)snprintf(track_solo_label,sizeof track_solo_label,"Solo On");}
     text(g,
     arrange_track_focus&&!arrange_menu&&!arrange_editing&&!arrange_loop_edit?track_solo_label:
-    arrange_loop_edit?"Selection":arrange_menu==11?"Actions":arrange_menu>=12?"":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
+    arrange_menu==18?"Recorder":arrange_loop_edit?"Selection":arrange_menu==11?"Actions":arrange_menu>=12?"":arrange_menu==7?"Delete":arrange_editing?"":arrange_menu?"Close":atomic_load(&export_shift)?(arrange_range?"Range On":"Range"):arrange_follow?"Follow On":"Follow Off",107,4,106,25,13);colour(g,0xffffc247u);text(g,
     arrange_loop_edit||arrange_menu==17?"Apply":arrange_menu==13?"Delete one":arrange_menu==14?(arrange_library_cleanup_all?"Delete all":"Clean"):arrange_menu==16?"Import":arrange_menu==11&&(unsigned)arrange_pick<pt_count()?"Insert copy":arrange_menu==7||arrange_menu==10?"Save":arrange_editing?"Apply":arrange_menu==3||arrange_menu==6?"Delete":arrange_menu?"Choose":atomic_load(&export_shift)?"New block":"Actions",214,4,106,25,13);(void)have_under;
-    text_at(g,arrange_menu==17?"Arrange / Song length":arrange_menu==12?"Library actions":arrange_menu==13?"Delete selected pattern":arrange_menu==14?(arrange_library_cleanup_all?"Delete all unused":"Clean working patterns"):arrange_menu>=11?"Pattern library":arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?(arrange_instrument_clip?"Block Synth":"Record source"):arrange_menu==9?(arrange_instrument_clip?"Block instrument":"Record source"):arrange_menu==7?(arrange_name_kind==3?"Save block to library":arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
+    text_at(g,arrange_menu==18?"Track / Record source":arrange_menu==17?"Arrange / Song length":arrange_menu==12?"Library actions":arrange_menu==13?"Delete selected pattern":arrange_menu==14?(arrange_library_cleanup_all?"Delete all unused":"Clean working patterns"):arrange_menu>=11?"Pattern library":arrange_menu==1?"Arrange / Actions":arrange_menu==2?"Insert pattern":arrange_menu==4?"New block":arrange_menu==5?"Add sequence":arrange_menu==6?"Delete track":arrange_menu==10?(arrange_instrument_clip?"Block Synth":"Record source"):arrange_menu==9?(arrange_instrument_clip?"Block instrument":"Record source"):arrange_menu==7?(arrange_name_kind==3?"Save block to library":arrange_name_kind==1?"Rename pattern":"Rename track"):a.read_only?"Arrange / read only":"Arrange",6,31,arrange_menu?236:170,16,12,0x21);
     if(!arrange_menu){ /* 5i: playhead (or cursor) position and tempo in the title row */
         int64_t at=arrange_cursor;if(arrange_play_state==2&&arrange_transport_backend.clock){unsigned run=0;int64_t tick=arrange_transport_clock(NULL,&run);if(run&&a.length>0)at=arrange_song_tick(tick)%a.length;}
         char pos[24],info[48];arrange_bbt(at,pos,sizeof pos);float bpm=0;
@@ -1774,6 +1788,13 @@ static void arrange_paint(void*g){
         colour(g,0xffaaaaaau);text(g,"Song length",8,61,304,22,15);
         snprintf(length,sizeof length,"%.2f bars",arrange_length_draft/3840.);colour(g,0xffffc247u);text(g,length,8,94,304,36,26);
         snprintf(length,sizeof length,"Minimum: %lld bars (keeps all blocks)",(long long)((arrange_length_min+3839)/3840));colour(g,0xffaaaaaau);text(g,length,8,141,304,22,12);
+    }
+    else if(arrange_menu==18){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        unsigned first=(unsigned)ui_list_first((int)arrange_source_pick,11,6);
+        for(unsigned i=first;i<first+6&&i<11;++i){int y=57+(int)(i-first)*23;colour(g,i==arrange_source_pick?0xff344657u:0xff181b20u);rect(g,6,y,308,22);colour(g,i==arrange_source_pick?0xffffc247u:0xffffffffu);text_at(g,arrange_source_names[i],12,y,296,22,12,0x21);}
+        colour(g,0xffffc247u);rect(g,313,57+(int)arrange_source_pick*13,2,6);
+#endif
     }
     else if(arrange_menu>=11){arrange_library_paint(g);}
     else if(arrange_menu==7){char view[160];phone_view(&arrange_name,22,view,sizeof view);

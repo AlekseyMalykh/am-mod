@@ -30,7 +30,7 @@ static void check_track_record(void){
  arrange_record_retarget(0);sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==3);
  /* Workspace Shift opens settings bound to the selected stable row. */
  arrange_track_focus=0;
- arrange_row=2;press_record(0x49,1);assert(!sample_record_ui_minimized()&&arrange_arm_setup==synth.id);press_record(0x49,1);arrange_tick();assert(!arrange_arm_setup&&sample_record_ui_minimized()&&arrange_arm_midi==synth.id);
+ arrange_row=2;press_record(0x49,1);assert(arrange_menu==18&&sample_record_ui_minimized()&&arrange_arm_setup==synth.id);press_record(0x49,1);arrange_tick();assert(!arrange_menu&&!arrange_arm_setup&&sample_record_ui_minimized()&&arrange_arm_midi==synth.id);
  assert(!sample_record_ui_pads_requested()&&sample_record_ui_midi_requested());
  arrange_row=3;press_record(0x49,0);assert(!arrange_arm_audio);
  press_record(0x49,0);assert(arrange_arm_audio==audio.id&&arrange_arm_midi==synth.id&&sample_record_ui_audio_requested());

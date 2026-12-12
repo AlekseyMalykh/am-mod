@@ -147,6 +147,7 @@ static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_c
 #include "check_audio_over_midi.inc"
 #include "check_own_record.inc"
 #include "check_own_audio_loop.inc"
+#include "check_parallel_tracks.inc"
 #include "check_tempo_ui.inc"
 int main(int argc,char**argv){
  record_count_in_set(0);record_count_in_arrange_set(0); /* fixtures start without Count-in; Arrange default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
@@ -174,7 +175,7 @@ int main(int argc,char**argv){
  press_record(0x50,0);wait_state(SAMPLE_RECORD_READY);complete_record=1;arrange_tick();assert(pt_arr_clip_by_id(arrange_selected,&c)&&c.start==arrange_play_from+2880&&c.length>0);
  puts("PASS Audio punch/re-arm: Play continues, input PPQ resets to zero, two resumed WAVs use current song tick and retain nonzero playback origin");
  tr=2;arrange_play_tick();assert(!arrange_play_state);
- press_record(0x49,1);assert(!sample_record_ui_minimized());press_record(B1,0);arrange_tick();assert(!sample_record_ui_arranging()&&!sample_record_ui_active());
+ press_record(0x49,1);assert(arrange_menu==18);press_record(B2,0);assert(!arrange_menu&&!sample_record_ui_minimized());press_record(B1,0);arrange_tick();assert(!sample_record_ui_arranging()&&!sample_record_ui_active());
  assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
  puts("PASS Arrange record LEDs: idle Sample/Seq Rec off, open/minimized recorder indicator, closed recorder clears LEDs, Piano Roll and other screens retain ownership");
  arrange_selected=c.id;arrange_row=1;arrange_cursor=c.start;arrange_edit_pattern();assert(arrange_editing&&arrange_draft.audio);arrange_control(0x11,64,0);assert(arrange_draft.offset>0);press_record(B3,0);assert(!arrange_editing&&pt_arr_clip_by_id(c.id,&c)&&c.offset>0&&c.length<c.audio_ticks);assert(pt_history(-1));
@@ -332,5 +333,5 @@ int main(int argc,char**argv){
  atomic_store(&shown,1);arrange_play_forward_until=0;assert(arrange_button(0x52,0)&&arrange_switch_kind==2&&tr==2&&!arrange_play_state);arrange_global_tick();assert(arrange_play_state==1&&!arrange_switch_kind);arrange_play_stop(0);tr=2;
  puts("PASS transport ownership across Sample/Seq: exit keeps Arrange, Stop ends it, Play waits for drain before native start, returning Arrange stops green first");
  puts("PASS independent Stop input owner with recorder closed, paired release, own UI frame repaint/clock while native stopped; MIDI Stop beats block editor and saves before stopping transport");
- check_own_record();check_own_audio_loop();assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
+ check_own_record();check_own_audio_loop();check_parallel_tracks();assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

@@ -335,5 +335,6 @@ int main(){
 #include "check_overdub_store.inc"
 #include "check_pattern_capacity.inc"
 #include "check_pattern_manager.inc"
+#include "check_parallel_bundle.inc"
 return 0;
 }

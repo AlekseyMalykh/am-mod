@@ -463,7 +463,6 @@ int sample_record_ui_track_setup(unsigned source,unsigned midi_lane,unsigned aud
  static unsigned input_rows=1;
  unsigned enabled=(config.row[1].enabled?1u:0u)|(config.row[2].enabled?2u:0u);
  if(enabled)input_rows=enabled;
- if(source==0&&midi_lane<32&&audio_lane<32){hint("Pads MIDI + audio is not enabled yet");return 0;}
  if(source<2&&midi_lane<32&&!arrange_source_set(source))return 0;
  config.row[0].enabled=source<2&&midi_lane<32;
  config.row[1].enabled=audio_lane<32&&(input_rows&1u);
@@ -473,6 +472,31 @@ int sample_record_ui_track_setup(unsigned source,unsigned midi_lane,unsigned aud
  if(audio_lane<32)arrange_tracks[1]=arrange_tracks[2]=audio_lane;
  setting_edit=0;settings=routes=0;row=0;suggestions_needed=1;
  return 1;
+}
+int sample_record_ui_track_routes(unsigned source,unsigned midi_lane,const unsigned audio_lanes[3],int input_source){
+ if(!audio_lanes||source>2||midi_lane>32||!sample_record_ui_arranging()||busy()||!ready)return -1;
+ for(unsigned i=0;i<3;++i)if(audio_lanes[i]>32)return -1;
+ if(midi_lane<32&&audio_lanes[0]<32){hint("MIDI and Synth Audio share one capture source");return -1;}
+ if(pending)return 0;
+ int physical=audio_lanes[1]<32||audio_lanes[2]<32;
+ if(physical&&input_source!=0&&input_source!=1&&input_source!=5)return -1;
+ if(physical&&rear_native_source()!=input_source){
+  if(!rear_native_source_set(input_source)){hint("Input source unavailable");return -1;}
+  hint("Selecting input source...");return 0;
+ }
+ int split=physical&&!(audio_lanes[1]<32&&audio_lanes[1]==audio_lanes[2]);
+ if(physical&&split!=(mix.source_split!=0)){
+  if(!sample_record_mix_set(0,3,split?1.f:0.f)){hint("Input split unavailable");return -1;}
+  hint("Applying separate L/R inputs...");return 0;
+ }
+ if(midi_lane<32){if(source>1||!arrange_source_set(source))return -1;}
+ else if(audio_lanes[0]<32){if(!arrange_source_set(2))return -1;}
+ config.row[0].enabled=midi_lane<32||audio_lanes[0]<32;
+ config.row[1].enabled=audio_lanes[1]<32;config.row[2].enabled=split&&audio_lanes[2]<32;
+ if(midi_lane<32)arrange_tracks[0]=midi_lane;
+ else if(audio_lanes[0]<32)arrange_tracks[0]=audio_lanes[0];
+ for(unsigned i=1;i<3;++i)if(audio_lanes[i]<32)arrange_tracks[i]=audio_lanes[i];
+ setting_edit=0;settings=routes=0;row=0;suggestions_needed=1;return 1;
 }
 int sample_record_ui_reserved(uint64_t mask[2]){
  if(!mask)return 0;

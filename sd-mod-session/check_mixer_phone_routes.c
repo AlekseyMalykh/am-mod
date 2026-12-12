@@ -225,6 +225,24 @@ int main(void)
     }
     assert(question_edges==3&&stock_down[0x0e]==queued_down+1&&stock_up[0x0e]==queued_up+1);
     fixture_step_active=0;fixture_step_owned=~0u;
+    /* A real QuestionScreen blocks its Events parent: Step active/route
+     * disappear before the user presses B3, often long after 350 ms. */
+    modal_open=1;modal_vptr=base+0x6e1fe48;
+    for(unsigned code=0x0c;code<=0x0e;code+=2){
+        atomic_store(&step_confirm_waiting,1);step_confirm_deadline=now_ms();
+        step_confirm_tick();assert(atomic_load(&step_confirm_waiting));
+        unsigned downs=stock_down[code],ups=stock_up[code];
+        button(code,1);button(code,0);
+        assert(stock_down[code]==downs&&stock_up[code]==ups);
+        unsigned edges=0;
+        while(phone_events_pop(&question_event)){
+            assert(question_event.kind==PHONE_BUTTON&&step_question_to_native(question_event.native,0));++edges;
+        }
+        assert(edges==2&&stock_down[code]==downs+1&&stock_up[code]==ups+1);
+        assert(!atomic_load(&step_confirm_waiting)&&!atomic_load(&step_question_pairs));
+    }
+    atomic_store(&step_confirm_waiting,1);step_confirm_deadline=now_ms();
+    modal_open=0;step_confirm_tick();assert(!atomic_load(&step_confirm_waiting));
     modal_open=0;
     stock_down[0x0c]=b1_down_before;stock_up[0x0c]=b1_up_before;
     stock_down[0x0e]=b3_down_before;stock_up[0x0e]=b3_up_before;

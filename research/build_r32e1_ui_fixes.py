@@ -23,7 +23,11 @@ def main():
     p.add_argument('--release', type=Path, required=True)
     p.add_argument('--stock', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--version', choices=['r32e1-ui1', 'r32e1-ui2'], default='r32e1-ui1')
     a = p.parse_args()
+    changed = CHANGED + (['src/arrange_midi_ui.inc', 'src/arrange_track_record.inc',
+                          'src/pattern_tools.h', 'src/sample_record_ui.c',
+                          'src/sample_record_ui.h'] if a.version == 'r32e1-ui2' else [])
     assert sha(a.release.read_bytes()) == '584a7e84726e43fd81a616544726af1773bc395f28a89758bfd7e1a0b9d80f48'
     stock = a.stock.read_bytes()
     assert sha(stock) == 'b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
@@ -54,7 +58,7 @@ def main():
                 f.write(struct.pack('<QQ', int(entry['offset'], 16), len(data)) + data)
         bridges = z.read(prefix + 'phone-code.bin')
     changes = {}
-    for n in CHANGED:
+    for n in changed:
         before, after = (source / n).read_bytes(), (ROOT / 'sd-mod-session' / n).read_bytes()
         assert before != after, n
         changes[n] = dict(before=sha(before), after=sha(after))
@@ -81,9 +85,9 @@ def main():
     assert (source / 'build/phone_bridges.bin').read_bytes() == bridges
     run('python3', 'build_pad_lighting_menu.py')
     flags = list(envelope['compiler_flags'])
-    flags[flags.index('-DAM_MOD_VERSION="r32e1"')] = '-DAM_MOD_VERSION="r32e1-ui1"'
+    flags[flags.index('-DAM_MOD_VERSION="r32e1"')] = '-DAM_MOD_VERSION="' + a.version + '"'
     linked = envelope['linked_sources']
-    digests = {n: sha((source / n).read_bytes()) for n in linked + CHANGED}
+    digests = {n: sha((source / n).read_bytes()) for n in linked + changed}
     objects = []
     for i, n in enumerate(linked):
         cpp = n.endswith('.cc')
@@ -105,13 +109,13 @@ def main():
     proc.check_returncode()
     assert 'PASS real full preload constructor' in proc.stdout and 'SONG_UI INSTALLED' in proc.stderr
     assert digests == {n: sha((source / n).read_bytes()) for n in digests}
-    assert all(sha((ROOT / 'sd-mod-session' / n).read_bytes()) == changes[n]['after'] for n in CHANGED)
-    report = dict(passed=True, version='r32e1-ui1', library_sha256=sha(library.read_bytes()),
+    assert all(sha((ROOT / 'sd-mod-session' / n).read_bytes()) == changes[n]['after'] for n in changed)
+    report = dict(passed=True, version=a.version, library_sha256=sha(library.read_bytes()),
                   changed_release_sources=changes, sources_sha256=digests,
                   compiler_flags=flags, commands=commands, full_preload_constructor=True,
                   hardware_tested=False, installed=False, release_source_count=len(linked))
     (out / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')
-    print('PASS complete r32e1-ui1 preload', report['library_sha256'], flush=True)
+    print('PASS complete', a.version, 'preload', report['library_sha256'], flush=True)
 
 
 if __name__ == '__main__':
