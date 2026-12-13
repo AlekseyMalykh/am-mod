@@ -12,6 +12,7 @@ int step_pattern_open(uint64_t id,int64_t phase,void(*redraw)(void)){
  roll_erase_held=roll_erase_used=0;roll_row_confirm=-1;pattern_saved_bank=browse_bank;roll_pad_page=browse_bank=0;
  roll_patterns_state=0;roll_patterns_epoch=pt_epoch();roll_pattern_index=index;
  pattern_host_id=id;pattern_host_clip=pattern_split_result=0;roll_song_valid=0;pattern_separated=NULL;roll_rows_held=roll_rows_used=0;roll_pattern_serial=0;pattern_redraw=redraw;pattern_host=1;roll_owner=NULL;
+ roll_host_owned_count=0;roll_host_remember(id);roll_clip_windowed=0;
  message[0]=0;pt_expect_epoch(roll_patterns_epoch);atomic_store(&piano_active,1);
  if(!roll_refresh(1)){roll_close();return 0;}
  roll_pattern_open_view(phase%entry.length);
@@ -32,15 +33,19 @@ int step_pattern_open_clip(uint64_t id,int64_t phase,void(*redraw)(void),void(*s
  if(!separated||!pt_arr_clip_by_id(id,&clip)||pt_serial()!=receipt)return 0;
  if(!step_pattern_open(clip.pattern,phase,redraw))return 0;
  if(pt_serial()!=receipt){roll_close();return 0;}
- pattern_host_clip=id;pattern_separated=separated;roll_pattern_open_view(phase%roll.length);browse_bank=roll.layer==PR_PADS?roll.rows[roll.cursor_row]/16:roll.sound/16;
- roll_song_valid=1;roll_song_start=clip.start;roll_song_length=clip.length;roll_song_offset=clip.offset;return 1;
+ int64_t period=roll.length,local=(phase-clip.offset)%period;if(local<0)local+=period;if(local>=clip.length)local=0;
+ pattern_host_clip=id;pattern_separated=separated;roll_pattern_serial=0;
+ if(!roll_refresh(1)){roll_close();return 0;}
+ roll_pattern_open_view(local);browse_bank=roll.layer==PR_PADS?roll.rows[roll.cursor_row]/16:roll.sound/16;
+ roll_song_valid=1;roll_song_start=clip.start;roll_song_length=clip.length;roll_song_offset=0;
+ if(roll_clip_windowed){say("Block window: note edits make an independent pattern");}return 1;
 }
 static void pattern_separate_selection(int copy){
  if(!pattern_host||!pattern_host_clip||!pattern_separated){say("Open a Song block to separate events");return;}
  if(roll_editing||roll.pending_commit){say("Apply or cancel the note edit first");return;}
  if(!pr_selected(&roll)){say("Select notes, or hold B2 + pads for rows");return;}
  uint64_t result=0;
- if(!pt_arr_separate(pattern_host_clip,pattern_host_id,roll_pattern_serial,roll.notes,roll.count,copy,&result)){say(pt_error());return;}
+ if(!pt_arr_separate_clip(pattern_host_clip,pattern_host_id,roll_pattern_serial,roll.notes,roll.count,copy,&result)){say(pt_error());return;}
  /* Defer close until roll_button returns: its final repaint must still use
   * the external host callback, never a stale native Events surface. */
  pattern_split_result=result;

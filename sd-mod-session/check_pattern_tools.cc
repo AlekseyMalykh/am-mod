@@ -336,5 +336,7 @@ int main(){
 #include "check_pattern_capacity.inc"
 #include "check_pattern_manager.inc"
 #include "check_parallel_bundle.inc"
+#include "check_block_edit_store.inc"
+#include "check_clip_window_store.inc"
 return 0;
 }

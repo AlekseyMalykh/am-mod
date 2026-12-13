@@ -167,8 +167,7 @@ extern "C" int pt_history(int direction){try{std::lock_guard<std::mutex>lock(mut
  if(restored->routing.validate(restored->library)!=Result::ok)throw std::runtime_error("Invalid instrument history");
  to.push_back(current);current=std::move(restored);from.pop_back();serial.fetch_add(1);error[0]=0;return 1;
  }catch(const std::exception&e){set_error(e.what());return 0;}}
-extern "C" int pt_notes(unsigned index,pr_note*out,unsigned capacity,unsigned char loaded[128]){try{
-    auto s=snapshot();if(index>=s->library.entries.size())return -1;const auto&p=s->library.entries[index].pattern;
+static int pattern_notes(const Pattern&p,pr_note*out,unsigned capacity,unsigned char loaded[128]){
     if(p.events().size()>capacity||(!out&&!p.events().empty()))return -1;
     if(loaded)std::memset(loaded,0,128);
     unsigned i=0;for(const auto&e:p.events()){am_midi_event decoded{};if(!am_midi_event_copy(&e.native,getter(),AM_MIDI_EVENT_NOTE_ON,&decoded))return -1;
@@ -179,7 +178,11 @@ extern "C" int pt_notes(unsigned index,pr_note*out,unsigned capacity,unsigned ch
         n.flags=(mask&0x8000?1u:0u)|((mask&levels)||e.native.data[0x22]!=100||(e.native.data[0x24]&7)||e.native.data[0x23]<128?2u:0u);}
     if(loaded)for(const auto&e:p.events())loaded[p.routes()[e.route].pad]=1;
     return int(i);
+}
+extern "C" int pt_notes(unsigned index,pr_note*out,unsigned capacity,unsigned char loaded[128]){try{
+    auto s=snapshot();if(index>=s->library.entries.size())return -1;return pattern_notes(s->library.entries[index].pattern,out,capacity,loaded);
 }catch(...){return -1;}}
+#include "pattern_clip_window.inc"
 extern "C" int pt_pattern_source_pads(uint64_t mask[2]){if(!mask)return 0;mask[0]=mask[1]=0;try{
  auto s=snapshot();for(const auto&e:s->library.entries)for(const auto&note:e.pattern.events()){
   if(note.route>=e.pattern.routes().size())return 0;
@@ -218,10 +221,15 @@ extern "C" int pt_encode(unsigned index,const pr_note*n,step_event*out){
     if(old.slice!=n->slice){if(!n->slice)return 0;setter(e.data+4,15,0,n->slice);}
     *out=e;return 1;
 }
-extern "C" int pt_commit(unsigned index,const pr_plan*plan){if(!plan||plan->removed_count>PR_MAX_EVENTS||plan->added_count>PR_MAX_EVENTS||(!plan->removed&&plan->removed_count)||(!plan->added&&plan->added_count))return 0;return edit([&](Library&l){
-    if(index<l.entries.size()&&l.entries[index].link>=0)throw std::runtime_error("Seq block: edit in Seq or Select pads");
+static int commit_pattern(unsigned index,const pr_plan*plan,Id clip,uint64_t receipt){if(!plan||plan->removed_count>PR_MAX_EVENTS||plan->added_count>PR_MAX_EVENTS||(!plan->removed&&plan->removed_count)||(!plan->added&&plan->added_count))return 0;return edit_state([&](State&s){auto&l=s.library;
+    if(clip&&(!receipt||receipt!=serial.load()))return Result::stale;
     std::vector<step_event>removed,added;if(plan->removed_count)removed.assign(plan->removed,plan->removed+plan->removed_count);if(plan->added_count)added.assign(plan->added,plan->added+plan->added_count);
     if(index>=l.entries.size())return Result::invalid;
+    if(clip){auto c=std::find_if(s.song.clips.begin(),s.song.clips.end(),[&](const ArrangementClip&v){return v.id==clip;});
+        if(c==s.song.clips.end()||c->pattern!=l.entries[index].pattern.id()||!c->audio_asset.empty())return Result::stale;
+        if(plan->revision!=l.entries[index].pattern.revision())return Result::stale;
+        auto result=materialize_clip_window(s,clip,index);if(result!=Result::ok)return result;}
+    if(l.entries[index].link>=0)throw std::runtime_error("Seq block: edit in Seq or Select pads");
     auto&p=l.entries[index].pattern;bool needs_routes=false;for(const auto&e:added){bool found=false;for(const auto&r:p.routes())if(r.source_note==e.data[32])found=true;if(!found)needs_routes=true;}
     if(plan->paste_length){
         if(plan->revision!=p.revision())return Result::stale;
@@ -231,8 +239,23 @@ extern "C" int pt_commit(unsigned index,const pr_plan*plan){if(!plan||plan->remo
         p=std::move(value);
     }
     if(needs_routes){std::vector<Route>routes;if(!pad_route_extension(p,routes))return Result::stale;Pattern value;auto result=Pattern::restore(p.id(),p.parent(),p.revision(),p.length(),routes,p.events(),getter(),value);if(result!=Result::ok)return result;p=std::move(value);}
-    return l.edit(index,plan->revision,removed,added,getter());
+    auto result=l.edit(index,plan->revision,removed,added,getter());if(result!=Result::ok)return result;
+    if(clip&&plan->paste_length){
+        auto c=std::find_if(s.song.clips.begin(),s.song.clips.end(),[&](const ArrangementClip&v){return v.id==clip;});
+        if(c==s.song.clips.end()||c->pattern!=l.entries[index].pattern.id()||!c->audio_asset.empty())return Result::stale;
+        const auto&value=l.entries[index].pattern;int64_t extent=c->length;
+        for(const auto&e:added){int64_t gate;std::memcpy(&gate,e.data+24,8);
+            int64_t onset=(e.time-c->offset)%value.length();if(onset<0)onset+=value.length();
+            if(gate<0||onset>library_tick_limit-gate)return Result::limit;
+            extent=std::max(extent,onset+std::max<int64_t>(1,gate));}
+        if(extent>library_tick_limit-c->start||s.song.revision==UINT64_MAX)return Result::limit;
+        if(extent>c->length){c->length=extent;s.song.length=std::max(s.song.length,c->start+extent);++s.song.revision;s.arr_mode=1;
+            if(s.song.validate(l)!=Result::ok)throw std::runtime_error("Paste overlaps the next MIDI block");}
+    }
+    return Result::ok;
 });}
+extern "C" int pt_commit(unsigned index,const pr_plan*plan){return commit_pattern(index,plan,0,0);}
+extern "C" int pt_commit_clip(unsigned index,const pr_plan*plan,uint64_t clip,uint64_t receipt){if(!clip)return 0;return commit_pattern(index,plan,clip,receipt);}
 extern "C" int pt_arr_info(pt_arrangement*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();out->revision=s->song.revision;out->length=s->song.length;out->tracks=s->song.tracks.size();out->clips=s->song.clips.size();out->read_only=s->mode==2||s->arr_mode==2;return 1;}catch(...){return 0;}}
 extern "C" int pt_arr_track_at(unsigned index,pt_arr_track*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.tracks.size())return 0;const auto&t=s->song.tracks[index];out->id=t.id;std::snprintf(out->name,sizeof out->name,"%s",t.name.c_str());out->muted=t.muted;out->solo=t.solo;out->out=t.instrument.synth&&(t.out==255||(!t.out&&t.instrument.output))?t.instrument.output:t.out;out->level=t.level;out->pan=t.pan;if(auto i=find_synth(*s,source_synth(*s,t.id))){out->out=i->mix.output;out->level=i->mix.level;out->pan=i->mix.pan;}return 1;}catch(...){return 0;}}
 extern "C" int pt_arr_clip_at(unsigned index,pt_arr_clip*out){if(!out)return 0;std::memset(out,0,sizeof *out);try{auto s=snapshot();if(index>=s->song.clips.size())return 0;const auto&c=s->song.clips[index];out->id=c.id;out->track=c.track;out->pattern=c.pattern;out->start=c.start;out->length=c.length;out->offset=c.offset;out->muted=c.muted;out->audio=!c.audio_asset.empty();out->audio_ticks=c.audio_ticks;out->audio_frames=c.audio_frames;out->source_bpm=c.source_bpm;clip_binding_value(*s,c.id,*out);return 1;}catch(...){return 0;}}
@@ -295,12 +318,14 @@ extern "C" int pt_arr_copy(uint64_t source,uint64_t track,int64_t start,uint64_t
 extern "C" int pt_arr_paste(const pt_arr_clip*source,uint64_t track,int64_t start,uint64_t*out){if(!source||!out||source->muted>1)return 0;auto value=*source;Id id=0;int ok=edit_state([&](State&s){auto r=value.audio?s.routing.copy_clip(value.id,track,start,s.library,id):s.song.add_clip(track,value.pattern,start,value.length,value.offset,s.library,id);if(r==Result::ok&&!value.audio){paste_block_binding(s,value,id);s.song.clips.back().source_bpm=value.source_bpm;if(value.muted)r=s.song.clip_state(id,true,s.library);}if(r==Result::ok)s.arr_mode=1;return r;});if(ok)*out=id;return ok;}
 extern "C" int pt_arr_edit_audio_clip(uint64_t id,uint64_t track,int64_t start,int64_t length,int64_t offset,uint64_t revision){return edit_state([&](State&s){
  if(s.song.revision!=revision)return Result::stale;
- for(auto&c:s.song.clips)if(c.id==id){if(c.audio_asset.empty()||offset<0||length<=0||offset>=c.audio_ticks||length>c.audio_ticks-offset||s.song.revision==UINT64_MAX)return Result::invalid;c.track=track;c.start=start;c.length=length;c.offset=offset;++s.song.revision;s.arr_mode=1;return s.song.validate(s.library);}
+ for(auto&c:s.song.clips)if(c.id==id){if(c.audio_asset.empty()||start<0||length>library_tick_limit-start||offset<0||length<=0||offset>=c.audio_ticks||length>c.audio_ticks-offset||s.song.revision==UINT64_MAX)return Result::invalid;c.track=track;c.start=start;c.length=length;c.offset=offset;s.song.length=std::max(s.song.length,start+length);++s.song.revision;s.arr_mode=1;return s.song.validate(s.library);}
  return Result::invalid;
 });}
-extern "C" int pt_arr_resize(uint64_t id,int64_t length){return arrange([&](Arrangement&a,const Library&l){return a.resize_clip(id,length,l);});}
+extern "C" int pt_arr_resize(uint64_t id,int64_t length){return arrange([&](Arrangement&a,const Library&l){
+ for(const auto&c:a.clips){if(c.id==id){if(length<=0||length>library_tick_limit-c.start)return Result::invalid;a.length=std::max(a.length,c.start+length);return a.resize_clip(id,length,l);}}
+ return Result::stale;});}
 extern "C" int pt_arr_cut(uint64_t clip,int64_t cursor,uint64_t*out){if(!out)return 0;Id id=0;int ok=edit_state([&](State&s){auto r=s.routing.cut_clip(clip,cursor,s.library,id);if(r==Result::ok)s.arr_mode=1;return r;});if(ok)*out=id;return ok;}
-extern "C" int pt_arr_join(uint64_t a,uint64_t b){return edit_state([&](State&s){auto r=s.routing.join_clips(a,b,s.library);if(r==Result::ok)s.arr_mode=1;return r;});}
+#include "arrange_join_patterns.inc"
 extern "C" int pt_arr_remove(uint64_t id){return arrange([&](Arrangement&a,const Library&l){return a.erase_clip(id,l);});}
 extern "C" int pt_arr_remove_track(uint64_t id){return arrange([&](Arrangement&a,const Library&l){return a.erase_track(id,l);});}
 /* Several blocks in one Undo step. mode 0 move by (dt,drow), 1 copy by (dt,drow), 2 delete, 3 independent copy. */
@@ -460,6 +485,17 @@ extern "C" int pt_pattern_row_toggle(unsigned index,unsigned pad,uint64_t revisi
   e.mask[pad>>3]^=(unsigned char)(1u<<(pad&7));result=(e.mask[pad>>3]>>(pad&7))&1;++l.revision;return Result::ok;
  });if(ok)*muted=result;return ok;
 }
+extern "C" int pt_clip_row_toggle(uint64_t clip,uint64_t pattern,uint64_t revision,uint64_t receipt,unsigned pad,int*muted){
+ if(!clip||!muted||pad>=128||!receipt)return 0;
+ int result=0;int ok=edit_state([&](State&s){
+  if(receipt!=serial.load())return Result::stale;
+  unsigned index=0;while(index<s.library.entries.size()&&s.library.entries[index].pattern.id()!=pattern)++index;
+  if(index==s.library.entries.size()||s.library.entries[index].pattern.revision()!=revision)return Result::stale;
+  auto r=materialize_clip_window(s,clip,index);if(r!=Result::ok)return r;
+  auto&e=s.library.entries[index];if(e.link>=0||s.library.revision==UINT64_MAX)return Result::invalid;
+  e.mask[pad/8]^=(unsigned char)(1u<<(pad%8));result=(e.mask[pad/8]>>(pad%8))&1;++s.library.revision;return Result::ok;
+ });if(ok)*muted=result;return ok;
+}
 extern "C" int pt_arr_new_pattern(uint64_t track,uint64_t route_template,int64_t start,int64_t length,uint64_t*out){
  if(!out)return 0;
  Id created=0;
@@ -576,9 +612,9 @@ extern "C" int pt_arr_variation(uint64_t id){return edit_state([&](State&s){
  result=s.song.rebind_clip(id,s.library.entries.back().pattern.id(),s.library);if(result==Result::ok)s.arr_mode=1;return result;
  });}
 extern "C" int pt_arr_edit_clip(uint64_t id,uint64_t track,int64_t start,int64_t length,uint64_t revision){
- return arrange([&](Arrangement&a,const Library&l){return a.revision==revision?a.edit_clip(id,track,start,length,l):Result::stale;});
+ return arrange([&](Arrangement&a,const Library&l){if(a.revision!=revision)return Result::stale;if(start<0||length<=0||length>library_tick_limit-start)return Result::invalid;a.length=std::max(a.length,start+length);return a.edit_clip(id,track,start,length,l);});
 }
-extern "C" int pt_arr_separate(uint64_t id,uint64_t pattern,uint64_t receipt,const pr_note*notes,unsigned count,int copy,uint64_t*out){
+static int separate_clip_impl(uint64_t id,uint64_t pattern,uint64_t receipt,const pr_note*notes,unsigned count,int copy,uint64_t*out,int windowed){
  if(!out||!notes||!count||count>PR_MAX_EVENTS||(copy!=0&&copy!=1))return 0;
  Id created=0;int ok=edit_state([&](State&s){
   if(!receipt||receipt!=serial.load())return Result::stale;
@@ -586,6 +622,11 @@ extern "C" int pt_arr_separate(uint64_t id,uint64_t pattern,uint64_t receipt,con
   if(!found||source.pattern!=pattern)return Result::stale;
   unsigned index=0;while(index<s.library.entries.size()&&s.library.entries[index].pattern.id()!=pattern)++index;
   if(index==s.library.entries.size())return Result::stale;
+  Id temporary_window=0;
+  if(windowed){auto result=materialize_clip_window(s,id,index,!copy);if(result!=Result::ok)return result;
+   if(s.library.entries[index].pattern.id()!=pattern)temporary_window=s.library.entries[index].pattern.id();
+   if(copy&&temporary_window){source.pattern=temporary_window;source.offset=0;}
+   else for(const auto&c:s.song.clips)if(c.id==id)source=c;}
   const auto&p=s.library.entries[index].pattern;if(p.events().size()!=count)return Result::stale;
   std::vector<unsigned char>selection;selection.reserve(count);unsigned selected=0;
   for(unsigned i=0;i<count;++i){const auto&e=p.events()[i];
@@ -622,10 +663,14 @@ extern "C" int pt_arr_separate(uint64_t id,uint64_t pattern,uint64_t receipt,con
  if(result==Result::ok&&source.muted)result=s.song.clip_state(created,true,s.library);
    if(result==Result::ok&&!copy)result=s.song.rebind_clip(id,remainder,s.library);
   }
+  if(result==Result::ok&&temporary_window){bool used=false;for(const auto&c:s.song.clips)if(c.pattern==temporary_window)used=true;
+   if(!used)for(unsigned i=0;i<s.library.entries.size();++i)if(s.library.entries[i].pattern.id()==temporary_window){result=s.library.erase(i);break;}}
   if(result==Result::ok)s.arr_mode=1;
   return result;
  });if(ok)*out=created;return ok;
 }
+extern "C" int pt_arr_separate(uint64_t id,uint64_t pattern,uint64_t receipt,const pr_note*notes,unsigned count,int copy,uint64_t*out){return separate_clip_impl(id,pattern,receipt,notes,count,copy,out,0);}
+extern "C" int pt_arr_separate_clip(uint64_t id,uint64_t pattern,uint64_t receipt,const pr_note*notes,unsigned count,int copy,uint64_t*out){return separate_clip_impl(id,pattern,receipt,notes,count,copy,out,1);}
 namespace {
 /* Seq block content: the stock sequence's notes on the current Program, minus muted pads. */
 Result link_pattern(Id id,std::uint64_t revision,const std::array<unsigned char,16>&mask,const step_event*ev,unsigned n,

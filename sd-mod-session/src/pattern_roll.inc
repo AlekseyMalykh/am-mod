@@ -24,12 +24,17 @@ static void roll_patterns_open(void){
 static int roll_pattern_refresh(void){
  struct pt_entry entry;unsigned char loaded[128];
  uint64_t receipt=pt_serial();
+ struct pt_arr_clip clip;roll_clip_windowed=0;
+ if(pattern_host_clip){if(!pt_arr_clip_by_id(pattern_host_clip,&clip)){roll_close();return 0;}
+  if(clip.pattern!=pattern_host_id){if(!roll_host_owns(clip.pattern)){roll_close();return 0;}pattern_host_id=clip.pattern;roll_pattern_index=pt_pattern_index(clip.pattern);}}
  if(!pt_info((unsigned)roll_pattern_index,&entry)){if(pattern_host){roll_close();return 0;}roll_pattern_index=-1;pr_reset_view(&roll);roll_patterns_open();return 1;}
- roll.paste_extend=pt_link_seq((unsigned)roll_pattern_index)<0;
- if(roll.revision==entry.revision&&roll.length==entry.length&&!roll.pending_commit&&roll_pattern_serial==receipt)return 1;
- int count=pt_notes((unsigned)roll_pattern_index,roll_snapshot,PR_MAX_EVENTS,loaded);
+ int64_t length=entry.length;
+ if(pattern_host_clip){length=clip.length;roll_clip_windowed=clip.offset||clip.length!=entry.length;roll_song_start=clip.start;roll_song_length=clip.length;roll_song_offset=0;}
+ roll.paste_extend=pt_link_seq((unsigned)roll_pattern_index)<0||roll_clip_windowed;
+ if(roll.revision==entry.revision&&roll.length==length&&!roll.pending_commit&&roll_pattern_serial==receipt)return 1;
+ int count=pattern_host_clip?pt_clip_notes(pattern_host_clip,roll_snapshot,PR_MAX_EVENTS,loaded):pt_notes((unsigned)roll_pattern_index,roll_snapshot,PR_MAX_EVENTS,loaded);
  if(pt_serial()!=receipt){say("Pattern changed: reopen editor");if(pattern_host)roll_close();return 0;}
- if(count<0||!pr_load(&roll,roll_snapshot,(unsigned)count,entry.length,entry.revision,loaded)){say("Pattern exceeds editor capacity");return 0;}
+ if(count<0||!pr_load(&roll,roll_snapshot,(unsigned)count,length,entry.revision,loaded)){say("Block exceeds editor capacity");return 0;}
  roll_pattern_serial=receipt;return 1;
 }
 static int roll_patterns_capture(unsigned mode){

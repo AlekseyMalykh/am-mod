@@ -143,6 +143,7 @@ static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_c
 #include "check_record_capacity.inc"
 #include "check_record_auto.inc"
 #include "check_track_record.inc"
+#include "check_block_edit_ui.inc"
 #include "check_record_levels.inc"
 #include "check_audio_over_midi.inc"
 #include "check_own_record.inc"
@@ -306,7 +307,7 @@ int main(int argc,char**argv){
  check_arrange_mixer_transport();
  check_record_capacity();
  check_record_auto();
- check_track_record();
+ check_block_edit_ui();check_track_record();
  check_record_levels();
  check_audio_over_midi();
  check_tempo_ui();

@@ -54,6 +54,11 @@ static int roll_row_pending(void);static void roll_row_execute(int);
 static int roll_pattern_index=-1,roll_patterns_state,roll_patterns_pick,roll_patterns_action,roll_pattern_melodic;
 static uint64_t roll_patterns_epoch;
 static uint64_t roll_pattern_serial;
+static unsigned roll_clip_windowed,roll_host_owned_count;
+static uint64_t roll_host_owned[32];
+static int roll_host_owns(uint64_t id){for(unsigned i=0;i<roll_host_owned_count;++i)if(roll_host_owned[i]==id)return 1;return 0;}
+static void roll_host_remember(uint64_t id){if(id&&!roll_host_owns(id)&&roll_host_owned_count<32)roll_host_owned[roll_host_owned_count++]=id;}
+static void roll_host_accept_commit(void){if(pattern_host_clip){struct pt_arr_clip clip;if(pt_arr_clip_by_id(pattern_host_clip,&clip)){roll_host_remember(pattern_host_id);roll_host_remember(clip.pattern);pattern_host_id=clip.pattern;roll_pattern_index=pt_pattern_index(clip.pattern);}}}
 static void pattern_separate_selection(int);
 static int64_t roll_patterns_begin,roll_patterns_end;
 static void roll_patterns_open(void),roll_patterns_paint(void*);
@@ -247,12 +252,14 @@ static int roll_commit(void *user,const struct pr_plan *plan){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0){(void)user;
   int link=pt_link_seq((unsigned)roll_pattern_index);
-  if(link>=0){ /* Seq block: write into the sequence, then refresh the block from it */
+  if(link>=0&&!roll_clip_windowed){ /* Whole Seq block: retain native editing. */
    char msg[80];if(!step_native_edit_seq(link,plan,msg,sizeof msg)){snprintf(roll.error,sizeof roll.error,"%s",msg);return 0;}
    static struct step_event fresh[8192];unsigned n=0;int64_t len=0;const char*key=NULL;int map[128];
    if(step_native_read_seq(arrange_sequencer,link,fresh,8192,&n,&len,&key,map)==link)pt_link_sync((unsigned)roll_pattern_index,fresh,n,len,key,map);
    return 1;}
-  return pt_commit((unsigned)roll_pattern_index,plan);}
+  int ok=pattern_host_clip?pt_commit_clip((unsigned)roll_pattern_index,plan,pattern_host_clip,roll_pattern_serial):pt_commit((unsigned)roll_pattern_index,plan);
+  if(!ok&&pt_error()[0])snprintf(roll.error,sizeof roll.error,"%s",pt_error());
+  if(ok){roll_host_accept_commit();}return ok;}
 #endif
  (void)user;
  if(!atomic_load(&piano_active)||roll_owner!=event_list||(step_native_transport_state()&4))return 0;
@@ -296,8 +303,8 @@ static int roll_refresh(int force){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(pattern_host){
   if(roll_patterns_epoch!=pt_epoch()){roll_close();return 0;}
+  if(pattern_host_clip&&roll_pattern_serial!=pt_serial()){struct pt_arr_clip c;if(!pt_arr_clip_by_id(pattern_host_clip,&c)||(c.pattern!=pattern_host_id&&!roll_host_owns(c.pattern))){roll_close();return 0;}pattern_host_id=c.pattern;}
   int index=pt_pattern_index(pattern_host_id);if(index<0){roll_close();return 0;}
-  if(pattern_host_clip&&roll_pattern_serial!=pt_serial()){struct pt_arr_clip c;if(!pt_arr_clip_by_id(pattern_host_clip,&c)||c.pattern!=pattern_host_id){roll_close();return 0;}}
   pt_expect_epoch(roll_patterns_epoch);roll_pattern_index=index;return roll_pattern_refresh();
  }
 #endif
@@ -564,7 +571,8 @@ static int roll_button(unsigned code,int event_shift){
    if(!roll_actions&&!roll_editing&&!roll_row_pending()&&roll.cursor_row>=0&&roll.cursor_row<roll.row_count){
     int pad=roll.layer==PR_PADS?roll.rows[roll.cursor_row]:roll.sound;
     int seq=pt_link_seq((unsigned)roll_pattern_index),muted=-1;
-    if(seq>=0&&pad>=0&&pad<128){muted=music_sequence_pad_toggle((unsigned)seq,(unsigned)pad);if(!pt_sequence_mutes_refresh())muted=-1;}
+    if(pattern_host_clip&&roll_clip_windowed&&pad>=0&&pad<128){if(pt_clip_row_toggle(pattern_host_clip,pattern_host_id,roll.revision,roll_pattern_serial,(unsigned)pad,&muted))roll_host_accept_commit();else muted=-1;}
+    else if(seq>=0&&pad>=0&&pad<128){muted=music_sequence_pad_toggle((unsigned)seq,(unsigned)pad);if(!pt_sequence_mutes_refresh())muted=-1;}
     else if(pad>=0&&pad<128&&!pt_pattern_row_toggle((unsigned)roll_pattern_index,(unsigned)pad,roll.revision,&muted))muted=-1;
     if(muted>=0){roll_refresh(1);char name[8],msg[64];pad_name(pad,name);snprintf(msg,sizeof msg,"%s %s mute: %s",name,seq>=0?"Seq":"Pattern",muted?"On":"Off");say(msg);}else say("Row mute unavailable");
    }repaint();return 1;

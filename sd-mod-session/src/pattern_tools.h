@@ -52,6 +52,9 @@ int pt_pad_number(unsigned,int note);
 int pt_pattern_synth_pad(unsigned,const char*program,unsigned carrier);
 int pt_encode(unsigned,const struct pr_note*,struct step_event*);
 int pt_commit(unsigned,const struct pr_plan*);
+int pt_commit_clip(unsigned,const struct pr_plan*,uint64_t clip,uint64_t receipt);
+int pt_clip_notes(uint64_t clip,struct pr_note*,unsigned,unsigned char loaded[128]);
+int pt_clip_row_toggle(uint64_t clip,uint64_t pattern,uint64_t revision,uint64_t receipt,unsigned pad,int *muted);
 struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,read_only;};
 struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;};
 struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;
@@ -146,6 +149,8 @@ int pt_sequence_mutes_refresh(void);
  * copy=0 removes selected events from only this clip's new remainder.
  * copy=1 leaves the original clip intact. One history transaction. */
 int pt_arr_separate(uint64_t clip,uint64_t pattern,uint64_t serial,
+    const struct pr_note*,unsigned count,int copy,uint64_t*result_clip);
+int pt_arr_separate_clip(uint64_t clip,uint64_t pattern,uint64_t serial,
     const struct pr_note*,unsigned count,int copy,uint64_t*result_clip);
 /* Live Seq blocks (Arrange v2 stage 2). UI owner. Events are copied stock notes. */
 int pt_link_seq(unsigned index);
