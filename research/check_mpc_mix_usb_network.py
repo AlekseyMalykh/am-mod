@@ -1,7 +1,9 @@
 """Root WSL: firmware USB network config in disposable namespace, DHCP offer."""
 from pathlib import Path
-import json, os, pwd, socket, struct, subprocess, tempfile, time, uuid
+import argparse,hashlib,json, os, pwd, socket, struct, subprocess, tempfile, time, uuid
 R=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser();parser.add_argument('--fix3',action='store_true');args=parser.parse_args()
+O=R/('out/mix3-checks' if args.fix3 else 'out/mix2-checks');O.mkdir(exist_ok=True)
 def run(*a):
  result=subprocess.run(a,capture_output=True,text=True)
  assert result.returncode==0,(a,result.stdout,result.stderr)
@@ -18,6 +20,27 @@ with tempfile.TemporaryDirectory(prefix=unit,dir='/run') as tmp:
   (p/name).mkdir(exist_ok=True)
   os.chown(p/name,account.pw_uid,account.pw_gid)
  config=Path('/home/user/fw14/rootfs/usr/lib/systemd/network/50-usb-gadget.network').read_bytes()
+ if args.fix3:
+  helper=(R/'research/mpc_mix_network.inc.sh').read_text()
+  assert helper in (R/'out/mix3-ready/usb-mode.sh').read_text()
+  # Exercise exact helper lifecycle against temporary paths and command sinks.
+  test=p/'helper.sh';test.write_text(helper.replace('/run/systemd/network',str(p/'config')))
+  lifecycle='''. "$1"
+systemctl() { :; }; networkctl() { :; }
+ip() { echo '3: usb0 inet 192.168.155.1/28 scope global usb0'; }
+am_mix_network_prepare
+[ -f "$AM_MIX_NETWORK" ]
+am_mix_network_owned
+am_mix_network_restore
+[ ! -e "$AM_MIX_NETWORK" ]
+printf foreign > "$AM_MIX_NETWORK"
+if am_mix_network_prepare; then exit 31; fi
+if am_mix_network_restore; then exit 32; fi
+[ "$(cat "$AM_MIX_NETWORK")" = foreign ]
+rm "$AM_MIX_NETWORK"
+'''
+  run('sh','-eu','-c',lifecycle,'lifecycle',str(test))
+  config=run('sh','-c','. "$1"; am_mix_network_text','config',str(test)).encode()
  (p/'config/50-usb-gadget.network').write_bytes(config)
  run('ip','netns','add',ns)
  run('ip','netns','add',ns+'-peer')
@@ -25,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix=unit,dir='/run') as tmp:
   run('ip','-n',ns,'link','add','usb0','type','veth','peer','name','peer0')
   run('ip','-n',ns,'link','set','peer0','netns',ns+'-peer')
   for name in ('lo','usb0'):run('ip','-n',ns,'link','set',name,'up')
-  run('ip','-n',ns+'-peer','link','set','peer0','up')
+  if not args.fix3:run('ip','-n',ns+'-peer','link','set','peer0','up')
   run('systemd-run','--quiet','--unit='+unit,'-p','NetworkNamespacePath=/run/netns/'+ns,
       '-p','Environment=SYSTEMD_LOG_LEVEL=debug',
       '-p','BindReadOnlyPaths='+str(p/'config')+':/run/systemd/network',
@@ -38,6 +61,9 @@ with tempfile.TemporaryDirectory(prefix=unit,dir='/run') as tmp:
    if '192.168.155.1/28' in addr:break
    time.sleep(.1)
   assert '192.168.155.1/28' in addr,run('journalctl','-u',unit,'--no-pager','-n','30')
+  if args.fix3:
+   assert 'LOWER_UP' not in run('ip','-n',ns,'link','show','usb0')
+   run('ip','-n',ns+'-peer','link','set','peer0','up')
   time.sleep(1)
   # A real DHCP DISCOVER from the USB peer must receive an OFFER.
   client=p/'dhcp.py'
@@ -58,12 +84,13 @@ address=socket.inet_ntoa(data[16:20]);assert address.startswith('192.168.155.') 
 print(json.dumps(dict(dhcp_offer=address,server=peer[0])))
 ''')
   offer=json.loads(run('ip','netns','exec',ns+'-peer','python3',str(client)))
-  proof=dict(passed=True,firmware_config=True,usb_ipv4=True,**offer,hardware_tested=False)
-  (R/'out/mix2-checks/usb-network-verification.json').write_text(json.dumps(proof,indent=2))
+  proof=dict(passed=True,firmware_config=not args.fix3,ram_ipv4_config=args.fix3,configured_without_carrier=args.fix3,helper_lifecycle_verified=args.fix3,usb_ipv4=True,**offer,hardware_tested=False)
+  if args.fix3:proof['network_helper_sha256']=hashlib.sha256(helper.encode()).hexdigest()
+  (O/'usb-network-verification.json').write_text(json.dumps(proof,indent=2))
   print('PASS firmware USB IPv4 and real DHCP offer in isolated namespace:',offer)
  finally:
   journal=run('journalctl','-u',unit,'--no-pager','-n','200')
-  (R/'out/mix2-checks/usb-network.log').write_text(journal)
+  (O/'usb-network.log').write_text(journal)
   print('\n'.join(line for line in journal.splitlines() if 'DHCP' in line or 'fail' in line.lower()))
   subprocess.run(['systemctl','stop',unit],capture_output=True)
   subprocess.run(['systemctl','reset-failed',unit],capture_output=True)
