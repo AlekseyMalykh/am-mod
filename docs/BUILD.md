@@ -1,3 +1,17 @@
+# Building and verifying r33a
+
+The release ZIP contains `SOURCE/exact-library/` with the frozen source/header inputs and per-file hashes used for each released preload. `SOURCE/repository/` is the development checkout and may contain subsequent work; use the exact-library snapshot when auditing the binary. The repository alone does not recreate private firmware inputs or previously verified bootstrap outputs.
+
+- `research/build_export1.py --version r33a_1.3` / `r33a_1.4`: all 169 frozen source units, matching version macro, full preload check against the owner's exact local 1.3 application and each host rootfs.
+- `research/check_export1.py`, `research/verify_r33a_profiles.py`: ARM naming/menu tests and host/USB profile refusal checks.
+- `research/package_r33a_public.py`: firmware-free assets, matching GPL USB source, LGPL proxy source/licences, bridge permission notice, exact library sources and docs. Its private base packages are local build inputs and must never be published.
+- OS 1.4 host application SHA-256: `473fb7260e597e61cc55d9d30595eb9d9aa1304ff1b88960e633ad19457dc91a`; compatible Legacy 1.3 SHA-256 below. USB18 profiles are firmware-specific; the OS 1.3 kernel module must never be loaded into OS 1.4.
+- Installer 1.7.0 is standard-library Python. Windows executable: `python -m PyInstaller --onefile --windowed --name MPC-Sample-Mod-Installer installer/mpc_mod_installer.py`. Local EXE firmware extraction additionally needs the owner's installed 7-Zip; direct update.img/ext4/ELF needs no external extractor.
+
+Publication permission for bridge source/binaries was explicitly confirmed by the project owner on 13 December 2026. See [NOTICE](../mpc-mix-bridge/NOTICE.md); the SDK's MIT licence does not relicense the bridge.
+
+## Historical build details
+
 # Building and verifying r30b
 
 This repository contains mod code, tests and documentation, **not** the stock firmware/rootfs or factory content. The current release build still depends on frozen outputs from earlier verified builds. A clean clone alone is not enough; missing private inputs must fail rather than silently substitute another firmware.

@@ -2279,7 +2279,10 @@ static void name_cursor_paint(void*p,void*g){
         --columns;
     }
     FN(0x102d5e0,void(*)(void*,uint32_t))(g,0xff000000);
-    FN(0x102e000,void(*)(void*,int,int,int,int))(g,3,2,w-6,h-4);
+    /* Own the complete field, including the stock caret's edge pixels.
+     * Leaving a 3px rim exposed shows the blinking native caret next to our
+     * stable insertion bar before the user has entered the first character. */
+    FN(0x102e000,void(*)(void*,int,int,int,int))(g,0,0,w,h);
     FN(0x102dca0,void(*)(void*,const uint64_t*))(g,&font);FN(0x102d5e0,void(*)(void*,uint32_t))(g,0xffffffff);
     FN(0x10817b0,void(*)(void*,const uint64_t*,int,int,int,int,int,int,float))(g,&str,7,2,w-14,h-4,0x21,1,1.f);
     FN(0x1070d60,void(*)(uint64_t*))(&font);FN(0xf0a290,void(*)(uint64_t*))(&str);

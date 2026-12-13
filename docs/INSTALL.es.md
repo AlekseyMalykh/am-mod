@@ -1,59 +1,31 @@
-# Instalar y actualizar Am MOD r32e
+# Instalación de Am MOD r33a
 
-[Inicio](../README.es.md) · [Manual](USER_GUIDE.es.md) · [English](INSTALL.md) · [Русский](INSTALL.ru.md)
+[English](INSTALL.md) · [Español](INSTALL.es.md) · [Русский](INSTALL.ru.md)
 
-## Preparación
+Elige el paquete para el firmware que ya está instalado en tu MPC Sample. El mod no actualiza el firmware.
 
-Necesitas un **Akai MPC Sample** con firmware **1.3.0.12** (la pantalla muestra 1.3.0). No se admiten otros modelos o versiones. Copia toda la tarjeta, especialmente `MPC-Sample`, proyectos, samples y ajustes. Se recomienda exFAT. FAT32 es experimental y no admite archivos de 4 GiB o más. Utiliza una etiqueta de volumen ASCII sin espacios, como `MPC`.
+1. Guarda una copia de toda la tarjeta, proyectos y muestras. Se recomienda exFAT; FAT32 es experimental y limita los archivos a menos de 4 GiB. Usa una etiqueta ASCII sin espacios, por ejemplo `MPC`.
+2. Descarga `am-mod-r33a_1.3.zip` para OS **1.3.0.12**, o `am-mod-r33a_1.4.zip` para OS **1.4.0.8**. Usa el **instalador 1.7.0** y un ZIP local; la descarga automática latest puede seleccionar la versión estable anterior mientras r33a sea preliminar.
+3. Conecta el lector, o activa **Project → SD Card Access** y espera a que aparezca la unidad. Selecciona la tarjeta correcta, el ZIP e Install.
+4. En OS 1.4, proporciona tu propio **`update.img` de 1.3.0.12, sistema ext4 extraído o aplicación `MPC Sample`**. Se puede leer un actualizador EXE de Windows con 7-Zip instalado; nunca se ejecuta. También puedes extraer primero `update.img` con 7-Zip. Debe coincidir la huella exacta de la aplicación. No se descarga ni flashea firmware. Los ZIP públicos no contienen la aplicación de Akai. En OS 1.3 se usa la aplicación verificada del MPC.
+5. El instalador guarda una copia de autorun en el ordenador, conserva el gestor y otros mods, copia y verifica los archivos. Esa copia no sustituye la de los proyectos. No desconectes durante la escritura.
+6. Expulsa la unidad en el sistema del ordenador. Con SD Card Access, después pulsa **B3 Disconnect → B3 Return**. Reinicia y selecciona **Am MOD r33a · FW 1.3 / FW 1.4**. Comprueba **Project → Mod Settings → About**.
 
-El mod ejecuta una copia de la aplicación en RAM sin reescribir el firmware. En el candidato r32e, **los proyectos, samples y exportaciones de audio de Internal permanecen en la memoria interna**; los demás datos del sistema siguen aislados. K3 selecciona Internal/External en los diálogos Save/Export. Los paquetes antiguos limitados a SD conservan sus restricciones. El sistema original y los mods antiguos pueden perder campos nuevos al guardar; trabaja con copias de los proyectos.
+| Card / Карта / Tarjeta | Destination |
+|---|---|
+| Direct autorun | `autorun/` |
+| SampleBoot | `autorun/mods/AM-Mod-r33a_1.x/` |
+| D.S.B Boot | `autorun/os/AM-Mod/` |
+| mpc-boot-thingy | `autorun/apps/am-mod/autorun/` |
 
-## Recomendado: instalador 1.6.0
+OS 1.4 utiliza la aplicación compatible 1.3 en un entorno Legacy. Un paquete para otro sistema/kernel rechaza el inicio. Conserva el mod anterior y copias independientes: el firmware original y mods antiguos pueden perder campos nuevos al guardar.
 
-1. Descarga `am-mod-r32e.zip`, `MPC-Sample-Mod-Installer.exe` y `SHA256SUMS.txt` de la [versión r32e](https://github.com/AlekseyMalykh/am-mod/releases/tag/r32e). No extraigas el ZIP para usar el instalador.
-2. Guarda el proyecto en External. Conecta la tarjeta mediante un lector o Project → SD Card Access. Para la primera instalación usa el acceso USB original o un lector.
-3. Abre el instalador, selecciona el ZIP, actualiza la lista y comprueba la unidad, etiqueta y capacidad. Pulsa Install.
-4. El instalador valida el paquete, detecta la estructura, guarda el autorun anterior en `~/AM-Mod-Backups/`, copia y verifica los archivos. Esta copia no incluye tus proyectos. No desconectes durante la escritura.
-5. Expulsa la unidad de forma segura desde el ordenador. En la pantalla SD de AM Mod pulsa B3 Disconnect y después B3 Return; en el sistema original sigue sus indicaciones.
-6. Apaga y enciende el MPC. Copiar la actualización no sustituye la aplicación que ya está en RAM. Selecciona AM Mod en el menú de arranque y comprueba r32e en **Project → Mod Settings → About**.
+**Instalación manual:** `sampleboot-r33a_1.x.zip` requiere una tarjeta que ya tenga SampleBoot. Copia el módulo de `autorun/mods/` conservando el gestor. En OS 1.4 también necesitas la aplicación local verificada con el nombre `MPC-Sample-1.3.0.12` dentro del módulo. Se recomienda el instalador. No extraigas un ZIP normal encima del autorun raíz del gestor.
 
-| Tarjeta existente | Destino de AM | Se conserva |
-|---|---|---|
-| Normal | `autorun/` | Proyectos y samples fuera de autorun |
-| mpc-boot-thingy | `autorun/apps/am-mod/autorun/`, con `boot.entry` en la carpeta superior | Menú y otras aplicaciones |
-| D.S.B Boot | `autorun/os/AM-Mod/` | Menú y otros sistemas |
-
-D.S.B necesita el nuevo lanzador de AM y `sampleboot.inplace`; no borres ese archivo. Un paquete antiguo incompatible o una instalación incompleta de D.S.B se rechazan antes de escribir. Si aparecen marcadores de dos gestores, hay que resolver la ambigüedad.
-
-To choose another system, power off the MPC and boot your installed bootloader menu. The installer does not install third-party bootloaders.
-
-## macOS / Linux y terminal
-
-Instala Python 3 y utiliza `installer/mpc_mod_installer.py` del repositorio. La detección de estructuras es la misma.
-
-```bash
-python3 installer/mpc_mod_installer.py cards
-python3 installer/mpc_mod_installer.py install am-mod-r32e.zip --card /Volumes/MPC --dry-run
-python3 installer/mpc_mod_installer.py install am-mod-r32e.zip --card /Volumes/MPC
-python3 installer/mpc_mod_installer.py status --card /Volumes/MPC
+```sh
+python mpc_mod_installer.py install am-mod-r33a_1.4.zip --card E: --legacy-app /path/to/update.img
 ```
 
-En Windows usa `E:` u otra letra real de tu tarjeta; en Linux, su punto de montaje. Dry run no escribe nada. Status comprueba los archivos gestionados. La interfaz gráfica requiere Tk; la terminal no.
+Application 1.3.0.12 SHA-256: `b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508`.
 
-## Instalación manual
-
-Con el MPC apagado o la tarjeta compartida de forma segura, guarda los archivos anteriores. En una tarjeta normal reemplaza **toda** la carpeta `autorun/` por la del ZIP. Evita `autorun/autorun/`. No mezcles la biblioteca de una versión con el lanzador de otra.
-
-En **D.S.B**, copia el **contenido** del autorun del ZIP a `autorun/os/AM-Mod/`, incluido `sampleboot.inplace`. En **mpc-boot-thingy**, usa preferiblemente el instalador: crea el autorun anidado y boot.entry. No sustituyas el autorun raíz del gestor por el de AM.
-
-## Actualizar, desinstalar y recuperar
-
-- Actualiza con el mismo procedimiento; el instalador detecta otra vez el gestor. Expulsa y reinicia.
-- Para quitar AM instalado con esta herramienta: `python3 installer/mpc_mod_installer.py remove --card /Volumes/MPC`. En modo de menú elimina los archivos gestionados de AM y conserva el gestor y otros sistemas. Mantiene las copias de seguridad.
-- Para arrancar de emergencia con el sistema original, apaga el MPC y retira la tarjeta. Para usarla con Stock, desactiva/renombra autorun en el ordenador; si tiene gestor, usa su opción Stock.
-- Para restaurar, recupera una copia completa y coherente de autorun con el MPC apagado. No mezcles versiones. Recupera aparte la copia de proyectos si hace falta.
-- Si no arranca, revisa firmware, etiqueta, formato, carpetas anidadas y extracción completa. Indica versión, gestor y pasos; el instalador prepara un informe diagnóstico. No incluyas proyectos privados si no quieres compartirlos.
-
-## Primera prueba
-
-Usa una copia de un proyecto pequeño. Toca un pad, abre Mixer y modifica y desactiva un efecto. Guarda en Internal y External con K3; apaga por completo y vuelve a cargar. Comprueba también un sample guardado y una exportación de audio. Prueba MIDI, importación y Sample Swap por separado. El paquete final y los gestores externos aún necesitan pruebas físicas.
+[USB / MPC Mix](USB_GUIDE.es.md) · [Am MOD r33a](../README.es.md)

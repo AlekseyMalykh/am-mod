@@ -7,7 +7,7 @@ name the device the mod runs on.
 
 - This repository and the release packages contain **no firmware, no proprietary Akai application code, no
   factory content and no Akai artwork**. The mod copies the stock app that is already on
-  your MPC Sample into RAM and applies its own small patches to that copy each time it
+  your MPC Sample (OS 1.3), or the owner’s locally supplied verified 1.3 application (OS 1.4 Legacy), into RAM and applies its own small patches to that copy each time it
   starts. The installed firmware and boot loader are never written.
 - Addresses, structure layouts and protocol notes in the documents were found by
   examining a lawfully obtained copy of firmware 1.3.0.12, for interoperability of the
@@ -31,7 +31,7 @@ Professional и MPC — товарные знаки inMusic Brands, Inc.; зде
 
 - В репозитории и пакетах релизов **нет прошивки, проприетарного кода приложения Akai, заводского контента и
   графики Akai**. Мод при каждом запуске копирует в RAM штатное приложение, уже
-  установленное на вашем MPC Sample, и вносит в эту копию собственные небольшие патчи.
+  установленное на MPC с ОС 1.3, либо проверенное приложение 1.3 из локального файла владельца для ОС 1.4 Legacy, и вносит в эту копию собственные небольшие патчи.
   Установленная прошивка и загрузчик не перезаписываются.
 - Адреса, структуры и описания протоколов в документах получены изучением законно
   полученной копии прошивки 1.3.0.12 для совместимости мода с этой прошивкой.
@@ -57,3 +57,18 @@ Professional и MPC — товарные знаки inMusic Brands, Inc.; зде
 Thank you Henry Skillz for permission to include your 16 effects in Am MOD. Спасибо Henry Skillz за разрешение использовать его эффекты в Am MOD. ¡Gracias a Henry Skillz por permitir el uso de sus efectos!
 
 [Henry Skillz / hs-mpc-plugins](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins). r32c includes the permitted binary components and Am MOD integration; author DSP is unchanged. The Am MOD MIT licence does not relicense third-party binaries. Private author source snapshots and reference artwork are excluded from the public source repository.
+
+## MPC Mix / orrpunk-art
+
+# MPC Mix — attribution and distribution permission
+
+A huge thank-you to [orrpunk-art](https://github.com/orrpunk-art) for MPC Mix and its bridge.
+[Original app, AltStore downloads and instructions](https://github.com/orrpunk-art/altstore).
+
+On 13 December 2026 the Am MOD project owner explicitly confirmed that the author permits public distribution of the modified bridge binaries and sources with Am MOD. This records permission for this integration; it does not place the upstream bridge under Am MOD's MIT licence or grant a general third-party sublicence. The iPhone/iPad app is not included.
+
+The vendored mpc-sample-sdk by Jakub Kolcar retains its own MIT licence in vendor/mpc-sample-sdk/LICENSE. Its licence applies to the SDK dependency.
+
+Огромное спасибо orrpunk-art за MPC Mix и разрешение публиковать изменённые бинарники и исходники моста в составе Am MOD. Подтверждение владельца проекта получено 13 декабря 2026. Лицензия MIT проекта Am MOD не распространяется автоматически на сторонний мост.
+
+Muchísimas gracias a orrpunk-art por MPC Mix y por permitir distribuir los binarios y las fuentes del puente modificado con Am MOD. Permiso confirmado por el responsable del proyecto el 13 de diciembre de 2026. La licencia MIT de Am MOD no cambia la licencia del puente.

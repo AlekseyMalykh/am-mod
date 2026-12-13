@@ -30,12 +30,14 @@ import datetime as _dt
 import hashlib
 import io
 import json
+import lzma
 import os
 import platform
 import plistlib
 import re
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import threading
@@ -45,7 +47,9 @@ import webbrowser
 import zipfile
 from pathlib import Path, PurePosixPath
 
-__version__ = "1.6.2"
+__version__ = "1.7.0"
+LEGACY_APP_NAME = "MPC-Sample-1.3.0.12"
+LEGACY_APP_SHA256 = "b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508"
 REPO = "AlekseyMalykh/am-mod"
 GITHUB_URL = f"https://github.com/{REPO}"
 VERSION_FILE = "MPC_MOD_VERSION.json"
@@ -69,6 +73,131 @@ MAX_PACKAGE = 256 << 20
 
 class InstallError(Exception):
     pass
+
+
+class _Ext4Reader:
+    """Read only the owner's local image; never mount or execute firmware."""
+    def __init__(self, data):
+        self.data = data
+        if self.read(1080, 2) != b"\x53\xef":
+            raise InstallError("Not an ext4 filesystem image.")
+        self.block = 1024 << self.u32(1048)
+        self.per_group = self.u32(1064)
+        self.inode_size = self.u16(1112)
+        self.desc = max(32, self.u16(1278)) if self.u32(1120) & 0x80 else 32
+        if self.block > 65536 or not self.per_group or not 128 <= self.inode_size <= 4096 or self.desc > self.block:
+            raise InstallError("Unsupported ext4 geometry.")
+
+    def read(self, at, size):
+        if at < 0 or size < 0 or at + size > len(self.data):
+            raise InstallError("Truncated filesystem image.")
+        return self.data[at:at + size]
+
+    def u16(self, at): return struct.unpack("<H", self.read(at, 2))[0]
+    def u32(self, at): return struct.unpack("<I", self.read(at, 4))[0]
+
+    def inode(self, number):
+        group, index = divmod(number - 1, self.per_group)
+        if number < 1:
+            raise InstallError("Invalid ext4 inode.")
+        descriptor = (2 if self.block == 1024 else 1) * self.block + group * self.desc
+        table = self.u32(descriptor + 8)
+        if self.desc >= 64: table |= self.u32(descriptor + 40) << 32
+        return self.read(table * self.block + index * self.inode_size, self.inode_size)
+
+    def contents(self, inode):
+        size = struct.unpack_from("<I", inode, 4)[0] | struct.unpack_from("<I", inode, 108)[0] << 32
+        if size > 256 << 20:
+            raise InstallError("Unexpected firmware file size.")
+        mode = struct.unpack_from("<H", inode)[0] & 0xf000
+        if mode == 0xa000 and size <= 60: return inode[40:40 + size]
+        if not struct.unpack_from("<I", inode, 32)[0] & 0x80000:
+            raise InstallError("Firmware inode does not use extents.")
+        result = bytearray(size)
+        visited = set()
+        def walk(node, level=0):
+            magic, count, maximum, depth = struct.unpack_from("<HHHH", node)
+            if magic != 0xf30a or depth > 5 or level > 5 or count > maximum or 12 + count * 12 > len(node):
+                raise InstallError("Invalid ext4 extent tree.")
+            for i in range(count):
+                at = 12 + i * 12
+                logical = struct.unpack_from("<I", node, at)[0]
+                if depth:
+                    block = struct.unpack_from("<I", node, at + 4)[0] | struct.unpack_from("<H", node, at + 8)[0] << 32
+                    if block in visited: raise InstallError("Cyclic ext4 extent tree.")
+                    visited.add(block); walk(self.read(block * self.block, self.block), level + 1)
+                else:
+                    length, high, low = struct.unpack_from("<HHI", node, at + 4)
+                    if length > 32768: continue  # unwritten extent: zeroes
+                    start = logical * self.block
+                    count_bytes = min(length * self.block, max(0, size - start))
+                    if count_bytes:
+                        physical = ((high << 32) | low) * self.block
+                        result[start:start + count_bytes] = self.read(physical, count_bytes)
+        walk(inode[40:100])
+        return bytes(result)
+
+    def file(self, path):
+        parts = path.strip("/").split("/"); number = 2
+        for part in parts:
+            inode = self.inode(number)
+            if struct.unpack_from("<H", inode)[0] & 0xf000 != 0x4000:
+                raise InstallError("Firmware path is not a directory.")
+            data = self.contents(inode); at = 0; found = None
+            while at + 8 <= len(data):
+                child, length, name_length = struct.unpack_from("<IHB", data, at)
+                if length < 8 or at + length > len(data) or name_length > length - 8:
+                    raise InstallError("Invalid ext4 directory.")
+                if child and data[at + 8:at + 8 + name_length] == part.encode():
+                    found = child; break
+                at += length
+            if found is None: raise InstallError("MPC application not found in firmware image.")
+            number = found
+        inode = self.inode(number)
+        if struct.unpack_from("<H", inode)[0] & 0xf000 != 0x8000:
+            raise InstallError("MPC application is not a regular file.")
+        return self.contents(inode)
+
+
+def local_legacy_application(path: Path) -> bytes:
+    """Accept extracted ELF, ext4, AZ0x update.img, or an updater via local 7-Zip."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1 << 30:
+        raise InstallError("Choose a regular local firmware/application file (up to 1 GiB).")
+    data = path.read_bytes()
+    if data.startswith(b"MZ"):
+        seven = shutil.which("7z") or shutil.which("7zz")
+        if not seven:
+            for location in ("C:/Program Files/7-Zip/7z.exe", "C:/Program Files (x86)/7-Zip/7z.exe"):
+                if Path(location).is_file(): seven = location; break
+        if not seven:
+            raise InstallError("Extract update.img from your 1.3 updater with 7-Zip first, then select update.img. The updater is never executed.")
+        extracted = subprocess.run([seven, "x", "-so", str(path), "update.img"], capture_output=True)
+        if extracted.returncode or not extracted.stdout.startswith(b"AZ0x"):
+            raise InstallError("Cannot extract update.img; select an extracted update.img or MPC Sample application.")
+        data = extracted.stdout
+    if data.startswith(b"AZ0x"):
+        if len(data) < 0x190: raise InstallError("Truncated AZ0x firmware header.")
+        entry = 0x150
+        if data[entry:entry + 4] not in (b"PART", b"PARR"):
+            raise InstallError("Unsupported firmware root partition.")
+        offset, size, flags = struct.unpack_from("<QQQ", data, entry + 8)
+        if offset < 0x190 or size > len(data) or offset + size > len(data):
+            raise InstallError("Invalid firmware partition bounds.")
+        packed = data[offset:offset + size]
+        if hashlib.sha256(packed).digest() != data[entry + 32:entry + 64]:
+            raise InstallError("Firmware partition SHA-256 mismatch.")
+        try:
+            decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+            data = decoder.decompress(packed, max_length=768 << 20)
+            if not decoder.eof: raise InstallError("Firmware partition is too large or truncated.")
+        except lzma.LZMAError as error:
+            raise InstallError("Cannot decode firmware root partition.") from error
+    if not data.startswith(b"\x7fELF"):
+        data = _Ext4Reader(data).file("/usr/bin/MPC Sample")
+    if hashlib.sha256(data).hexdigest() != LEGACY_APP_SHA256:
+        raise InstallError("The local application is not the supported MPC Sample 1.3.0.12 build. Nothing was written.")
+    return data
 
 
 def sha256(data: bytes) -> str:
@@ -154,6 +283,31 @@ class Package:
         except (ValueError, KeyError, IndexError, TypeError):
             raise InstallError("autorun.json is not a valid MPC autorun manifest.")
         self.revision = self._revision()
+        self.host_firmware = "1.3.0.12"
+        self.stopped_stock_handoff = False
+        self.legacy_app_sha256 = None
+        for line in self.files["autorun.sh"].decode("utf-8", "replace").splitlines():
+            if line.startswith("# host-firmware="):
+                self.host_firmware = line.split("=", 1)[1]
+                if self.host_firmware not in ("1.3.0.12", "1.4.0.8"):
+                    raise InstallError("Unsupported host firmware declared by package.")
+            if line.startswith("# boot-handoff="):
+                if line != "# boot-handoff=stopped-stock-v1":
+                    raise InstallError("Unsupported boot handoff declared by package.")
+                self.stopped_stock_handoff = True
+            if line.startswith("# legacy-app-sha256="):
+                self.legacy_app_sha256 = line.split("=", 1)[1]
+                if self.legacy_app_sha256 != LEGACY_APP_SHA256:
+                    raise InstallError("Unsupported local Legacy application fingerprint.")
+        if self.stopped_stock_handoff:
+            required = {"legacy-entry.sh", "legacy14-preflight.sh", "sampleboot.inplace"}
+            if not required <= self.files.keys():
+                raise InstallError("Stopped-stock handoff requires a complete verified entry.")
+            for parent, child in (("autorun.sh", "legacy-entry.sh"),
+                                  ("legacy-entry.sh", "mod-launcher.sh"),
+                                  ("mod-launcher.sh", "legacy14-preflight.sh")):
+                if sha256(self.files[child]).encode() not in self.files[parent]:
+                    raise InstallError("Stopped-stock entry hash chain does not match package.")
         # Older packages have no capability declaration and require exFAT.
         self.filesystems = {"exfat"}
         for line in self.files["autorun.sh"].decode("utf-8", "replace").splitlines():
@@ -347,7 +501,7 @@ def diagnostic_files(card: Card | None) -> tuple[dict[str, bytes], list[str]]:
 def bug_report(title: str, steps: str, expected: str, actual: str,
                card: Card | None, revision: str) -> str:
     return (f"# {title.strip()}\n\n"
-            f"Mod: {revision}\nFirmware: 1.3.0.12 (installer target; confirm on the MPC)\n"
+            f"Mod: {revision}\nMPC firmware: confirm on device (1.3.0.12 / 1.4.0.8 packages)\n"
             f"Installer: {__version__} / {platform.system()} {platform.release()}\n"
             f"SD filesystem: {card.fs if card else 'not selected'}\n\n"
             f"## Steps to reproduce\n{steps.strip()}\n\n"
@@ -716,7 +870,25 @@ def card_operation_lock(root: Path):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict:
+def sampleboot_destination(pkg: Package) -> str:
+    return (f"autorun/mods/{pkg.sampleboot_module}" if pkg.sampleboot_module else
+            f"autorun/mods/AM-Mod-{pkg.revision}" if pkg.revision.startswith("r33a_") else SAMPLEBOOT_DIR)
+
+
+def install(pkg: Package, card: Card, log=print, dry_run: bool = False, legacy_app: Path | None = None) -> dict:
+    if pkg.legacy_app_sha256 and LEGACY_APP_NAME not in pkg.files:
+        if legacy_app is None:
+            mode = installation_mode(card.root)
+            module_dir = sampleboot_destination(pkg)
+            existing = payload_dir(card.root, mode, module_dir) / LEGACY_APP_NAME
+            if existing.is_file() and not existing.is_symlink(): legacy_app = existing
+        if legacy_app is None:
+            raise InstallError("OS 1.4 needs your local 1.3 application. Select firmware update.img / ext4 / MPC Sample, or use --legacy-app. No firmware is downloaded or flashed.")
+        data = local_legacy_application(legacy_app)
+        if sha256(data) != pkg.legacy_app_sha256: raise InstallError("Local Legacy application hash mismatch.")
+        # A local installation copy only; the distributed ZIP stays firmware-free.
+        pkg.files[LEGACY_APP_NAME] = data
+        log("Verified the owner's local MPC Sample 1.3.0.12 application for Legacy mode.")
     with card_operation_lock(card.root):
         return _install(pkg, card, log, dry_run)
 
@@ -729,6 +901,7 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
                            "FAT32 requires AM Mod r26e or later; select a compatible package. Nothing was written.")
     root = card.root
     log(f"Package: {pkg.name}  revision {pkg.revision}  ({len(pkg.files)} files, sha256 {pkg.sha256[:12]}...)")
+    log(f"Target MPC firmware: {pkg.host_firmware}")
     need = sum(len(b) for b in pkg.files.values())
     free = shutil.disk_usage(root).free
     if free < need + (8 << 20):
@@ -739,14 +912,14 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
     sb_mode = mode == "sampleboot"
     if pkg.sampleboot_module and not sb_mode:
         raise InstallError("This package requires a SampleBoot card; select the normal package for this card. Nothing was written.")
-    sb_dir = f"autorun/mods/{pkg.sampleboot_module}" if pkg.sampleboot_module else SAMPLEBOOT_DIR
+    sb_dir = sampleboot_destination(pkg)
     a = payload_dir(root, mode, sb_dir if sb_mode else None)
     if dsb_mode:
-        if "sampleboot.inplace" not in pkg.files or b"BOOTLOADER_START_CLEAN_STOCK" not in pkg.files["autorun.sh"]:
+        if "sampleboot.inplace" not in pkg.files or not (pkg.stopped_stock_handoff or b"BOOTLOADER_START_CLEAN_STOCK" in pkg.files["autorun.sh"]):
             raise InstallError("This AM package has no D.S.B-compatible entry. Select the updated package; nothing was written.")
         log(f"D.S.B Boot found: install AM Mod into {DSB_DIR}; boot menu and other systems are preserved.")
     if sb_mode:
-        if "sampleboot.inplace" not in pkg.files or b"BOOTLOADER_START_CLEAN_STOCK" not in pkg.files["autorun.sh"]:
+        if "sampleboot.inplace" not in pkg.files or not (pkg.stopped_stock_handoff or b"BOOTLOADER_START_CLEAN_STOCK" in pkg.files["autorun.sh"]):
             raise InstallError("This AM package has no SampleBoot-compatible entry. Select the updated package; nothing was written.")
         log(f"SampleBoot found: install AM Mod into {sb_dir}; boot menu and other systems are preserved.")
         clash = sampleboot_root_files(root)
@@ -783,11 +956,15 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
         _write(a / n, pkg.files[n])
         log(f"  wrote {a.relative_to(root).as_posix()}/{n}")
     if app_mode:
-        _write(root / APP_DIR / "boot.entry", APP_ENTRY.encode("utf-8"))
+        entry = APP_ENTRY
+        if pkg.revision.startswith("r33a_"):
+            entry = entry.replace("title=AM Mod", "title=" + pkg.message)
+        _write(root / APP_DIR / "boot.entry", entry.encode("utf-8"))
         log(f"  wrote {APP_DIR}/boot.entry")
     managed = dict(pkg.files)
     if dsb_mode:
-        label = f"AM Mod\n{pkg.revision}\n".encode("utf-8")
+        label = (pkg.files["dsb-record.txt"] if pkg.revision.startswith("r33a_") and "dsb-record.txt" in pkg.files else
+                 f"AM Mod\n{pkg.revision}\n".encode("utf-8"))
         _write(a / "dsb-record.txt", label)
         managed["dsb-record.txt"] = label
     if sb_mode:
@@ -796,6 +973,7 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
         managed["sampleboot.txt"] = label
     info = {
         "revision": pkg.revision,
+        "host_firmware": pkg.host_firmware,
         "package": pkg.name,
         "package_sha256": pkg.sha256,
         "payload_sha256": {n: sha256(b) for n, b in sorted(managed.items())},
@@ -915,8 +1093,8 @@ RU = {
         "Проверьте ZIP перед отправкой: журналы могут содержать названия проектов и пути.\nСохраните ZIP, приложите его к issue на GitHub и отправьте в браузере.",
     "Full report copied. Paste it into GitHub and attach the saved ZIP.": "Отчёт скопирован. Вставьте его в GitHub и приложите сохранённый ZIP.",
     "No removable card found. Insert the SD card and press Refresh.": "Съёмная карта не найдена. Вставьте SD-карту и нажмите «Обновить».",
-    "Firmware 1.3.0.12 only. The mod runs a patched copy of the stock app in RAM; it does not flash the MPC.":
-        "Только прошивка 1.3.0.12. Мод запускает исправленную копию штатного приложения в RAM и не прошивает MPC.",
+    "Choose the package for your MPC firmware (1.3 or 1.4). The mod runs in RAM and does not flash the MPC.":
+        "Выберите пакет для своей прошивки MPC (1.3 или 1.4). Мод работает в RAM и не прошивает MPC.",
     "SD: exFAT or experimental FAT32/MS-DOS (FAT32). FAT32 requires package r26e or later. Volume name: MPC, for example; no spaces or Cyrillic.":
         "SD: exFAT или экспериментальный FAT32. Для FAT32 нужен пакет r26e или новее. Имя тома, например MPC: без пробелов и кириллицы.",
     "Start: insert the card and power on, or insert it after the normal screen appears. The mod starts automatically.":
@@ -1163,7 +1341,7 @@ def gui() -> None:
             mode = installation_mode(c.root)
             if p.sampleboot_module and mode != "sampleboot":
                 raise InstallError("This package requires a SampleBoot card; select the normal package for this card.")
-            module_dir = f"autorun/mods/{p.sampleboot_module}" if p.sampleboot_module else None
+            module_dir = sampleboot_destination(p)
             target = payload_dir(c.root, mode, module_dir).relative_to(c.root)
         except InstallError as exc:
             messagebox.showerror("AM Mod", str(exc))
@@ -1180,7 +1358,11 @@ def gui() -> None:
                          "\n\nmpc-boot-thingy found: the mod is installed as a boot-menu app "
                          "(autorun/apps/am-mod); the boot menu is not changed.")
         if messagebox.askyesno(T("Install"), question):
-            run(lambda: install(p, c, log))
+            legacy = None
+            if p.legacy_app_sha256 and LEGACY_APP_NAME not in p.files and not (payload_dir(c.root, mode, module_dir) / LEGACY_APP_NAME).is_file():
+                legacy = filedialog.askopenfilename(title=("Локальная прошивка 1.3: update.img или приложение MPC Sample" if state["lang"] == "ru" else "Your local 1.3 firmware: update.img or MPC Sample application"))
+                if not legacy: return
+            run(lambda: install(p, c, log, legacy_app=Path(legacy) if legacy else None))
 
     def do_remove() -> None:
         c = selected()
@@ -1293,7 +1475,7 @@ def gui() -> None:
 
     lang_combo.bind("<<ComboboxSelected>>", change_language)
 
-    log(T("Firmware 1.3.0.12 only. The mod runs a patched copy of the stock app in RAM; it does not flash the MPC."))
+    log(T("Choose the package for your MPC firmware (1.3 or 1.4). The mod runs in RAM and does not flash the MPC."))
     log(T("SD: exFAT or experimental FAT32/MS-DOS (FAT32). FAT32 requires package r26e or later. Volume name: MPC, for example; no spaces or Cyrillic."))
     log(T("Start: insert the card and power on, or insert it after the normal screen appears. The mod starts automatically."))
     log(T("Exit: save your project, then use the MPC power button. Older packages may also offer Project > Mod Off."))
@@ -1318,6 +1500,7 @@ def main(argv=None) -> int:
     i.add_argument("--latest", action="store_true", help="download the latest GitHub release")
     i.add_argument("--card", required=True, help="drive letter (E:) or mount point")
     i.add_argument("--dry-run", action="store_true")
+    i.add_argument("--legacy-app", type=Path, help="owner's local 1.3 update.img/ext4/ELF, required by OS 1.4 packages")
     i.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     r = sub.add_parser("remove", help="remove the mod from a card")
     r.add_argument("--card", required=True)
@@ -1338,7 +1521,7 @@ def main(argv=None) -> int:
             if not args.yes and not args.dry_run:
                 if input(f"Install {pkg.revision} on {card.root}? [y/N] ").strip().lower() not in ("y", "yes", "д", "да"):
                     return 1
-            install(pkg, card, dry_run=args.dry_run)
+            install(pkg, card, dry_run=args.dry_run, legacy_app=args.legacy_app)
         elif args.cmd == "remove":
             remove(card_from_arg(args.card))
         elif args.cmd == "status":

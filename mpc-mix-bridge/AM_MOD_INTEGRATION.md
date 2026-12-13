@@ -24,13 +24,9 @@ The archive does not contain the iPhone/iPad app, project-store or panel.
 No 8789 service is installed. `saveSupported` and `sequenceClock` remain false
 on this backend, and unsupported remote Chop navigation is disabled. Start
 with the MPC Sample page and a real MAIN VOLUME event. End-to-end iOS audio,
-all client workflows and physical reconnection have not been accepted yet.
+connection, audio and control were confirmed by the owner on physical OS 1.4 with FIX3. Full reconnection and all client workflows still need hardware regression.
 
-The original SDK MIT license and local patch notes are retained. The upstream
-README's bridge licensing statement is unchanged; this fork does not grant
-rights to upstream bridge code. The built SD bundle is a private test candidate,
-not a public release. The mod About page and bundle name orrpunk-art and link
-to the author's GitHub account.
+The SDK MIT licence and local patch notes are retained. The owner confirmed the upstream author's permission to publish the modified bridge binaries and sources with Am MOD on 13 December 2026. See [NOTICE](NOTICE.md); Am MOD's MIT licence does not relicense upstream bridge code. About and the bundle retain author links and credits.
 
 Build/check: run `python3 research/verify_mpc_mix.py` from the AM Mod checkout
 inside Ubuntu WSL, with Rust 1.97+ and the AArch64 GNU toolchain installed.

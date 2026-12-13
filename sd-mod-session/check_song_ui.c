@@ -85,7 +85,7 @@ static int yes(void *p){ (void)p; return 1; }
 static int no(void *p){ (void)p; return 0; }
 static void noop(void){}
 static char drawn[64];
-static unsigned stem_help,repeats_label,row_labels;
+static unsigned stem_help,repeats_label,row_labels,k1_labels;
 static int scrollbar_y[2],scrollbar_h[2];static unsigned scrollbar_rects;
 static void draw_rect(void*g,int x,int y,int w,int h){
  (void)g;
@@ -107,6 +107,7 @@ static void string_ctor(uint64_t *s,const char *text)
     if(!strcmp(text,"Step 2 / 3"))row_labels|=8;
     if(!strcmp(text,"Separate WAVs without mixer FX"))stem_help|=1;
     if(!strcmp(text,"Separate WAVs with mixer FX"))stem_help|=2;
+    if(!strcmp(text,"Input (K1)"))++k1_labels;
 }
 
 static void button(unsigned code,int down)
@@ -289,16 +290,25 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
         FIELD(controller_obj,0x1dc,int)=2;
         unsigned edges=export_native_edges;
         unsigned char click[16]={0};click[8]=0x6f;click[9]=1;
-        assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(click,0)&&!atomic_load(&export_menu_active));
-        if(choice<4)assert(export_route_stage==1&&export_route_choice==choice&&export_native_edges==edges+2);
+        assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(click,0));
+        unsigned kind=export_kind(choice);
+        if(!export_future(kind))assert(!atomic_load(&export_menu_active)&&export_route_stage==1&&export_route_choice==kind&&export_native_edges==edges+2);
+        else{
+            assert(atomic_load(&export_menu_active)&&!export_route_stage&&export_native_edges==edges);
+            assert(!strcmp(toast,"Available in future releases"));
+            unsigned char confirm_future[16]={0};confirm_future[8]=B3;confirm_future[9]=1;
+            assert(song_ui_button(confirm_future,0)&&atomic_load(&export_menu_active)&&!export_route_stage&&export_native_edges==edges);
+            confirm_future[9]=0;assert(song_ui_button(confirm_future,0));
+        }
 #ifdef MPC_MIDI_TOOLS
-        else assert(export_midi_calls==choice-3&&!export_route_stage&&export_native_edges==edges);
+        assert(!export_midi_calls);
 #endif
         click[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,0)&&song_ui_button(click,0)&&!song_ui_owns(PHONE_BUTTON,0x6f,0,0));
         export_route_stage=0;
     }
     forward_native=saved_forward;atomic_store(&export_choice,0);
-    puts("PASS Export DATA click: owned Down/Up, every available Mixdown/Sequence/Stems/MIDI choice confirms through the same action as B3; no native name-picker input");
+    assert(export_kind(0)==0&&export_kind(1)==2&&export_kind(2)==3&&export_kind(3)==1&&export_kind(4)==4&&export_kind(5)==5);
+    puts("PASS Export DATA/B3: Mixdown and Stems active; Sequence/MIDI last, labelled future and cannot start native or file export");
     atomic_store(&export_menu_active,0);
 
     phase="Song Export binds its name editor before TextEditor paint";
@@ -309,6 +319,15 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     FIELD(export_obj,0xa38,uintptr_t)=elf_image+0x6e18e20;
     assert(song_ui_stems_name_editor()==export_obj+0xa38);
     song_ui_stems_name_opened();
+    FIELD(export_obj,0x28,int)=320;FIELD(export_obj,0x2c,int)=240;
+    FIELD(export_obj,0xa38+0x18,void*)=export_obj;
+    song_ui_stems_name_modal_attach(export_obj+0xa38);
+    assert(stems_modal_root==export_obj);
+    unsigned before_k1=k1_labels;
+    export_paint(export_obj,(void*)0x10);
+    assert(k1_labels==before_k1+1);
+    song_ui_stems_input_mode(1);export_paint(export_obj,(void*)0x10);
+    assert(k1_labels==before_k1+2);
     unsigned char storage_knob[16]={0};storage_knob[8]=0x12;
     assert(song_ui_owns(PHONE_CONTROLLER,0x12,0,1)&&song_ui_control(storage_knob));
     assert(!song_ui_stems_name_editor());

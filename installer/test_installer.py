@@ -2,9 +2,11 @@
 import hashlib
 import io
 import json
+import lzma
 import os
 import plistlib
 import subprocess
+import struct
 import sys
 import tempfile
 import threading
@@ -15,6 +17,58 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import mpc_mod_installer as m
+
+
+class LocalFirmwareTest(unittest.TestCase):
+    def image(self, app):
+        data = bytearray(16384)
+        struct.pack_into('<H', data, 1080, 0xef53)
+        struct.pack_into('<I', data, 1064, 32)
+        struct.pack_into('<H', data, 1112, 128)
+        struct.pack_into('<I', data, 2048+8, 5)
+        def node(number, mode, block, contents):
+            at = 5120+(number-1)*128
+            struct.pack_into('<HI',data,at,mode,0)  # mode and uid, size below
+            struct.pack_into('<I',data,at+4,len(contents))
+            struct.pack_into('<I',data,at+32,0x80000)
+            struct.pack_into('<HHHHI',data,at+40,0xf30a,1,4,0,0)
+            struct.pack_into('<IHHI',data,at+52,0,1,0,block)
+            data[block*1024:block*1024+len(contents)] = contents
+        def entry(number,name):
+            name=name.encode();length=(8+len(name)+3)//4*4
+            return struct.pack('<IHBB',number,length,len(name),0)+name+b'\0'*(length-8-len(name))
+        node(2,0o40755,8,entry(3,'usr'))
+        node(3,0o40755,9,entry(4,'bin'))
+        node(4,0o40755,10,entry(5,'MPC Sample'))
+        node(5,0o100755,11,app)
+        return bytes(data)
+
+    def test_reads_real_extents_and_verified_container(self):
+        app=b'\x7fELF'+b'local test application'*12
+        image=self.image(app)
+        packed=lzma.compress(image)
+        header=bytearray(512);header[:4]=b'AZ0x';header[0x150:0x154]=b'PART'
+        struct.pack_into('<QQQ',header,0x158,512,len(packed),1)
+        header[0x170:0x190]=hashlib.sha256(packed).digest()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(m,'LEGACY_APP_SHA256',m.sha256(app)):
+            p=Path(tmp)/'firmware'
+            for content in (app,image,bytes(header)+packed):
+                p.write_bytes(content)
+                self.assertEqual(m.local_legacy_application(p),app)
+            p.write_bytes(bytes(header)+packed[:-1]+b'x')
+            with self.assertRaises(m.InstallError): m.local_legacy_application(p)
+            p.write_bytes(b'\x7fELFwrong build')
+            with self.assertRaises(m.InstallError): m.local_legacy_application(p)
+            p.write_bytes(image[:1200])
+            with self.assertRaises(m.InstallError): m.local_legacy_application(p)
+
+    def test_rejects_bad_geometry_and_extent_bounds(self):
+        image=bytearray(self.image(b'\x7fELFtest'))
+        struct.pack_into('<I',image,1048,7)
+        with self.assertRaises(m.InstallError): m._Ext4Reader(image)
+        image=bytearray(self.image(b'\x7fELFtest'))
+        struct.pack_into('<I',image,5120+4*128+60,0xffffff)
+        with self.assertRaises(m.InstallError): m._Ext4Reader(image).file('/usr/bin/MPC Sample')
 
 
 def make_package(extra=None, sh=b"#!/bin/sh\n# revision=r99-test\n# sd-filesystems=exfat,vfat\n", corrupt=False) -> bytes:
@@ -59,6 +113,41 @@ class InstallerTest(unittest.TestCase):
             m.Package(make_package({"../evil": b"x"}), "evil.zip")
         with self.assertRaises(m.InstallError):
             m.Package(b"not a zip", "x.zip")
+
+    def stopped_stock_package(self, firmware="1.4.0.8", corrupt_entry=False):
+        preflight = b"exact host firmware guard"
+        launcher = b"verified preflight " + m.sha256(preflight).encode()
+        entry = b"verified controller " + m.sha256(launcher).encode()
+        sh = ("#!/bin/sh\n# revision=r33a_" + ("1.3" if firmware == "1.3.0.12" else "1.4")
+              + "\n# host-firmware=" + firmware + "\n# boot-handoff=stopped-stock-v1\n# sd-filesystems=exfat,vfat\n").encode() + m.sha256(entry).encode()
+        data = make_package({"autorun/mod-launcher.sh": launcher,
+                             "autorun/legacy-entry.sh": entry + (b"bad" if corrupt_entry else b""),
+                             "autorun/legacy14-preflight.sh": preflight,
+                             "autorun/sampleboot.inplace": b""}, sh=sh)
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as original, zipfile.ZipFile(out, "w") as z:
+            for name in original.namelist():
+                z.writestr(name.replace("autorun/", "autorun/mods/AM-Mod-r33a-test/", 1), original.read(name))
+        return m.Package(out.getvalue(), "r33a.zip")
+
+    def test_dual_firmware_stopped_stock_package_hash_chain(self):
+        for firmware in ("1.3.0.12", "1.4.0.8"):
+            package = self.stopped_stock_package(firmware)
+            self.assertEqual(package.host_firmware, firmware)
+            self.assertTrue(package.stopped_stock_handoff)
+        with self.assertRaises(m.InstallError):
+            self.stopped_stock_package(corrupt_entry=True)
+        with self.assertRaises(m.InstallError):
+            self.stopped_stock_package("1.2.0.0")
+
+    def test_stopped_stock_sampleboot_install_preserves_boot_and_projects(self):
+        boot = self.sampleboot_card()
+        info = m.install(self.stopped_stock_package(), self.card_obj(), self.log.append)
+        self.assertEqual(info["host_firmware"], "1.4.0.8")
+        self.assertTrue((self.card / "autorun/mods/AM-Mod-r33a-test/legacy-entry.sh").is_file())
+        self.assertEqual((self.card / "MPC-Sample/Projects/song.xpj").read_text(), "mine")
+        for name, data in boot.items():
+            self.assertEqual((self.card / name).read_bytes(), data)
 
     def test_package_release_notes_available_offline(self):
         package = m.Package(make_package({"README.md": b"English notes",

@@ -160,15 +160,15 @@ static unsigned audio_export_items(void){
 #endif
 }
 static unsigned export_items(void){
-#ifdef MPC_MIDI_TOOLS
-    return audio_export_items()+2;
-#else
-    return audio_export_items();
-#endif
+    return (audio_export_items()==4u?3u:1u)+3u;
 }
 static unsigned export_kind(unsigned index){
-    unsigned audio=audio_export_items();return index<audio?index:4+index-audio;
+    unsigned active=audio_export_items()==4u?3u:1u;
+    if(index<active)return index?index+1u:0u;
+    static const unsigned future[]={1u,4u,5u};
+    return index-active<3u?future[index-active]:0u;
 }
+static int export_future(unsigned kind){return kind==1u||kind>=4u;}
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 static int arrange_export_active(void);
 #endif
@@ -797,6 +797,7 @@ int song_ui_button(void *e,int shift)
 #endif
             struct song_ref song;
             unsigned selected=export_kind(atomic_load(&export_choice));
+            if(export_future(selected)){say("Available in future releases");repaint(screen);return 1;}
 #ifdef MPC_PATTERN_TOOLS_TRIAL
             if(arrange_export_active()&&(selected==1||selected>=4)){struct pt_track_synth instruments[8];if(pt_arr_synths(instruments,8)>0){say("Independent Synth: use Mixdown or Stems");repaint(screen);return 1;}}
 #endif
@@ -1046,7 +1047,8 @@ static void paint(void *p,void *g)
         const unsigned selected=atomic_load(&export_choice)%song_menu_items();
         int has_ref=song_ref(&r),has_song=has_ref&&r.count>0;
         int has_source=has_song||(has_ref&&export_kind(selected)==5&&FIELD(r.controller,0x1dc,int)>=0&&FIELD(r.controller,0x1dc,int)<128);
-        int can_export=has_source&&song_export_ready(export_kind(selected));
+        int future=export_future(export_kind(selected));
+        int can_export=!future&&has_source&&song_export_ready(export_kind(selected));
         const char *items[]={"Mixdown","Sequence","Stems without FX","Stems with FX","MIDI song","MIDI sequence","Horizontal Arrange"};
         const char *detail[]={"One stereo WAV","Combine into a sequence",
                               "Separate WAVs without mixer FX","Separate WAVs with mixer FX","Song steps and repeats as .mid","Pad-selected sequence as .mid","Pattern blocks / editing trial"};
@@ -1058,7 +1060,7 @@ static void paint(void *p,void *g)
         colour(g,0xff000000u);rect(g,0,0,320,240);
         colour(g,0xff242424u);rect(g,2,2,102,26);rect(g,214,2,105,26);
         colour(g,0xffffffffu);text(g,"Back",2,2,102,25,13.0f);
-        colour(g,can_export||arranging?0xffffc247u:0xff777777u);text(g,arranging?"Open":"Export",214,2,105,25,13.0f);
+        colour(g,can_export||arranging?0xffffc247u:0xff777777u);text(g,arranging?"Open":future?"Later":"Export",214,2,105,25,13.0f);
         colour(g,0xffffffffu);text_at(g,arranging?"Song Mode":"Song Export",14,31,292,28,20.0f,0x21);
         unsigned first=selected>3?selected-3:0;
         for(unsigned i=first;i<song_menu_items()&&i<first+4;++i){
@@ -1066,10 +1068,11 @@ static void paint(void *p,void *g)
             int current=i==selected;
             colour(g,current?0xff302412u:0xff161616u);rect(g,12,y,288,28);
             if(current){colour(g,0xffffc247u);rect(g,12,y,3,28);}
-            colour(g,current?0xffffc247u:0xffeeeeeeu);
+            int deferred=export_future(kind);
+            colour(g,deferred?0xff888888u:current?0xffffc247u:0xffeeeeeeu);
             text_at(g,items[kind],23,y+1,273,16,14.0f,0x21);
             colour(g,0xffb5b5b5u);
-            text_at(g,detail[kind],23,y+16,273,11,10.0f,0x21);
+            text_at(g,deferred?"Available in future releases":detail[kind],23,y+16,273,11,10.0f,0x21);
         }
         unsigned count=song_menu_items();
         if(count>4){
@@ -1080,7 +1083,7 @@ static void paint(void *p,void *g)
             colour(g,0xffffc247u);rect(g,305,thumb_y,4,thumb_h);
         }
         colour(g,0xff252525u);rect(g,12,198,296,1);
-        colour(g,0xffbbbbbbu);text(g,arranging?"DATA / B3: open Arrange":can_export?"Turn DATA: select / Press: export":has_song?"Insert SD card to export":"Insert a sequence before exporting",12,204,296,22,12.0f);
+        colour(g,0xffbbbbbbu);text(g,arranging?"DATA / B3: open Arrange":future?"Available in future releases":can_export?"Turn DATA: select / Press: export":has_song?"Insert SD card to export":"Insert a sequence before exporting",12,204,296,22,12.0f);
         return;
     }
     if(atomic_load(&clear_pending)){
@@ -1148,8 +1151,8 @@ static void stems_modal_footer_paint(void *p,void *g)
     const unsigned pads=atomic_load(&stems_modal_pads);
     colour(g,0xff000000u);rect(g,x,y,75,43);
     colour(g,0xffffffffu);
-    text_at(g,"Input",x,y+3,75,13,12.0f,0x24);
-    text_at(g,pads?"Pads":"Encoder",x,y+17,75,19,17.0f,0x24);
+    text_at(g,"Input (K1)",x,y+3,75,13,12.0f,0x24);
+    text_at(g,pads?"Pads":"DATA",x,y+17,75,19,17.0f,0x24);
     colour(g,0xff3b3b3bu);rect(g,x+7,y+39,61,2);
     colour(g,0xffffffffu);rect(g,x+7+(pads?30:0),y+39,31,2);
 #ifdef MPC_EARLY_STARTUP
@@ -1164,6 +1167,7 @@ static void stems_modal_footer_paint(void *p,void *g)
 /* Called only from the existing TextEditor::paint hook on the JUCE thread.
  * Component::parentComponent is +0x18, bounds are +0x28/+0x2c. Limit the
  * walk, validate the native vptr and never patch non-noop callbacks. */
+static void export_paint(void *p,void *g);
 void song_ui_stems_name_modal_attach(void *editor)
 {
     if(!editor||!atomic_load(&stems_modal_visible)||stems_modal_root)return;
@@ -1175,6 +1179,11 @@ void song_ui_stems_name_modal_attach(void *editor)
            vp>=base+0x6000000u&&vp<base+0x8000000u){
             uintptr_t *slot=(uintptr_t*)(vp+SLOT_PAINT);
             uintptr_t orig=*slot;
+            /* ExportScreen already has our paintOverChildren callback.
+             * Recognize it as the owner instead of skipping its non-noop slot. */
+            if(vp==base+EXPORT_VPTR&&orig==(uintptr_t)export_paint){
+                stems_modal_root=candidate;repaint(candidate);return;
+            }
             if(stems_modal_scan_logs<4){
                 fprintf(stderr,"STEMS MODAL_CANDIDATE depth=%u wh=%dx%d vptr=%lx paint=%lx\n",
                     depth,w,h,(unsigned long)(vp-base),(unsigned long)(orig-base));
@@ -1206,12 +1215,12 @@ void song_ui_stems_name_modal_attach(void *editor)
 
 static void export_paint(void *p,void *g)
 {
-    (void)g;
     /* Native ExportScreen is now a hidden routing step, not our chooser. */
     if(FIELD(p,0,uintptr_t)!=base+EXPORT_VPTR)return;
     export_screen=p;
     if(!atomic_exchange(&export_paint_seen,1u))
         fprintf(stderr,"SONG_UI EXPORT_PAINT_SEEN\n");
+    if(g&&p==stems_modal_root&&atomic_load(&stems_modal_visible))stems_modal_footer_paint(p,g);
 }
 static void export_forget(void *p){ if(export_screen==p) export_screen=NULL; }
 static void export_destroy(void *p){ export_forget(p); FN(EXPORT_DTOR,void(*)(void*))(p); }

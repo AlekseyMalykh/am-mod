@@ -1,5 +1,9 @@
 # Changelog
 
+## r33a_1.3 / r33a_1.4 — 2026-12-13
+
+Dual firmware support (1.3.0.12 / 1.4.0.8 Legacy), integrated MPC Mix with prominent orrpunk-art credits, block/paste and B3 fixes, export menu ordering and deferred choices, naming cursor repaint and Input (K1) DATA/Pads footer. Firmware-free packages, installer 1.7.0 and clear boot-menu titles. Pre-release: latest cursor hardware acceptance remains pending. [English](docs/RELEASE_NOTES-r33a.md) · [Español](docs/RELEASE_NOTES-r33a.es.md) · [Русский](docs/RELEASE_NOTES-r33a.ru.md).
+
 ## r32e1 — 2026-12-11
 
 Tide chorus, Orbit phaser, Echo delay, Coil spring reverb and Radio with three voices/illustrations. Project metronome volume defaults to 80% and survives project Save/Load. Supported Arrange MIDI/audio/Loop recording and Count-in use the independent timeline. Newly recorded passes still require Stop and a new Play; export and remaining limits are documented in the [release notes](docs/RELEASE_NOTES-r32e1.md).

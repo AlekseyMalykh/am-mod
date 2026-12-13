@@ -1,7 +1,8 @@
 """Targeted ARM export menu and naming checks, normal and UBSan."""
 from pathlib import Path
-import hashlib,json,subprocess,resource
-R=Path(__file__).resolve().parents[1];S=R/'sd-mod-session';O=R/'out/export1-checks';O.mkdir(exist_ok=True)
+import argparse,hashlib,json,subprocess,resource
+R=Path(__file__).resolve().parents[1];S=R/'sd-mod-session'
+parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,default=R/'out/export1-checks');args=parser.parse_args();O=args.output.resolve();O.mkdir(exist_ok=True)
 checks=[]
 for name,source in [('naming',['check_naming_shift.c','src/phone_input.c']),('song',['check_song_ui.c']),('song-midi',['check_song_ui.c'])]:
  for sanitized in (False,True):

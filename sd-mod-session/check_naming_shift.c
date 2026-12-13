@@ -26,9 +26,10 @@ static unsigned musical_calls,musical_pads[8],musical_edges[8];
 static void native_musical_pad(void*e){assert(musical_calls<8);musical_pads[musical_calls]=FIELD(e,8,unsigned char);musical_edges[musical_calls]=FIELD(e,16,unsigned char);++musical_calls;}
 static char text_buffer[513];static uint64_t glyphs[128];
 static char painted_name[600];static unsigned paints;
+static unsigned full_field_cleared;
 static void original_paint(void*p,void*g){assert(p==editor&&g==(void*)1);++paints;}
 static void paint_colour(void*g,uint32_t colour){assert(g==(void*)1);(void)colour;}
-static void paint_rect(void*g,int x,int y,int w,int h){assert(g==(void*)1&&x>=0&&y>=0&&w>0&&h>0&&x+w<=312&&y+h<=32);}
+static void paint_rect(void*g,int x,int y,int w,int h){assert(g==(void*)1&&x>=0&&y>=0&&w>0&&h>0&&x+w<=312&&y+h<=32);if(x==0&&y==0&&w==312&&h==32)++full_field_cleared;}
 static void paint_font(uint64_t*p,int style,float size){assert(!style&&size>27.f&&size<28.f);*p=1;}
 static void paint_use_font(void*g,const uint64_t*p){assert(g==(void*)1&&*p==1);}
 static void paint_end_font(uint64_t*p){assert(*p==1);}
@@ -120,6 +121,14 @@ int main(void){void*p=mmap(NULL,0x7500000,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);asse
  assert(FIELD((void*)base,0x6e18e20+0xd8,uintptr_t)==(uintptr_t)name_cursor_paint);
  stub(0xddfed0,midi_down);stub(0xddff20,midi_up);__builtin___clear_cache((char*)base,(char*)(base+0x7500000));
  name_cursor_paint(editor,(void*)1);assert(paints==1&&!strcmp(painted_name,"abcd|_E#")&&!strcmp(text_buffer,"abcd_E#"));
+ /* First frame and repeated idle paints at S, before any DATA/pad input:
+  * the native caret can occupy the field rim and must be fully covered. */
+ strcpy(text_buffer,"Stems");assert(phone_sync(&state,text_buffer,0));FIELD(editor,0x2c0,int)=0;
+ for(unsigned frame=0;frame<32;++frame){
+  unsigned cleared=full_field_cleared;name_cursor_paint(editor,(void*)1);
+  assert(full_field_cleared==cleared+1&&!strcmp(painted_name,"|Stems")&&state.cursor==0&&!strcmp(text_buffer,"Stems"));
+ }
+ puts("PASS Pads first-frame/idle Stems caret: complete field coverage and stable insertion position without input");
  strcpy(text_buffer,"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
  assert(phone_sync(&state,text_buffer,strlen(text_buffer)));
  name_cursor_paint(editor,(void*)1);
