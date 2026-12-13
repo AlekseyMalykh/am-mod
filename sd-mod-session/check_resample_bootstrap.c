@@ -61,7 +61,10 @@ int dl_iterate_phdr(int(*callback)(struct dl_phdr_info*,size_t,void*),void*data)
  struct dl_phdr_info info={.dlpi_addr=base,.dlpi_name="",.dlpi_phdr=&segment,.dlpi_phnum=1};
  return callback(&info,sizeof(info),data);
 }
-int main(int argc,char**argv){
+#ifndef AM_BOOTSTRAP_MAIN
+#define AM_BOOTSTRAP_MAIN main
+#endif
+int AM_BOOTSTRAP_MAIN(int argc,char**argv){
  assert(argc==4||argc==5);struct sigaction sa={.sa_sigaction=fault,.sa_flags=SA_SIGINFO};sigaction(SIGSEGV,&sa,NULL);sigaction(SIGABRT,&sa,NULL);load(argv[1]);phase="real preload bootstrap";setbuf(stdout,NULL);
  FILE*f=fopen(argv[3],"rb");assert(f);uint64_t offset,size;
  while(fread(&offset,8,1,f)==1){assert(fread(&size,8,1,f)==1&&offset<0x7500000&&size<=65536&&offset+size<=0x7500000);assert(fread((void*)(base+offset),1,size,f)==size);}assert(feof(f));fclose(f);

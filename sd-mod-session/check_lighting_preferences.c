@@ -17,7 +17,15 @@ int main(void){
  assert(music_set_usb_audio(1)&&music_usb_audio()==1);
  assert(music_lighting_preferences_open(dir)&&music_usb_audio()==1);
  assert(music_set_usb_audio(0));
- assert(music_lighting_preferences_open(dir)&&!music_usb_audio());
+ assert(music_lighting_preferences_open(dir)&&!music_usb_audio()&&music_mpc_mix());
+ /* Each profile is one atomic preference: USB18 excludes Mix; Stereo enables it.
+  * The independent Off switch retains plain stereo across reopen. */
+ assert(music_set_mpc_mix(0)&&!music_mpc_mix()&&!music_usb_audio());
+ assert(music_lighting_preferences_open(dir)&&!music_mpc_mix()&&!music_usb_audio());
+ assert(music_set_usb_audio(1)&&music_usb_audio()&&!music_mpc_mix());
+ assert(music_set_mpc_mix(1)&&music_mpc_mix()&&!music_usb_audio());
+ assert(!music_set_mpc_mix(2)&&!music_set_usb_audio(2));
+ assert(music_lighting_preferences_open(dir)&&music_mpc_mix()&&!music_usb_audio());
  music_reset();assert(music_set_pad_colour(0,13)&&music_set_sequence_colour(3,5));
  struct music_sample sample;music_get_sample("Proof",&sample);sample.root=0;sample.mode=MUSIC_PIANO;sample.transpose=7;music_publish(&sample,0);
  struct music_project before,after;music_snapshot(&before);uint64_t published=music_published();int transpose=music_transposition();
@@ -179,7 +187,7 @@ int main(void){
  assert(music_lighting_preferences_open(dir)&&music_palette_rgb(0)==music_palette_default_rgb(0));
  {char fxclean[512];snprintf(fxclean,sizeof(fxclean),"%s/.am-mod-fx-view",dir);unlink(fxclean);}
  {char tclean[512];snprintf(tclean,sizeof(tclean),"%s/.am-mod-text-input",dir);unlink(tclean);}
- {char uclean[512];snprintf(uclean,sizeof(uclean),"%s/.am-mod-usb-audio",dir);assert(!unlink(uclean));}
+ {char uclean[512];snprintf(uclean,sizeof(uclean),"%s/.am-mod-connectivity",dir);assert(!unlink(uclean));}
  {const char *extra[]={".am-mod-colour-roles",".am-mod-piano-roll",".am-mod-play-cursor",".am-mod-step-preview"};
   for(unsigned i=0;i<4;++i){char clean[512];snprintf(clean,sizeof(clean),"%s/%s",dir,extra[i]);unlink(clean);}}
  assert(!unlink(palette_path)&&!unlink(sentinel)&&!unlink(path)&&!rmdir(dir));

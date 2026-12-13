@@ -26,14 +26,35 @@ restore() {
         rm -f "$R/usb-scheme-bound"
     fi
 }
+# Canonical atomic profile: 0 Stereo/Off, 1 Stereo/Mix, 2 USB18/Off.
+am_mix_profile_read() {
+    mix_profile=0
+    mix_settings=${1:?Projects directory required}
+    mix_file=$mix_settings/.am-mod-connectivity
+    if [ -e "$mix_file" ] || [ -L "$mix_file" ]; then
+        [ -f "$mix_file" ] && [ ! -L "$mix_file" ] || return 1
+        [ "$(wc -c < "$mix_file")" = 13 ] || return 1
+        mix_value=$(cat "$mix_file")
+        case "$mix_value" in 'AM_CONNECT 0') mix_profile=0 ;; 'AM_CONNECT 1') mix_profile=1 ;; 'AM_CONNECT 2') mix_profile=2 ;; *) return 1 ;; esac
+        printf '%s\n' "$mix_value" | cmp -s - "$mix_file" || return 1
+    elif [ -e "$mix_settings/.am-mod-usb-audio" ] || [ -L "$mix_settings/.am-mod-usb-audio" ]; then
+        mix_file=$mix_settings/.am-mod-usb-audio
+        [ -f "$mix_file" ] && [ ! -L "$mix_file" ] || return 1
+        [ "$(wc -c < "$mix_file")" -le 14 ] || return 1
+        mix_value=$(cat "$mix_file")
+        case "$mix_value" in 'AM_USBAUDIO 0') ;; 'AM_USBAUDIO 1') mix_profile=2 ;; *) return 1 ;; esac
+        { printf '%s\n' "$mix_value" | cmp -s - "$mix_file"; } || { printf '%s' "$mix_value" | cmp -s - "$mix_file"; } || return 1
+    fi
+}
+
 case "${1:-}" in
  restore) restore ;;
  prepare)
     [ "$#" = 2 ] || exit 2
     settings=$2/Projects
     # USB audio mode is independent of legacy FX preferences.
-    [ -f "$settings/.am-mod-usb-audio" ] && [ ! -L "$settings/.am-mod-usb-audio" ] || exit 0
-    [ "$(cat "$settings/.am-mod-usb-audio")" = 'AM_USBAUDIO 1' ] || exit 0
+    am_mix_profile_read "$settings" || exit 1
+    [ "$mix_profile" = 2 ] || exit 0
     [ ! -f "$R/usb-scheme-bound" ] || { restore; }
     [ "$(uname -r)" = "$NAMED_KERNEL" ] || exit 1
     [ -s "$R/am_usb_names.ko" ] && [ ! -L "$R/am_usb_names.ko" ] || exit 1

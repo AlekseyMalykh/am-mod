@@ -26,6 +26,7 @@
 #include "knob_reset.h"
 #endif
 #include "phone_hooks.h"
+#include "mpc_mix.h"
 #include "sample_load_trace.h"
 #ifdef MPC_REAR_ROUTING
 #include "rear_native.h"
@@ -2329,6 +2330,7 @@ static void sample_paint(void *p,void *g)
 #endif
 
     ORIG(H_SAMPLE_PAINT,void(*)(void*,void*))(p,g);
+    if(am_mpc_mix_paint)am_mpc_mix_paint(p,g);
     paint_mode(p,g,0xa10);
 #ifdef MPC_PROJECT_RECOVERY
     project_recovery_save_paint(base,p,g);
@@ -2673,6 +2675,7 @@ static void close_background_knob_fx(void *event,unsigned owned){
 static unsigned char controller_template[16];static _Atomic int controller_template_ready;
 static void controller(void *event)
 {
+    if(FIELD(event,8,unsigned char)==0x13&&am_mpc_mix_volume)am_mpc_mix_volume(FIELD(event,9,unsigned char));
 #ifdef MPC_POWER_BUTTON
     if(power_control_question_active()){forward_controller(event);return;}
 #endif
@@ -4686,6 +4689,10 @@ static void load(void)
 #endif
     for (unsigned i=0;i<H_COUNT;++i) FIELD(table,64+i*16+8,uintptr_t)=(uintptr_t)callbacks[i];
     if (mprotect(table,4096,PROT_READ|PROT_EXEC)) _exit(120);
+    if(am_mpc_mix_init){
+        extern int mixer_live_mpc_mix_route(void*,void*,void*,const void*,unsigned) __attribute__((weak));
+        if(!mixer_live_mpc_mix_route||!am_mpc_mix_init(base,(void*)mixer_live_mpc_mix_route))note("MPC_MIX NOT_READY");
+    }
     note("SAMPLE_LOAD_TRACE READY bounded_native_copy_observer_no_retry");
 #ifdef PHONE_T4_MUTATION_TRACE
     note("T4_MUTATION_TRACE READY entry_only_no_authority");

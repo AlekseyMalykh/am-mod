@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "usb_audio.h"
+#include "mpc_mix.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdint.h>
@@ -193,6 +194,7 @@ static frames_t write_expanded(pcm_t*p,const void*input,void**noninterleaved,uns
 }
 frames_t snd_pcm_writei(pcm_t*p,const void*data,unsigned long n){
  if(!real_writei)return -ENOSYS;
+ if(am_mpc_mix_active&&am_mpc_mix_active()&&!ours(p))return am_mpc_mix_write(p,data,n);
  return ours(p)?write_expanded(p,data,NULL,n):real_writei(p,data,n);
 }
 frames_t snd_pcm_writen(pcm_t*p,void**data,unsigned long n){

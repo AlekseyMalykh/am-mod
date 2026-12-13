@@ -1,0 +1,14 @@
+/target/
+/.artifacts/
+.DS_Store
+._*
+.env
+.env.*
+*.pem
+*_ed25519*
+authorized_keys
+*.so
+*.elf
+*.zip
+*.wav
+*.WAV

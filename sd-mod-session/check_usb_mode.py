@@ -44,6 +44,19 @@ esac'''}
  def enabled(self):return self.runtime/'app/usb-audio-18.active'
  def test_stereo_default(self):
   self.assertEqual(self.run_mode('prepare',self.save).returncode,0);self.assertFalse(self.enabled().exists());self.assertEqual(self.scheme.read_text(),self.stock)
+ def test_canonical_stereo_mix_overrides_old_usb18(self):
+  (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 1\n')
+  (self.save/'Projects/.am-mod-connectivity').write_text('AM_CONNECT 1\n')
+  self.assertEqual(self.run_mode('prepare',self.save).returncode,0)
+  self.assertFalse(self.enabled().exists());self.assertEqual(self.scheme.read_text(),self.stock)
+ def test_canonical_usb18_and_malformed_profile(self):
+  profile=self.save/'Projects/.am-mod-connectivity'
+  profile.write_text('AM_CONNECT 2\n')
+  r=self.run_mode('prepare',self.save);self.assertEqual(r.returncode,0,r.stderr);self.assertTrue(self.enabled().exists())
+  self.assertEqual(self.run_mode('restore').returncode,0)
+  for bad in ('AM_CONNECT 3\n','AM_CONNECT 2','AM_CONNECT 1\nEXTRA'):
+   profile.write_text(bad);self.assertNotEqual(self.run_mode('prepare',self.save).returncode,0)
+   self.assertFalse(self.enabled().exists())
  def test_prepare_and_restore(self):
   (self.save/'Projects/.am-mod-usb-audio').write_text('AM_USBAUDIO 1\n')
   r=self.run_mode('prepare',self.save);self.assertEqual(r.returncode,0,r.stderr);self.assertTrue(self.enabled().exists());self.assertIn('p_chmask = 262143;',self.scheme.read_text());self.assertIn('c_chmask = 3;',self.scheme.read_text())

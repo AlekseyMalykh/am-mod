@@ -1,0 +1,11 @@
+[workspace]
+members = ["bridge", "vendor/mpc-sample-sdk"]
+resolver = "2"
+
+[profile.release]
+panic = "abort"
+strip = "symbols"
+lto = true
+
+[patch.crates-io]
+mpc-sample-sdk = { path = "vendor/mpc-sample-sdk" }

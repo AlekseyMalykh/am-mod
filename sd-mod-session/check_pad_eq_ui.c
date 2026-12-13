@@ -315,6 +315,18 @@ int main(int argc,char**argv){
   assert(key(0x0c,1)&&key(0x0c,0));puts("PASS About retains version/repository; no exit row/footer or DATA exit action; B1 closes");return 0;
  }
  assert(strstr(captions,"Pad lighting")&&strstr(captions,"Am MOD")&&strstr(captions,"Pad Link")&&strstr(captions,"Mute Group"));
+#ifdef MPC_MIX_UI_PROOF
+ char mixprefs[]="/tmp/am-mix-ui-XXXXXX";assert(mkdtemp(mixprefs));assert(music_lighting_preferences_open(mixprefs));
+ knob(0x64,7);captions[0]=0;music_ui_project(project_screen,screen);assert(strstr(captions,"MPC Mix"));
+ knob(0x10,127);assert(music_mpc_mix()&&!music_usb_audio());
+ assert(key(0x6f,1)&&key(0x6f,0));knob(0x64,127);assert(!music_mpc_mix()&&!music_usb_audio());
+ assert(key(0x6f,1)&&key(0x6f,0));knob(0x64,125); /* row 7 -> row 4, USB profile */
+ knob(0x10,127);assert(music_usb_audio()&&!music_mpc_mix());
+ knob(0x10,0);assert(!music_usb_audio()&&music_mpc_mix());
+ assert(music_lighting_preferences_open(mixprefs)&&music_mpc_mix()&&!music_usb_audio());
+ char mixfile[512];snprintf(mixfile,sizeof(mixfile),"%s/.am-mod-connectivity",mixprefs);assert(!unlink(mixfile)&&!rmdir(mixprefs));
+ puts("PASS MPC Mix menu: visible scroll row, K1 On, DATA Off, atomic USB Stereo+Mix / USB18 selection and durable reload");return 0;
+#endif
 #ifdef SCREEN_MIRROR_FLAG
  /* Mirror is now a separate Project entry, not a row in Quick settings. */
  music_ui_request_project((void*)((uintptr_t)project_screen|3));music_ui_tick();captions[0]=0;music_ui_project(project_screen,screen);

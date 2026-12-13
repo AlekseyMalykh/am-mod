@@ -56,6 +56,8 @@ unsigned music_hide_play_cursor(void){return atomic_load(&hide_play_cursor);}
 unsigned music_piano_roll_colour(void){return atomic_load(&piano_roll_colour);}
 /* One audio backend; legacy Stock preferences never disable Arrange audio. */
 static _Atomic unsigned usb_audio_saved;
+static _Atomic unsigned mpc_mix_saved;
+unsigned music_mpc_mix(void){return atomic_load(&mpc_mix_saved);}
 unsigned music_usb_audio(void){return atomic_load(&usb_audio_saved);}
 unsigned music_fx_mode(void){return 1;}
 unsigned music_fx_mode_active(void){return 1;}
@@ -248,11 +250,20 @@ int music_lighting_preferences_open(const char *directory){
   }
   close(fd);
  }
+ {unsigned on=0;int mf=openat(dir,".am-mod-mpc-mix",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(mf>=0){char t[13]={0};struct stat st;ssize_t n=read(mf,t,sizeof(t));
+   if(!fstat(mf,&st)&&S_ISREG(st.st_mode)&&n==12&&!memcmp(t,"AM_MPCMIX ",10)&&(t[10]=='0'||t[10]=='1')&&t[11]=='\n')on=(unsigned)(t[10]-'0');
+   close(mf);}atomic_store(&mpc_mix_saved,on);}
  {unsigned mode=0;int uf=openat(dir,".am-mod-usb-audio",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if(uf>=0){char t[20]={0};struct stat us;ssize_t un=read(uf,t,sizeof(t)-1);
    if(!fstat(uf,&us)&&S_ISREG(us.st_mode)&&un==14&&!memcmp(t,"AM_USBAUDIO ",12)&&(t[12]=='0'||t[12]=='1')&&t[13]=='\n')mode=(unsigned)(t[12]-'0');
    close(uf);}
   atomic_store(&usb_audio_saved,mode);}
+ {int cf=openat(dir,".am-mod-connectivity",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(cf>=0){char t[14]={0};struct stat st;ssize_t n=read(cf,t,sizeof(t));
+   if(!fstat(cf,&st)&&S_ISREG(st.st_mode)&&n==13&&!memcmp(t,"AM_CONNECT ",11)&&t[11]>='0'&&t[11]<='2'&&t[12]=='\n'){
+    unsigned profile=(unsigned)(t[11]-'0');atomic_store(&usb_audio_saved,profile==2);atomic_store(&mpc_mix_saved,profile==1);}
+   close(cf);}}
  {unsigned rp=0,rt=0,rw=1;int rf=openat(dir,".am-mod-rec-route",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if(rf>=0){char t[24]={0};struct stat rs;ssize_t rn=read(rf,t,sizeof(t)-1);
    if(!fstat(rf,&rs)&&S_ISREG(rs.st_mode)&&rn==18&&!memcmp(t,"AM_RECROUTE ",12)&&t[12]>='0'&&t[12]<='2'&&t[13]==' '&&
@@ -515,11 +526,17 @@ int music_set_fx_mode(unsigned mode){
  if(!save_preference(".am-mod-fx-mode",text,12))return 0;
  return 1;
 }
+static int save_connectivity(unsigned profile){
+ if(profile>2||lighting_directory<0)return 0;
+ char text[14];snprintf(text,sizeof(text),"AM_CONNECT %u\n",profile);
+ if(!save_preference(".am-mod-connectivity",text,13))return 0;
+ atomic_store(&usb_audio_saved,profile==2);atomic_store(&mpc_mix_saved,profile==1);return 1;
+}
+int music_set_mpc_mix(unsigned on){
+ return on<=1&&save_connectivity(on?1:music_usb_audio()?2:0);
+}
 int music_set_usb_audio(unsigned mode){
- if(mode>1)return 0;
- char text[15];snprintf(text,sizeof(text),"AM_USBAUDIO %u\n",mode);
- if(!save_preference(".am-mod-usb-audio",text,14))return 0;
- atomic_store(&usb_audio_saved,mode);return 1;
+ return mode<=1&&save_connectivity(mode?2:1);
 }
 int music_set_led_vivid(unsigned level){
  return level<=2&&save_card_settings(atomic_load(&mod_settings),atomic_load(&relation_lighting),atomic_load(&relation_colours),level);

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "mixer_live.h"
+#include "mpc_mix.h"
 #ifdef MPC_STARTUP_METRICS
 #include "startup_metrics.h"
 #endif
@@ -628,8 +629,11 @@ static int sum(void*i,void*s,void*d,const void*r,unsigned n){
   d=mixer_route_pad_destination(&ops.route,i,d);
   if(!d)return 1; /* An unavailable direct output must not feed stock Knob FX. */
  }
+ if(clock_scope&&caller==image+0x286bf48&&am_mpc_mix_active&&am_mpc_mix_active())
+  return am_mpc_mix_sum(i,s,d,r,n);
  return mixer_route_sum(&ops.route,i,s,d,r,n);
 }
+int mixer_live_mpc_mix_route(void*i,void*s,void*d,const void*r,unsigned n){return mixer_route_sum(&ops.route,i,s,d,r,n);}
 static void stage(void*p,void*b,unsigned n,unsigned s){mixer_route_stage(&ops.route,p,b,n,s);}
 static void*ptr(void*p,unsigned offset){void*v;memcpy(&v,(char*)p+offset,8);return v;}
 static void*final_output(void*e)
@@ -713,6 +717,7 @@ int mixer_live_native_binding(struct mixer_native_binding *out)
 }
 void mixer_live_native_invalidate(void)
 {
+    if(am_mpc_mix_invalidate)am_mpc_mix_invalidate();
 #ifdef MPC_USB_AUDIO
     usb_audio_reset();
 #endif

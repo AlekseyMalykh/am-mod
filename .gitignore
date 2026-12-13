@@ -17,6 +17,7 @@
 !/sd-k-value-peek/
 !/sd-mod-session/
 !/virtual-mpc/
+!/mpc-mix-bridge/
 
 **/build/
 **/autorun/
@@ -25,6 +26,11 @@
 /sd-mod-session/backups/
 **/device-results/
 **/vendor/
+!/mpc-mix-bridge/vendor/
+!/mpc-mix-bridge/vendor/mpc-sample-sdk/
+!/mpc-mix-bridge/vendor/mpc-sample-sdk/**
+/mpc-mix-bridge/target/
+/mpc-mix-bridge/.artifacts/
 **/MPC_TRIAL_STATUS/
 **/__pycache__/
 **/node_modules/
