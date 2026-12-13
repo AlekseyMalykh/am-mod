@@ -1,7 +1,9 @@
 """Private MIX1 candidate over verified BLOCK1. Does not install or publish."""
 from pathlib import Path
+import argparse
 import hashlib,json,subprocess,zipfile,shutil
-R=Path(__file__).resolve().parents[1];BUILD=R/'out/r32e1-mix1-final';OUT=R/'out/mix1-ready'
+R=Path(__file__).resolve().parents[1];BUILD=R/'out/r32e1-mix1-final'
+parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,default=R/'out/mix1-servicefix-ready');args=parser.parse_args();OUT=args.output
 sha=lambda b:hashlib.sha256(b).hexdigest()
 def once(text,old,new):
  assert text.count(old)==1,(old[:90],text.count(old));return text.replace(old,new)
@@ -20,6 +22,7 @@ files['mpc-mix-broker']=(R/'out/mix1-checks/mpc-mix-broker').read_bytes()
 checks=json.loads((R/'out/mix1-checks/verification.json').read_text())
 network=json.loads((R/'out/mix1-checks/integrated-network-verification.json').read_text())
 assert checks['passed'] and network['passed'] and network['actual_arm_bridge'] and network['isolated_application_network']
+service=json.loads((R/'out/mix1-checks/service-limits-verification.json').read_text());assert service['passed'] and service['regression_reproduced']
 assert checks['bridge_sha256']==sha(files['mpc-mix-bridge.so'])
 for name,digest in checks['sources_sha256'].items():assert sha((R/name).read_bytes())==digest,name
 files['MPC-MIX-CREDITS.txt']=('MPC Mix bridge by orrpunk-art\nhttps://github.com/orrpunk-art\nPinned upstream ac855d3dde0743cb197eddc22f0e0a268211ff02\nAM Mod integration: explicit host audio/UI callbacks and USB listener broker.\nPrivate test candidate; original bridge redistribution terms remain to be clarified.\n\nVendored mpc-sample-sdk license:\n'+(R/'mpc-mix-bridge/vendor/mpc-sample-sdk/LICENSE').read_text()).encode()
@@ -44,6 +47,7 @@ launcher=launcher.replace(sha(old['usb-mode.sh']),sha(files['usb-mode.sh']))
 launcher=launcher.replace(sha(old['legacy14-preflight.sh']),sha(files['legacy14-preflight.sh']))
 broker_case='''  mix-broker)
     am_mix_profile_read "$(cat "$R/storage-meta/save-path")/Projects" || exit 1
+    echo "MPC_MIX_PROFILE=$mix_profile"
     [ "$mix_profile" = 1 ] || exit 0
     [ ! -f "$R/app/usb-audio-18.active" ] || exit 1
     exec "$R/mpc-mix-broker" "$R/app/mpc-mix.sock"
@@ -73,7 +77,7 @@ ProtectHome=yes
 ReadWritePaths=$R/app
 RestrictAddressFamilies=AF_INET AF_UNIX
 MemoryMax=16M
-TasksMax=2
+TasksMax=16
 Restart=no
 KillMode=control-group
 EOF
@@ -81,14 +85,20 @@ EOF
 launcher=once(launcher,"for mode in probe clone; do\n    {\n        echo '[Unit]'",unit+"\nfor mode in probe clone; do\n    {\n        echo '[Unit]'")
 launcher=once(launcher,"        echo 'Description=MPC K-value peek RAM trial'","        echo 'Description=MPC K-value peek RAM trial'\n        if [ \"$mode\" = clone ]; then echo \"Wants=$U-mpcmix.service\"; echo \"After=$U-mpcmix.service\"; fi")
 launcher=once(launcher,'    systemctl stop "$U-clone.service" || true','    systemctl stop "$U-mpcmix.service" 2>/dev/null || true\n    systemctl stop "$U-clone.service" || true')
+launcher=once(launcher,'        echo MPC_CLONE_TRIAL_V1','''        echo MPC_CLONE_TRIAL_V1
+        echo '--- MPC Mix broker service ---'
+        systemctl show "$U-mpcmix.service" -p ActiveState -p SubState -p Result -p ExecMainStatus -p TasksMax 2>&1 || true
+        journalctl -o short-monotonic -b -u "$U-mpcmix.service" -n 80 --no-pager 2>&1 || true
+        echo '--- Host USB IPv4 ---'
+        ip -4 address show usb0 2>&1 || true''')
 assert 'PrivateNetwork=yes' in launcher and 'NO_PRIVATE_NETWORK' in launcher
 files['mod-launcher.sh']=launcher.encode()
 def propagate(parent,child):
  before=sha(old[child]).encode();after=sha(files[child]).encode()
  assert before in files[parent],(parent,child);files[parent]=files[parent].replace(before,after)
 propagate('legacy-entry.sh','mod-launcher.sh');propagate('autorun.sh','legacy-entry.sh')
-meta=json.loads(files['autorun.json']);meta['value0']['scripts'][0]['message']='FW 1.4 | MIX1 bridge'
-files['autorun.json']=(json.dumps(meta,indent=2)+'\n').encode();files['sampleboot.txt']=b'FW 1.4 | MIX1 bridge\n'
+meta=json.loads(files['autorun.json']);meta['value0']['scripts'][0]['message']='FW 1.4 | MIX1 FIX1'
+files['autorun.json']=(json.dumps(meta,indent=2)+'\n').encode();files['sampleboot.txt']=b'FW 1.4 | MIX1 FIX1\n'
 files['autorun.check']=sha(files['autorun.json']+files['autorun.sh']+b'f7bed1c9-7e90-4731-9194-c996666b4331').encode()
 for n,data in files.items():
  if n.endswith('.sh'):subprocess.run(['sh','-n'],input=data,check=True)
@@ -101,6 +111,6 @@ with zipfile.ZipFile(target) as z:
  assert z.testzip() is None
  for n,data in files.items():assert sha(z.read('autorun/mods/'+module+'/'+n))==sha(data)
 proof=dict(passed=True,module=module,base_sha256=sha(base.read_bytes()),library_sha256=sha(files['phone-input.so']),zip_sha256=sha(target.read_bytes()),payload_sha256={n:sha(b) for n,b in files.items()},local_checks_sha256=sha((R/'out/mix1-checks/verification.json').read_bytes()),network_checks_sha256=sha((R/'out/mix1-checks/integrated-network-verification.json').read_bytes()),
- private_network_preserved=True,atomic_usb_profiles=True,default_bridge_off=True,bridge_requires_restart=True,hardware_tested=False,client_tested=False,installed=False,
+ private_network_preserved=True,atomic_usb_profiles=True,default_bridge_off=True,bridge_requires_restart=True,broker_tasks_max=16,service_launch_regression_verified=True,hardware_tested=False,client_tested=False,installed=False,
  limitations=['No client project-store/8789 service in provided source','Native remote Chop navigation disabled; use MPC Sample page','USB18 and MPC Mix are mutually exclusive','Initial main volume event required by original bridge gain path'])
 (OUT/'verification.json').write_text(json.dumps(proof,indent=2)+'\n');print('PASS MIX1 package CRC/SHA',len(files),'payload files',proof['zip_sha256'])
