@@ -23,18 +23,18 @@ def main():
     p.add_argument('--release', type=Path, required=True)
     p.add_argument('--stock', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--version', choices=['r32e1-ui1', 'r32e1-ui2', 'r32e1-start1', 'r32e1-block1', 'r32e1-mix1'], default='r32e1-ui1')
+    p.add_argument('--version', choices=['r32e1-ui1', 'r32e1-ui2', 'r32e1-start1', 'r32e1-block1', 'r32e1-mix1', 'r32e1-mix2'], default='r32e1-ui1')
     a = p.parse_args()
     changed = CHANGED + (['src/arrange_midi_ui.inc', 'src/arrange_track_record.inc',
                           'src/pattern_tools.h', 'src/sample_record_ui.c',
-                          'src/sample_record_ui.h'] if a.version in ('r32e1-ui2', 'r32e1-start1', 'r32e1-block1', 'r32e1-mix1') else [])
-    if a.version in ('r32e1-start1', 'r32e1-block1', 'r32e1-mix1'):
+                          'src/sample_record_ui.h'] if a.version in ('r32e1-ui2', 'r32e1-start1', 'r32e1-block1', 'r32e1-mix1', 'r32e1-mix2') else [])
+    if a.version in ('r32e1-start1', 'r32e1-block1', 'r32e1-mix1', 'r32e1-mix2'):
         changed += ['src/mixer_live_native.c', 'src/startup_project.cc',
                     'src/startup_metrics.c', 'src/startup_metrics.h']
-    if a.version in ('r32e1-block1','r32e1-mix1'):
+    if a.version in ('r32e1-block1','r32e1-mix1', 'r32e1-mix2'):
         changed.append('src/arrange_join_patterns.inc')
         changed += ['src/pattern_clip_window.inc','src/pattern_host.inc']
-    if a.version == 'r32e1-mix1':
+    if a.version in ('r32e1-mix1','r32e1-mix2'):
         changed += ['src/mpc_mix.c','src/mpc_mix.h','src/mixer_live_native.c',
                     'src/music_settings.c','src/music_settings.h','src/usb_audio_alsa.c']
     changed=list(dict.fromkeys(changed))
@@ -98,10 +98,10 @@ def main():
     flags = list(envelope['compiler_flags'])
     flags[flags.index('-DAM_MOD_VERSION="r32e1"')] = '-DAM_MOD_VERSION="' + a.version + '"'
     linked = envelope['linked_sources']
-    if a.version in ('r32e1-start1', 'r32e1-block1', 'r32e1-mix1'):
+    if a.version in ('r32e1-start1', 'r32e1-block1', 'r32e1-mix1', 'r32e1-mix2'):
         flags.append('-DMPC_STARTUP_METRICS=1')
         linked.append('src/startup_metrics.c')
-    if a.version == 'r32e1-mix1':
+    if a.version in ('r32e1-mix1','r32e1-mix2'):
         linked.append('src/mpc_mix.c')
     digests = {n: sha((source / n).read_bytes()) for n in linked + changed}
     objects = []

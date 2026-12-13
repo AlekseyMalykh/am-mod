@@ -20,8 +20,10 @@ int main(int argc,char **argv){
  int tcp=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);if(tcp<0)return 6;
  int yes=1;setsockopt(tcp,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes));
  struct sockaddr_in addr={.sin_family=AF_INET,.sin_port=htons(8787)};inet_pton(AF_INET,"192.168.155.1",&addr.sin_addr);
- while(bind(tcp,(void*)&addr,sizeof(addr))){if(errno!=EADDRNOTAVAIL){perror("MPC Mix bind");return 7;}sleep(1);}
+ int waiting=0;
+ while(bind(tcp,(void*)&addr,sizeof(addr))){if(errno!=EADDRNOTAVAIL){perror("MPC Mix bind");return 7;}if(!waiting++){fprintf(stderr,"MPC_MIX WAIT_USB_ADDRESS 192.168.155.1\n");}sleep(1);}
  if(listen(tcp,32))return 8;
+ fprintf(stderr,"MPC_MIX LISTENING 192.168.155.1:8787\n");
  for(;;){
   int client=accept4(control,NULL,NULL,SOCK_CLOEXEC);if(client<0){if(errno==EINTR)continue;return 9;}
   char tag='M';struct iovec io={&tag,1};
@@ -30,6 +32,7 @@ int main(int argc,char **argv){
   struct cmsghdr *header=CMSG_FIRSTHDR(&msg);header->cmsg_level=SOL_SOCKET;header->cmsg_type=SCM_RIGHTS;header->cmsg_len=CMSG_LEN(sizeof(int));
   memcpy(CMSG_DATA(header),&tcp,sizeof(tcp));
   if(sendmsg(client,&msg,MSG_NOSIGNAL)!=1)perror("MPC Mix pass listener");
+  fprintf(stderr,"MPC_MIX LISTENER_REQUEST\n");
   close(client);
  }
 }

@@ -2,12 +2,12 @@
 from pathlib import Path
 import argparse
 import hashlib,json,subprocess,zipfile,shutil
-R=Path(__file__).resolve().parents[1];BUILD=R/'out/r32e1-mix1-final'
-parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,default=R/'out/mix1-servicefix-ready');args=parser.parse_args();OUT=args.output
+R=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,default=R/'out/mix2-ready');parser.add_argument('--build',type=Path,default=R/'out/r32e1-mix2-final');parser.add_argument('--checks',type=Path,default=R/'out/mix2-checks');args=parser.parse_args();OUT=args.output;BUILD=args.build;CHECKS=args.checks
 sha=lambda b:hashlib.sha256(b).hexdigest()
 def once(text,old,new):
  assert text.count(old)==1,(old[:90],text.count(old));return text.replace(old,new)
-report=json.loads((BUILD/'verification.json').read_text());assert report['passed'] and report['version']=='r32e1-mix1'
+report=json.loads((BUILD/'verification.json').read_text());assert report['passed'] and report['version'] in ('r32e1-mix1','r32e1-mix2')
 for name,digest in report['sources_sha256'].items():
  compiled=(BUILD/'source/sd-mod-session'/name).read_bytes()
  assert sha(compiled)==digest,name
@@ -17,12 +17,14 @@ assert sha(base.read_bytes())=='060322f7b5bc729a665cea05d1444b9b20bb6596c8e20d40
 prefix='autorun/mods/AM-Mod-r32e1-Legacy14-Block1/'
 with zipfile.ZipFile(base) as z:old={n[len(prefix):]:z.read(n) for n in z.namelist() if n.startswith(prefix) and not n.endswith('/')}
 files=dict(old);files['phone-input.so']=(BUILD/'phone-input.so').read_bytes()
-files['mpc-mix-bridge.so']=(R/'out/mix1-checks/mpc-mix-bridge.so').read_bytes()
-files['mpc-mix-broker']=(R/'out/mix1-checks/mpc-mix-broker').read_bytes()
-checks=json.loads((R/'out/mix1-checks/verification.json').read_text())
-network=json.loads((R/'out/mix1-checks/integrated-network-verification.json').read_text())
+files['mpc-mix-bridge.so']=(CHECKS/'mpc-mix-bridge.so').read_bytes()
+files['mpc-mix-broker']=(CHECKS/'mpc-mix-broker').read_bytes()
+checks=json.loads((CHECKS/'verification.json').read_text())
+network=json.loads((CHECKS/'integrated-network-verification.json').read_text())
 assert checks['passed'] and network['passed'] and network['actual_arm_bridge'] and network['isolated_application_network']
-service=json.loads((R/'out/mix1-checks/service-limits-verification.json').read_text());assert service['passed'] and service['regression_reproduced']
+usb_network=json.loads((CHECKS/'usb-network-verification.json').read_text())
+assert usb_network['passed'] and usb_network['usb_ipv4'] and usb_network['dhcp_offer']
+service=json.loads((CHECKS/'service-limits-verification.json').read_text());assert service['passed'] and service['regression_reproduced']
 assert checks['bridge_sha256']==sha(files['mpc-mix-bridge.so'])
 for name,digest in checks['sources_sha256'].items():assert sha((R/name).read_bytes())==digest,name
 files['MPC-MIX-CREDITS.txt']=('MPC Mix bridge by orrpunk-art\nhttps://github.com/orrpunk-art\nPinned upstream ac855d3dde0743cb197eddc22f0e0a268211ff02\nAM Mod integration: explicit host audio/UI callbacks and USB listener broker.\nPrivate test candidate; original bridge redistribution terms remain to be clarified.\n\nVendored mpc-sample-sdk license:\n'+(R/'mpc-mix-bridge/vendor/mpc-sample-sdk/LICENSE').read_text()).encode()
@@ -34,6 +36,29 @@ usb=usb[:start]+'''    am_mix_profile_read "$2/Projects" || refuse SETTING_VALUE
     [ "$mix_profile" != 2 ] || setting='AM_USBAUDIO 1'
 '''+usb[end:]
 usb=once(usb,'case "${1:-}" in',profile+'\ncase "${1:-}" in');files['usb-mode.sh']=usb.encode()
+usb=once(usb,"    if [ \"$setting\" = 'AM_USBAUDIO 0' ]; then\n        exec /bin/sh \"$0\" restore\n    fi", '''    if [ "$setting" = 'AM_USBAUDIO 0' ]; then
+        /bin/sh "$0" restore || exit 1
+    if [ "$mix_profile" = 1 ]; then
+        # Use the firmware USB address AND DHCP server, so the peer receives
+        # its own address. A manual ip addr add alone does not configure iOS.
+        systemctl start --no-block systemd-networkd.service || true
+        mix_wait=0
+        while [ "$mix_wait" -lt 5 ]; do
+            if [ -e /sys/class/net/usb0 ]; then
+                networkctl reconfigure usb0 || true
+                if ip -4 -o address show dev usb0 | grep -q 'inet 192\\.168\\.155\\.1/28 '; then
+                    echo MPC_MIX_USB_NETWORK_READY
+                    break
+                fi
+            fi
+            mix_wait=$((mix_wait + 1))
+            sleep 1
+        done
+        [ "$mix_wait" -lt 5 ] || echo MPC_MIX_USB_NETWORK_PENDING
+    fi
+        exit 0
+    fi''')
+files['usb-mode.sh']=usb.encode()
 pre=old['legacy14-preflight.sh'].decode();start=pre.index('# Strict saved preference;');end=pre.index('\necho LEGACY14_PREFLIGHT_OK',start)
 pre=pre[:start]+profile+'''
 am_mix_profile_read "${D%%/autorun*}/MPC-Sample/Projects" || startup_refuse CONNECTIVITY_SETTING
@@ -90,15 +115,18 @@ launcher=once(launcher,'        echo MPC_CLONE_TRIAL_V1','''        echo MPC_CLO
         systemctl show "$U-mpcmix.service" -p ActiveState -p SubState -p Result -p ExecMainStatus -p TasksMax 2>&1 || true
         journalctl -o short-monotonic -b -u "$U-mpcmix.service" -n 80 --no-pager 2>&1 || true
         echo '--- Host USB IPv4 ---'
-        ip -4 address show usb0 2>&1 || true''')
+        ip -4 address show 2>&1 || true
+        systemctl show systemd-networkd.service -p ActiveState -p SubState 2>&1 || true
+        journalctl -o short-monotonic -b -u systemd-networkd.service -n 25 --no-pager 2>&1 || true''')
+launcher=once(launcher,'            40) resource_snapshot CLONE_TICK_40 ;;','            40) resource_snapshot CLONE_TICK_40; export_report ;;\n            60|120) export_report ;;')
 assert 'PrivateNetwork=yes' in launcher and 'NO_PRIVATE_NETWORK' in launcher
 files['mod-launcher.sh']=launcher.encode()
 def propagate(parent,child):
  before=sha(old[child]).encode();after=sha(files[child]).encode()
  assert before in files[parent],(parent,child);files[parent]=files[parent].replace(before,after)
 propagate('legacy-entry.sh','mod-launcher.sh');propagate('autorun.sh','legacy-entry.sh')
-meta=json.loads(files['autorun.json']);meta['value0']['scripts'][0]['message']='FW 1.4 | MIX1 FIX1'
-files['autorun.json']=(json.dumps(meta,indent=2)+'\n').encode();files['sampleboot.txt']=b'FW 1.4 | MIX1 FIX1\n'
+meta=json.loads(files['autorun.json']);meta['value0']['scripts'][0]['message']='FW 1.4 | MIX1 FIX2'
+files['autorun.json']=(json.dumps(meta,indent=2)+'\n').encode();files['sampleboot.txt']=b'FW 1.4 | MIX1 FIX2\n'
 files['autorun.check']=sha(files['autorun.json']+files['autorun.sh']+b'f7bed1c9-7e90-4731-9194-c996666b4331').encode()
 for n,data in files.items():
  if n.endswith('.sh'):subprocess.run(['sh','-n'],input=data,check=True)
@@ -110,7 +138,8 @@ with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED) as z:
 with zipfile.ZipFile(target) as z:
  assert z.testzip() is None
  for n,data in files.items():assert sha(z.read('autorun/mods/'+module+'/'+n))==sha(data)
-proof=dict(passed=True,module=module,base_sha256=sha(base.read_bytes()),library_sha256=sha(files['phone-input.so']),zip_sha256=sha(target.read_bytes()),payload_sha256={n:sha(b) for n,b in files.items()},local_checks_sha256=sha((R/'out/mix1-checks/verification.json').read_bytes()),network_checks_sha256=sha((R/'out/mix1-checks/integrated-network-verification.json').read_bytes()),
+proof=dict(passed=True,module=module,base_sha256=sha(base.read_bytes()),library_sha256=sha(files['phone-input.so']),zip_sha256=sha(target.read_bytes()),payload_sha256={n:sha(b) for n,b in files.items()},local_checks_sha256=sha((CHECKS/'verification.json').read_bytes()),network_checks_sha256=sha((CHECKS/'integrated-network-verification.json').read_bytes()),
  private_network_preserved=True,atomic_usb_profiles=True,default_bridge_off=True,bridge_requires_restart=True,broker_tasks_max=16,service_launch_regression_verified=True,hardware_tested=False,client_tested=False,installed=False,
  limitations=['No client project-store/8789 service in provided source','Native remote Chop navigation disabled; use MPC Sample page','USB18 and MPC Mix are mutually exclusive','Initial main volume event required by original bridge gain path'])
+proof['usb_network_checks_sha256']=sha((CHECKS/'usb-network-verification.json').read_bytes())
 (OUT/'verification.json').write_text(json.dumps(proof,indent=2)+'\n');print('PASS MIX1 package CRC/SHA',len(files),'payload files',proof['zip_sha256'])

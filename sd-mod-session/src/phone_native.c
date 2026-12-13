@@ -1886,6 +1886,8 @@ static void music_sample_paint(void *p,void *g)
 #endif
     if (!ui_known) { ui_thread=pthread_self(); ui_known=1; }
     if (!on_ui()) return;
+    /* SDK expects SampleModeScreen, not the filename SampleSaveScreen. */
+    if(am_mpc_mix_paint)am_mpc_mix_paint(p,g);
     music_ui_sample(p,g); workflow_sample_paint(p,g); note_native_sample_overlay(p,g);
 #ifdef MPC_RESAMPLE_TRIAL
     resample_ui_paint(p,g);
@@ -2330,7 +2332,6 @@ static void sample_paint(void *p,void *g)
 #endif
 
     ORIG(H_SAMPLE_PAINT,void(*)(void*,void*))(p,g);
-    if(am_mpc_mix_paint)am_mpc_mix_paint(p,g);
     paint_mode(p,g,0xa10);
 #ifdef MPC_PROJECT_RECOVERY
     project_recovery_save_paint(base,p,g);

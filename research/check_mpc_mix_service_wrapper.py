@@ -1,8 +1,8 @@
 """Run as root under unshare -n. Test the actual packaged launch wrapper/unit limits."""
 from pathlib import Path
-import os,subprocess,tempfile,socket,array,time,json,shutil,hashlib,uuid
-R=Path(__file__).resolve().parents[1];O=R/'out/mix1-checks'
-source=R/'out/mix1-servicefix-ready/mod-launcher.sh'
+import argparse,os,subprocess,tempfile,socket,array,time,json,shutil,hashlib,uuid
+R=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,default=R/'out/mix1-checks');parser.add_argument('--source',type=Path,default=R/'out/mix1-servicefix-ready/mod-launcher.sh');args=parser.parse_args();O=args.output;source=args.source
 text=source.read_text();assert 'TasksMax=16\n' in text
 subprocess.run(['ip','link','set','lo','up'],check=True)
 subprocess.run(['ip','addr','add','192.168.155.1/32','dev','lo'],check=True)

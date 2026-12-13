@@ -1,6 +1,7 @@
 """Root, disposable outer netns; actual ARM AM + Rust runs in another netns."""
-import json,os,pathlib,shutil,socket,subprocess,sys,time,urllib.request
-R=pathlib.Path(__file__).resolve().parents[1];O=R/'out/mix1-checks';B=R/'out/r32e1-mix1-final'
+import argparse,json,os,pathlib,shutil,socket,subprocess,sys,time,urllib.request
+R=pathlib.Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser();parser.add_argument('--output',type=pathlib.Path,default=R/'out/mix1-checks');parser.add_argument('--build',type=pathlib.Path,default=R/'out/r32e1-mix1-final');args=parser.parse_args();O=args.output;B=args.build
 APP=pathlib.Path('/run/mpc-trial-app');assert not APP.exists(),'Refusing existing runtime'
 subprocess.run(['ip','link','set','lo','up'],check=True)
 subprocess.run(['ip','addr','add','192.168.155.1/32','dev','lo'],check=True)

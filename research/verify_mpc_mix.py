@@ -1,7 +1,8 @@
 """Reproducible local checks; no device/SD changes. Run inside Ubuntu WSL."""
 from pathlib import Path
-import subprocess,os,json,hashlib,shutil,tempfile
-R=Path(__file__).resolve().parents[1];S=R/'sd-mod-session';B=R/'mpc-mix-bridge';O=R/'out/mix1-checks';O.mkdir(exist_ok=True)
+import subprocess,os,json,hashlib,shutil,tempfile,argparse
+R=Path(__file__).resolve().parents[1];S=R/'sd-mod-session';B=R/'mpc-mix-bridge'
+parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,default=R/'out/mix1-checks');parser.add_argument('--build',type=Path);args=parser.parse_args();O=args.output;O.mkdir(exist_ok=True)
 env={**os.environ,'CARGO_TARGET_DIR':'/home/user/am-mod-mix-target','CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER':'aarch64-linux-gnu-gcc'}
 checks=[]
 def run(name,args,cwd=R,environment=None):
@@ -30,6 +31,9 @@ for name,extra in [('ui',[]),('ui-ubsan',['-fsanitize=undefined','-static-libubs
  text=run(name,['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808',O/name,'/home/user/mpc-legacy-on14-lab/share/MPC-Sample-1.3.0.12',O/(name+'-draw.txt')],S)
  assert 'PASS MPC Mix menu:' in text
 run('bootstrap-on-build',['aarch64-linux-gnu-gcc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-mbranch-protection=standard','-rdynamic','check_mpc_mix_bootstrap.c','-ldl','-lm','-o',O/'bootstrap-on'],S)
+if args.build:
+ run('sample-paint-build',['aarch64-linux-gnu-gcc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-mbranch-protection=standard','-rdynamic','check_mpc_mix_paint.c','-ldl','-lm','-o',O/'sample-paint'],S)
+ run('sample-paint',['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808',O/'sample-paint','/home/user/mpc-legacy-on14-lab/share/MPC-Sample-1.3.0.12',args.build/'phone-input.so',args.build/'bootstrap-patches.bin'],S)
 with tempfile.TemporaryDirectory(prefix='am-mix-profile-') as tmp:
  profile=Path(tmp)/'.am-mod-connectivity'
  for data,expected in [(b'AM_CONNECT 0\n',0),(b'AM_CONNECT 1\n',1),(b'AM_CONNECT 2\n',2),(b'AM_CONNECT 3\n',None),(b'AM_CONNECT 1',None)]:

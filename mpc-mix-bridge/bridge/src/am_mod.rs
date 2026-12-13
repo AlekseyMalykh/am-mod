@@ -166,9 +166,11 @@ pub fn start_server(store: Shared) {
     if std::thread::Builder::new()
         .name("mpcmix-listener".into())
         .spawn(move || {
+            let mut last_error = String::new();
             loop {
                 match listener() {
                     Ok(listener) => {
+                        eprintln!("MPC_MIX HOST_LISTENER_READY");
                         STATUS.store(2, Release);
                         if let Err(error) = crate::server::serve_listener(store.clone(), listener) {
                             eprintln!("MPC Mix listener: {error}");
@@ -177,7 +179,14 @@ pub fn start_server(store: Shared) {
                             return;
                         }
                     }
-                    Err(_) => STATUS.store(1, Release),
+                    Err(error) => {
+                        let message = error.to_string();
+                        if message != last_error {
+                            eprintln!("MPC_MIX WAIT_HOST_LISTENER: {message}");
+                            last_error = message;
+                        }
+                        STATUS.store(1, Release);
+                    }
                 }
                 std::thread::sleep(Duration::from_secs(1));
             }
