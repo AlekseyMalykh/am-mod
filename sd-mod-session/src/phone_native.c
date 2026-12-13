@@ -2488,6 +2488,15 @@ static void controller_ui(void *event,uint64_t route)
             ++internal;set_cursor();--internal;repaint();return;
         }
         if (cc == 0x64) before_native(editor);
+        /* A visible native name editor owns every remaining controller.
+         * Its parent Sample/Song editor can still be active behind the modal;
+         * do not let that background handler consume Encoder DATA. */
+        forward_controller(event);
+#ifdef MPC_PROJECT_RECOVERY
+        if(cc==0x11||cc==0x12)project_recovery_save_external(base,screen);
+#endif
+        if(cc==0x64)after_native(1);
+        return;
     }
 #ifdef MPC_REAR_ROUTING
     if(on_ui()&&rear_ui_control(event))return;

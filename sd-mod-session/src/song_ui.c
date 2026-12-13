@@ -1064,15 +1064,23 @@ static void paint(void *p,void *g)
         for(unsigned i=first;i<song_menu_items()&&i<first+4;++i){
             int y=67+(int)(i-first)*31;unsigned kind=i==export_items()?6:export_kind(i);
             int current=i==selected;
-            colour(g,current?0xff302412u:0xff161616u);rect(g,12,y,296,28);
+            colour(g,current?0xff302412u:0xff161616u);rect(g,12,y,288,28);
             if(current){colour(g,0xffffc247u);rect(g,12,y,3,28);}
             colour(g,current?0xffffc247u:0xffeeeeeeu);
-            text_at(g,items[kind],23,y+1,283,16,14.0f,0x21);
+            text_at(g,items[kind],23,y+1,273,16,14.0f,0x21);
             colour(g,0xffb5b5b5u);
-            text_at(g,detail[kind],23,y+16,283,11,10.0f,0x21);
+            text_at(g,detail[kind],23,y+16,273,11,10.0f,0x21);
+        }
+        unsigned count=song_menu_items();
+        if(count>4){
+            const int track_y=67,track_h=121;
+            int thumb_h=track_h*4/(int)count;
+            int thumb_y=track_y+(track_h-thumb_h)*(int)first/((int)count-4);
+            colour(g,0xff3b3b3bu);rect(g,305,track_y,4,track_h);
+            colour(g,0xffffc247u);rect(g,305,thumb_y,4,thumb_h);
         }
         colour(g,0xff252525u);rect(g,12,198,296,1);
-        colour(g,0xffbbbbbbu);text(g,arranging?"B3: Arrange trial / stop transport first":can_export?"Turn DATA: select   /   B3: export":has_song?"Insert SD card to export":"Insert a sequence before exporting",12,204,296,22,12.0f);
+        colour(g,0xffbbbbbbu);text(g,arranging?"DATA / B3: open Arrange":can_export?"Turn DATA: select / Press: export":has_song?"Insert SD card to export":"Insert a sequence before exporting",12,204,296,22,12.0f);
         return;
     }
     if(atomic_load(&clear_pending)){

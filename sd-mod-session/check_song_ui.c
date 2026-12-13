@@ -86,6 +86,12 @@ static int no(void *p){ (void)p; return 0; }
 static void noop(void){}
 static char drawn[64];
 static unsigned stem_help,repeats_label,row_labels;
+static int scrollbar_y[2],scrollbar_h[2];static unsigned scrollbar_rects;
+static void draw_rect(void*g,int x,int y,int w,int h){
+ (void)g;
+ if(x==0&&y==0&&w==320&&h==240)scrollbar_rects=0;
+ if(x==305&&w==4){assert(y>=67&&h>0&&y+h<=188);assert(scrollbar_rects<2);scrollbar_y[scrollbar_rects]=y;scrollbar_h[scrollbar_rects++]=h;}
+}
 static void list_bounds(void*p,uint64_t xy,uint64_t wh)
 {
     assert(p==screen_obj+0x798&&xy==((uint64_t)LIST_TOP<<32)&&(uint32_t)wh==320);
@@ -130,7 +136,7 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     phase="fixtures";
     stub(0x112fd50,(void*)yes);stub(0x112f6b0,(void*)no);stub(0x1149880,(void*)noop);
     stub(0x1160fc0,(void*)list_bounds);
-    stub(0x102d5e0,(void*)noop);stub(0x102e000,(void*)noop);stub(0xf535c0,(void*)string_ctor);
+    stub(0x102d5e0,(void*)noop);stub(0x102e000,(void*)draw_rect);stub(0xf535c0,(void*)string_ctor);
     stub(0x1082810,(void*)noop);stub(0x102dca0,(void*)noop);stub(0x10817b0,(void*)noop);
     stub(0x1070d60,(void*)noop);stub(0xf0a290,(void*)noop);
     stub(0x3b71e80,(void*)list_row);stub(0x2909be0,(void*)sequence_get);stub(0x29ba240,(void*)song_bars);
@@ -247,7 +253,17 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     phase="Song Export chooser describes both stem modes";
     atomic_store(&export_menu_active,1);
     ((void(*)(void*,void*))vt[SLOT_PAINT/8])(screen_obj,(void*)0x10);
-    assert(stem_help==3&&strstr(drawn,"B3: export"));
+    assert(stem_help==3&&strstr(drawn,"Press: export"));
+    for(unsigned choice=0;choice<song_menu_items();++choice){
+        atomic_store(&export_choice,choice);scrollbar_rects=0;
+        paint(screen_obj,(void*)0x10);
+        if(song_menu_items()>4){
+            assert(scrollbar_rects==2&&scrollbar_y[0]==67&&scrollbar_h[0]==121);
+            if(!choice)assert(scrollbar_y[1]==67);
+            if(choice==song_menu_items()-1)assert(scrollbar_y[1]+scrollbar_h[1]==188);
+        }else assert(!scrollbar_rects);
+    }
+    scrollbar_rects=0;atomic_store(&export_choice,0);
     row=1;before=ops;
     assert(song_ui_owns(PHONE_CONTROLLER,K1,0,1));knob(0);knob(80);
     assert(song_ui_owns(PHONE_BUTTON,PLUS,1,1));button(PLUS,1);button(PLUS,0);

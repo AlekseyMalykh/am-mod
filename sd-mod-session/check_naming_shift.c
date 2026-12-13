@@ -10,7 +10,10 @@ static _Atomic int song_enter_hooked,pad_template_ok;
 static _Alignas(8) unsigned char pad_template_down[40],pad_template_up[40];
 #endif
 #define PHONE_RGB_TEST 1
-#include "src/phone_native.c"
+#ifndef PHONE_NATIVE_SOURCE
+#define PHONE_NATIVE_SOURCE "src/phone_native.c"
+#endif
+#include PHONE_NATIVE_SOURCE
 #include "src/phone_events.c"
 #include <assert.h>
 int workflow_blocks_sample_controls(void){return 0;}
@@ -18,6 +21,7 @@ int note_native_sample_visible(void){return 1;}
 int step_native_browser_bank(int bank){return bank<0?0:bank;}
 unsigned step_native_transport_state(void){return 2;}
 static unsigned native_calls,rebuilds,invalidates,other_routes,claim_background;
+static unsigned background_controls,native_controls;
 static unsigned musical_calls,musical_pads[8],musical_edges[8];
 static void native_musical_pad(void*e){assert(musical_calls<8);musical_pads[musical_calls]=FIELD(e,8,unsigned char);musical_edges[musical_calls]=FIELD(e,16,unsigned char);++musical_calls;}
 static char text_buffer[513];static uint64_t glyphs[128];
@@ -46,7 +50,7 @@ int step_native_pad_route(uint64_t ticket){assert(ticket==1);return 0;}
 uint64_t workflow_ticket(void){return 2;}
 int workflow_owns(unsigned kind,unsigned code){(void)kind;(void)code;return (int)claim_background;}
 int step_native_control(void*p,uint64_t t){(void)p;(void)t;return 0;}
-int music_ui_control(void*p){(void)p;return 0;}
+int music_ui_control(void*p){(void)p;++background_controls;return (int)claim_background;}
 int note_native_control(void*p){(void)p;return 0;}
 int note_native_button(void*p){(void)p;return 0;}
 int step_native_tick(void){++other_routes;return 0;}
@@ -63,6 +67,10 @@ static void native_shift(void*e){
    if(at>(int)state.length)at=(int)state.length;
    FIELD(editor,0x2c0,int)=at;
  }}
+}
+static void native_name_control(void*e){
+ assert(FIELD(e,8,unsigned char)==0x64);++native_controls;
+ FIELD(editor,0x2c0,int)+=FIELD(e,9,unsigned char)>64?-1:1;
 }
 static int midi_down(void*p,int flag){assert(!flag);return FIELD(p,0,unsigned char)==1;}
 static int midi_up(void*p,int flag){assert(flag==1);return FIELD(p,0,unsigned char)==0;}
@@ -145,6 +153,15 @@ int main(void){void*p=mmap(NULL,0x7500000,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);asse
  phone_enable(&state,0);unsigned encoder_calls=native_calls;
  nav[8]=0x37;nav[9]=1;buttons_ui(nav,0);nav[9]=0;buttons_ui(nav,0);
  assert(native_calls==encoder_calls+2&&state.cursor==1&&!strcmp(text_buffer,"ab_E#"));
+ /* The queued naming event must not reach a still-active background screen.
+  * Earlier ownership-only fixtures did not exercise the consuming handler. */
+ stub(phone_hooks[H_CONTROLLER].trampoline,native_name_control);
+ __builtin___clear_cache((char*)(base+phone_hooks[H_CONTROLLER].trampoline),(char*)(base+phone_hooks[H_CONTROLLER].trampoline+16));
+ background_controls=0;move[9]=1;
+ assert(queue_native(move,PHONE_CONTROLLER)&&phone_events_pop(&queued)&&!queued.pad);
+ controller_ui(queued.native,queued.step_ticket);
+ assert(native_controls==1&&background_controls==0&&state.cursor==2&&FIELD(editor,0x2c0,int)==2);
+ puts("PASS naming Encoder DATA reaches native editor once; active background handler cannot consume it");
  /* With naming gone, background ownership remains available. */
  atomic_store(&naming_active,0);assert(queue_native(move,PHONE_CONTROLLER)&&phone_events_pop(&queued)&&queued.pad);
  assert(!phone_events_pending()&&!other_routes);
