@@ -61,6 +61,9 @@ int main(){const auto l=library();migration_versions(l);Arrangement old;Id bass,
     /* An unreferenced instance may be removed; a used or record-source instance may not. */
     Id spare=0;assert(s.copy_instrument(bass_id,"Unused",l,spare)==Result::ok&&s.erase_instrument(spare,l)==Result::ok);assert(s.erase_instrument(lead_id,l)==Result::invalid);
     while(s.instruments.size()<8){assert(s.copy_instrument(bass_id,"Spare",l,spare)==Result::ok);}
+    assert(s.copy_instrument(bass_id,"Reclaimed",l,spare)==Result::ok&&s.instruments.size()<8);
+    Id retained_row=0;assert(s.layout.add_track("Retained",l,retained_row)==Result::ok);s.sources[retained_row]=spare;
+    while(s.instruments.size()<8){assert(s.copy_instrument(bass_id,"Used",l,spare)==Result::ok);Id row=0;assert(s.layout.add_track("Source",l,row)==Result::ok);s.sources[row]=spare;}
     stable=block_instruments_encode(s,l);bad=999;assert(s.copy_instrument(bass_id,"Ninth",l,bad)==Result::limit&&bad==999&&block_instruments_encode(s,l)==stable);
     unsigned failures=0;bool success=false;
     for(int point=0;point<1024;++point){auto candidate=before;auto original=block_instruments_encode(candidate,l);Id created=999;fail_after=point;try{auto r=candidate.copy_clip(a,pads,0,l,created);fail_after=-1;assert(r==Result::ok&&created!=999);success=true;break;}catch(const std::bad_alloc&){fail_after=-1;++failures;assert(created==999&&block_instruments_encode(candidate,l)==original);}}assert(success&&failures);

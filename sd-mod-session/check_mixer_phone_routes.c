@@ -4,6 +4,21 @@
 #include "src/fx_catalog.h"
 #include <assert.h>
 #include <unistd.h>
+#ifdef MPC_PLUGIN_BUTTON_ROUTES_TEST
+static float fixture_plugin_value;
+static unsigned fixture_plugin_down,fixture_plugin_up;
+int am_external_snapshot_valid(uint64_t key){return key==42;}
+uint32_t am_external_snapshot_id(uint64_t key){return key==42?0x58000001:0;}
+unsigned am_external_ui_button_count(uint64_t key){return key==42?2:0;}
+int am_external_ui_button_info(uint64_t key,unsigned position,struct am_external_button*out){
+ if(key!=42||position>1)return 0;
+ *out=(struct am_external_button){.parameter=position,.steps=2,.kind=position?AM_EXTERNAL_MOMENTARY:AM_EXTERNAL_TOGGLE,.enabled=1,.value=fixture_plugin_value};
+ snprintf(out->name,sizeof out->name,"%s",position?"Gate":"Power");snprintf(out->text,sizeof out->text,"%s",position?"Hold":"On/Off");return 1;
+}
+int am_external_stage_set(struct fx_stage*stage,unsigned index,float value){(void)index;if(stage->external_state!=42)return 0;fixture_plugin_value=value;return 1;}
+int am_external_fx_button(uint64_t key,unsigned index,unsigned kind,int down){(void)kind;if(key!=42||index!=1)return 0;if(down)++fixture_plugin_down;else ++fixture_plugin_up;return 1;}
+int am_external_fx_button_set(uint64_t key,unsigned index,float value){(void)index;(void)value;return key==42;}
+#endif
 
 struct mixer_session { struct mixer_control *control; };
 struct mixer_control *mixer_session_control(struct mixer_session *s) { return s ? s->control : NULL; }
@@ -14,7 +29,8 @@ static unsigned fixture_fx_mode;
 unsigned music_fx_mode_active(void){return fixture_fx_mode;}
 unsigned music_text_input(void) { return 0; }
 void mixer_session_ui_tick(struct mixer_session *s) { (void)s; }
-void note_native_repaint_sample(void) {}
+static unsigned sample_repaints;
+void note_native_repaint_sample(void) {++sample_repaints;}
 void note_native_repaint_sample_region(unsigned x,unsigned y,unsigned w,unsigned h)
 { assert(!x && !y && w==320 && h==198); }
 int note_native_sample_visible(void) { return 1; }
@@ -76,8 +92,26 @@ int step_native_pad_route(uint64_t t) { (void)t; return 0; }
 void step_native_queue_fault(void) {}
 void workflow_fault(void) {}
 void note_native_button_requested(unsigned c,unsigned d) { (void)c; (void)d; }
-void music_ui_requested(unsigned c,unsigned d) { (void)c; (void)d; }
-void step_native_requested(unsigned c,unsigned d) { (void)c; (void)d; }
+static unsigned fixture_repeat_held,fixture_repeat_rate=240;
+void music_ui_requested(unsigned c,unsigned d){if(c==0x0b)fixture_repeat_held=d;}
+int music_ui_repeat_held(void){return fixture_repeat_held!=0;}
+static unsigned fixture_repeat_host;
+void music_ui_repeat_host_requested(unsigned down){fixture_repeat_host=down;fixture_repeat_held=down;}
+int music_ui_repeat_host_owned(void){return fixture_repeat_host!=0;}
+int music_ui_repeat_button(unsigned code,int down){
+ static unsigned owned;int col=am_repeat_button_column(code);unsigned bit=col>=0?1u<<col:0;if(!bit)return 0;
+ if(!down){int result=(owned&bit)!=0;owned&=~bit;return result;}if(!fixture_repeat_held)return 0;
+ static const unsigned choices[2][3]={{0,1,3},{2,4,5}};owned|=bit;music_ui_repeat_pick(choices[atomic_load(&native_shift_requested)!=0][col]);return 1;
+}
+int music_ui_repeat_button_at(unsigned code,int down,int held,unsigned shift){
+ unsigned saved=fixture_repeat_held,old=atomic_load(&native_shift_requested);fixture_repeat_held=held;atomic_store(&native_shift_requested,shift);
+ int result=music_ui_repeat_button(code,down);fixture_repeat_held=saved;atomic_store(&native_shift_requested,old);return result;
+}
+unsigned music_ui_repeat_ticks(void){return fixture_repeat_rate;}
+int music_ui_repeat_pick(unsigned index){static const unsigned ticks[]={960,480,320,240,160,120};assert(index<6);fixture_repeat_rate=ticks[index];return 1;}
+void am_synth_note(unsigned note,unsigned velocity,int down){(void)note;(void)velocity;(void)down;}
+static unsigned fixture_sound_held;
+void step_native_requested(unsigned c,unsigned d) { if(c==0x0c)fixture_sound_held=d; }
 
 static unsigned stock_down[112],stock_up[112],stock_pad[2],stock_cc;
 static unsigned bank_led[128];
@@ -136,6 +170,7 @@ static void drain(void)
 {
     struct phone_event e;
     while(phone_events_pop(&e)) {
+        if(e.kind==PHONE_REPEAT_BUTTON){repeat_buttons_ui_at(e.native,1,e.down);continue;}
         if(mixer_dispatch(&e)) continue;
         if(e.kind==PHONE_BUTTON) forward_buttons(e.native);
     }
@@ -214,6 +249,17 @@ int main(void)
     modal_vptr=base+0x6e1fe48;atomic_store(&naming_active,1);
     assert(!step_question_to_native(confirm,4));atomic_store(&naming_active,0);
     fixture_step_active=0;assert(!step_question_to_native(confirm,0));
+    /* The early Step/modal queue must publish B1 hold on both edges,
+     * so pads arriving before the UI drain can select a sound. */
+    fixture_step_active=1;fixture_step_owned=0x0c;
+    button(0x0c,1);assert(fixture_sound_held);
+    button(0x0c,0);assert(!fixture_sound_held);
+    unsigned sound_edges=0;struct phone_event sound_event;
+    while(phone_events_pop(&sound_event)){
+        assert(sound_event.kind==PHONE_BUTTON&&sound_event.native[8]==0x0c);
+        ++sound_edges;
+    }
+    assert(sound_edges==2);
     fixture_step_active=1;fixture_step_owned=0x0e;
     unsigned queued_down=stock_down[0x0e],queued_up=stock_up[0x0e];
     button(0x0e,1);button(0x0e,1);button(0x0e,0);
@@ -315,6 +361,16 @@ int main(void)
     mixer_control_view(session.control,0,&view);
     assert(view.page==MIXER_OVERVIEW && view.primary==4 && !stock_pad[0] && !stock_pad[1]);
     for(unsigned i=0;i<BANK_LED_COUNT;++i)assert(bank_led[BANK_LED_FIRST+i]==(i==4));
+    /* Capture Shift on pad arrival, not when the FIFO is drained. Track H
+     * must also stay in the Mixer instead of invoking native MIDI Config. */
+    button(0x31,1);pad(7,1);pad(7,0);button(0x31,0);
+    assert(!atomic_load(&native_shift_requested));drain();mixer_control_view(session.control,0,&view);
+    assert(mixer_control_active(session.control)&&view.page==MIXER_OVERVIEW&&view.selected==0x90&&view.primary==7);
+    pad(7,1);pad(7,0);button(0x31,1);drain();mixer_control_view(session.control,0,&view);
+    assert(view.selected==0x80);button(0x31,0);drain();
+    pad(4,1);pad(4,0);drain();mixer_control_view(session.control,0,&view);
+    assert(view.selected==0x10&&!stock_pad[0]&&!stock_pad[1]);
+    puts("PASS production FIFO Shift snapshot: release before dispatch keeps multi-selection, late Shift cannot add, Track H never opens MIDI Config");
     /* All three Routing tabs use the real production input and RGB owner. */
     unsigned original_bank=view.bank;
     button(0x0d,1);button(0x0d,0);button(0x0e,1);button(0x0e,0);drain();
@@ -331,7 +387,7 @@ int main(void)
     assert(view.route_tab==MIXER_ROUTE_KEYS&&view.master);
     for(unsigned i=0;i<BANK_LED_COUNT;++i)assert(!bank_led[BANK_LED_FIRST+i]);
     pad(4,1);pad(4,0);pad(9,1);pad(9,0);drain();mixer_control_view(session.control,0,&view);
-    assert(view.primary==4&&!view.master&&view.fx_slot==0); /* First free slot clamps. */
+    assert(view.primary==4&&!view.master&&view.fx_slot==1); /* Empty position 2 remains selectable. */
     button(0x0d,1);button(0x0d,0);button(0x0d,1);button(0x0d,0);drain();
     mixer_control_view(session.control,0,&view);assert(mixer_view_sound_pads(&view));
     assert(bank_led[BANK_LED_FIRST+6]);
@@ -463,14 +519,14 @@ int main(void)
 
     /* Arrival-time Shift survives release before FIFO dispatch. Navigation
      * closes the Mixer, passes the native shortcut once and owns its release. */
-    for(unsigned target=7;target<=11;target+=4){
+    {unsigned target=11;
         assert(mixer_control_open(session.control,1,0));mixer_publish_route();
         unsigned before_on=stock_pad[1],before_off=stock_pad[0];
         button(0x31,1);pad(target,1);button(0x31,0);drain();
         assert(!mixer_control_active(session.control)&&stock_pad[1]==before_on+1);
         pad(target,0);drain();assert(stock_pad[0]==before_off+1&&!atomic_load(&native_buttons_down[0x31])&&!mixer_pad_pairs[target]);
     }
-    puts("PASS Mixer Shift+Pad8 MIDI Config and Shift+Pad12 Song: close Mixer, arrival-time Shift, one native down/up and released-Shift preservation");
+    puts("PASS Mixer Shift+Pad12 Song: close Mixer, arrival-time Shift, one native down/up and released-Shift preservation; Shift+Pad8 belongs to Track H");
 
     fixture_palette_ticket=9;
     pad(14,1);pad(14,1); /* duplicate down must not reserve another up */
@@ -589,6 +645,76 @@ int main(void)
     for(unsigned mixer=0;mixer<2;++mixer){atomic_store(&mixer_route,mixer?MIXER_OPEN:0);atomic_store(&synth_levels_pair,1);
         button(0x28,1);button(0x28,0);drain();assert(!atomic_load(&synth_levels_pair)&&stock_up[0x28]==up28&&stock_down[0x28]==down28);}
     puts("PASS Synth Levels pair: repeat Down and Up stay with original Synth owner after Mixer/source context changes; no native Levels toggle");
+#ifdef MPC_PLUGIN_BUTTON_ROUTES_TEST
+    mixer_defaults(&project);project.track[0].fx.count=1;project.track[0].fx.stage[0]=(struct fx_stage){.kind=FX_STAGE_EXTERNAL,.native_id=0x58000001,.external_state=42};
+    session.control=mixer_control_create(&ops,44100);assert(session.control&&mixer_control_confirm(session.control,&project,1,99)&&mixer_control_open(session.control,1,0));mixer_control_set_fx_editing(session.control,1);
+    atomic_store(&mixer_project_invalidated,0);atomic_store(&mixer_input_fault,0);fixture_fx_mode=1;atomic_store(&native_shift_requested,0);atomic_store(&native_buttons_down[0x31],0);mixer_publish_route();
+    button(0,1);button(0,0);drain();button(0x6f,1);button(0x6f,0);drain();assert(mixer_control_plugin_editor(session.control));
+    unsigned loop_down=stock_down[0x4a],native_on=stock_pad[1],native_off=stock_pad[0];
+    button(0x4a,1);pad(1,1);button(0x4a,0);drain();pad(1,0);drain();
+    mixer_control_view(session.control,0,&view);assert(!view.plugin_buttons&&view.selected==1&&fixture_plugin_down==1&&fixture_plugin_up==1);
+    assert(stock_down[0x4a]==loop_down&&stock_pad[1]==native_on&&stock_pad[0]==native_off);
+    button(0x4a,1);drain();mixer_control_view(session.control,0,&view);assert(view.plugin_buttons);
+    button(0x31,1);pad(11,1);pad(11,0);button(0x31,0);button(0x4a,0);drain();assert(mixer_control_active(session.control));
+    puts("PASS production Loop producer/FIFO: no stock Loop, momentary release after Loop-up, pads retain owner and Shift+Pad12 cannot escape plugin buttons");
+    mixer_publish_route();mixer_control_view(session.control,0,&view);unsigned preserved_page=view.parameter_page;
+    assert(atomic_load(&mixer_plugin_editing));button(TAP_TEMPO_BUTTON,1);drain();modal_open=1;mixer_tick_ui();
+    assert(mixer_control_active(session.control)&&!mixer_capture_route());
+    button(TAP_TEMPO_BUTTON,0);drain();mixer_tick_ui();assert(mixer_control_active(session.control));
+    modal_open=0;mixer_tick_ui();mixer_control_view(session.control,0,&view);
+    assert(mixer_control_active(session.control)&&view.parameter_page==preserved_page&&mixer_capture_route());
+    modal_open=1;mixer_tick_ui();assert(!mixer_control_active(session.control));modal_open=0;
+    puts("PASS plugin Tap Tempo Down/Up: native modal temporarily owns controls, editor/page survive release; unrelated modal still closes editor");
+    mixer_control_destroy(session.control);
+    session.control=mixer_control_create(&ops,44100);assert(session.control&&mixer_control_confirm(session.control,&project,1,99)&&mixer_control_open(session.control,1,0));
+    mixer_control_set_fx_editing(session.control,1);mixer_control_pad(session.control,12,1,mixer_control_ticket(session.control));mixer_control_pad(session.control,12,0,mixer_control_ticket(session.control));mixer_publish_route();
+    unsigned native_repeat=stock_down[0x0b];button(0x0b,1);drain();assert(fixture_repeat_held);
+    button(0x0d,1);button(0x0d,0);drain();assert(fixture_repeat_rate==480);
+    button(0x31,1);button(0x0e,1);button(0x0e,0);button(0x31,0);drain();assert(fixture_repeat_rate==120);
+    mixer_control_view(session.control,0,&view);assert(view.synth_page&&!view.synth_keys_setup);
+    button(0x0b,0);drain();assert(!fixture_repeat_held&&stock_down[0x0b]==native_repeat);
+    puts("PASS Synth Note Repeat through production FIFO: both edges custom, B/Shift choose divisions, no native popup or Synth B action");
+    mixer_control_destroy(session.control);session.control=NULL;
+#endif
+    ui_known=1;ui_thread=pthread_self();atomic_store(&naming_active,0);atomic_store(&mixer_route,MIXER_OPEN);
+    for(unsigned sh=0;sh<2;++sh)for(unsigned b=0;b<3;++b){
+        static const unsigned expected[2][3]={{960,480,240},{320,160,120}};
+        atomic_store(&native_shift_requested,sh);fixture_repeat_held=1;unsigned char event[16]={0};event[8]=0x0c+b;event[9]=1;
+        unsigned before=stock_down[0x0c+b];assert(repeat_buttons_ui(event)&&fixture_repeat_rate==expected[sh][b]);
+        fixture_repeat_held=0;event[9]=0;assert(repeat_buttons_ui(event)&&stock_down[0x0c+b]==before);
+    }
+    fixture_repeat_held=0;atomic_store(&native_shift_requested,1);button(0x0b,1);button(0x0d,1);button(0x0b,0);button(0x0d,0);atomic_store(&native_shift_requested,0);drain();assert(fixture_repeat_rate==160);
+    atomic_store(&mixer_route,0);fixture_repeat_held=0;
+    unsigned char late_repeat[16]={0};late_repeat[8]=0x0c;late_repeat[9]=1;unsigned late_before=stock_down[0x0c];
+    assert(repeat_buttons_ui_at(late_repeat,1,0)&&stock_down[0x0c]==late_before);late_repeat[9]=0;assert(repeat_buttons_ui_at(late_repeat,1,0));
+    puts("PASS queued NR+B2+NR-Up+B2-Up: captured Shift survives FIFO delay and Repeat release");
+    puts("PASS delayed Sample B Down after NR-Up never reaches native background page");
+    atomic_store(&sample_performance_keys,1);unsigned nr_native=stock_down[0x0b];
+    button(0x0b,1);assert(fixture_repeat_host&&fixture_repeat_held&&stock_down[0x0b]==nr_native);
+    struct phone_event owned_nr;assert(phone_events_pop(&owned_nr)&&owned_nr.kind==PHONE_REPEAT_STATE&&owned_nr.down);
+    button(0x6c,1);button(0x6c,0);drain();assert(fixture_repeat_rate==480&&stock_down[0x0b]==nr_native);
+    button(0x0b,0);assert(!fixture_repeat_host&&!fixture_repeat_held);assert(phone_events_pop(&owned_nr)&&owned_nr.kind==PHONE_REPEAT_STATE&&!owned_nr.down);
+    atomic_store(&sample_performance_keys,0);
+    puts("PASS actual Sample NR receiver owns Down/Up, never enters native modal/repeater; alias B2 selects 1/8");
+
+    puts("PASS production Repeat dispatch helper: B1-B3 override Mixer actions, Shift divisions and B Up after NR release stay paired");
+    struct mixer_control*reset_control=mixer_control_create(&ops,44100);
+    assert(reset_control&&mixer_control_confirm(reset_control,&project,1,99)&&mixer_control_open(reset_control,1,0));
+    uint64_t reset_ticket=mixer_control_ticket(reset_control);
+    mixer_control_pad(reset_control,12,1,reset_ticket);mixer_control_pad(reset_control,12,0,reset_ticket);
+    mixer_control_button(reset_control,MIXER_LEVELS,1,reset_ticket);mixer_control_button(reset_control,MIXER_LEVELS,0,reset_ticket);
+    assert(mixer_control_cc(reset_control,0x10,127,reset_ticket));
+    struct mixer_view_state reset_view;mixer_control_view(reset_control,0,&reset_view);
+    assert(reset_view.synth_keys_setup&&reset_view.synth_transpose!=24);
+    atomic_store(&native_buttons_down[0x23],1);
+    for(unsigned shift=0;shift<2;++shift)for(unsigned cc=0x10;cc<=0x12;++cc){
+        unsigned paints=sample_repaints;assert(mixer_reset_ui(reset_control,cc,(int)shift));
+        assert(sample_repaints==paints+1&&atomic_load(&native_buttons_down[0x23]));
+        if(!shift&&cc==0x10){mixer_control_view(reset_control,0,&reset_view);assert(reset_view.synth_transpose==24);}
+    }
+    unsigned paints=sample_repaints;assert(mixer_reset_ui(reset_control,0x14,0)&&sample_repaints==paints+1);
+    atomic_store(&native_buttons_down[0x23],0);mixer_control_destroy(reset_control);
+    puts("PASS Pad Bank reset repaints the full Mixer/footer before Bank-Up: Synth Transpose16=0 immediately, K1-K3 both Shift layers and fader");
     munmap(image,0x7500000);
     puts("PASS Mixer through production input hooks and shared FIFO: PAD FX+KNOB FX entry, lone FX presses native, track select, Assign bank, K1, Seq exit, B1 exit to Sample, stock Shift+Pad9 and project change");
 }

@@ -3,6 +3,8 @@
 #undef main
 #include "src/sample_record.h"
 static thread_local bool capture_realtime=false;
+static unsigned queued_prepare;
+extern "C" unsigned sample_record_native_state(void){return queued_prepare?(unsigned)SAMPLE_RECORD_PREPARING:sample_record_state();}
 extern "C" ssize_t __real_write(int,const void*,size_t);
 extern "C" int __real_fsync(int);
 extern "C" ssize_t __wrap_write(int f,const void*p,size_t n){assert(!capture_realtime);return __real_write(f,p,n);}
@@ -19,6 +21,18 @@ static void capture_inspect(const sample_record_segment&s){FILE*f=fopen(s.paths[
  fclose(f);
 }
 int main(int argc,char**argv){assert(argc==2);wav();check_pad_native_init(argv[1],&image,&program);am_arrange_playback_bind(image);pt_init(0x100000);
+ /* The native owner queue has accepted Arm but has not called begin yet.
+  * Audio/count-in must wait instead of mistaking raw IDLE for a failed take. */
+ setup(true);queued_prepare=1;
+ assert(sample_record_state()==SAMPLE_RECORD_IDLE);
+ assert(am_arrange_playback_capture_start(480,1440,480,0,120,0,960,4)==1);ready();
+ for(unsigned n=0;n<8;++n){block();assert(am_arrange_playback_state()==1&&!am_arrange_playback_fault());}
+ sample_record_config prepared{};prepared.rate=44100;prepared.to_seq=prepared.to_arrange=1;prepared.tap=SAMPLE_RECORD_SOURCE_FX;prepared.threshold=0;prepared.row[1]={1,2,1,32};
+ assert(sample_record_begin(AM_ARRANGE_AUDIO_DIRECTORY,&prepared));capture_wait(SAMPLE_RECORD_WAITING);queued_prepare=0;
+ for(unsigned n=0;n<16&&!sample_record_frames();++n)capture_block();
+ assert(sample_record_frames()&&sample_record_start_tick()==0);
+ sample_record_stop();capture_wait(SAMPLE_RECORD_READY);sample_record_release(0);drain();
+ puts("PASS queued native Arm: raw IDLE before owner preparation does not start/count/abort Arrange; first ready music block is captured at tick zero");
  for(unsigned one=0;one<2;++one){setup(true);sample_record_config c{};c.rate=44100;c.to_seq=c.to_arrange=1;c.tap=SAMPLE_RECORD_SOURCE_FX;c.loop_count=one?1:3;c.loop_ticks=960;c.loop_bpm=222;c.row[1]={1,2,1,32};for(unsigned p=0;p<c.loop_count;++p)c.loop_pads[p][0]=32+p;
   assert(sample_record_begin(AM_ARRANGE_AUDIO_DIRECTORY,&c));assert(am_arrange_playback_capture_start(480,1440,480,1,77,one?0:4,480,4)==1);ready();
   am_arrange_capture_span last{};uint64_t total=0;unsigned counted=0;

@@ -10,5 +10,10 @@ int sample_playing_install(uintptr_t image);
 void sample_playing_render(const void *program);
 /* UI reads numeric snapshots only. Live Mixer builds publish on the audio
  * owner; legacy builds use the native PlayingPadsLighting owner. */
+/* Last rendered Program only; numeric seqlock snapshot, not global voices. */
+int sample_playing_voice_count(unsigned*);
+/* Single UI sampler: current count plus maximum since the preceding sample.
+ * Consumes numeric peak only; never traverses native objects on UI. */
+int sample_playing_voice_stats(unsigned *current,unsigned *peak);
 int sample_playing_active(const void *program,unsigned pad);
 #endif

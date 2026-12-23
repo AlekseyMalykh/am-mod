@@ -8,6 +8,7 @@
 void song_ui_init(uintptr_t base);
 int song_ui_install(void);      /* SongScreen vtable slots; constructor time only */
 void song_ui_tick(void);        /* UI Timer */
+void song_ui_freeze_paint(void*graphics); /* Global display overlay, UI owner. */
 void song_ui_prepare_editor(void); /* UI: restore editor selection without changing Song playback. */
 int song_ui_arrange_playback(void); /* UI: retained Arrange owns the native Song playback. */
 int song_ui_arrange_position(int *bar,int *beat); /* UI: zero-based song position, including seek/loop range. */
@@ -33,6 +34,8 @@ int song_ui_arrange_service_active(void); /* atomic playback ownership snapshot 
 unsigned song_ui_arrange_midi_status(unsigned*notes);
 int song_ui_arrange_recording(void); /* Audio-safe recording state for native metronome gating. */
 int song_ui_arrange_pads_monitoring(void);
+/* Physical input: plain Arrange pad hits, never Chop/16 Levels keys. */
+void song_ui_arrange_pad_hit(unsigned absolute_pad);
 void song_ui_arrange_layout_requested(void); /* Physical receiver: request only, UI owns the view. */
 int song_ui_arrange_repeat_enabled(void); /* Numeric UI-published Recorder context. */
 int64_t song_ui_arrange_repeat_clock(void);

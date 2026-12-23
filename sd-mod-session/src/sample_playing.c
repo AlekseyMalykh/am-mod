@@ -14,6 +14,16 @@ static int (*original)(void*,unsigned);
 static _Atomic(uintptr_t) published_program;
 static _Atomic uint64_t playing[2];
 static _Atomic unsigned serial;
+static _Atomic unsigned published_voices,voices_ready,voice_peak;
+/* 221ee10 -> 221ec90 keeps rendering states 1/2/3 until 221ed4c
+ * observes an invalid note or terminal state 6. State 0 is delayed,
+ * 4 is held without rendering, 5 is initialization. The layer predicate
+ * 221b220 is not this test: its sample loop flag can be zero during PCM.
+ * Read only on the audio owner, after the native Program render. */
+static int voice_rendering(const void *voice){
+ unsigned state=F(voice,0x928,unsigned);
+ return F(voice,0x924,int)>=0&&state>=1&&state<=3;
+}
 #ifndef MPC_MIXER_LIVE
 static unsigned reports;
 #endif
@@ -30,15 +40,16 @@ static void publish(void*program,unsigned pad,int active){
 #endif
 void sample_playing_render(const void *program){
  if(!image)return;
- uint64_t bits[2]={0,0};
+ uint64_t bits[2]={0,0};unsigned count=0,valid=0;
  if(program){
   uintptr_t begin=F(program,0x2838,uintptr_t),end=F(program,0x2840,uintptr_t);
-  if(begin&&end>=begin&&(end-begin)%8==0&&end-begin<=1024*8){
+  if((!begin&&!end)||(begin&&end>=begin&&(end-begin)%8==0&&end-begin<=1024*8)){
+   valid=1;
    for(uintptr_t at=begin;at<end;at+=8){
     void *voice=F((void*)at,0,void*),*instrument=voice?F(voice,0x8f8,void*):NULL;
     if(!instrument||F(instrument,0x2310,const void*)!=program)continue;
     unsigned pad=F(instrument,0x2168,unsigned);
-    if(pad<128&&FN(0x221b220,int(*)(void*))(voice))bits[pad/64]|=UINT64_C(1)<<(pad%64);
+    if(pad<128&&voice_rendering(voice)){bits[pad/64]|=UINT64_C(1)<<(pad%64);++count;}
    }
   }
  }
@@ -46,8 +57,28 @@ void sample_playing_render(const void *program){
   * list are borrowed on the render owner, never stored for UI traversal. */
  atomic_fetch_add_explicit(&serial,1,memory_order_acq_rel);
  atomic_store(&published_program,(uintptr_t)program);
+ atomic_store(&published_voices,count);atomic_store(&voices_ready,valid);
+ /* One audio publisher and one UI consumer. A UI reset may race the first
+  * CAS; the second strong attempt is sufficient, with fixed RT work. */
+ unsigned peak=atomic_load_explicit(&voice_peak,memory_order_relaxed);
+ for(unsigned attempt=0;attempt<2&&count>peak;++attempt)
+  if(atomic_compare_exchange_strong_explicit(&voice_peak,&peak,count,memory_order_relaxed,memory_order_relaxed))break;
  atomic_store(&playing[0],bits[0]);atomic_store(&playing[1],bits[1]);
  atomic_fetch_add_explicit(&serial,1,memory_order_release);
+}
+int sample_playing_voice_count(unsigned*out){
+ if(!out)return 0;
+ for(unsigned attempt=0;attempt<4;++attempt){unsigned before=atomic_load_explicit(&serial,memory_order_acquire);if(!before||(before&1))continue;
+  uintptr_t program=atomic_load(&published_program);unsigned count=atomic_load(&published_voices),ready=atomic_load(&voices_ready);
+  if(before==atomic_load_explicit(&serial,memory_order_acquire)){if(!program||!ready)return 0;*out=count;return 1;}
+ }return 0;
+}
+int sample_playing_voice_stats(unsigned*current,unsigned*peak){
+ if(!current||!peak)return 0;
+ int valid=sample_playing_voice_count(current);
+ *peak=atomic_exchange_explicit(&voice_peak,0,memory_order_relaxed);
+ if(valid&&*current>*peak)*peak=*current;
+ return valid;
 }
 static int refresh(void*layer,unsigned pad){
 #ifdef MPC_MIXER_LIVE

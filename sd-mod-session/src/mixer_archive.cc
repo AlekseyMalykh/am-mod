@@ -1,4 +1,6 @@
 #include "mixer_archive.h"
+#include "external_plugin_runtime.h"
+#include <cstdlib>
 #include <atomic>
 #include <cstring>
 #include <exception>
@@ -10,11 +12,13 @@
 
 namespace {
 constexpr const char *key="amMixerV1";
+constexpr const char *external_key="amExternalPluginsV1";
 struct State {
     mixer_project project{};
     unsigned mode=MIXER_ARCHIVE_LEGACY;
     uint64_t revision=0;
-    std::string opaque;
+    std::string opaque,external;
+    bool external_supported=true;
     State(){mixer_defaults(&project);}
 };
 std::mutex mutex;
@@ -59,6 +63,15 @@ std::shared_ptr<State> capture(void*wrapper)
     if(field<unsigned>(frame,0x30)!=1)throw std::runtime_error("Mixer archive is outside project object");
     uintptr_t begin=field<uintptr_t>(frame,0),end=field<uintptr_t>(frame,8);
     if(end<begin||(end-begin)%48||(!begin&&end))throw std::runtime_error("Invalid Mixer archive members");
+    bool external_found=false,external_ok=true;
+    for(uintptr_t p=begin;p<end;p+=48){
+        Bytes name=string_value(reinterpret_cast<const void*>(p));
+        if(name.size!=std::strlen(external_key)||std::memcmp(name.data,external_key,name.size))continue;
+        if(external_found)throw std::runtime_error("Duplicate external plugin project extension");
+        external_found=true;Bytes value=string_value(reinterpret_cast<const void*>(p+24));next->external.assign(value.data,value.size);
+        external_ok=am_external_project_decode&&am_external_project_decode(value.data,value.size);
+        next->external_supported=external_ok;
+    }
     bool found=false;
     for(uintptr_t p=begin;p<end;p+=48){
         Bytes name=string_value(reinterpret_cast<const void*>(p));
@@ -66,7 +79,15 @@ std::shared_ptr<State> capture(void*wrapper)
         if(found)throw std::runtime_error("Duplicate Mixer project extension");
         found=true;Bytes value=string_value(reinterpret_cast<const void*>(p+24));
         enum mixer_result result=mixer_decode(value.data,value.size,&next->project);
-        if(result==MIXER_OK)next->mode=MIXER_ARCHIVE_KNOWN;
+        bool uses_external=false;
+        if(result==MIXER_OK){
+            uses_external=next->project.external_instrument_count!=0;
+            auto channel=[&](const mixer_channel&c){for(unsigned i=0;i<c.fx.count;++i)uses_external|=c.fx.stage[i].kind==FX_STAGE_EXTERNAL;};
+            for(const auto&c:next->project.track)channel(c);
+            channel(next->project.master);channel(next->project.input);
+            for(const auto&c:next->project.source)channel(c);
+        }
+        if(result==MIXER_OK&&(!uses_external||(external_found&&external_ok)))next->mode=MIXER_ARCHIVE_KNOWN;
         else {
             /* Preserve even malformed strings, embedded NULs and future
              * versions verbatim. No strlen/capacity-based truncation. */
@@ -117,7 +138,7 @@ extern "C" mixer_archive_edit mixer_archive_replace(const mixer_project*project,
     if(!current||current->revision!=revision)return MIXER_EDIT_STALE;
     if(current->mode==MIXER_ARCHIVE_OPAQUE)return MIXER_EDIT_READONLY;
     if(revision==UINT64_MAX)return MIXER_EDIT_INVALID;
-    next->revision=revision+1;current=std::move(next);return MIXER_EDIT_OK;
+    next->external=current->external;next->external_supported=current->external_supported;next->revision=revision+1;current=std::move(next);return MIXER_EDIT_OK;
 }
 extern "C" uint64_t mixer_archive_saved_count(){return saved.load(std::memory_order_acquire);}
 extern "C" void mixer_archive_load(void*data,void*archive,void(*original)(void*,void*))
@@ -149,7 +170,7 @@ extern "C" int mixer_archive_read(void*data,void*json,int(*original)(void*,void*
 }
 extern "C" void mixer_archive_save(void*data,void*archive,void(*original)(void*,void*))
 {
-    auto state=snapshot();std::string payload;
+    auto state=snapshot();std::string payload,external=state->external;
     if(state->mode==MIXER_ARCHIVE_OPAQUE)payload=state->opaque;
     else if(state->mode==MIXER_ARCHIVE_KNOWN){
         size_t size=0;
@@ -157,6 +178,10 @@ extern "C" void mixer_archive_save(void*data,void*archive,void(*original)(void*,
         payload.resize(size+1);
         if(mixer_encode(&state->project,&payload[0],payload.size(),nullptr)!=MIXER_OK)throw std::runtime_error("Mixer encoding failed");
         payload.resize(size);
+        if(am_external_project_encode&&state->external_supported){char*data=nullptr;size_t bytes=0;
+            if(!am_external_project_encode(&state->project,&data,&bytes))throw std::runtime_error("External plugin state cannot be saved");
+            std::unique_ptr<char,decltype(&std::free)>owner(data,&std::free);external.assign(data,bytes);
+        }
     }
     /* Finish all our allocations before asking native code to serialize.
      * Native writer remains responsible for output/compression/commit/errors. */
@@ -165,6 +190,9 @@ extern "C" void mixer_archive_save(void*data,void*archive,void(*original)(void*,
         struct {const char*data;size_t size,capacity,unused;} text={payload.data(),payload.size(),payload.size(),0};
         auto write=reinterpret_cast<void(*)(void*,const char*,const void*)>(image+0x1d27d90);
         write(archive,key,&text);
+        if(!external.empty()){
+            text={external.data(),external.size(),external.size(),0};write(archive,external_key,&text);
+        }
     }
     saved.fetch_add(1,std::memory_order_release);
 }

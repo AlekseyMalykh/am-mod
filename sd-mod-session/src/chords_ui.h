@@ -5,6 +5,8 @@ void chords_ui_init(uintptr_t base);
 /* Poll actual modal ownership; background observers/entry readiness do not block. */
 void chords_ui_poll(int naming_or_steps);
 void chords_ui_tick(int available);
+/* UI owner: request Chords from the Scale/Degrees performance footer. */
+int chords_ui_enable(int enabled);
 int chords_ui_button(void *event);
 int chords_ui_button_owns(unsigned code);
 void chords_ui_button_input(unsigned code,int down);

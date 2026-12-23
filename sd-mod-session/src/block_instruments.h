@@ -41,6 +41,10 @@ struct InstrumentArrangement {
 /* All commands and codecs preserve their output on failure or exception.
  * Migration never merges equal presets: legacy rows had independent voices. */
 Result migrate_block_instruments(const Arrangement&,const Library&,InstrumentArrangement&);
+/* Only actual block bindings and row input sources retain an instrument.
+ * Muted/frozen MIDI retains its sound too. Control owner / private copy only. */
+bool instrument_referenced(const InstrumentArrangement&,Id);
+void reclaim_unused_instruments(InstrumentArrangement&);
 Result prepare_block_instruments(const InstrumentArrangement&,const Library&,std::uint64_t,PreparedArrangement&);
 std::string block_instruments_encode(const InstrumentArrangement&,const Library&);
 Result block_instruments_decode(const std::string&,const Library&,InstrumentArrangement&);

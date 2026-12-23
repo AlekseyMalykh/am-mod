@@ -27,7 +27,10 @@ int main(void){
  music_lighting_request_refresh();music_lighting_tick();assert(queued==1);
  props[0x2f8]=0;music_lighting_tick();assert(queued==2);
  music_lighting_tick();assert(queued==2);
- FIELD(props,0x88,int)=1;props[0x2f8]=1;accept=0;music_lighting_tick();assert(queued==3);accept=1;music_lighting_tick();assert(queued==4);
- music_lighting_destroyed(layer);music_lighting_tick();assert(queued==4);
+ /* Project data becomes available without any pad press or layout change. */
+ ++generation;music_lighting_tick();assert(queued==3);music_lighting_tick();assert(queued==3);
+ FIELD(props,0x88,int)=1;props[0x2f8]=1;accept=0;music_lighting_tick();assert(queued==4);accept=1;music_lighting_tick();assert(queued==5);
+ music_lighting_destroyed(layer);music_lighting_tick();assert(queued==5);
+ puts("PASS initial/project colour publication refreshes the ordinary Sample layer without a first pad press; unchanged state stays quiet");
  puts("PASS native lighting refresh on Tune/off transitions and after leaving Chop; never inside Chop; steady layout quiet, full-queue retry, destroyed layer excluded");return 0;
 }

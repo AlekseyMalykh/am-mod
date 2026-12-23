@@ -14,6 +14,16 @@ void am_synth_tracks_stop(void);
 int am_synth_track_binding(uint64_t id,uint64_t epoch,unsigned*carrier);
 int am_synth_track_identity(uint64_t epoch,uint64_t id,struct am_track_synth_route*);
 int am_synth_track_slot(uint64_t id,uint64_t epoch,unsigned*slot);
+uint64_t am_synth_track_slot_id(unsigned slot); /* lock-free stable identity, 0 if unbound */
+/* UI pins the current performance destination before the first pad press.
+ * slot >= AM_SYNTH_INSTANCES clears the pin. Keys/16 Levels also pins its slot. */
+void am_synth_tracks_live_slot(unsigned slot);
+/* Single audio owner. Idle sleep observes the complete instrument FX tail. */
+int am_synth_slot_sleeping(unsigned slot);
+void am_synth_slot_quiet(unsigned slot,unsigned frames,int silent);
+void am_synth_track_wake(uint64_t epoch,uint64_t id);
+int am_synth_track_sleeping(uint64_t epoch,uint64_t id);
+void am_synth_track_quiet(uint64_t epoch,uint64_t id,unsigned frames,int silent);
 int am_synth_track_route(uint64_t generation,const char*program,unsigned carrier,struct am_track_synth_route*);
 typedef int (*am_synth_track_emit)(void*,unsigned,const float*,const float*,unsigned);
 int am_synth_tracks_render(unsigned frames,am_synth_track_emit,void*);

@@ -3,6 +3,7 @@
 #include "synth_channel.h"
 #include "piano_roll.h"
 #include "arrange_tempo_map.h"
+#include "arrange_audio_edit.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,6 +20,7 @@ int pt_arr_tempo_at(int64_t tick,double*bpm);
 /* Bind the current UI owner's operations to the project shown on screen. */
 void pt_expect_epoch(uint64_t);
 unsigned pt_count(void);
+unsigned pt_pattern_limit(void);
 /* UI/control dry run of the same safe cleanup as a new pattern transaction: 1 yes, 0 full, -1 unavailable. No Store/history writes. */
 int pt_arr_pattern_room(unsigned needed);
 int pt_info(unsigned,struct pt_entry*);
@@ -57,13 +59,30 @@ int pt_clip_notes(uint64_t clip,struct pr_note*,unsigned,unsigned char loaded[12
 int pt_clip_row_toggle(uint64_t clip,uint64_t pattern,uint64_t revision,uint64_t receipt,unsigned pad,int *muted);
 struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,read_only;};
 struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;};
-struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio;int64_t audio_ticks;uint64_t audio_frames;
+struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio,frozen;int64_t audio_ticks;uint64_t audio_frames;
     /* Clipboard-owned route survives deleting its source block, within this project. */
-    uint64_t instrument,epoch;unsigned bound,pad;char program[128];double source_bpm;};
+    uint64_t instrument,epoch;unsigned bound,pad;char program[128];double source_bpm;unsigned audio_rate;};
 int pt_arr_duplicate(const uint64_t*,unsigned,uint64_t*); /* One transaction, with new tracks on overlap. */
 uint32_t pt_pattern_colour(unsigned); /* Zero: automatic colour. */
 int pt_arr_colours(const uint64_t*,unsigned,uint32_t);
-struct pt_arr_audio_take {unsigned track,pad,sources,tap,rate;uint64_t frames;int64_t start,length;char asset[128];};
+struct pt_arr_audio_take {unsigned track,pad,sources,tap,rate;uint64_t frames;int64_t start,length;char asset[128];double bpm;};
+/* Freeze uses immutable rendered files, one atomic Store/history publication.
+ * takes are in the same order as ids; no native sample/pad is overwritten. */
+int pt_arr_freeze_commit(const uint64_t*ids,const struct pt_arr_audio_take*takes,unsigned count,
+ uint64_t epoch,uint64_t receipt);
+int pt_arr_unfreeze(const uint64_t*ids,unsigned count,uint64_t epoch,uint64_t receipt);
+/* Audio owner: 1 only when all references are frozen; live voices checked separately. */
+int pt_arr_synth_frozen(uint64_t id,uint64_t epoch);
+/* UI owner. Begin captures copied values; poll commits all results together.
+ * directory is the current project's data directory. No audio callback I/O. */
+int pt_freeze_begin(const uint64_t*,unsigned,double fallback_bpm,const char*directory);
+int pt_freeze_poll(unsigned*percent); /* 0 idle, 1 working, 2 committed, -1 failed */
+int pt_freeze_busy(void);
+/* UI owner: one batch, including sample registration and the final Store commit. */
+struct pt_freeze_view {unsigned stage,part,total,percent;}; /* stage 1 render, 2 register, 3 commit */
+int pt_freeze_status(struct pt_freeze_view*);
+void pt_freeze_cancel(void);
+const char*pt_freeze_error(void);
 int pt_arr_audio_reserved(uint64_t mask[2]);
 int pt_arr_add_audio(const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first_clip,unsigned resolved_tracks[3]);
 int pt_arr_info(struct pt_arrangement*);
@@ -72,7 +91,10 @@ int pt_arr_clip_at(unsigned,struct pt_arr_clip*);
 int pt_arr_clip_by_id(uint64_t,struct pt_arr_clip*);
 int pt_arr_clip_asset(uint64_t,char*,size_t);
 int pt_arr_clips_mute(const uint64_t*ids,unsigned n,int muted);
+/* Unique track IDs; one history step, keeps Solo and block Mute unchanged. */
+int pt_arr_tracks_toggle_mute(const uint64_t*ids,unsigned n,int*muted);
 int pt_pattern_index(uint64_t);
+int pt_arr_import_audio(const struct pt_arr_audio_take*,uint64_t,uint64_t,uint64_t*);
 int pt_arr_add_track(const char*,uint64_t*);
 int pt_arr_add_clip(uint64_t,unsigned,int64_t,int64_t,uint64_t*);
 int pt_arr_copy_independent(uint64_t source,uint64_t track,int64_t start,uint64_t *clip);
@@ -82,8 +104,12 @@ int pt_arr_paste(const struct pt_arr_clip*,uint64_t,int64_t,uint64_t*);
 int pt_arr_move(uint64_t,uint64_t,int64_t);
 int pt_arr_resize(uint64_t,int64_t);
 int pt_arr_edit_audio_clip(uint64_t,uint64_t,int64_t start,int64_t length,int64_t offset,uint64_t revision);
+int pt_arr_audio_parameters(uint64_t,struct pt_audio_edit*);
+int pt_arr_set_audio_parameters(uint64_t,const struct pt_audio_edit*,int64_t offset,int64_t length,double source_bpm,uint64_t revision);
 int pt_arr_cut(uint64_t,int64_t,uint64_t*);
 int pt_arr_join(uint64_t,uint64_t);
+/* Entire adjacent selection: one atomic Undo, including failure on a later pair. */
+int pt_arr_join_many(const uint64_t*,unsigned,uint64_t epoch,uint64_t receipt,uint64_t*);
 int pt_arr_remove(uint64_t);
 int pt_arr_remove_track(uint64_t);
 int pt_arr_multi(const uint64_t*ids,unsigned n,int64_t dt,int drow,int mode);
@@ -102,7 +128,16 @@ uint64_t pt_arr_mix_serial(void); /* Separate from edit/record receipt. */
 struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];uint64_t id;};
 int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
 struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];};
+/* Only instruments referenced by blocks or row sources are prepared for DSP. */
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
+/* Read-only preflight: stale unreferenced definitions can be reclaimed on
+ * the eventual take commit, in its existing Undo transaction. 1/0/-1. */
+int pt_arr_synth_room(void);
+/* Lock-free render gate: every MIDI placement of this instrument is muted. */
+int pt_arr_synth_muted(uint64_t instrument,uint64_t epoch);
+/* Control owner: protect external state used by current song or Undo/Redo.
+ * 1 retained, 0 unreachable, -1 unavailable. Slot 0 input is always retained. */
+int pt_arr_synth_retained(uint64_t instrument);
 int pt_arr_synth_channels(struct am_synth_channel*,unsigned capacity,uint64_t*epoch);
 int pt_arr_set_synth_channel(const struct am_synth_channel*,uint64_t epoch,uint64_t serial);
 /* Row source for the next take; existing blocks have their own binding. */
@@ -156,6 +191,8 @@ int pt_arr_separate_clip(uint64_t clip,uint64_t pattern,uint64_t serial,
 int pt_link_seq(unsigned index);
 int pt_arr_add_sequence_copy(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],uint64_t*clip);
 int pt_arr_add_sequence_copy_tempo(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],double bpm,uint64_t*clip);
+/* Freeze the source Seq colour together with the independent MIDI copy; one Undo. */
+int pt_arr_add_sequence_copy_coloured(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],double bpm,uint32_t colour,uint64_t*clip);
 int pt_arr_add_link(uint64_t track,int64_t start,int seq,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128],uint64_t*clip);
 int pt_link_sync(unsigned index,const struct step_event*,unsigned,int64_t length,const char*key,const int pad_note[128]);
 const char*pt_error(void);
@@ -169,6 +206,7 @@ int pt_archive_read(void*,void*,int(*)(void*,void*));
 namespace am_pattern {
 class NativePlaybackMaterial;
 int pt_prepare_song(PreparedArrangement&);
+int pt_prepare_song_all(PreparedArrangement&);
 bool pt_prepared_current(const PreparedArrangement&);
 int pt_prepare_native_plan(const NativeDestination&,NativeArrangementPlan&);
 bool pt_native_plan_current(const NativeArrangementPlan&,const NativeDestination&);

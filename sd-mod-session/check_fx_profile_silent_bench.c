@@ -320,7 +320,7 @@ static void verify_profile_activity(void)
 
 #include <time.h>
 
-extern unsigned mixer_live_out_frames;
+extern _Thread_local unsigned mixer_live_out_frames;
 
 #define FX_BENCH_WARMUP 32
 #define FX_BENCH_BLOCKS 256

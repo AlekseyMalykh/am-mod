@@ -8,6 +8,11 @@ uint64_t record_count_in_now_ms(void){return count_wall;}
 static unsigned tr=2,busy_record,occupied,complete_record;static int64_t tick_record;
 static const char*take_directory;static struct sample_record_config captured;static struct sample_record_take_info finished;
 static struct mixer_project record_mix;
+static uint64_t fixture_external_ref,fixture_bound_id,fixture_bound_ref;
+static unsigned fixture_bind_calls,fixture_bind_fail;
+int sample_record_instrument_snapshot(unsigned slot,uint64_t*out){(void)slot;*out=fixture_external_ref;return 1;}
+int sample_record_instrument_bind(uint64_t id,uint64_t ref){++fixture_bind_calls;fixture_bound_id=id;fixture_bound_ref=ref;return !fixture_bind_fail;}
+
 static unsigned native_starts,synth_mode,native_cancels,defer_play_clock;
 static unsigned repeat_surface_test;
 int music_ui_repeat_active(void){return (int)repeat_surface_test;}
@@ -16,6 +21,14 @@ static unsigned test_repeat_ticks=240;
 unsigned music_ui_repeat_ticks(void){return test_repeat_ticks;}
 int music_ui_repeat_select(unsigned division){static const unsigned ticks[]={480,320,240,160,120,80};if(division>=6)return 0;test_repeat_ticks=ticks[division];return 1;}
 static unsigned keys_enabled,pad_keys_enabled,pad_keys_value;
+static unsigned perf_settings[2][3];
+unsigned music_performance(unsigned bank,unsigned field){assert(bank<2&&field<3);return perf_settings[bank][field];}
+int music_set_performance(unsigned bank,unsigned field,unsigned value){assert(bank<2&&field<3);perf_settings[bank][field]=value;return 1;}
+static int chosen_source=-1;
+int note_native_performance_source(int pad){if(pad==5)return 0;chosen_source=pad;return 1;}
+int note_native_pad_index(unsigned*out){*out=chosen_source>=0?(unsigned)chosen_source:0;return 1;}
+int note_native_tick(void){return 1;}
+
 static unsigned pad_layout_paints,synth_layout_paints,synth_layout_controls;
 void rear_ui_pad_keys_paint(const struct resample_painter*p,unsigned compact){(void)p;(void)compact;++pad_layout_paints;}
 void rear_ui_keys_paint(const struct resample_painter*p){(void)p;++synth_layout_paints;}
@@ -29,7 +42,7 @@ static unsigned cursor_editor_active;static int64_t cursor_editor_song;
 int step_pattern_active(void){return cursor_editor_active!=0;}
 int step_pattern_play_cursor(int64_t*out){if(!cursor_editor_active)return 0;*out=cursor_editor_song;return 1;}
 static unsigned editor_input_probe,editor_button_down,editor_button_up,editor_fader,editor_pad;
-int step_pattern_button(unsigned code,int down,int shifted){(void)shifted;assert(editor_input_probe&&code==0x0b);if(down)++editor_button_down;else ++editor_button_up;return 1;}
+int step_pattern_button(unsigned code,int down,int shifted){(void)shifted;if(code==0x50){assert(!down);return 1;}assert(editor_input_probe&&code==0x0b);if(down)++editor_button_down;else ++editor_button_up;return 1;}
 int step_pattern_control(unsigned cc,unsigned value,int shifted){(void)shifted;assert(editor_input_probe&&cc==0x14);editor_fader=value;return 1;}
 int step_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity){(void)shifted;assert(editor_input_probe&&pad==1&&velocity==83);++editor_pad;return 1;}
 static uint64_t midi_input_faults;
@@ -91,7 +104,7 @@ static void preview_colour(void*g,uint32_t ink){(void)g;preview_ink=ink;}
 static void preview_rect(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);assert(!(x==3&&w==4&&h==4&&preview_ink==0xff1fd8a0u));if(x==0&&y==4&&w==320&&h==34&&preview_ink==0xffffc247u)++preview_repeat_shutters;if(h==1&&w&&preview_ink==0xff1fd8a0u)++preview_meters;if(preview_ink==0xff542626u){++preview_clips;preview_record_width=w;}if(preview_trace&&w&&h)fprintf(preview_trace,"R %d %d %d %d %08x\n",x,y,w,h,preview_ink);}
 static void preview_make_font(uint64_t*f,int face,float size){(void)face;*f=0;preview_font=size;}
 static void preview_label(void*g,const uint64_t*s,int x,int y,int w,int h,int align,int lines,float scale){(void)g;(void)s;(void)lines;(void)scale;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(y==6&&preview_ink==0xff000000u&&(!strcmp(drawn,"1/8")||!strcmp(drawn,"1/8T")||!strcmp(drawn,"1/16")||!strcmp(drawn,"1/16T")||!strcmp(drawn,"1/32")||!strcmp(drawn,"1/32T")))++preview_repeat_labels;if(preview_trace)fprintf(preview_trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,(unsigned)preview_font,preview_ink,align==0x24,drawn);}
-static unsigned independent_status,independent_stops,own_record_test,own_record_starts,own_record_beats;
+static unsigned independent_status,independent_stops,own_record_test,own_record_starts,own_record_beats,own_record_refreshes;
 static int64_t own_record_tick,own_record_start_tick,own_record_to;static uint64_t independent_frame;
 int step_native_arrange_synth_prepare(void){return 1;}
 int am_arrange_playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,double bpm){(void)from;(void)to;(void)at;(void)loop;(void)bpm;return 0;}
@@ -101,6 +114,7 @@ int am_arrange_playback_record_start(int64_t from,int64_t to,int64_t at,unsigned
 }
 
 int am_arrange_playback_capture_start(int64_t f,int64_t t,int64_t a,unsigned l,double b,unsigned n,unsigned u,unsigned p){return am_arrange_playback_record_start(f,t,a,l,b,n,u,p);}
+int am_arrange_playback_refresh(void){if(!own_record_test||independent_status!=2)return -3;++own_record_refreshes;return 1;}
 void am_arrange_playback_stop(void){++independent_stops;independent_status=0;}
 unsigned am_arrange_playback_state(void){return independent_status;}
 void am_arrange_playback_collect(void){}
@@ -119,6 +133,7 @@ static void press_record(unsigned code,int shifted){unsigned char e[16]={0};e[8]
 static void record_insert(void**ctx,void*song,long step,int seq,int rep){FIELD(controller_obj,0x292,unsigned char)=1;FIELD(controller_obj,0x294,int)=(int)step;op_insert(ctx,song,step,seq,rep);}
 static void wait_state(unsigned state){for(unsigned i=0;i<2000;++i){if(sample_record_state()==state)return;usleep(1000);}assert(0);}
 static void begin_fault_take(void){
+ arrange_midi_external=0;
  pt_reset();arrange_epoch=pt_epoch();pt_expect_epoch(pt_epoch());arrange_open();
  sample_record_ui_arrange(1,0,0);sample_record_ui_tick(1);
  struct pt_arrangement a;assert(pt_arr_info(&a));arrange_midi_revision=a.revision;
@@ -150,14 +165,19 @@ static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_c
 #include "check_own_audio_loop.inc"
 #include "check_parallel_tracks.inc"
 #include "check_tempo_ui.inc"
-int main(int argc,char**argv){
+#include "check_arrange_workspace.inc"
+#include "check_roll_record_live.inc"
+#ifndef AM_RECORD_UI_MAIN
+#define AM_RECORD_UI_MAIN main
+#endif
+int AM_RECORD_UI_MAIN(int argc,char**argv){
  record_count_in_set(0);record_count_in_arrange_set(0); /* fixtures start without Count-in; Arrange default is 1 bar */assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();stub(0x19a2d20,record_insert);mixer_defaults(&record_mix);pt_expect_epoch(pt_epoch());uint64_t backing;assert(pt_arr_new_pattern(0,0,0,7680,&backing));arrange_open();arrange_span=7680;arrange_cursor=2880;
  unsigned led=99;assert(song_ui_button_light(0x49,&led)&&!led&&song_ui_button_light(0x50,&led)&&!led);
  atomic_store(&arrangement_editor,1);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&arrangement_editor,0);
  atomic_store(&shown,0);assert(!song_ui_button_light(0x49,&led)&&!song_ui_button_light(0x50,&led));atomic_store(&shown,1);
  sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);assert(sample_record_ui_owns(2,B3));
  assert(song_ui_button_light(0x49,&led)&&led==2&&song_ui_button_light(0x50,&led)&&!led);
- sample_record_ui_minimize(1);assert(song_ui_button_light(0x49,&led)&&led==2);sample_record_ui_minimize(0);
+ sample_record_ui_minimize(1);assert(song_ui_button_light(0x49,&led)&&led==0);sample_record_ui_minimize(0);
  sample_record_ui_arrange_visible(0);assert(!sample_record_ui_owns(2,B3)&&!sample_record_ui_owns(1,0x10)&&!sample_record_ui_pad_owns()&&!sample_record_ui_reset(0,0));
  sample_record_ui_arrange_visible(1);assert(sample_record_ui_owns(2,B3));sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);
  press_record(0x49,0);assert(!sample_record_ui_arranging());
@@ -204,6 +224,7 @@ int main(int argc,char**argv){
  press_record(0x6f,0);sample_record_ui_control(0x64,1,0);assert(sample_record_ui_midi_grid()==240);
  press_record(0x6f,0);assert(sample_record_ui_midi_grid()==160);
  press_record(0x6f,0);sample_record_ui_control(0x64,127,0);press_record(0x6f,0);assert(sample_record_ui_midi_grid()==240);
+ fixture_external_ref=42;
  paint(screen_obj,(void*)0x10);press_record(B2,0);unsigned before_midi=native_starts;
  press_record(0x50,0);assert(sample_record_ui_armed());press_record(0x52,0);assert(song_ui_arrange_midi_status(NULL)==1&&!busy_record&&native_starts==before_midi);
  arrange_play_ready_at=0;arrange_play_tick();arrange_midi_tick();assert(tr==3&&song_ui_arrange_midi_status(NULL)==2&&sample_record_ui_minimized()&&arrange_midi.grid==240);
@@ -217,9 +238,13 @@ int main(int argc,char**argv){
  press_record(0x51,0);assert(!song_ui_arrange_midi_status(NULL)&&native_starts==before_midi&&!busy_record&&tr==2&&!arrange_play_state);
  atomic_store(&arrangement_editor,0);
  assert(pt_arr_info(&a)&&a.clips==1&&a.tracks==1);assert(pt_arr_clip_at(0,&c)&&!c.audio&&c.start==0&&c.length==2400);
+ struct pt_track_instrument played_sound;assert(pt_arr_clip_instrument(c.id,&played_sound));
+ assert(played_sound.synth&&played_sound.id==fixture_bound_id&&fixture_bound_ref==42&&fixture_bind_calls==1);
+ fixture_external_ref=0;
  int mi=pt_pattern_index(c.pattern);struct pr_note recorded[2];assert(mi>=0&&pt_notes((unsigned)mi,recorded,2,NULL)==2);
  assert(recorded[0].event.time==480&&recorded[1].event.time==960);int64_t gate;memcpy(&gate,recorded[0].event.data+24,8);assert(gate==960);
  assert(!memcmp(recorded[0].event.data,&velocity,4));assert(pt_history(-1));assert(pt_arr_info(&a)&&!a.clips&&!pt_count());assert(pt_history(1));assert(pt_arr_info(&a)&&a.clips==1);
+ assert(pt_arr_clip_instrument(c.id,&played_sound)&&played_sound.id==fixture_bound_id);
  tr=2;arrange_play_stop(0);puts("PASS direct Synth MIDI Arrange: real Record/Play/Stop UI, quantized overlapping starts with unchanged velocity/durations, growing UI preview without Store writes, Pattern block (not audio), zero WAV starts, one Undo/Redo transaction");
  arrange_play_state=2;tr=3;tick_record=0;assert(arrange_midi_start(0));assert(arrange_midi_lane>=1&&!arrange_midi_track);tick_record=240;assert(song_ui_arrange_midi_input(0,&midi));tick_record=480;assert(song_ui_arrange_midi_input(0,NULL));tick_record=960;arrange_midi_finish();assert(pt_arr_info(&a)&&a.clips==2&&a.tracks==2);arrange_play_state=0;tr=2;puts("PASS repeated MIDI take retargets occupied lane and commits on a free track");
  begin_fault_take();pt_reset();arrange_midi_instrument.id=0;arrange_epoch=pt_epoch();am_arrange_midi_begin(&arrange_midi,0,pt_epoch());arrange_midi.active=0;atomic_store(&arrange_midi_phase,1);arrange_play_state=1;tr=2;arrange_midi_buffer_count=0;arrange_midi_early_keys=0;
@@ -255,10 +280,14 @@ int main(int argc,char**argv){
  /* The native clock is allowed to clear on an ordinary transport Stop. */
  begin_fault_take();tr=2;tick_record=0;arrange_midi_tick();assert(!arrange_midi.fault&&pt_count()==1&&!song_ui_arrange_midi_status(NULL));arrange_play_state=0;
  puts("PASS Arrange MIDI failure lifecycle: running-clock rollback/loss rejected on tick and direct Stop, sticky input loss rejects partial take, fresh take recovers, normal native Stop still saves");
+ begin_fault_take();arrange_midi_external=43;fixture_bind_fail=1;arrange_midi_finish();
+ assert(!pt_count());assert(pt_arr_info(&a)&&!a.clips);fixture_bind_fail=0;arrange_midi_external=0;
+ puts("PASS played external instrument is bound to new MIDI block, survives Store Undo/Redo; binding failure rolls back the new block");
  check_pads_record();
  check_overdub_record();
  check_loop_record();check_song_loop_range();check_song_audio_loop();
- check_joint_record();
+ fixture_external_ref=44;unsigned binds_before_joint=fixture_bind_calls;check_joint_record();assert(fixture_bind_calls>=binds_before_joint+2);fixture_external_ref=0;
+ puts("PASS joint audio+MIDI records bind the played external instrument");
  check_recorder_track_delete();
  /* Pending PCM work must retry; a terminal failure is surfaced once; a later edit may recover. */
  arrange_play_state=2;arrange_record_take=arrange_midi_audio=0;atomic_store(&arrange_midi_phase,0);arrange_live_failed_serial=arrange_live_retry_after=0;
@@ -301,7 +330,7 @@ int main(int argc,char**argv){
  assert(sample_record_ui_pads_source()&&sample_record_ui_pad_keys_mode()&&!sample_record_ui_keys_mode());
  press_record(0x6f,1);assert(!sample_record_ui_pads_requested()&&sample_record_ui_pads_source()&&sample_record_ui_pad_keys_mode()&&!sample_record_ui_keys_mode());
  assert(arrange_control(0x12,83,0)&&pad_keys_value==83);sample_record_ui_minimize(1);
- assert(arrange_control(0x12,91,0)&&pad_keys_value==91);sample_record_arrange_close();
+ assert(arrange_control(0x12,91,0)&&pad_keys_value==83&&song_ui_arrange_lane());sample_record_arrange_close();
  assert(arrange_control(0x12,99,0)&&pad_keys_value==99);keys_enabled=pad_keys_enabled=0;
  puts("PASS Sample 16 Levels K routing: open/minimized/closed Recorder, disabled MIDI row retains Pads source, stale Synth keyboard cannot steal sample controls");
  check_arrange_mixer_transport();
@@ -311,28 +340,28 @@ int main(int argc,char**argv){
  check_record_levels();
  check_audio_over_midi();
  check_tempo_ui();
- check_one_pass_midi();
+ fixture_external_ref=45;unsigned binds_before_loop=fixture_bind_calls;check_one_pass_midi();assert(fixture_bind_calls>binds_before_loop);fixture_external_ref=0;
  check_one_pass_audio();
  arrange_play_stop(0);sample_record_arrange_close();tr=2;arrange_open();
- arrange_own=1;arrange_play_state=2;arrange_play_from=arrange_play_to=0;arrange_play_end=28800;independent_status=2;independent_frame=4096;
+ arrange_own=1;arrange_own_receipt=pt_serial();arrange_play_state=2;arrange_play_from=arrange_play_to=0;arrange_play_end=28800;independent_status=2;independent_frame=4096;
  int own_ops=ops;arrange_play_tick();assert(arrange_own_painted_frame==4096);
  struct am_arrange_transport_view own_view;assert(song_ui_arrange_transport_read(&own_view)&&own_view.position==9600&&own_view.flags==3&&tr==2);
  independent_frame=8192;arrange_play_tick();assert(arrange_own_painted_frame==8192);
  assert(!sample_record_ui_arranging());press_record(0x51,0);assert(independent_stops==1&&arrange_play_state==3&&tr==2&&ops==own_ops);
  arrange_play_tick();assert(!arrange_own&&!arrange_play_state);
  // Exit to Sample/Seq: keep the song, claim Stop globally and serialize Play.
- atomic_store(&shown,0);mixer_transport_context=0;arrange_own=1;arrange_play_state=2;independent_status=2;arrange_global_tick();
+ atomic_store(&shown,0);mixer_transport_context=0;arrange_own=1;arrange_own_receipt=pt_serial();arrange_play_state=2;independent_status=2;arrange_global_tick();
  unsigned char navigation_stop[16]={0};navigation_stop[8]=0x51;navigation_stop[9]=1;
  uint64_t navigation_ticket=song_ui_ticket();assert(song_ui_owns(PHONE_BUTTON,0x51,0,1));atomic_fetch_add(&input_epoch,1);
  assert(song_ui_button_ticket(navigation_stop,0,navigation_ticket)&&!independent_status);navigation_stop[9]=0;assert(song_ui_button_ticket(navigation_stop,0,navigation_ticket));arrange_play_tick();arrange_global_tick();
- arrange_own=1;arrange_play_state=2;independent_status=2;arrange_global_tick();
+ arrange_own=1;arrange_own_receipt=pt_serial();arrange_play_state=2;independent_status=2;arrange_global_tick();
  unsigned starts_before=play_injections;assert(song_ui_arrange_playback());press_record(0x51,0);arrange_play_tick();arrange_global_tick();assert(!arrange_own&&!arrange_play_state&&play_injections==starts_before);
- arrange_own=1;arrange_play_state=2;independent_status=2;arrange_global_tick();handoff_test=1;
+ arrange_own=1;arrange_own_receipt=pt_serial();arrange_play_state=2;independent_status=2;arrange_global_tick();handoff_test=1;
  press_record(0x52,0);assert(arrange_switch_kind==1&&arrange_play_state==3&&!native_handoff_starts);arrange_global_tick();assert(!native_handoff_starts);
  arrange_play_tick();arrange_global_tick();assert(native_handoff_starts==1&&tr==3&&!arrange_switch_kind&&!atomic_load(&arrange_transport_claim));handoff_test=0;
  // A later Arrange Play first stops green native playback, then starts its plan.
  atomic_store(&shown,1);arrange_play_forward_until=0;assert(arrange_button(0x52,0)&&arrange_switch_kind==2&&tr==2&&!arrange_play_state);arrange_global_tick();assert(arrange_play_state==1&&!arrange_switch_kind);arrange_play_stop(0);tr=2;
  puts("PASS transport ownership across Sample/Seq: exit keeps Arrange, Stop ends it, Play waits for drain before native start, returning Arrange stops green first");
  puts("PASS independent Stop input owner with recorder closed, paired release, own UI frame repaint/clock while native stopped; MIDI Stop beats block editor and saves before stopping transport");
- check_own_record();check_own_audio_loop();check_parallel_tracks();assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
+ check_own_record();check_own_audio_loop();check_parallel_tracks();check_roll_record_live();check_arrange_workspace();assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }

@@ -1,0 +1,5 @@
+#include "src/developer_info.h"
+#include <assert.h>
+#include <math.h>
+static void feed(struct am_dev_info*s,const char*t){FILE*f=tmpfile();assert(f);fputs(t,f);rewind(f);am_dev_parse_cpu(s,f);fclose(f);}
+int main(void){struct am_dev_info s={0};feed(&s,"cpu 100 0 0 100 0 0 0 0\ncpu0 60 0 0 40 0 0 0 0\n");assert(s.count==2&&!s.cpu[0].valid);feed(&s,"cpu 130 0 0 170 0 0 0 0\ncpu0 80 0 0 120 0 0 0 0\n");assert(s.cpu[0].valid&&fabs(s.cpu[0].percent-30)<.001);assert(s.cpu[1].valid&&fabs(s.cpu[1].percent-20)<.001);feed(&s,"cpu 1 0 0 1 0 0 0 0\n");assert(!s.cpu[0].valid);uint64_t a[8]={10,100,0,0,0,0,0,0};am_dev_audio(&s,a,1000);assert(!s.audio_valid);a[0]=20;a[1]=350;am_dev_audio(&s,a,2000);assert(s.audio_valid&&fabs(s.audio_percent-25)<.001);am_dev_audio(&s,a,3000);assert(!s.audio_valid);struct am_dev_info irq={0};feed(&irq,"cpu 100 0 0 100 0 10 10 0\n");feed(&irq,"cpu 120 0 0 170 0 15 15 0\n");assert(irq.cpu[0].valid&&fabs(irq.cpu[0].irq_percent-10)<.001);a[3]=4;am_dev_audio(&s,a,4000);assert(s.late_delta==4);a[3]=1;am_dev_audio(&s,a,5000);assert(s.late_delta==0);am_dev_sample(&s);puts("PASS CPU/core deltas, initial sample/reset and live proc memory");}

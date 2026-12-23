@@ -42,7 +42,7 @@ static _Thread_local struct {void *mode;uint64_t context;struct chord_voices voi
 /* Arpeggiator handoff. Guarded by arp_mutex; native pointers are only used
  * while the same generation is current (cleared when Chords closes). */
 static pthread_mutex_t arp_mutex=PTHREAD_MUTEX_INITIALIZER;
-static struct {void *engine,*track;unsigned note;int count;int notes[16];float velocity;} arp;
+static struct {void *engine,*track;unsigned note;int count,repeating;int notes[16];float velocity;} arp;
 static void arp_add(void *engine,void *track,unsigned note,const int *pitches,int n,float velocity){
     pthread_mutex_lock(&arp_mutex);
     if(arp.engine!=engine||arp.track!=track||arp.note!=note)arp.count=0;
@@ -87,6 +87,24 @@ int poly_record_arp_emit(int pitch,int on,float velocity){
     if(ok)arp_send(pitch,on,velocity);
     pthread_mutex_unlock(&arp_mutex);return ok;
 }
+void poly_record_arp_gate(int repeating,int resume){
+    pthread_mutex_lock(&arp_mutex);
+    /* A changed/closed native context has already invalidated its borrowed
+     * owners. Forget the pool without sending anything through old pointers. */
+    if(resume<0){arp.engine=arp.track=NULL;arp.count=arp.repeating=0;pthread_mutex_unlock(&arp_mutex);return;}
+    if(arp.engine&&arp.track&&arp.count&&(!resume||repeating!=arp.repeating)){
+        /* End the old route before starting the new one; held keys keep their
+         * press-time pitches, so Repeat can be pressed/released after pads. */
+        for(int i=0;i<arp.count;++i)arp_send(arp.notes[i],0,1.f);
+        ++releasing;
+        ((void(*)(void*,int,int,int,int))(image+0x2118930))(arp.engine,1,arp.note,0x7ffffffa,0);
+        --releasing;
+        if(resume&&!repeating)for(int i=0;i<arp.count;++i)arp_send(arp.notes[i],1,arp.velocity);
+        if(!resume)arp.count=0;
+    }
+    arp.repeating=repeating;
+    pthread_mutex_unlock(&arp_mutex);
+}
 static void chord_record_off(void *engine,void *track,unsigned note,unsigned choice){
     if(am_midi_native_release_choice)am_midi_native_release_choice(track,note,0x1000u|choice);
     if(((int(*)(void*))(image+0x2133800))(F(engine,0x768,void*))&1){
@@ -105,22 +123,21 @@ static int chord_pad(void*mode,int pad,float velocity,uint64_t snapshot){
         chord_keys.mode=mode;chord_keys.context=snapshot;
     }
     if(pad<0||pad>=8)return enabled;
-    if(!enabled&&velocity>0)return 1; /* Finish held chord keys before a new route. */
+    if(!enabled&&velocity>0){memset(&chord_keys.voices,0,sizeof(chord_keys.voices));return 0;}
     void *track=F(F(mode,0x58,void*),0x140,void*);
     if(!track||(((int(*)(void*))(image+0x29c3f80))(track)&1))return 1;
     struct chord_config config;chords_get(&config);
     int arpeggiated=chords_arp_pattern(&config)!=ARP_OFF;
-    if(!arpeggiated){pthread_mutex_lock(&arp_mutex);arp.count=0;pthread_mutex_unlock(&arp_mutex);}
     int pitches[CHORD_NOTES];unsigned before=chord_keys.voices.held;
     int count=chords_transition(&chord_keys.voices,&config,(unsigned)pad,velocity>0,pitches);
     void *engine=F(F(mode,0x68,void*),0xd8,void*);
     unsigned note=F(F(mode,0x50,void*),0x158,unsigned);
+    /* Keep a deduplicated pool even before NOTE REPEAT is pressed. */
+    if(velocity>0)arp_add(engine,track,note,pitches,count,velocity);else arp_remove(pitches,count);
     if(arpeggiated){
         /* Arpeggiator (or Note Repeat): the UI timer sounds these one step at a time. */
         /* A fresh gesture starts an empty pool: notes of a key-up that never
          * arrived are not mixed into the new arpeggio. */
-        if(velocity>0&&!before){pthread_mutex_lock(&arp_mutex);arp.count=0;pthread_mutex_unlock(&arp_mutex);}
-        if(velocity>0)arp_add(engine,track,note,pitches,count,velocity);else arp_remove(pitches,count);
         chords_roots(chord_keys.voices.held,velocity>0?pad:-1);
         return 1;
     }

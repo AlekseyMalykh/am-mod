@@ -8,11 +8,33 @@
 unsigned music_fx_mode_active(void){return 1;}
 static _Atomic uint64_t project=10;
 uint64_t pt_epoch(void){return atomic_load(&project);}
-static unsigned created,destroyed,processing,fail_create;
+static unsigned created,destroyed,processing,fail_create,fx_blocks;
+static unsigned external_calls,external_enabled,external_pending,muted_policy;
+int pt_arr_synth_muted(uint64_t id,uint64_t epoch){return muted_policy&&epoch==10&&(!id||id==901);}
+int am_external_instrument_pending(unsigned slot){return !slot&&external_enabled&&external_pending;}
+int am_external_instrument_render(unsigned slot,uint64_t id,float*l,float*r,unsigned frames,const unsigned*notes,const unsigned*velocities,const uint64_t*tokens,unsigned count,float bend,float mod){
+ (void)id;(void)notes;(void)velocities;(void)tokens;(void)bend;(void)mod;
+ if(slot||!external_enabled)return 0;
+ ++external_calls;external_pending=0;
+ for(unsigned i=0;i<frames;++i){l[i]+=count?.25f:0;if(r)r[i]+=count?.25f:0;}
+ am_synth_slot_quiet(0,frames,!count);return 1;
+}
+static void check_legacy_sleep(void){
+ float l[256],r[256];external_enabled=1;am_synth_keys_set(0);am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);
+ for(unsigned n=0;n<5600;++n){memset(l,0,sizeof l);memset(r,0,sizeof r);am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));unsigned before=external_calls;
+ for(unsigned n=0;n<10;++n){am_synth_render_add(l,r,256);}assert(external_calls==before);
+ am_synth_keys_set(1);am_synth_render_add(l,r,256);assert(!am_synth_slot_sleeping(0)&&external_calls==before+1);
+ for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(!am_synth_slot_sleeping(0));am_synth_keys_set(0);
+ for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));
+ external_pending=1;am_synth_render_add(l,r,256);assert(!am_synth_slot_sleeping(0)&&!external_pending);
+ for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));
+ am_synth_note(60,100,1);memset(l,0,sizeof l);memset(r,0,sizeof r);am_synth_render_add(l,r,256);assert(l[0]==.25f&&!am_synth_slot_sleeping(0));am_synth_note(60,0,0);am_synth_render_add(l,r,256);
+ external_enabled=0;puts("PASS legacy idle: external process stops, Keys/16 Levels pins before first note, pending control and first MIDI wake in the same buffer");
+}
 struct test_fx {float gain,memory[2];};
 static void*create(void*u,uint32_t id,double rate,const float*p){(void)u;assert(!processing&&id==1234&&rate==44100);if(fail_create)return NULL;struct test_fx*f=calloc(1,sizeof *f);assert(f);f->gain=p[0];++created;return f;}
 static void destroy(void*u,void*p){(void)u;assert(!processing);++destroyed;free(p);}
-static void fx(void*u,void*p,float*pcm,size_t n){(void)u;assert(processing);struct test_fx*f=p;for(size_t i=0;i<n;++i)for(unsigned ch=0;ch<2;++ch){float in=pcm[2*i+ch];pcm[2*i+ch]=(in+f->memory[ch])*f->gain;f->memory[ch]=in*.125f;}}
+static void fx(void*u,void*p,float*pcm,size_t n){(void)u;assert(processing);++fx_blocks;struct test_fx*f=p;for(size_t i=0;i<n;++i)for(unsigned ch=0;ch<2;++ch){float in=pcm[2*i+ch];pcm[2*i+ch]=(in+f->memory[ch])*f->gain;f->memory[ch]=in*.125f;}}
 static unsigned commits,reject_commit;
 static int commit(void*user){struct am_synth_mixer*m=user;assert(!processing);++commits;assert(!am_synth_mixer_update(m,NULL,0,10,0));return !reject_commit;}
 static float pcm[9][2][256];
@@ -31,8 +53,41 @@ static void check_gain_after_fx(void){
  c.mute=c.solo=0;c.output=8;c.fx_bypass=1;assert(am_synth_mixer_update(m,&c,1,10,0));block(m);block(m);assert(!energy(2)&&energy(8)>0);
  assert(am_synth_instance_owned_off(slot,h));am_synth_mixer_destroy(m);am_synth_tracks_clear();
 }
+static void check_idle_sleep(void){
+ struct am_track_synth instrument={0};instrument.id=901;instrument.carrier=126;instrument.output=2;instrument.parameters[1]=100;instrument.parameters[4]=127;instrument.parameters[5]=0;instrument.parameters[6]=100;instrument.parameters[21]=127;
+ struct am_synth_channel c={0};c.id=901;c.output=2;c.fx.count=1;c.fx.stage[0].kind=FX_STAGE_NATIVE;c.fx.stage[0].native_id=1234;c.fx.stage[0].parameter[0]=.5f;
+ struct fx_backend backend={NULL,create,destroy,fx};struct am_synth_mixer*m=am_synth_mixer_create(44100,256,&backend);assert(m);
+ am_synth_tracks_clear();assert(am_synth_tracks_publish("kit",10,7,&instrument,1));assert(am_synth_mixer_update(m,&c,1,10,0));unsigned slot;assert(am_synth_track_slot(901,10,&slot));
+ am_synth_tracks_live_slot(slot);for(unsigned n=0;n<5600;++n){block(m);}assert(!am_synth_slot_sleeping(slot));
+ am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);for(unsigned n=0;n<5400;++n){block(m);}assert(am_synth_slot_sleeping(slot));unsigned before=fx_blocks,prepared=created;
+ for(unsigned n=0;n<20;++n){block(m);}assert(fx_blocks==before&&created==prepared);
+ am_synth_tracks_live_slot(slot);block(m);assert(!am_synth_slot_sleeping(slot)&&fx_blocks>before&&created==prepared);
+ am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);for(unsigned n=0;n<5400;++n){block(m);}assert(am_synth_slot_sleeping(slot));
+ struct am_synth_handle h;assert(am_synth_instance_owned_on(slot,60,100,&h));block(m);assert(energy(2)>0&&!am_synth_slot_sleeping(slot)&&created==prepared);
+ for(unsigned n=0;n<200;++n){block(m);}assert(!am_synth_slot_sleeping(slot));assert(am_synth_instance_owned_off(slot,h));
+ for(unsigned n=0;n<5600;++n){block(m);}assert(am_synth_slot_sleeping(slot));
+ assert(am_synth_instance_param_set(slot,0,1));block(m);assert(!am_synth_slot_sleeping(slot)&&created==prepared);
+ for(unsigned n=0;n<5600;++n){block(m);}assert(am_synth_slot_sleeping(slot));
+ c.fx.stage[0].parameter[0]=.6f;assert(am_synth_mixer_update(m,&c,1,10,0));block(m);assert(!am_synth_slot_sleeping(slot)&&created==prepared+1);
+ am_synth_mixer_destroy(m);am_synth_tracks_clear();
+ puts("PASS idle sleep without Freeze: generator/FX stop after silence; live pin, queued first note, held/release voices, parameter and FX changes wake prepared DSP");
+}
+static void check_loaded_freeze(void){
+ struct am_track_synth instrument={0};instrument.id=901;instrument.carrier=126;instrument.output=2;instrument.parameters[1]=100;instrument.parameters[4]=127;instrument.parameters[5]=0;instrument.parameters[6]=100;instrument.parameters[21]=127;
+ struct am_synth_channel c={0};c.id=901;c.output=2;c.fx.count=1;c.fx.stage[0].kind=FX_STAGE_NATIVE;c.fx.stage[0].native_id=1234;c.fx.stage[0].parameter[0]=.5f;
+ struct fx_backend backend={NULL,create,destroy,fx};struct am_synth_mixer*m=am_synth_mixer_create(44100,256,&backend);assert(m);am_synth_tracks_clear();assert(am_synth_tracks_publish("kit",10,7,&instrument,1)&&am_synth_mixer_update(m,&c,1,10,0));unsigned slot;assert(am_synth_track_slot(901,10,&slot));
+ muted_policy=1;external_enabled=external_pending=1;am_synth_keys_set(0);am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);unsigned before=fx_blocks,generator=external_calls;float l[256]={0},r[256]={0};
+ for(unsigned n=0;n<100;++n){block(m);am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(slot)&&am_synth_slot_sleeping(0)&&fx_blocks==before&&external_calls==generator);
+ am_synth_tracks_live_slot(slot);block(m);assert(!am_synth_slot_sleeping(slot)&&fx_blocks>before);am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);assert(am_synth_slot_sleeping(slot));
+ struct am_synth_handle h;assert(am_synth_instance_owned_on(slot,60,100,&h));block(m);assert(energy(2)>0&&!am_synth_slot_sleeping(slot));assert(am_synth_instance_owned_off(slot,h));
+ am_synth_note(60,100,1);am_synth_render_add(l,r,256);assert(external_calls==generator+1&&l[0]==.25f&&!am_synth_slot_sleeping(0));am_synth_note(60,0,0);am_synth_render_add(l,r,256);
+ muted_policy=external_enabled=0;am_synth_mixer_destroy(m);am_synth_tracks_clear();puts("PASS loaded all-Freeze: zero generator/FX calls immediately without 16 Levels, prepared keyboard wake and first queued note sound in the same buffer; played sources retain tail policy");
+}
 int main(void){
+ check_loaded_freeze();
  check_gain_after_fx();
+ check_idle_sleep();
+ check_legacy_sleep();
  struct am_track_synth voices[2]={0};struct am_synth_channel channels[2]={0};struct am_synth_handle held[2];unsigned slots[2];
  for(unsigned i=0;i<2;++i){voices[i].id=100+i;voices[i].carrier=126-i;voices[i].output=i+1;voices[i].parameters[0]=i;voices[i].parameters[1]=100;voices[i].parameters[4]=127;voices[i].parameters[6]=100;voices[i].parameters[21]=127;
   channels[i].id=voices[i].id;channels[i].output=i+1;channels[i].fx.count=1;channels[i].fx.stage[0].kind=FX_STAGE_NATIVE;channels[i].fx.stage[0].native_id=1234;channels[i].fx.stage[0].parameter[0]=i?.75f:.25f;}

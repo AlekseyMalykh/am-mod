@@ -1,5 +1,18 @@
 /* UI owner facade of the existing editor. No native Events pointers enter
  * this host; all notes/routes/commits are values in the Pattern Store. */
+#include "arrange_transport.h"
+#pragma weak song_ui_arrange_transport_read
+static void pattern_host_transport_clock(void){
+ was_playing=0;play_tick=0;
+ if(song_ui_arrange_playback&&song_ui_arrange_playback()){
+  struct am_arrange_transport_view v;
+  if(song_ui_arrange_transport_read&&song_ui_arrange_transport_read(&v)&&
+     (v.flags&AM_ARRANGE_RUNNING)&&(v.flags&AM_ARRANGE_CLOCK_VALID)&&v.position>=0){was_playing=1;play_tick=v.position;}
+  return; /* Never substitute a different native sequence while Arrange waits. */
+ }
+ was_playing=atomic_load(&clock_valid)&&atomic_load(&clock_running);
+ play_tick=(int64_t)atomic_load(&clock_tick);if(play_tick<0){play_tick=0;was_playing=0;}
+}
 int step_pattern_open(uint64_t id,int64_t phase,void(*redraw)(void)){
  if(!ui_known){ui_thread=pthread_self();ui_known=1;}
  if(!on_ui()||atomic_load(&piano_active)||!redraw||phase<0)return 0;
@@ -55,6 +68,7 @@ static int pattern_finish_separate(void){
  uint64_t result=pattern_split_result;void(*done)(uint64_t)=pattern_separated;roll_close();if(done)done(result);return 1;
 }
 int step_pattern_active(void){return on_ui()&&pattern_host&&roll_refresh(0);}
+void step_pattern_recorded(uint64_t clip){if(on_ui()&&pattern_host&&pattern_host_clip==clip&&roll_patterns_epoch==pt_epoch()){roll_host_accept_commit();roll_refresh(1);}}
 int step_pattern_play_cursor(int64_t*out){
  if(!out||!step_pattern_active()||!roll_song_valid||roll.length<=0)return 0;
  /* The yellow cursor is pattern-local. A trimmed/repeated clip starts at
@@ -102,7 +116,7 @@ int step_pattern_paint(void*g,int shifted){
  if(message[0]&&milliseconds()>=message_until)message[0]=0;
  {struct pt_entry e;if(!roll_editing&&!roll_actions&&roll_pattern_index>=0&&pt_info((unsigned)roll_pattern_index,&e)&&e.revision!=roll.revision)roll_refresh(1);} /* Seq block changed (native Undo) */
  /* The stock step tick does not run under this host: take the song clock here. */
- was_playing=atomic_load(&clock_valid)&&atomic_load(&clock_running);play_tick=(int64_t)atomic_load(&clock_tick);if(play_tick<0){play_tick=0;was_playing=0;}
+ pattern_host_transport_clock();
  if(roll_show_transport())pr_follow(&roll,roll_transport_tick(),1); /* Follow while the song plays inside this block */
  roll_paint(g);return 1;
 }

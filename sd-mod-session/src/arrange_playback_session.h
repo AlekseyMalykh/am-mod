@@ -6,7 +6,7 @@
 #include <vector>
 namespace am_pattern {
 struct PlaybackSessionSnapshot {
- std::uint64_t ticket=0,stopped=0,epoch=0,frame=0,lap=0;
+ std::uint64_t ticket=0,stopped=0,epoch=0,frame=0,lap=0,receipt=0;
  double tick=0,bpm=0;
  unsigned state=0,accepted=0,fault=0;
 };
@@ -29,6 +29,8 @@ public:
  std::uint64_t start(std::unique_ptr<ArrangePlaybackPlan>&,
    std::size_t voices=512,std::size_t pending=4096,std::size_t sampler=2048) noexcept;
  std::uint64_t stop() noexcept;
+ // Control: immutable content update, keeping the audio-owned transport.
+ std::uint64_t replace(std::unique_ptr<ArrangePlaybackPlan>&) noexcept;
  void collect() noexcept; // control; only objects retired by music owner
  bool read(PlaybackSessionSnapshot&) const noexcept;
  // Music. backend/context refer to the current admitted owner; fixed during
@@ -45,6 +47,9 @@ private:
   std::vector<ArrangePendingOn> pending;
   std::vector<SamplerOwnedVoice> sampler;
   std::uint64_t ticket=0;
+  std::uint64_t previous_receipt=0;
+  bool replacement=false;
+  std::vector<std::size_t> mapping;
  } slots_[3];
  static_assert(ATOMIC_INT_LOCK_FREE==2&&ATOMIC_LLONG_LOCK_FREE==2,"lock-free snapshot required");
  std::atomic<Slot*> queued_{nullptr};
@@ -57,6 +62,7 @@ private:
  void retire() noexcept;
  std::atomic<unsigned long long> generation_{0},ticket_{0},stopped_{0},epoch_{0},frame_{0},lap_{0},tick_{0},bpm_{0};
  std::atomic<unsigned> state_{0},accepted_{0},fault_{0};
+ std::atomic<unsigned long long> receipt_{0};
 };
 }
 #endif

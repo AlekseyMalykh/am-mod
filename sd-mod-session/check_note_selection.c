@@ -2,7 +2,8 @@
 #include "src/note_native.c"
 #include <assert.h>
 #include <sys/mman.h>
-static unsigned levels,top_sample=1,releases;
+static unsigned levels,top_sample=1,releases,arrange_visible;
+int song_ui_active(void){return arrange_visible!=0;}
 static unsigned char context[0x700],instrument[0x2400],other[0x2400],layer[0x800],sample_value[0x140];
 static void *normal_instrument=instrument;
 int music_ui_chords_available(void){return top_sample;}
@@ -45,6 +46,14 @@ int main(void){
     levels=1;FIELD(context,0x668,void*)=other;FIELD(context,0x5f8,unsigned)=2;
     FIELD(other,0xb98,int8_t)=7;assert(selection());
     assert(!strcmp(selected_pad,"H04")&&selected_tuning==9);
+    arrange_visible=1;assert(note_native_performance_source(19));unsigned chosen=128;
+    assert(selection()&&!strcmp(selected_pad,"B04")&&note_native_pad_index(&chosen)&&chosen==19);
+    assert(FIELD(context,0x5f8,unsigned)==2&&FIELD(context,0x668,void*)==other);
+    arrange_visible=0;assert(selection()&&!strcmp(selected_pad,"H04"));
+    arrange_visible=1;assert(!note_native_performance_source(128)&&!note_native_performance_source(-2));
+    normal_instrument=NULL;assert(!note_native_performance_source(7));normal_instrument=instrument;
+    assert(note_native_pad_index(&chosen)&&chosen==19);assert(note_native_performance_source(-1));
+    assert(note_native_pad_index(&chosen)&&chosen==115);arrange_visible=0;
     levels=0;normal_instrument=NULL;assert(!selection());
     unsigned empty=128;assert(note_native_pad_index(&empty)&&empty==2);
     normal_instrument=instrument;

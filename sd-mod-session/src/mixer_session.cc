@@ -1,10 +1,16 @@
+#ifdef MPC_PCM_CONTINUITY
+#include "audio_continuity.h"
+#endif
 #ifdef MPC_ARRANGE_NATIVE_SAMPLER_TRIAL
 #include "arrange_sampler_native.h"
 #endif
 
 #include "mixer_route_native.h"
 #include "fx_slot_profile.h"
+#include "music_settings.h"
 #pragma weak mixer_live_native_budget
+extern "C" void voice_guard_audio_wait_stats(uint64_t out[5]) __attribute__((weak));
+extern "C" void am_external_audio_diag(uint64_t out[3]) __attribute__((weak));
 extern "C" void mixer_live_route_diag_read(uint64_t out[6])
     __attribute__((weak));
 
@@ -58,11 +64,15 @@ extern "C" mixer_session*mixer_session_create(uint64_t epoch,uint64_t part,doubl
 {
     auto*s=new(std::nothrow)mixer_session;if(!s)return nullptr;
     unsigned mode=0;
-    if(!epoch||!mixer_archive_snapshot(&s->confirmed,&s->revision,&mode)||mode==MIXER_ARCHIVE_OPAQUE){delete s;return nullptr;}
+    if(!epoch||!mixer_archive_snapshot(&s->confirmed,&s->revision,&mode)||mode==MIXER_ARCHIVE_OPAQUE){
+        static unsigned reports;if(reports++<4)std::fprintf(stderr,"MIXER_SESSION archive_unavailable mode=%u epoch=%llu\n",mode,(unsigned long long)epoch);
+        delete s;return nullptr;}
     s->epoch=epoch;s->part=part;enum mixer_bus_result error;
     s->live=mixer_live_prepare(&s->confirmed,part,rate,capacity,epoch,engine,program,ops,backend,&error);
     mixer_control_ops control_ops{s,submit};s->control=mixer_control_create(&control_ops,rate);
-    if(!s->live||!s->control){mixer_session_destroy(s);return nullptr;}
+    if(!s->live||!s->control){
+        static unsigned reports;if(reports++<4)std::fprintf(stderr,"MIXER_SESSION prepare_failed error=%d rate=%.0f capacity=%u control=%d\n",(int)error,rate,capacity,s->control!=nullptr);
+        mixer_session_destroy(s);return nullptr;}
     mixer_control_confirm(s->control,&s->confirmed,s->revision,epoch);return s;
 }
 extern "C" mixer_control*mixer_session_control(mixer_session*s){return s?s->control:nullptr;}
@@ -121,17 +131,21 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
                         (unsigned long)o[i],(long long)(o[i]-o[0]),vt(o[i]));}}}
     }
     {   /* Arrange PCM clock lock (off the audio thread; every 3 s while it updates). */
-        static uint64_t clock_ms;static double clock_updates=-1;static unsigned clock_lines;
+        static uint64_t clock_ms;static double clock_updates=-1;
         timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);uint64_t ms=static_cast<uint64_t>(t.tv_sec)*1000+t.tv_nsec/1000000;
-        if(ms-clock_ms>=3000&&clock_lines<200){clock_ms=ms;double d[6];mixer_live_arrange_clock_diag(d);
-            if(d[1]!=clock_updates&&(d[0]||d[1])){clock_updates=d[1];++clock_lines;
+        if(music_app_trace_active()&&ms-clock_ms>=3000){clock_ms=ms;double d[6];mixer_live_arrange_clock_diag(d);
+            if(d[1]!=clock_updates&&(d[0]||d[1])){clock_updates=d[1];
                 std::fprintf(stderr,"ARRANGE_PCM_CLOCK anchors=%.0f updates=%.0f native_ratio=%.6f error_samples=%.2f bpm=%.4f rate=%.1f\n",d[0],d[1],d[2],d[3],d[4],d[5]);}}
     }
     {   /* UI-only log. RT publishes numbers, never formats or writes logs. */
-        static uint64_t last_ms,last_blocks,last_ns,last_late;static unsigned lines;
+        static uint64_t last_ms,last_blocks,last_ns,last_late;
         timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);uint64_t ms=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
-        if(mixer_live_native_budget&&ms-last_ms>=3000&&lines<200){last_ms=ms;uint64_t d[8];mixer_live_native_budget(d);
-            if(d[0]>last_blocks){++lines;double mean=(double)(d[1]-last_ns)/(double)(d[0]-last_blocks)/1000.;
+        if(music_app_trace_active()&&mixer_live_native_budget&&ms-last_ms>=3000){last_ms=ms;uint64_t d[8];mixer_live_native_budget(d);
+            if(d[0]>last_blocks){double mean=(double)(d[1]-last_ns)/(double)(d[0]-last_blocks)/1000.;
+                std::fprintf(stderr,"AUDIO_DIAG_SYNC mono_ms=%llu blocks=%llu\n",(unsigned long long)ms,(unsigned long long)d[0]);
+                if(am_external_audio_diag){uint64_t gaps[3]={0};am_external_audio_diag(gaps);std::fprintf(stderr,"AUDIO_EXTERNAL_GAPS fx_owner=%llu instrument_owner=%llu dsp_errors=%llu\n",(unsigned long long)gaps[0],(unsigned long long)gaps[1],(unsigned long long)gaps[2]);}
+                if(voice_guard_audio_wait_stats){uint64_t waits[5]={0};voice_guard_audio_wait_stats(waits);
+                    std::fprintf(stderr,"AUDIO_GUARD_WAIT blocks=%llu mean_us=%.2f max_us=%.2f waits_over_100us=%llu priority_inheritance=%llu\n",(unsigned long long)waits[0],waits[0]?(double)waits[1]/waits[0]/1000.:0.,waits[2]/1000.,(unsigned long long)waits[3],(unsigned long long)waits[4]);}
                 std::fprintf(stderr,"AUDIO_RENDER_PERF blocks=%llu mean_us=%.2f max_us=%.2f last_budget_us=%.2f late_delta=%llu late_total=%llu worst_load_pct=%.1f frames=%llu invalid=%llu\n",(unsigned long long)d[0],mean,d[2]/1000.,d[4]/1000.,(unsigned long long)(d[3]-last_late),(unsigned long long)d[3],d[5]/10.,(unsigned long long)d[6],(unsigned long long)d[7]);
 
                 if(mixer_live_profile_read){
@@ -254,8 +268,8 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
                         uint64_t*prev=old_fx[i];
                         uint64_t calls=row[1]-prev[1];if(!calls)continue;
                         uint64_t silent=row[3]-prev[3];
-                        std::fprintf(stderr,"AUDIO_FX_PROFILE blocks=%llu bus=%u slot=%u kind=%u id=%08x sample_calls=%llu frames=%llu silent_calls=%llu mean_us=%.2f silent_mean_us=%.2f max_us=%.2f\n",
-                            (unsigned long long)d[0],(unsigned)(row[0]>>40)-1,(unsigned)((row[0]>>36)&15),(unsigned)((row[0]>>32)&15),(unsigned)row[0],
+                        std::fprintf(stderr,"AUDIO_FX_PROFILE blocks=%llu bus=%u slot=%u kind=%u bypass=%u id=%08x sample_calls=%llu frames=%llu silent_calls=%llu mean_us=%.2f silent_mean_us=%.2f max_us=%.2f\n",
+                            (unsigned long long)d[0],(unsigned)(row[0]>>40)-1,(unsigned)((row[0]>>36)&15),(unsigned)((row[0]>>32)&AM_FX_PROFILE_KIND_MASK),(unsigned)((row[0]>>35)&1),(unsigned)row[0],
                             (unsigned long long)calls,(unsigned long long)(row[2]-prev[2]),(unsigned long long)silent,
                             (row[4]-prev[4])/(double)calls/1000.,silent?(row[5]-prev[5])/(double)silent/1000.:0.,row[6]/1000.);
                         for(unsigned j=0;j<7;++j)prev[j]=row[j];
@@ -298,6 +312,29 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
                 }
 #endif
 
+#ifdef MPC_PCM_CONTINUITY
+                {
+                    static uint64_t previous[AM_PCM_POINTS][AM_PCM_STATS];
+                    for(unsigned point=0;point<AM_PCM_POINTS;++point){
+                        uint64_t row[AM_PCM_STATS];if(!am_pcm_continuity_read(point,row))continue;
+                        auto*p=previous[point];
+                        std::fprintf(stderr,"AUDIO_PCM_CONTINUITY mono_ms=%llu point=%u blocks=%llu frames=%llu zero_frames=%llu zero_blocks=%llu max_zero_run=%llu current_zero_run=%llu nonfinite=%llu invalid=%llu quiet24_frames=%llu quiet24_blocks=%llu max_quiet24_run=%llu current_quiet24_run=%llu\n",
+                            (unsigned long long)ms,point,(unsigned long long)(row[0]-p[0]),(unsigned long long)(row[1]-p[1]),
+                            (unsigned long long)(row[2]-p[2]),(unsigned long long)(row[3]-p[3]),(unsigned long long)row[4],
+                            (unsigned long long)row[5],(unsigned long long)(row[6]-p[6]),(unsigned long long)(row[7]-p[7]),(unsigned long long)(row[8]-p[8]),(unsigned long long)(row[9]-p[9]),(unsigned long long)row[10],(unsigned long long)row[11]);
+                        for(unsigned i=0;i<AM_PCM_STATS;++i)p[i]=row[i];
+                    }
+                    uint64_t phase[AM_PCM_PHASES*3];am_pcm_continuity_phase_read(phase);
+                    static uint64_t prior_phase[AM_PCM_PHASES*3];
+                    for(unsigned k=0;k<AM_PCM_PHASES;++k){auto*p=phase+k*3;auto*old=prior_phase+k*3;uint64_t calls=p[0]-old[0];
+                        std::fprintf(stderr,"AUDIO_OUTER_PHASE mono_ms=%llu phase=%u calls=%llu mean_us=%.2f max_us=%.2f\n",(unsigned long long)ms,k,(unsigned long long)calls,calls?(p[1]-old[1])/(double)calls/1000.:0.,p[2]/1000.);
+                        for(unsigned i=0;i<3;++i)old[i]=p[i];
+                    }
+                    uint64_t c[6];am_pcm_continuity_cadence_read(c);
+                    std::fprintf(stderr,"AUDIO_OUTER_CADENCE mono_ms=%llu calls=%llu max_render_us=%.2f render_over_budget=%llu max_interval_us=%.2f intervals_over_2periods=%llu period_us=%.2f\n",
+                        (unsigned long long)ms,(unsigned long long)c[0],c[1]/1000.,(unsigned long long)c[2],c[3]/1000.,(unsigned long long)c[4],c[5]/1000.);
+                }
+#endif
                 if(usb_audio_diag_read&&usb_audio_alsa_diag_read){
                     static uint64_t old_ring[9],old_alsa[11];
                     uint64_t ring[9],alsa[11];
@@ -401,10 +438,10 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
     if(mixer_live_take_meter(s->live,&meter)){
         timespec time{};clock_gettime(CLOCK_MONOTONIC,&time);
         uint64_t now=static_cast<uint64_t>(time.tv_sec)*1000+time.tv_nsec/1000000;
-        {static uint64_t peak_epoch,peak_ms;static float master_peak;static unsigned clip_mask,lines;
+        {static uint64_t peak_epoch,peak_ms;static float master_peak;static unsigned clip_mask;
          if(peak_epoch!=meter.epoch){peak_epoch=meter.epoch;peak_ms=now;master_peak=0;clip_mask=0;}
          clip_mask|=meter.clip_mask;master_peak=std::max(master_peak,std::max(meter.peak[MIXER_METER_MASTER][0],meter.peak[MIXER_METER_MASTER][1]));
-         if(now-peak_ms>=3000&&lines<200){++lines;std::fprintf(stderr,"AUDIO_OUTPUT_PEAK epoch=%llu master_peak=%.6f clip_buses=0x%03x\n",(unsigned long long)meter.epoch,master_peak,clip_mask);peak_ms=now;master_peak=0;clip_mask=0;}
+         if(now-peak_ms>=3000){if(music_app_trace_active())std::fprintf(stderr,"AUDIO_OUTPUT_PEAK mono_ms=%llu epoch=%llu master_peak=%.6f clip_buses=0x%03x\n",(unsigned long long)now,(unsigned long long)meter.epoch,master_peak,clip_mask);peak_ms=now;master_peak=0;clip_mask=0;}
         }
         mixer_control_meter(s->control,&meter,now);
         bool complete=meter.valid_mask==0x3ff;

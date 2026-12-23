@@ -61,8 +61,24 @@ int am_synth_instance_param_set(unsigned slot,unsigned index,unsigned value);
 void am_synth_instance_render(unsigned slot,float*,float*,unsigned);
 int am_synth_instance_active(unsigned slot);
 int am_synth_instance_peek(unsigned slot,struct am_synth_state*);
+/* Independent control/worker-owned builtin renderer. Never borrows a live slot. */
+void*am_synth_offline_create(const unsigned char parameters[AM_SYNTH_PARAMS]);
+void am_synth_offline_destroy(void*);
+int am_synth_offline_note(void*,uint64_t token,unsigned pitch,unsigned velocity,int on);
+void am_synth_offline_render(void*,float*,float*,unsigned);
+/* Audio owner only: queues/hold/voices, without external-plugin idle activity. */
+int am_synth_instance_has_notes(unsigned slot);
+int am_synth_instance_ready(unsigned slot);
+void am_synth_instance_render_offline(unsigned slot,float*,float*,unsigned);
+unsigned am_synth_instance_activity(unsigned slot);
+/* Audio owner: no note was played since slot replacement/project load. */
+int am_synth_instance_unplayed(unsigned slot);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 int am_synth_instance_owned_on(unsigned,unsigned,unsigned,struct am_synth_handle*);
+/* Thread-local scope for Arrange-owned On commands; returns previous clip. */
+uint64_t am_synth_arrange_clip_scope(uint64_t);
+/* Serialized DSP owner only; kills matching Arrange voices including tails. */
+void am_synth_instance_arrange_gate(unsigned,int(*audible)(void*,uint64_t),void*);
 int am_synth_instance_preview_on(unsigned,unsigned,unsigned,struct am_synth_handle*);
 int am_synth_instance_preview_reset(unsigned);
 int am_synth_instance_owned_off(unsigned,struct am_synth_handle);

@@ -23,6 +23,21 @@ static void check_tempo_ui(void){
  tempo_toggle_lane();assert(arrange_tempo_visible&&pt_serial()==before);
  tempo_hold();assert(arrange_control(0x11,0,0));press_record(B1,0);assert(!arrange_tempo_open&&pt_serial()==before&&pt_arr_tempo_at(960,&bpm)&&bpm==160);
  tempo_hold();press_record(B2,0);assert(arrange_tempo_actions);arrange_cursor=1920;press_record(B3,0);assert(arrange_tempo_count==3&&!arrange_tempo_actions);press_record(B1,0);assert(pt_serial()==before);
+ /* Adding a point inside120->160 Linear must split, never redraw, the ramp. */
+ tempo_hold();arrange_cursor=480;press_record(B2,0);press_record(0x6f,0);
+ assert(arrange_tempo_count==3&&arrange_tempo_pick==1&&arrange_tempo_draft[1].tick==480);
+ assert(fabs(arrange_tempo_draft[1].bpm-140)<.000001&&arrange_tempo_draft[1].curve==AM_TEMPO_LINEAR);
+ press_record(B2,0);press_record(0x6f,1);assert(arrange_tempo_count==3); /* Shift+DATA chooses too; duplicate cursor point selects only */
+ press_record(B3,0);assert(pt_serial()==before+1);
+ assert(pt_arr_tempo_at(240,&bpm)&&fabs(bpm-130)<.000001);
+ assert(pt_arr_tempo_at(720,&bpm)&&fabs(bpm-150)<.000001);
+ assert(pt_history(-1));before=pt_serial();
+ /* DATA selects points; Shift+DATA moves the cursor without adding points. */
+ arrange_cursor=960;tempo_hold();assert(arrange_tempo_pick==1);
+ assert(arrange_control(DATA_ENCODER,127,0)&&arrange_tempo_pick==0&&arrange_cursor==0);
+ assert(arrange_control(DATA_ENCODER,1,1)&&arrange_cursor==arrange_grid&&arrange_tempo_count==2&&!arrange_tempo_dirty);
+ press_record(B1,0);assert(pt_serial()==before);
+ puts("PASS Tempo Actions DATA/Shift+DATA confirm selected action; point insertion preserves Linear BPM/slope on both sides, duplicate position never adds a point, Apply is one Undo; DATA point selection and Shift cursor movement create no points");
  tempo_hold();assert(arrange_control(0x11,0,0));uint64_t row;assert(pt_arr_add_track("Changed",&row));before=pt_serial();press_record(B3,0);assert(arrange_tempo_open&&pt_serial()==before&&pt_arr_tempo_at(960,&bpm)&&bpm==160);press_record(B1,0);
  tempo_toggle_lane();assert(!arrange_tempo_visible);unsigned taps=tempo_tap_injections;tempo_edge(1);tempo_edge(0);assert(tempo_tap_injections==taps+1&&!arrange_tempo_open);
  puts("PASS Tempo automation lane: physical hold/release keeps editor and shared timeline visible; released knobs edit draft; B3 Apply one Undo, B1 Cancel/stale protection; Actions hide/show changes visibility only and leaves tempo active; Actions adds points; short tap forwards once");

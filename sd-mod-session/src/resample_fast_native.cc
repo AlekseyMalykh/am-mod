@@ -1,11 +1,21 @@
 #include "resample_fast_native.h"
+#include "pad_freeze_native.h"
+#include "arrange_pad_backend.h"
+extern "C" void*am_arrange_pad_observer_enter(void*);
+extern "C" void am_arrange_pad_observer_leave(void*);
+#pragma weak am_pad_freeze_native_prepare
+#pragma weak am_pad_freeze_native_frame
+#pragma weak am_pad_freeze_native_engine
 #include "resample_fast_plan.h"
+#include "arrange_export_private.h"
+#include <stdexcept>
 #include "resample_fault.h"
 #include "resample_file_probe.h"
 #include "resample_output_file.h"
 #ifdef MPC_MIXER_LIVE
 #include "mixer_stems.h"
 #pragma weak mixer_stems_armed
+#pragma weak mixer_stems_last_folder
 #pragma weak mixer_stems_song_frame
 #pragma weak mixer_resample_enabled
 #pragma weak mixer_resample_frame
@@ -24,6 +34,7 @@
 #include <unistd.h>
 #define F(p,o,T) (*reinterpret_cast<T*>(reinterpret_cast<char*>(p)+(o)))
 extern "C" void pad_source_layer_sample(void*,int,uintptr_t*,uintptr_t);
+#include "arrange_export_private.inc"
 namespace {
 std::atomic<uintptr_t> image{0};
 std::mutex install_lock;
@@ -77,12 +88,17 @@ void trace_writer(void*w,const char*stage,float bus_peak){
 }
 
 void input(void*engine,int64_t time,uintptr_t position,void*track,const void*event){
+    if(am_arrange_export_private_input(engine,event)<0)return;
     (void)image.load(std::memory_order_acquire);
+    if(am_pad_freeze_native_engine&&am_pad_freeze_native_engine(engine))return;
     if(mini&&engine==mini->engine&&event!=mini->note){++mini->blocked;return;}
+    struct Forward{void*engine;const void*event;Forward(void*e,const void*v):engine(e),event(v){am_arrange_export_private_forward(e,v,1);}~Forward(){am_arrange_export_private_forward(engine,event,0);}}forward(engine,event);
     input_original(engine,time,position,track,event);
 }
 void dispatch(void*engine,int64_t time,void*track,const void*event,unsigned source,unsigned mask){
+    if(am_arrange_export_private_dispatch(engine,event)<0)return;
     (void)image.load(std::memory_order_acquire);
+    if(am_pad_freeze_native_engine&&am_pad_freeze_native_engine(engine))return;
     if(mini&&engine==mini->engine){
         if(event!=mini->note){
             if(++mini->blocked<=3)std::fprintf(stderr,"RESAMPLE MINI_DISPATCH_BLOCKED source=%u same_track=%u type=%u\n",source,track==mini->track,event?static_cast<const unsigned char*>(event)[8]:255);
@@ -103,7 +119,11 @@ void cancel(Mini&m,unsigned reason){
     if(!m.delegated&&!m.closed){m.closed=true;void*w=F(m.context,0xa38,void*);if(w)reinterpret_cast<void(*)(void*)>(image+0x18b4500)(w);}
 }
 void prepare(void*context,void*engine){
+    am_arrange_export_private_prepare(image.load(),context,engine,0);
+    if(am_pad_freeze_native_prepare)am_pad_freeze_native_prepare(image.load(),context,engine,0);
     reinterpret_cast<void(*)(void*,void*)>(image+0x18b5bc0)(context,engine);
+    if(am_arrange_export_private_prepare(image.load(),context,engine,1))return;
+    if(am_pad_freeze_native_prepare&&am_pad_freeze_native_prepare(image.load(),context,engine,1))return;
     if(!mini||mini->context!=context||mini->engine!=engine)return;
     auto&m=*mini;
     /* Source duration is supplied independently of the user's sequence. */
@@ -123,10 +143,11 @@ void frame(void*engine,void*clock){
     void*context=static_cast<char*>(clock)-8;
     if(writer_trace.context!=context||F(context,0x9f0,uint64_t)==0){writer_trace=WriterTrace{};writer_trace.context=context;}
     ++writer_trace.blocks;
-    reinterpret_cast<void(*)(void*,void*)>(image+0x2114c00)(engine,clock);
+    if(!am_arrange_export_private_frame(engine,clock)&&(!am_pad_freeze_native_frame||!am_pad_freeze_native_frame(engine,clock)))
+        reinterpret_cast<void(*)(void*,void*)>(image+0x2114c00)(engine,clock);
 #ifdef MPC_MIXER_LIVE
-    if(!mini&&mixer_stems_armed&&mixer_stems_song_frame&&mixer_stems_armed()&&
-       F(context,0x3f0,unsigned)==0&&F(context,0x9f0,uint64_t)==0){
+    if(!mini&&mixer_stems_song_frame&&
+       ((am_arrange_export_private_active())||(mixer_stems_armed&&mixer_stems_armed()&&F(context,0x3f0,unsigned)==0))&&F(context,0x9f0,uint64_t)==0){
         void *writer=F(context,0xa38,void*);
         if(writer)mixer_stems_song_frame(context,writer,F(writer,0xd8,const char*),F(writer,12,unsigned));
     }
@@ -139,7 +160,7 @@ void frame(void*engine,void*clock){
 #endif
 #ifdef MPC_MIXER_LIVE
     /* Native sequence resample (not Song, not the private sample note): first block only. */
-    if(!mini&&mixer_resample_sequence_frame&&mixer_resample_enabled&&mixer_resample_enabled()&&
+    if(!mini&&!am_arrange_export_private_active()&&mixer_resample_sequence_frame&&mixer_resample_enabled&&mixer_resample_enabled()&&
        !(mixer_stems_armed&&mixer_stems_armed())&&F(context,0x3f0,unsigned)!=4&&
        F(context,0x9f0,uint64_t)==0){
         void*writer=F(context,0xa38,void*);
@@ -192,6 +213,7 @@ unsigned scan_block(void*audio,unsigned frames){
 void write_block(void*writer,void*audio,void*gain,unsigned frames){
     if(mini)++mini->direct_blocks;
     unsigned count=mini&&uses_tap(*mini)?frames:scan_block(audio,frames);
+    if(am_arrange_export_private_active())count=am_arrange_export_private_count(count);
     if(!mini||!mini->failed){
         reinterpret_cast<void(*)(void*,void*,void*,unsigned)>(image+0x18b8dd0)(writer,audio,gain,count);
         trace_writer(writer,"direct",buffer_peak(audio));

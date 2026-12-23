@@ -47,7 +47,7 @@ import webbrowser
 import zipfile
 from pathlib import Path, PurePosixPath
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 LEGACY_APP_NAME = "MPC-Sample-1.3.0.12"
 LEGACY_APP_SHA256 = "b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508"
 REPO = "AlekseyMalykh/am-mod"
@@ -870,9 +870,13 @@ def card_operation_lock(root: Path):
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def versioned_release(pkg: Package) -> bool:
+    return bool(re.fullmatch(r"r[0-9]+[a-z]*(?:-rc[0-9]+)?_1\.[34]", pkg.revision))
+
+
 def sampleboot_destination(pkg: Package) -> str:
     return (f"autorun/mods/{pkg.sampleboot_module}" if pkg.sampleboot_module else
-            f"autorun/mods/AM-Mod-{pkg.revision}" if pkg.revision.startswith("r33a_") else SAMPLEBOOT_DIR)
+            f"autorun/mods/AM-Mod-{pkg.revision}" if versioned_release(pkg) else SAMPLEBOOT_DIR)
 
 
 def install(pkg: Package, card: Card, log=print, dry_run: bool = False, legacy_app: Path | None = None) -> dict:
@@ -957,13 +961,13 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
         log(f"  wrote {a.relative_to(root).as_posix()}/{n}")
     if app_mode:
         entry = APP_ENTRY
-        if pkg.revision.startswith("r33a_"):
+        if versioned_release(pkg):
             entry = entry.replace("title=AM Mod", "title=" + pkg.message)
         _write(root / APP_DIR / "boot.entry", entry.encode("utf-8"))
         log(f"  wrote {APP_DIR}/boot.entry")
     managed = dict(pkg.files)
     if dsb_mode:
-        label = (pkg.files["dsb-record.txt"] if pkg.revision.startswith("r33a_") and "dsb-record.txt" in pkg.files else
+        label = (pkg.files["dsb-record.txt"] if versioned_release(pkg) and "dsb-record.txt" in pkg.files else
                  f"AM Mod\n{pkg.revision}\n".encode("utf-8"))
         _write(a / "dsb-record.txt", label)
         managed["dsb-record.txt"] = label

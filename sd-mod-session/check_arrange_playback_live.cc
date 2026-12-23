@@ -48,6 +48,41 @@ static void setup(){
 }
 int main(){
  pt_init(0x100000);setup();
+ // Muting must cut even a release envelope already retired by logical Off.
+ {pt_arr_track track{};assert(pt_arr_track_at(0,&track));
+  assert(am_arrange_playback_start(0,0,0,1,120)==1);
+  while(!check_synth_offs()){block();}energy=0;block();assert(energy>0);
+  assert(pt_arr_track_state(track.id,1,0));energy=0;block();assert(energy==0&&!am_arrange_playback_fault());drain();
+ }
+ {setup();pt_arr_clip clip{};assert(pt_arr_clip_at(0,&clip));uint64_t row=0,copy=0;
+  assert(pt_arr_add_track("Shared Synth",&row)&&pt_arr_copy(clip.id,row,0,&copy));
+  assert(am_arrange_playback_start(0,0,0,1,120)==1);block();
+  assert(pt_arr_clips_mute(&clip.id,1,1));energy=0;block();assert(energy>0);
+  assert(pt_arr_clips_mute(&copy,1,1));energy=0;block();assert(energy==0);
+  pt_track_synth instrument[8]{};assert(pt_arr_synths(instrument,8)==1);am_track_synth_route route{};
+  assert(am_synth_track_identity(pt_epoch(),instrument[0].id,&route));am_synth_handle manual{};
+  assert(am_synth_instance_owned_on(route.slot,65,100,&manual));energy=0;block();assert(energy>0);
+  assert(am_synth_instance_owned_off(route.slot,manual));drain();
+ }
+ // Live gate changes must not restart the frame clock or replay a held note.
+ for(unsigned mode=0;mode<4;++mode){
+  setup();pt_arr_track track{};pt_arr_clip clip{};assert(pt_arr_track_at(0,&track)&&pt_arr_clip_at(0,&clip));
+  uint64_t other=0;assert(pt_arr_add_track("Solo",&other));
+  auto mute=[&](bool on){return mode==0?pt_arr_track_state(track.id,on,0):mode==1?pt_arr_clips_mute(&clip.id,1,on):mode==2?pt_arr_track_state(other,0,on):pt_arr_track_state(track.id,on,on);};
+  assert(am_arrange_playback_start(0,0,0,1,120)==1);block();assert(check_synth_ons()==1);
+  assert(mute(true));energy=0;block();assert(check_synth_offs()==1&&energy==0&&!am_arrange_playback_fault());
+  for(unsigned k=0;k<260;++k)block();
+  assert(check_synth_ons()==1&&am_arrange_playback_state()==2);
+  uint64_t clock=0;unsigned running=0;am_arrange_playback_clock(&clock,&running);assert(running&&clock==frame);
+  assert(mute(false));block();assert(check_synth_ons()==1); // no chase of suppressed notes
+  for(unsigned k=0;k<500;++k)block();
+  assert(check_synth_ons()>1&&!am_arrange_playback_fault());drain();
+  setup();assert(pt_arr_track_at(0,&track)&&pt_arr_clip_at(0,&clip));assert(pt_arr_add_track("Solo",&other));
+  assert(mute(true));assert(am_arrange_playback_start(0,0,0,1,120)==1);block();assert(!check_synth_ons());
+  assert(pt_history(-1));for(unsigned k=0;k<300;++k)block();assert(check_synth_ons()>0);drain();
+ }
+ puts("PASS live Synth Mute/clip Mute/Solo/muted Solo, initial mute and Undo unmute: Off without Stop, suppressed onsets, future loop resumes, continuous clock, no RT allocation");
+ setup();
  const auto receipt=pt_serial();
  for(unsigned run=0;run<6;++run){
   check_synth_trace_reset();frame=0;

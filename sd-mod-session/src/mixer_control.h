@@ -64,6 +64,7 @@ int mixer_control_exit_requested(struct mixer_control*);
 /* Track FX editor behind KNOB FX. */
 void mixer_control_set_fx_editing(struct mixer_control*,int on);
 void mixer_control_tick(struct mixer_control*);
+int mixer_control_plugin_editor(const struct mixer_control*);
 /* Native owner supplies actual occupied sounds, not table assignments. */
 void mixer_control_presence(struct mixer_control*,uint64_t low,uint64_t high,unsigned bank);
 int mixer_control_led(const struct mixer_control*,unsigned pad,uint32_t*rgb);
@@ -74,6 +75,9 @@ int mixer_control_cursor(const struct mixer_control*,unsigned pad);
 int mixer_control_output(const struct mixer_control*,unsigned sound);
 int mixer_control_set_output(struct mixer_control*,unsigned sound,unsigned output);
 int mixer_control_source_snapshot(const struct mixer_control*,struct mixer_project*,int*pending);
+/* UI owner: copy the played plugin into a newly recorded Arrange instrument. */
+int mixer_control_instrument_snapshot(struct mixer_control*,unsigned slot,uint64_t*);
+int mixer_control_instrument_bind(struct mixer_control*,uint64_t id,uint64_t state);
 int mixer_control_source_set(struct mixer_control*,unsigned source,unsigned field,float value);
 void mixer_control_fx_monitor(struct mixer_control*,const struct mixer_fx_monitor*,uint64_t now_ms);
 void mixer_control_meter(struct mixer_control*,const struct mixer_meter_snapshot*,uint64_t now_ms);

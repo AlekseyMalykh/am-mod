@@ -53,6 +53,10 @@ struct mixer_view_state {
      /* Loop held: pads 1-3 jump between synth pages */
     unsigned synth_hold,synth_hold_note,synth_page,synth_shift,synth_cursor,synth_keys,synth_layout,synth_root,synth_scale,synth_octave; /* synth_keys: 16 Levels keyboard on pads */ /* trial synth window (Mixer pad 13) */
     unsigned synth_keys_setup; /* K-only layout overlay; independent of keyboard and open module. */
+    unsigned synth_plugin_browser,synth_plugin_index;
+    unsigned plugin_buttons,plugin_button_page,plugin_button_held;
+    uint64_t plugin_button_ref;
+    uint64_t synth_external;
     double rate;
 };
 /* Loop + pad: synth modules sit on pads 13-16 (bottom row) and 9 (0-based 12..15, 8); -1 for other pads.
@@ -80,7 +84,7 @@ static inline int mixer_view_synth_slot(unsigned page,unsigned knob,unsigned shi
         {{6,33},{32,-1},{35,-1}},      /* 1 Mix: Level|Drive, Noise, Bend range */
         {{2,3},{4,5},{27,-1}},         /* 2 Amp env: Attack|Decay, Sustain|Release, Velocity */
         {{36,37},{38,39},{19,-1}},     /* 3 Filter env: Attack|Decay, Sustain|Release, Env > Cutoff */
-        {{14,10},{11,16},{12,15}},     /* 4 Keys: Transpose|Layout, Key|Role, Scale|Colour (as the Tune tab) */
+        {{14,10},{11,50},{12,51}},     /* 4 Keys: Transpose|Layout, Key|Role, Scale|Colour (as the Tune tab) */
         {{1,17},{18,-1},{40,-1}},      /* 5 Filter: Cutoff|Type, Resonance, Key track */
         {{20,41},{21,-1},{22,-1}},     /* 6 LFO: Rate|Shape, Depth, Target */
         {{23,24},{25,-1},{26,-1}},     /* 7 Voices: Unison|Detune, Spread, Glide */
@@ -88,27 +92,27 @@ static inline int mixer_view_synth_slot(unsigned page,unsigned knob,unsigned shi
     return page<MIXER_SYNTH_PAGES&&knob<3&&shift<2?slot[page][knob][shift]:-1;
 }
 /* 16 Levels colour roles per layout (as the project Lights page): Mono/Piano: Original; Scale: Tonic, Scale, Other, Original; Degrees: I, Key notes, IV, V, Original */
-/* Input ROUTE tab order: Source, Mode (Rear/USB only), Monitor, Threshold, Record via, Record track, Record FX, Tuner, MIDI In; ids as route_row. */
+/* Input ROUTE ids as route_row. MIDI configuration is outside the Mixer. */
 static inline unsigned mixer_view_input_rows(int rear){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    (void)rear;return 8;
+    (void)rear;return 7;
 #else
-    return rear==1?15u:rear?9u:8u;
+    return rear==1?14u:rear?8u:7u;
 #endif
 }
 static inline unsigned mixer_view_input_row(unsigned pos,int rear){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    (void)rear;static const unsigned char rows[8]={5,1,6,7,4,0,8,15};return rows[pos%8];
+    (void)rear;static const unsigned char rows[7]={5,1,6,7,4,0,15};return rows[pos%7];
 #else
-    static const unsigned char n[8]={5,1,7,2,3,4,0,8},u[9]={5,1,6,7,2,3,4,0,8},
-        r[15]={5,1,6,7,9,10,11,12,13,14,2,3,4,0,8};
-    return rear==1?r[pos%15u]:rear?u[pos%9u]:n[pos&7u];
+    static const unsigned char n[7]={5,1,7,2,3,4,0},u[8]={5,1,6,7,2,3,4,0},
+        r[14]={5,1,6,7,9,10,11,12,13,14,2,3,4,0};
+    return rear==1?r[pos%14u]:rear?u[pos%8u]:n[pos%7u];
 #endif
 }
 /* Physical input routes share Input, Monitor, Input mode, Threshold,
  * Record tap, then their Mixer destination. Synth keeps its short route. */
 static inline unsigned mixer_view_source_route_row(unsigned pos,int synth){static const unsigned char ids[6]={3,2,1,4,5,0};return synth?pos:ids[pos%6];}
-static inline unsigned mixer_view_source_route_max(unsigned pos,int synth){unsigned id=mixer_view_source_route_row(pos,synth);return id==0?8:id==4?61:synth?1:2;}
+static inline unsigned mixer_view_source_route_max(unsigned pos,int synth){unsigned id=mixer_view_source_route_row(pos,synth);return id==0?8:id==4?61:id==3?3:synth?1:2;}
 static inline unsigned mixer_view_synth_roles(unsigned layout){static const unsigned char n[4]={1,1,4,5};return n[layout%4];}
 /* index into synth_cols for role r of a layout */
 static inline unsigned mixer_view_synth_field(unsigned layout,unsigned r)

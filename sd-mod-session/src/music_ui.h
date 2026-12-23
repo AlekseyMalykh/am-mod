@@ -9,15 +9,22 @@ int music_ui_sequence_visible(void);
 void music_ui_sequence_repaint(void); /* Redraw the Sequence window (resample dialog overlay). */
 int music_ui_knob_fx_active(void); /* UI-published actual overlay visibility, not Shift LED cues. */
 int music_ui_chords_available(void);
+/* UI owner: Sample keys remain playable underneath the native NR popup. */
+int music_ui_sample_performance_available(void);
 /* Last native Note Repeat rate seen, as a Chords rate index, or -1. */
 int music_ui_repeat_rate(void);
 /* Selected native division at 960 PPQ, including Shift 1/32T. */
 unsigned music_ui_repeat_ticks(void);
 /* Arrange picker: native divisions 1/8,1/8T,1/16,1/16T,1/32,1/32T. */
 int music_ui_repeat_select(unsigned division);
+/* Custom Synth/recorder toolbar: quarter through 1/32T; buttons use 1/8,1/16,1/32 / Shift triplets. */
+int music_ui_repeat_pick(unsigned division);
 int music_ui_shift_active(void);
 int music_ui_repeat_active(void);
 int music_ui_repeat_held(void);
+void music_ui_repeat_host_requested(unsigned down); /* Physical Sample NR; no native modal. */
+int music_ui_repeat_host_owned(void);
+void music_ui_repeat_toolbar_paint(void *graphics);
 int music_ui_filter_spectrum_visible(void *sample);
 int music_ui_waveform_tint(uint32_t *rgb);
 /* UI thread only; actual event containers, including automation/muted events. */
@@ -41,6 +48,8 @@ int music_ui_control(void *event);
 int music_ui_control_at(void *event,unsigned event_shift);
 int music_ui_reset_knob(unsigned column,unsigned shifted);
 int music_ui_button(void *event);
+int music_ui_repeat_button(unsigned code,int down); /* UI: paired B1-B3 priority. */
+int music_ui_repeat_button_at(unsigned code,int down,int held,unsigned shift);
 uint64_t music_ui_palette_ticket(void);
 int music_ui_palette_light(unsigned pad,uint64_t *out);
 int music_ui_transfer_light(unsigned pad,uint64_t *out);

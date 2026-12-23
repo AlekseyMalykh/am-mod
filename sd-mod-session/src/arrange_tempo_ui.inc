@@ -50,6 +50,7 @@ static int arrange_tempo_button(unsigned code,int shifted){
   return 1;
  }
  if(!arrange_tempo_open)return -1;
+ if(code==0x6f&&arrange_tempo_actions)code=B3;
  if(code==0x51||code==0x52||code==0x50)return -1;
  if(code==PLUS||code==MINUS){struct pt_arrangement a;if(pt_arr_info(&a))arrange_zoom_turn(code==PLUS?1:-1,a.length);repaint(screen);return 1;}
  if(code==0x6f){if(!arrange_tempo_actions)arrange_tempo_field=(arrange_tempo_field+(shifted?3u:1u))%4u;repaint(screen);return 1;}
@@ -72,9 +73,16 @@ static int arrange_tempo_button(unsigned code,int shifted){
   unsigned i=0;while(i<arrange_tempo_count&&arrange_tempo_draft[i].tick<arrange_cursor)++i;
   if(i<arrange_tempo_count&&arrange_tempo_draft[i].tick==arrange_cursor){arrange_tempo_pick=i;repaint(screen);return 1;}
   if(arrange_tempo_count==128){say("Tempo point limit (128)");return 1;}
-  double bpm=arrange_tempo_draft[i?i-1:0].bpm;
+  unsigned previous=i?i-1:0,curve=arrange_tempo_draft[previous].curve;
+  double bpm=arrange_tempo_draft[previous].bpm;
+  /* Splitting an existing ramp must preserve its value and slope on both
+   * sides. A previous-endpoint BPM plus Step would flatten the left half. */
+  if(i&&i<arrange_tempo_count&&curve==AM_TEMPO_LINEAR){
+   const struct am_arrange_tempo_point*left=arrange_tempo_draft+previous,*right=arrange_tempo_draft+i;
+   bpm+=(right->bpm-left->bpm)*(double)(arrange_cursor-left->tick)/(right->tick-left->tick);
+  }
   memmove(arrange_tempo_draft+i+1,arrange_tempo_draft+i,(arrange_tempo_count-i)*sizeof *arrange_tempo_draft);
-  arrange_tempo_draft[i]=(struct am_arrange_tempo_point){arrange_cursor,bpm,AM_TEMPO_STEP};++arrange_tempo_count;arrange_tempo_pick=i;arrange_tempo_dirty=1;
+  arrange_tempo_draft[i]=(struct am_arrange_tempo_point){arrange_cursor,bpm,curve};++arrange_tempo_count;arrange_tempo_pick=i;arrange_tempo_dirty=1;
  }
  repaint(screen);return 1;
 }
@@ -141,7 +149,7 @@ static void arrange_tempo_focus_paint(void*g){
   for(unsigned i=0;i<3;++i){int y=113+(int)i*24;colour(g,i==arrange_tempo_action?0xff3d3422u:0xff202020u);rect(g,74,y,236,23);colour(g,i==arrange_tempo_action?0xffffc247u:0xffffffffu);text(g,names[i],78,y+2,228,20,11);}
  }
  colour(g,0xff000000u);rect(g,0,198,320,42);colour(g,0xffaaaaaau);
- text(g,arrange_tempo_cancel?"Project changed / B1 cancels":"Click DATA: field / Shift: fine / B3: apply",4,198,312,12,10);
+ text(g,arrange_tempo_cancel?"Project changed / B1 cancels":arrange_tempo_actions?"DATA / B3: choose / B1: back":"Click DATA: field / Shift: fine / B3: apply",4,198,312,12,10);
  const char*names[]={"Point position","BPM / Shift: fine","Curve"};char value[3][32];
  arrange_bbt(arrange_tempo_draft[arrange_tempo_pick].tick,value[0],sizeof value[0]);snprintf(value[1],sizeof value[1],"%.2f",arrange_tempo_draft[arrange_tempo_pick].bpm);snprintf(value[2],sizeof value[2],"%s",arrange_tempo_draft[arrange_tempo_pick].curve==AM_TEMPO_LINEAR?"Linear":"Step");
  for(unsigned i=0;i<3;++i){int x=(int)i*107;colour(g,arrange_tempo_field==i+1?0xff3d3422u:0xff303030u);rect(g,x+1,211,104,28);colour(g,0xffffffffu);text(g,names[i],x+3,212,100,12,10);colour(g,0xffffc247u);text(g,value[i],x+3,225,100,13,11);}

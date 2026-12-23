@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <stdatomic.h>
 #include <string.h>
+#pragma weak am_synth_track_sleeping
+#pragma weak am_synth_track_quiet
+#pragma weak am_synth_track_wake
 #if ATOMIC_POINTER_LOCK_FREE != 2 || ATOMIC_LLONG_LOCK_FREE != 2
 #error Synth Mixer requires lock-free packet publication
 #endif
@@ -69,6 +72,7 @@ void am_synth_mixer_destroy(struct am_synth_mixer*s){if(!s)return;release(s->des
 struct render {struct am_synth_mixer*s;unsigned frames;uint64_t epoch;am_synth_track_emit emit;void*user;unsigned seen,old_seen;am_synth_mixer_gate gate;void*gate_user;int offline;};
 static int process(struct render*r,struct entry*a,struct entry*b,const float*l,const float*right){
  struct am_synth_mixer*s=r->s;unsigned n=r->frames;float*wet=s->scratch,*old=wet+2*s->capacity,*out_l=old+2*s->capacity,*out_r=out_l+s->capacity;
+ if(!r->offline&&a&&!b&&am_synth_track_sleeping&&am_synth_track_sleeping(r->epoch,a->id))return 1;
  /* MIX-OPT2: old PCM is needed only during a bank transition. */
  for(unsigned i=0;i<n;++i){wet[2*i]=l?l[i]:0;wet[2*i+1]=right?right[i]:0;}
  if(b&&(!a||b->fx!=a->fx))
@@ -84,6 +88,7 @@ static int process(struct render*r,struct entry*a,struct entry*b,const float*l,c
     am_dsp_end(AM_DSP_SYNTH_FX,dsp_start);
  }
  if(b&&a&&b->fx==a->fx)memcpy(old,wet,(size_t)n*2*sizeof(float));
+ if(!r->offline&&a&&am_synth_track_quiet){int silent=!b;for(unsigned i=0;i<n*2&&silent;++i)if(!isfinite(wet[i])||fabsf(wet[i])>=1e-5f)silent=0;am_synth_track_quiet(r->epoch,a->id,n,silent);}
  int moved=a&&b&&a->output!=b->output;
  if(a){for(unsigned i=0;i<n;++i){float t=b&&s->old?fminf(1.f,(float)(s->fade+i+1)/s->total):1;
    float gate=r->gate?r->gate(r->gate_user,a->solo,a->output,i,0):(!s->active||!s->active->solo_outputs||a->solo);
@@ -110,7 +115,7 @@ static int input(void*user,uint64_t epoch,uint64_t id,const float*l,const float*
 void am_synth_mixer_begin(struct am_synth_mixer*s,int offline,unsigned*current,unsigned*previous,unsigned*position,unsigned*total){
  if(!s)return;
  if(!s->old&&!atomic_load_explicit(&s->retired,memory_order_acquire)){
-  struct bank*next=atomic_exchange_explicit(&s->pending,NULL,memory_order_acquire);if(next){s->old=s->active;s->active=next;s->fade=0;}
+  struct bank*next=atomic_exchange_explicit(&s->pending,NULL,memory_order_acquire);if(next){s->old=s->active;s->active=next;s->fade=0;if(!offline&&am_synth_track_wake)for(unsigned i=0;i<next->count;++i)am_synth_track_wake(next->epoch,next->entry[i].id);}
  }
  uint64_t epoch=am_synth_tracks_audio_epoch(offline);s->begun=1;
  *current=s->active&&s->active->epoch==epoch?s->active->solo_outputs:0;

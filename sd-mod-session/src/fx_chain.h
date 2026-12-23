@@ -10,9 +10,9 @@ extern "C" {
 /* Actual AIR Reverb exposes eighteen parameters, beyond the six controls
  * shown by the stock AC50 page. Preserve the complete processor state. */
 #define FX_CHAIN_PARAMETERS 32
-enum fx_stage_kind { FX_STAGE_EQ=1,FX_STAGE_NATIVE=2,FX_STAGE_SIDECHAIN=3 };
+enum fx_stage_kind { FX_STAGE_EMPTY=0,FX_STAGE_EQ=1,FX_STAGE_NATIVE=2,FX_STAGE_SIDECHAIN=3,FX_STAGE_EXTERNAL=4 };
 enum fx_result { FX_OK,FX_INVALID,FX_FULL,FX_RESOURCE,FX_BUSY };
-struct fx_stage { unsigned kind,bypass; uint32_t native_id; float parameter[FX_CHAIN_PARAMETERS]; struct fx_eq_config eq; };
+struct fx_stage { unsigned kind,bypass; uint32_t native_id; float parameter[FX_CHAIN_PARAMETERS]; struct fx_eq_config eq; uint64_t external_state; };
 struct fx_chain_config { unsigned count; struct fx_stage stage[FX_CHAIN_MAX]; };
 /* Backend create/delete and program preparation run on the control owner.
  * process runs only on the audio owner and must not allocate or lock. */

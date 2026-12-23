@@ -52,10 +52,15 @@ static int getdesc(int fd,unsigned kind,unsigned index,unsigned char*buffer,unsi
 static void check_names(int named){
  unsigned char b[4096];char path[256];int fd=usb_device(path,sizeof(path));require(fd>=0,"virtual USB device");
  int n=getdesc(fd,2,0,b,sizeof(b));require(n>9,"configuration descriptor");
- unsigned cls=0,sub=0,base=0,found=0;
+ unsigned cls=0,sub=0,base=0,terminal_base=0,found=0,returns=0;
  for(unsigned p=0;p+2<=(unsigned)n;){
   unsigned len=b[p],type=b[p+1];require(len>=2&&p+len<=(unsigned)n,"descriptor boundary");
   if(type==4&&len>=9){cls=b[p+5];sub=b[p+6];}
+  if(named&&type==0x24&&cls==1&&sub==1&&len>=17&&b[p+2]==2&&b[p+8]==18){
+   require(!b[p+9]&&!b[p+10]&&!b[p+11]&&!b[p+12],"non-spatial terminal channel mask");
+   terminal_base=b[p+13];require(terminal_base!=0,"terminal channel name base");
+  }
+  if(named&&type==0x24&&cls==1&&sub==2&&len>=16&&b[p+2]==1&&b[p+10]==2)++returns;
   if(type==0x24&&cls==1&&sub==2&&len>=16&&b[p+2]==1&&b[p+10]==(named?18:2)){
    if(named){require(!b[p+11]&&!b[p+12]&&!b[p+13]&&!b[p+14],"non-spatial channel mask");require(b[p+15]!=0,"channel name base");base=b[p+15];}
    ++found;
@@ -63,8 +68,10 @@ static void check_names(int named){
  }
  require(found>=1,"audio channel count");
  if(named){
+  require(base==terminal_base,"terminal and stream share channel names");
+  require(returns==1,"PC to MPC return stays stereo");
   for(unsigned i=0;i<18;++i){
-   char expected[64],actual[128];if(i<2)snprintf(expected,sizeof(expected),"Master %u",i+1);else snprintf(expected,sizeof(expected),"Track %c %u",'A'+(i-2)/2,i+1);
+   char expected[64],actual[128];if(i<2)snprintf(expected,sizeof(expected),"Master - %c",i?'R':'L');else snprintf(expected,sizeof(expected),"Track %c - %c",'A'+(i-2)/2,i%2?'R':'L');
    int size=getdesc(fd,3,base+i,b,sizeof(b));require(size>=2&&b[1]==3,"channel string descriptor");unsigned count=(b[0]-2)/2;require(count<sizeof(actual),"channel name bound");
    for(unsigned j=0;j<count;++j){require(!b[3+2*j],"ASCII label encoding");actual[j]=(char)b[2+2*j];}actual[count]=0;
    if(strcmp(actual,expected)){logline("name mismatch channel=%u actual=%s expected=%s",i,actual,expected);finish(0);}

@@ -3,6 +3,12 @@
  * Silent buses do not allocate files. Output contains Tracks A–H and
  * Master Direct when audible, alongside the native mixdown WAV. */
 #include "mixer_stems.h"
+#include "pad_freeze_native.h"
+#include "arrange_export_private.h"
+#pragma weak am_arrange_export_private_count
+#pragma weak am_arrange_export_private_close
+#pragma weak am_pad_freeze_native_active
+#pragma weak am_pad_freeze_native_close
 #ifdef MPC_EARLY_STARTUP
 #include "startup_project.h"
 #endif
@@ -11,6 +17,10 @@
 #include "arrange_audio_clock.h"
 #include "mixer_archive.h"
 #include "fx_native.h"
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+#include "pattern_tools.h"
+#pragma weak pt_arr_synth_channels
+#endif
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -36,7 +46,8 @@ struct stems_job {
     void *context,*native_writer;
     int failed,resample,seq;
 };
-extern const float *mixer_live_out_l,*mixer_live_out_r;extern unsigned mixer_live_out_frames;
+extern _Thread_local const float *mixer_live_out_l,*mixer_live_out_r;
+extern _Thread_local unsigned mixer_live_out_frames;
 static char resample_mix_file[1100];
 #define RESAMPLE_MIX_FILE resample_mix_file
 const char*mixer_resample_file(void){return resample_mix_file[0]?resample_mix_file:NULL;}
@@ -153,10 +164,10 @@ static int close_job(struct stems_job*j,int success)
                 FILE*in=fopen(j->native_file,"rb"),*out=in?fopen(target,"wbx"):NULL;int ok=in&&out;
                 char buf[65536];size_t got;
                 while(ok&&(got=fread(buf,1,sizeof(buf),in))>0)if(fwrite(buf,1,got,out)!=got)ok=0;
-                if(in)fclose(in);
-                if(out&&(fflush(out)||fsync(fileno(out))||fclose(out)))ok=0;else if(out&&0)fclose(out);
+                if(in){if(ferror(in))ok=0;if(fclose(in))ok=0;}
+                if(out){if(fflush(out)||ferror(out))ok=0;if(fsync(fileno(out)))ok=0;if(fclose(out))ok=0;}
                 if(ok){unlink(j->native_file);fprintf(stderr,"STEMS MIXDOWN_COPIED %s\n",target);}
-                else{fprintf(stderr,"STEMS MIXDOWN_MOVE_FAILED errno=%d\n",errno);if(out)unlink(target);}
+                else{success=0;fprintf(stderr,"STEMS MIXDOWN_MOVE_FAILED errno=%d\n",errno);if(out)unlink(target);}
             }
         }
     }
@@ -187,6 +198,29 @@ static int stem_position(void*user,void*out,uint64_t*block)
     memcpy(out,(char*)j->context+8,88);
     *block=j->frames;
     return 1;
+}
+static int auxiliary_native_fx(const struct mixer_project*p){
+    (void)p;
+    if(am_pad_freeze_native_active&&am_pad_freeze_native_active())return 0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    for(unsigned i=0;i<MIXER_SOURCES;++i)if(!p->source[i].fx_bypass)
+        for(unsigned n=0;n<p->source[i].fx.count;++n)
+            if(p->source[i].fx.stage[n].kind==FX_STAGE_NATIVE)return 1;
+#endif
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    if(pt_arr_synth_channels){struct am_synth_channel channels[AM_SYNTH_CHANNELS];uint64_t epoch=0;
+        int count=pt_arr_synth_channels(channels,AM_SYNTH_CHANNELS,&epoch);
+        for(int i=0;i<count&&i<(int)AM_SYNTH_CHANNELS;++i)if(!channels[i].fx_bypass)
+            for(unsigned n=0;n<channels[i].fx.count;++n)
+                if(channels[i].fx.stage[n].kind==FX_STAGE_NATIVE)return 1;
+    }
+#endif
+    return 0;
+}
+static void offline_fail(struct stems_job*j,const char*reason){
+    j->failed=1;
+    __atomic_store_n((unsigned char*)j->context+0xa18,1,__ATOMIC_RELEASE);
+    fprintf(stderr,"SONG_EXPORT FAILED reason=%s frames=%llu\n",reason,(unsigned long long)j->frames);
 }
 static void begin_resample(void*,void*,unsigned);
 #ifdef MPC_ARRANGE_PCM_TRIAL
@@ -220,7 +254,7 @@ static void begin(void *context,void *writer,const char *path,unsigned rate,int 
         fprintf(stderr,"STEMS MIXER_SNAPSHOT_UNAVAILABLE\n");free(j);return;
     }
     struct fx_backend backend,*processors=NULL;
-    int needs_native=0;
+    int needs_native=auxiliary_native_fx(&j->project);
     for(unsigned i=0;i<=MIXER_TRACKS;++i){
         struct mixer_channel*ch=i==MIXER_TRACKS?&j->project.master:j->project.track+i;
         if(!with_fx||ch->fx_bypass)ch->fx.count=0;
@@ -281,14 +315,14 @@ void mixer_stems_song_frame(void *context,void *writer,const char *path,unsigned
         if(step_native_arrange_audio_export()&&!atomic_load(&job_open)){
             begin_resample(context,writer,rate);pthread_mutex_lock(&mutex);
             if(job&&job->context==context){job->seq=1;fprintf(stderr,"ARRANGE_AUDIO_EXPORT primary Mixer path\n");}
-            else {atomic_fetch_add(&failed_count,1);fprintf(stderr,"ARRANGE_AUDIO_EXPORT preparation failed\n");}
+            else {__atomic_store_n((unsigned char*)context+0xa18,1,__ATOMIC_RELEASE);atomic_fetch_add(&failed_count,1);fprintf(stderr,"ARRANGE_AUDIO_EXPORT preparation failed\n");}
             pthread_mutex_unlock(&mutex);
         }
 #endif
         return;
     }
     begin(context,writer,path,rate,request==2);
-    if(!atomic_load(&job_open))atomic_fetch_add(&failed_count,1);
+    if(!atomic_load(&job_open)){__atomic_store_n((unsigned char*)context+0xa18,1,__ATOMIC_RELEASE);atomic_fetch_add(&failed_count,1);}
 }
 
 /* Am MOD resample: the stock exporter renders the offline Program; the Mixer processes it
@@ -303,7 +337,12 @@ static void begin_resample(void *context,void *writer,unsigned rate)
     if(!mixer_archive_snapshot(&j->project,&revision,&mode)||!mixer_project_valid(&j->project)){
         fprintf(stderr,"RESAMPLE_MIX SNAPSHOT_UNAVAILABLE\n");free(j);return;
     }
-    struct fx_backend backend,*processors=NULL;int needs_native=0;
+    if(am_pad_freeze_native_active&&am_pad_freeze_native_active()){
+        /* Freeze bakes Pads + Tracks, then the audio block enters Master once. */
+        j->project.master.fx.count=0;j->project.master.mix.level_db=0;j->project.master.mix.pan=0;j->project.master.mix.mute=j->project.master.mix.solo=0;
+        for(unsigned i=0;i<MIXER_SOURCES;++i)j->project.source[i].fx.count=0;
+    }
+    struct fx_backend backend,*processors=NULL;int needs_native=auxiliary_native_fx(&j->project);
     for(unsigned i=0;i<=MIXER_TRACKS;++i){
         struct mixer_channel*ch=i==MIXER_TRACKS?&j->project.master:j->project.track+i;
         if(ch->fx_bypass)ch->fx.count=0;
@@ -338,12 +377,13 @@ static void begin_resample(void *context,void *writer,unsigned rate)
 extern void phone_seq_resample_started(void) __attribute__((weak));
 void mixer_resample_sequence_frame(void *context,void *writer,unsigned rate)
 {
-    if(phone_seq_resample_started)phone_seq_resample_started();
+    if(phone_seq_resample_started&&!(am_pad_freeze_native_active&&am_pad_freeze_native_active()))phone_seq_resample_started();
     song_context=context;
     if(!writer||atomic_load(&job_open))return;
     begin_resample(context,writer,rate);
     pthread_mutex_lock(&mutex);
     if(job&&job->context==context){job->seq=1;fprintf(stderr,"RESAMPLE_MIX SEQUENCE rate=%u\n",rate);}
+    else if(!job){__atomic_store_n((unsigned char*)context+0xa18,1,__ATOMIC_RELEASE);atomic_fetch_add(&failed_count,1);fprintf(stderr,"RESAMPLE_MIX preparation failed\n");}
     pthread_mutex_unlock(&mutex);
 }
 int mixer_resample_mixed(void){return atomic_load(&resample_mixed)!=0;}
@@ -372,7 +412,7 @@ int mixer_stems_offline_block(void*engine,void*clock,unsigned frames,uintptr_t p
     if(!j||j->context!=song_context){
         pthread_mutex_unlock(&mutex);return 0;
     }
-    if(!frames||frames>OFFLINE_CAPACITY){j->failed=1;pthread_mutex_unlock(&mutex);return 0;}
+    if(!frames||frames>OFFLINE_CAPACITY){offline_fail(j,"invalid buffer size");pthread_mutex_unlock(&mutex);return 1;}
     /* Native writes only the remaining frames from the last render block. */
     uint64_t remaining;
     memcpy(&remaining,(char*)song_context+0x9f8,sizeof(remaining));
@@ -387,7 +427,9 @@ int mixer_stems_offline_block(void*engine,void*clock,unsigned frames,uintptr_t p
     else
 #endif
     applied=mixer_live_render_offline(j->live,engine,clock,frames,program_vptr);
-    int valid=applied;
+    int valid=applied&&mixer_live_out_frames==frames;
+    if(am_arrange_export_private_count)count=am_arrange_export_private_count(count);
+    if(!valid)offline_fail(j,"offline Mixer did not produce the full block");
     if(j->resample&&!j->seq&&applied&&mixer_live_out_frames==frames){
         struct stem_writer*w=j->writer+8;
         if(!w->file&&!j->failed){w->file=fopen(RESAMPLE_MIX_FILE,"wb");if(w->file)wav_header(w->file,j->rate,0);else j->failed=1;}
@@ -401,6 +443,7 @@ int mixer_stems_offline_block(void*engine,void*clock,unsigned frames,uintptr_t p
         }
         if(!j->failed)j->failed=!write_stem(j,bus,&view,count);
     }
+    if(j->failed&&!__atomic_load_n((unsigned char*)j->context+0xa18,__ATOMIC_ACQUIRE))offline_fail(j,"WAV write failed");
     j->frames+=count;
     if(valid)++j->valid_blocks;
     else ++j->missing_blocks;
@@ -409,6 +452,8 @@ int mixer_stems_offline_block(void*engine,void*clock,unsigned frames,uintptr_t p
 }
 static void writer_close(void *writer)
 {
+    if(am_arrange_export_private_close)am_arrange_export_private_close(writer);
+    if(am_pad_freeze_native_close)am_pad_freeze_native_close(writer);
     if(!song_context||!atomic_load(&job_open)){
         native_writer_close(writer);
         return;
@@ -424,12 +469,15 @@ static void writer_close(void *writer)
     memcpy(&remaining,(char*)song_context+0x9f8,sizeof(remaining));
     memcpy(&position,(char*)writer+0xe0,sizeof(position));
     unsigned cancelled=__atomic_load_n((unsigned char*)song_context+0xa18,__ATOMIC_ACQUIRE);
+    /* Read progress before native close resets the writer. Cancellation,
+     * missing PCM and short writes invalidate Mixdown just as they do Stems. */
+    int complete=!cancelled&&!remaining&&position==j->frames&&
+                 !j->failed&&j->valid_blocks&&!j->missing_blocks;
+    int resample=j->resample;
     native_writer_close(writer);
-    if(j->resample)close_job(j,1);
-    else if(close_job(j,!cancelled&&!remaining&&position==j->frames&&
-                    !j->failed&&j->valid_blocks&&!j->missing_blocks))
-        atomic_fetch_add(&finished_count,1);
-    else atomic_fetch_add(&failed_count,1);
+    int success=close_job(j,complete);
+    if(!success)atomic_fetch_add(&failed_count,1);
+    else if(!resample)atomic_fetch_add(&finished_count,1);
     job=NULL;
     song_context=NULL;
     atomic_store(&job_open,0);

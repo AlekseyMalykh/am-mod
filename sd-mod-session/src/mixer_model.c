@@ -1,4 +1,5 @@
 #include "mixer_model.h"
+#include "external_plugin_runtime.h"
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -105,7 +106,12 @@ int mixer_set_send_to(struct mixer_project*p,unsigned mask,unsigned destination)
 }
 int mixer_project_valid(const struct mixer_project*p)
 {
-    if(!p||p->scene_count>MIXER_MAX_SCENES)return 0;
+    if(!p||p->scene_count>MIXER_MAX_SCENES||p->external_instrument_count>9)return 0;
+    for(unsigned i=0;i<p->external_instrument_count;++i){
+        if(!p->external_instrument[i].state)return 0;
+        if(am_external_snapshot_is_instrument&&!am_external_snapshot_is_instrument(p->external_instrument[i].state))return 0;
+        for(unsigned j=0;j<i;++j)if(p->external_instrument[j].id==p->external_instrument[i].id)return 0;
+    }
     for(unsigned i=0;i<MIXER_TRACKS+2;++i){const struct mixer_channel*c=i<MIXER_TRACKS?p->track+i:i==MIXER_TRACKS?&p->master:&p->input;
         /* Persist sample-rate-independent settings. Actual engine rate must
          * be revalidated when preparing DSP; no native processor is created. */
@@ -205,7 +211,8 @@ static void emit_channel(struct writer*w,const struct mixer_channel*c)
     unsigned n=(unsigned)strlen(c->name);byte(w,n);for(unsigned i=0;i<n;++i)byte(w,(unsigned char)c->name[i]);
     integer(w,c->colour,4);emit_mix(w,&c->mix,ALL_FIELDS);byte(w,c->fx_bypass);byte(w,c->fx.count);
     for(unsigned i=0;i<c->fx.count;++i){const struct fx_stage*s=c->fx.stage+i;byte(w,s->kind);byte(w,s->bypass);
-        if(s->kind!=FX_STAGE_EQ){integer(w,s->native_id,4);for(unsigned j=0;j<FX_CHAIN_PARAMETERS;++j)number(w,s->parameter[j]);}
+        if(s->kind==FX_STAGE_EXTERNAL){integer(w,s->native_id,4);integer(w,s->external_state,8);}
+        else if(s->kind!=FX_STAGE_EQ){integer(w,s->native_id,4);for(unsigned j=0;j<FX_CHAIN_PARAMETERS;++j)number(w,s->parameter[j]);}
         else {byte(w,s->eq.count);byte(w,s->eq.bypass);real(w,s->eq.output_db);
             for(unsigned j=0;j<s->eq.count;++j){const struct fx_eq_band*b=s->eq.band+j;real(w,b->hz);real(w,b->gain_db);real(w,b->q);byte(w,b->type);byte(w,b->enabled);}
         }
@@ -223,6 +230,7 @@ static void emit_project(struct writer*w,const struct mixer_project*p,unsigned v
     if(version>=2)for(unsigned i=0;i<MIXER_TRACKS;++i)byte(w,p->send_to[i]);
     if(version>=4)emit_channel(w,&p->input);
     if(version>=5){byte(w,p->source_split);for(unsigned i=0;i<MIXER_SOURCES;++i){emit_channel(w,p->source+i);byte(w,p->source_output[i]);byte(w,p->source_monitor[i]);}}
+    if(version>=7){byte(w,p->external_instrument_count);for(unsigned i=0;i<p->external_instrument_count;++i){integer(w,p->external_instrument[i].id,8);integer(w,p->external_instrument[i].state,8);}}
 }
 enum mixer_result mixer_encode(const struct mixer_project*p,char*out,size_t capacity,size_t*needed)
 {
@@ -239,6 +247,11 @@ enum mixer_result mixer_encode(const struct mixer_project*p,char*out,size_t capa
     for(unsigned i=0;i<MIXER_SOURCES;++i){const struct mixer_channel*c=p->source+i;
         if(c->fx.count||c->fx_bypass||c->mix.level_db!=0||c->mix.pan!=0||c->mix.mute||c->mix.solo||p->source_output[i]||!p->source_monitor[i]||strcmp(c->name,source_names[i])||c->colour!=source_colour(i))version=5;
     }
+    {const struct mixer_channel*channels[14];unsigned n=0;
+     for(unsigned i=0;i<MIXER_TRACKS;++i)channels[n++]=p->track+i;
+     channels[n++]=&p->master;channels[n++]=&p->input;for(unsigned i=0;i<MIXER_SOURCES;++i)channels[n++]=p->source+i;
+     for(unsigned i=0;i<n;++i)for(unsigned j=0;j<channels[i]->fx.count;++j)if(channels[i]->fx.stage[j].kind==FX_STAGE_EXTERNAL)version=6;}
+    if(p->external_instrument_count)version=7;
     struct writer count={0};emit_project(&count,p,version);
     size_t n=5+2*(8+count.count+4);
     if(n+1>MIXER_PAYLOAD_BYTES)return MIXER_FULL;
@@ -276,7 +289,8 @@ static int read_channel(struct reader*r,struct mixer_channel*c,unsigned version)
     c->name[n]=0;c->colour=(uint32_t)read_integer(r,4);read_mix(r,&c->mix,ALL_FIELDS);
     c->fx_bypass=read_byte(r);c->fx.count=read_byte(r);if(c->fx.count>FX_CHAIN_MAX)return 0;
     for(unsigned i=0;i<c->fx.count;++i){struct fx_stage*s=c->fx.stage+i;s->kind=read_byte(r);s->bypass=read_byte(r);
-        if(s->kind==FX_STAGE_NATIVE||(version>=3&&s->kind==FX_STAGE_SIDECHAIN)){s->native_id=(uint32_t)read_integer(r,4);for(unsigned j=0;j<FX_CHAIN_PARAMETERS;++j)s->parameter[j]=read_number(r);}
+        if(version>=6&&s->kind==FX_STAGE_EXTERNAL){s->native_id=(uint32_t)read_integer(r,4);s->external_state=read_integer(r,8);}
+        else if(s->kind==FX_STAGE_EMPTY||s->kind==FX_STAGE_NATIVE||(version>=3&&s->kind==FX_STAGE_SIDECHAIN)){s->native_id=(uint32_t)read_integer(r,4);for(unsigned j=0;j<FX_CHAIN_PARAMETERS;++j)s->parameter[j]=read_number(r);}
         else if(s->kind==FX_STAGE_EQ){s->eq.count=read_byte(r);s->eq.bypass=read_byte(r);s->eq.output_db=read_real(r);if(s->eq.count>FX_EQ_MAX_BANDS)return 0;
             for(unsigned j=0;j<s->eq.count;++j){struct fx_eq_band*b=s->eq.band+j;b->hz=read_real(r);b->gain_db=read_real(r);b->q=read_real(r);b->type=read_byte(r);b->enabled=read_byte(r);}
         }else return 0;
@@ -294,7 +308,7 @@ enum mixer_result mixer_decode(const char*in,size_t size,struct mixer_project*ou
     r.position=0;unsigned version=(unsigned)read_integer(&r,2),flags=(unsigned)read_integer(&r,2);
     size_t bytes=(size_t)read_integer(&r,4);
     if(bytes!=r.count-12)return MIXER_CORRUPT;
-    if(version<MIXER_MODEL_VERSION||version>5||flags)return MIXER_UNSUPPORTED;
+    if(version<MIXER_MODEL_VERSION||version>7||flags)return MIXER_UNSUPPORTED;
     r.count-=4;struct mixer_project pending;mixer_defaults(&pending);
     for(unsigned i=0;i<MIXER_TRACKS;++i)if(!read_channel(&r,pending.track+i,version))return MIXER_CORRUPT;
     if(!read_channel(&r,&pending.master,version))return MIXER_CORRUPT;
@@ -306,6 +320,8 @@ enum mixer_result mixer_decode(const char*in,size_t size,struct mixer_project*ou
     if(version>=2)for(unsigned i=0;i<MIXER_TRACKS;++i)pending.send_to[i]=read_byte(&r);
     if(version>=4&&!read_channel(&r,&pending.input,version))return MIXER_CORRUPT;
     if(version>=5){pending.source_split=read_byte(&r);for(unsigned i=0;i<MIXER_SOURCES;++i){if(!read_channel(&r,pending.source+i,version))return MIXER_CORRUPT;pending.source_output[i]=read_byte(&r);pending.source_monitor[i]=read_byte(&r);}}
+    if(version>=7){pending.external_instrument_count=read_byte(&r);if(pending.external_instrument_count>9)return MIXER_CORRUPT;
+        for(unsigned i=0;i<pending.external_instrument_count;++i){pending.external_instrument[i].id=read_integer(&r,8);pending.external_instrument[i].state=read_integer(&r,8);}}
     if(r.failed||r.position!=r.count||!mixer_project_valid(&pending))return MIXER_CORRUPT;
     *out=pending;return MIXER_OK;
 }

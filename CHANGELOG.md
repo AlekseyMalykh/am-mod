@@ -1,5 +1,9 @@
 # Changelog
 
+## r34 RC1 — 2026-12-23
+
+Consolidated ArrangeAudio5 release candidate for firmware1.3.0.12 and1.4.0.8 Legacy: independent Arrange/export, pad/Synth/batch Freeze, audio editing, overlap picker/crossfades, WAV consolidation, sample and empty-pad export; AM Synth and compatible SampleMods ARM64 VST2/CLAP instruments/effects, Loop+pad plugin actions, DSP monitoring. Installer1.7.1 supports plain autorun, SampleBoot, D.S.B and mpc-boot-thingy. Two clean179-unit builds are byte-identical; software checks passed; physical acceptance remains pending. Firmware-free downloads and direct links on the homepages. [English](docs/RELEASE_NOTES-r34-rc1.md) · [Русский](docs/RELEASE_NOTES-r34-rc1.ru.md).
+
 ## r33a_1.3 / r33a_1.4 — 2026-12-13
 
 Dual firmware support (1.3.0.12 / 1.4.0.8 Legacy), integrated MPC Mix with prominent orrpunk-art credits, block/paste and B3 fixes, export menu ordering and deferred choices, naming cursor repaint and Input (K1) DATA/Pads footer. Firmware-free packages, installer 1.7.0 and clear boot-menu titles. Pre-release: latest cursor hardware acceptance remains pending. [English](docs/RELEASE_NOTES-r33a.md) · [Español](docs/RELEASE_NOTES-r33a.es.md) · [Русский](docs/RELEASE_NOTES-r33a.ru.md).

@@ -11,6 +11,8 @@
 #include "project_recovery.h"
 #endif
 #include "browser_tree.h"
+#include "internal_storage.h"
+#pragma weak internal_storage_enabled
 #ifdef MPC_PROGRAM_IMPORT
 #include "program_import.h"
 #include "midi_file_native.h"
@@ -136,7 +138,11 @@ static unsigned result_pad;
 static int result_pad_ready;
 enum { FILE_SAMPLES=0,FILE_PROJECTS=1 };
 static int project_confirm,selected_audio,delete_after_locate;
-static int delete_confirm;static char delete_dir[1024]; /* project folder (Mod-Exit-...) to delete */
+#include "browser_folder_delete.inc"
+static int delete_confirm;static char delete_dir[1024];
+static struct folder_delete_target delete_target;
+static _Atomic unsigned delete_button_pairs;
+static unsigned delete_button_bit(unsigned code){return code==0x0c?1u:code==0x0e?2u:0u;}
 static int search_preview_on;
 static uint64_t search_preview_file;
 static uint64_t project_candidate;
@@ -338,26 +344,30 @@ static void remember_project(const char*xpj){
  snprintf(pending_data,sizeof(pending_data),"%.*s_[ProjectData]",(int)(n-4),xpj);
  pending_since=now_ms();
 }
-/* A project folder holds only Name.xpj files and their Name_[ProjectData]
- * folders (Mod-Exit-Last, old Mod-Exit-<date>). Anything else is left alone. */
-static int project_folder(const char*dir){
- if(!dir||!strstr(dir,"/MPC-Sample/Projects/"))return 0;
- DIR*d=opendir(dir);if(!d)return 0;int xpj=0,other=0;struct dirent*e;
- while((e=readdir(d))){const char*n=e->d_name;if(!strcmp(n,".")||!strcmp(n,".."))continue;
-  size_t l=strlen(n);
-  if(l>4&&!strcasecmp(n+l-4,".xpj"))++xpj;
-  else if(l>14&&!strcmp(n+l-14,"_[ProjectData]"))continue;
-  else ++other;}
- closedir(d);return xpj>0&&!other;
-}
-/* A loose Name_[ProjectData] folder (no project beside it, or renamed by a
- * disk check, e.g. "test1_[ProjectData]-1") holding only audio files. */
-static int data_folder(const char*dir){
- if(!dir||!strstr(dir,"/MPC-Sample/Projects/"))return 0;
- const char*leaf=strrchr(dir,'/');if(!leaf||!strstr(leaf,"_[ProjectData]"))return 0;
- DIR*d=opendir(dir);if(!d)return 0;int other=0;struct dirent*e;
- while((e=readdir(d))){const char*n=e->d_name;if(!strcmp(n,".")||!strcmp(n,".."))continue;if(!audio_path(n))++other;}
- closedir(d);return !other;
+/* SD user folders; Internal permits only descendants of the persistent
+ * song-export directory. The storage roots themselves are never targets. */
+static int folder_delete_allowed(const char*path,struct folder_delete_target*out){
+ if(!path)return 0;
+ char meta[1200],saved[1024],root[PATH_MAX];
+ snprintf(meta,sizeof meta,"%s/save-path",WORKFLOW_STORAGE_META);FILE*f=fopen(meta,"r");
+ if(f){char*line=fgets(saved,sizeof saved,f);fclose(f);if(line){saved[strcspn(saved,"\r\n")]=0;size_t n=strlen(saved);
+  if(n>12&&!strcmp(saved+n-11,"/MPC-Sample")){
+   saved[n-11]=0;size_t card=strlen(saved);const char*relative=!strncmp(path,saved,card)&&path[card]=='/'?path+card+1:NULL;
+   if(relative&&strncasecmp(relative,"autorun",7)==0&&(relative[7]=='/'||!relative[7]))return 0;
+   if(relative){
+    /* The controller mounts precisely these SD sections writable. Match the
+     * UI capability to that scope and preserve both section mountpoints. */
+    int written=snprintf(root,sizeof root,"%s/MPC-Sample/Samples",saved);
+    if(written>0&&(size_t)written<sizeof root&&folder_delete_prepare(out,root,path))return 1;
+    written=snprintf(root,sizeof root,"%s/MPC-Sample/Projects",saved);
+    if(written>0&&(size_t)written<sizeof root&&folder_delete_prepare(out,root,path))return 1;
+   }
+  }
+ }}
+ if(!internal_storage_enabled||!internal_storage_enabled())return 0;
+ int n=snprintf(root,sizeof root,"%s/UserContent/Samples/User/Export",WORKFLOW_INTERNAL_ROOT);
+ if(n<=0||(size_t)n>=sizeof root)return 0;
+ return folder_delete_prepare(out,root,path);
 }
 static void browse_to(const char*dir){
  void*m=FIELD(files,0xff0+0x188,void*);void*b=m?FIELD(m,0x30,void*):NULL;if(!b)return;
@@ -365,13 +375,14 @@ static void browse_to(const char*dir){
  FN(0x1db1020,void(*)(void*,const void*,int))(b,&f,1);
  FN(0xf0a290,void(*)(void*))(&f);FN(0xf0a290,void(*)(void*))(&str);
 }
-static void close_delete_confirm(void){delete_confirm=0;delete_dir[0]=0;atomic_store(&custom,0);atomic_fetch_add(&epoch,1);repaint(files);}
-static void delete_project_folder(void){
- char dir[1024];snprintf(dir,sizeof(dir),"%s",delete_dir);
- int ok=project_folder(dir)||data_folder(dir);int r=ok?nftw(dir,remove_entry,16,FTW_DEPTH|FTW_PHYS):-1;
- fprintf(stderr,"BROWSER PROJECT_FOLDER_DELETED rc=%d dir=%s\n",r,dir);
- close_delete_confirm();
- browser_say(r==0?"Project folder deleted":"Could not delete the folder");
+static void close_delete_confirm(void){delete_confirm=0;delete_dir[0]=0;memset(&delete_target,0,sizeof delete_target);atomic_store(&custom,0);atomic_fetch_add(&epoch,1);repaint(files);}
+static void delete_selected_folder(void){
+ char dir[1024];snprintf(dir,sizeof dir,"%s",delete_dir);
+ struct folder_delete_target current;int allowed=folder_delete_allowed(dir,&current);
+ int same=allowed&&current.device==delete_target.device&&current.root_inode==delete_target.root_inode&&current.inode==delete_target.inode&&!strcmp(current.root,delete_target.root)&&!strcmp(current.path,delete_target.path);
+ int ok=same&&folder_delete_confirmed(&delete_target);
+ fprintf(stderr,"BROWSER FOLDER_DELETED success=%d same_target=%d dir=%s\n",ok,same,dir);
+ close_delete_confirm();browser_say(ok?"Folder deleted":"Folder changed or could not be fully deleted");
  char*slash=strrchr(dir,'/');if(slash&&slash>dir){*slash=0;browse_to(dir);}
 }
 static void request_delete(void){
@@ -380,10 +391,13 @@ static void request_delete(void){
  /* Samples: audio files in User. Projects: a user's .xpj (never factory
   * content). Both go to the same stock Delete entry with its own question. */
  int project=!sample_browser();
- {struct stat st;if(project&&p&&!search&&!stat(p,&st)&&S_ISDIR(st.st_mode)){
-   if(project_folder(p)||data_folder(p)){snprintf(delete_dir,sizeof(delete_dir),"%s",p);delete_confirm=1;atomic_store(&custom,1);atomic_fetch_add(&epoch,1);}
-   else browser_say("Delete: not a project folder");
+ {struct stat st;if(p&&!search&&!lstat(p,&st)&&(S_ISDIR(st.st_mode)||S_ISLNK(st.st_mode))){
+   struct folder_delete_target target;
+   if(strlen(p)<sizeof delete_dir&&folder_delete_allowed(p,&target)){
+    search_preview_stop();snprintf(delete_dir,sizeof delete_dir,"%s",p);delete_target=target;delete_confirm=1;atomic_store(&custom,1);atomic_fetch_add(&epoch,1);
+   }else browser_say("Delete: choose a card folder or Internal song export");
    FN(0xf0a290,void(*)(uint64_t*))(&f.file);repaint(files);return;}}
+
  int ok=p&&(project?(strstr(p,"/Projects/")&&browser_tree_accepts(p,1)):(strstr(p,"/Samples/User/")&&audio_path(p)))&&FN(0xf41ac0,int(*)(void*))(&f);
  fprintf(stderr,"BROWSER NATIVE_DELETE_%s file=%s\n",ok?"REQUEST":"REJECT",p?p:"");
  if(!ok){FN(0xf0a290,void(*)(uint64_t*))(&f.file);browser_say(project?"Delete: choose a project file":"Delete: choose an audio file in User");return;}
@@ -513,6 +527,24 @@ static void publish_palette(void){
   if(atomic_exchange(&palette[i],light)!=light)atomic_fetch_add(&palette_generation,1);
  }
 }
+extern int song_ui_arrange_lane(void) __attribute__((weak));
+extern int song_ui_arrange_browser_begin(void) __attribute__((weak));
+extern int song_ui_arrange_browser_import(const char*) __attribute__((weak));
+extern int song_ui_arrange_browser_feedback(char*,unsigned) __attribute__((weak));
+static int arrange_browser_feedback_seen;
+static int arrange_browser_target,arrange_browser_seen,arrange_browser_was_song,arrange_browser_data_pair;
+static void arrange_browser_context_tick(void){
+ int sample=visible(files)&&sample_browser();
+ if(sample&&!arrange_browser_seen)arrange_browser_target=arrange_browser_was_song&&song_ui_arrange_browser_begin&&song_ui_arrange_browser_begin();
+ if(!sample)arrange_browser_target=0;
+ if(arrange_browser_target&&song_ui_arrange_browser_feedback){char message[128];int serial=song_ui_arrange_browser_feedback(message,sizeof message);if(serial!=arrange_browser_feedback_seen){arrange_browser_feedback_seen=serial;if(message[0])browser_say(message);}}
+ arrange_browser_seen=sample;arrange_browser_was_song=song_ui_arrange_lane&&song_ui_arrange_lane();
+}
+static void arrange_browser_load(const struct file_result*f){
+ if(!f||!f->engaged||!song_ui_arrange_browser_import)return;
+ if(song_ui_arrange_browser_import((const char*)(uintptr_t)f->file))browser_say("Importing audio at Arrange cursor...");
+ else browser_say("Cannot import: stop playback / check project");
+}
 static void choose_result(void){
  if(!match_count||fault)return;
  if(!FN(0xf41ac0,int(*)(void*))(&entries[matches[selected]])){fault=1;return;}
@@ -520,7 +552,8 @@ static void choose_result(void){
  void*service=FIELD(files,0x120,void*);int context=FIELD(files,0x1388,int);
  /* Exactly the stock primary action. Its callback retains its own File if
   * it starts an asynchronous load. No custom deserializer or path rewrite. */
- if(context==FILE_SAMPLES){finish_replacement("load");void*t=note_native_context();if(!t||!result_pad_ready){FN(0xf0a290,void(*)(uint64_t*))(&chosen.file);browser_say("Choose a destination pad");return;}FN(0x28f9d60,void(*)(void*,int))(t,(int)result_pad);FN(0x14fc5a0,void(*)(void*,const void*))(service,&chosen);browser_say("Sample load requested; keep browsing");}
+ if(context==FILE_SAMPLES&&arrange_browser_target){arrange_browser_load(&chosen);}
+ else if(context==FILE_SAMPLES){finish_replacement("load");void*t=note_native_context();if(!t||!result_pad_ready){FN(0xf0a290,void(*)(uint64_t*))(&chosen.file);browser_say("Choose a destination pad");return;}FN(0x28f9d60,void(*)(void*,int))(t,(int)result_pad);FN(0x14fc5a0,void(*)(void*,const void*))(service,&chosen);browser_say("Sample load requested; keep browsing");}
  else if(context==FILE_PROJECTS){clear_project_confirm();FN(0xf187a0,void(*)(void*,const void*))(&project_candidate,&chosen);project_confirm=1;}
  FN(0xf0a290,void(*)(uint64_t*))(&chosen.file);
 }
@@ -704,6 +737,7 @@ int workflow_tick(void){
 #ifdef MPC_PROGRAM_IMPORT
  program_tick();
 #endif
+ arrange_browser_context_tick();
  project_cleanup_tick();
  if(seq_audition_tick)seq_audition_tick(current_program(),audition_program(),files&&visible(files)&&sample_browser());
  atomic_store(&audition_owned,files&&visible(files)&&sample_browser()&&seq_audition_active&&seq_audition_active());
@@ -784,6 +818,7 @@ int workflow_tick(void){
  return files||copy_root||chop_root||batch_job||batch_leaving;
 }
 int workflow_owns(unsigned kind,unsigned code){
+ if(kind==2&&(atomic_load(&delete_button_pairs)&delete_button_bit(code)))return 1;
  if(kind==2&&(code==0x51||code==0x52))return 0; /* Global Stop / Play. */
  if(kind==1&&code==0x13)return 0;
  if(kind==2&&code==0x31)return (atomic_load(&button_routes)&3u)!=0;
@@ -869,6 +904,11 @@ static void audition_toggle(void){
  repaint(files);
 }
 int workflow_button(void*e,uint64_t ticket){
+ unsigned delete_bit=delete_button_bit(FIELD(e,8,unsigned char));
+ if(delete_bit&&(atomic_load(&delete_button_pairs)&delete_bit)){
+  if(!FIELD(e,9,unsigned char))atomic_fetch_and(&delete_button_pairs,~delete_bit);
+  return 1;
+ }
  if(FIELD(e,8,unsigned char)==0x51||FIELD(e,8,unsigned char)==0x52){if(FIELD(e,9,unsigned char)&&(FIELD(e,8,unsigned char)==0x51||tail_preview))preview_stop();return 0;}
  /* A physical Shift transition belongs to GlobalControls, not a particular
   * window generation. In particular, Shift-up queued before Batch opened
@@ -919,12 +959,14 @@ int workflow_button(void*e,uint64_t ticket){
  if(!search&&shift&&code==0x0d&&sample_browser()){if(down)program_open();return 1;}
 #endif
  if(code==0x00)return 1; /* Knob FX (also Shift+Pad16) never opens over the browser (device request). */
- if(delete_confirm){if(down){if(code==0x0c)close_delete_confirm();else if(code==0x0e)delete_project_folder();}return 1;}
+ if(delete_confirm){if(down){if(code==0x0c||code==0x0e)atomic_fetch_or(&delete_button_pairs,delete_button_bit(code));if(code==0x0c)close_delete_confirm();else if(code==0x0e)delete_selected_folder();}return 1;}
  if(code==0x09&&(!search||results)){if(down)request_delete();return 1;}
  if(code==0x0c&&!down&&audition_button_pair){audition_button_pair=0;return 1;}
  if(!search&&shift&&code==0x0c&&sample_browser()){if(down){audition_button_pair=1;audition_toggle();}return 1;} /* Shift+B1: Seq Audition. */
  if(search&&results&&shift&&code==0x0c&&sample_browser()){if(down){audition_button_pair=1;audition_toggle();}return 1;} /* Same gesture in search results; B1 alone still cancels. */
  if(!search&&shift&&code==0x0d)return 1; /* Eject is reserved for stock after Mod Off. */
+ if(code==0x6f&&arrange_browser_data_pair){if(!down)arrange_browser_data_pair=0;return 1;}
+ if(!search&&code==0x6f&&down&&!shift&&sample_browser()&&arrange_browser_target){struct file_result f={0};if(current_selection(&f)){int audio=audio_path((const char*)(uintptr_t)f.file);if(audio){arrange_browser_data_pair=1;arrange_browser_load(&f);}FN(0xf0a290,void(*)(uint64_t*))(&f.file);if(audio)return 1;}}
  if(!search&&code==0x6f&&down&&!shift&&sample_browser()&&selected_audio)finish_replacement("load selected file");
  if(!search){if(code==0x0e&&shift){if(down)start_search();return 1;}
   /* Stock toggles auto-preview but may leave the current one-shot voice
@@ -944,7 +986,7 @@ int workflow_button(void*e,uint64_t ticket){
  else if(code!=0x35&&code!=0x00&&code!=0x50){close_search();return 0;} /* Screen/mode buttons (Sample, Seq...) leave the search and keep their stock action. */
  filter();search_preview_update();publish_palette();repaint(files);return 1;
 }
-void workflow_pad(unsigned pad,int down,uint64_t when,uint64_t ticket){if(ticket==workflow_ticket()&&mono){if(down&&!mono_job&&pad<16){mono_target=mono_bank*16+pad;mono_confirm=-1;mono_error[0]=0;mono_palette();repaint(mono_root);}return;}if(ticket==workflow_ticket()&&batch){batch_pad(pad,down);return;}if(ticket!=workflow_ticket()||!visible(files)||!search||project_confirm||pad>=16)return;if(results){if(down&&sample_browser()){int bank=step_native_browser_bank(-1);if(bank>=0&&bank<8){result_pad=(unsigned)bank*16+pad;result_pad_ready=1;search_preview_update();publish_palette();repaint(files);}}return;}if(!query.enabled)return;phone_pad(&query,pad+1,down,when);if(down)feedback[pad]=now_ms()+100;filter();publish_palette();repaint(files);}
+void workflow_pad(unsigned pad,int down,uint64_t when,uint64_t ticket){if(ticket==workflow_ticket()&&mono){if(down&&!mono_job&&pad<16){mono_target=mono_bank*16+pad;mono_confirm=-1;mono_error[0]=0;mono_palette();repaint(mono_root);}return;}if(ticket==workflow_ticket()&&batch){batch_pad(pad,down);return;}if(ticket!=workflow_ticket()||!visible(files)||!search||project_confirm||delete_confirm||pad>=16)return;if(results){if(down&&sample_browser()){int bank=step_native_browser_bank(-1);if(bank>=0&&bank<8){result_pad=(unsigned)bank*16+pad;result_pad_ready=1;search_preview_update();publish_palette();repaint(files);}}return;}if(!query.enabled)return;phone_pad(&query,pad+1,down,when);if(down)feedback[pad]=now_ms()+100;filter();publish_palette();repaint(files);}
 int workflow_light(unsigned pad,uint64_t*out){if(pad>=16||!atomic_load(&custom))return 0;*out=atomic_load(&palette[pad]);return 1;}
 uint64_t workflow_palette_generation(void){return atomic_load(&palette_generation);}
 static void colour(void*g,uint32_t c){FN(0x102d5e0,void(*)(void*,uint32_t))(g,c);}
@@ -1086,7 +1128,7 @@ static void search_paint(void*g){
   ui_caption(line,sizeof(line),where,40);colour(g,GREY);left_text(g,line,8,163,304,16,12);
  }
  colour(g,GREY);left_text(g,sample_browser()?"Press: load   Shift+Press: open folder":"Press: open   Shift+Press: open folder",8,181,304,15,11);
- if(sample_browser()){if(result_pad_ready)snprintf(line,sizeof(line),"%c%02u",'A'+result_pad/16,result_pad%16+1);else strcpy(line,"Tap a pad");search_panel(g,0,"Load to",line,0,0);}
+ if(sample_browser()){if(arrange_browser_target)snprintf(line,sizeof(line),"Arrange cursor");else if(result_pad_ready)snprintf(line,sizeof(line),"%c%02u",'A'+result_pad/16,result_pad%16+1);else strcpy(line,"Tap a pad");search_panel(g,0,"Load to",line,0,0);}
  else search_panel(g,0,"","",0,0);
  snprintf(line,sizeof(line),"%u / %u",match_count?(unsigned)selected+1:0,match_count);search_panel(g,1,"Result",line,(unsigned)selected,match_count);
  if(selected_audio&&(!shift||results))volume_paint(g);else search_panel(g,2,"","",0,0);
@@ -1106,14 +1148,15 @@ void workflow_files_paint(void*p,void*g){
 #endif
  if(delete_confirm){const char*leaf=strrchr(delete_dir,'/');
   colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);text(g,"Cancel",0,6,106,23,14);colour(g,RED);text(g,"Delete",214,6,106,23,14);
-  colour(g,AMBER);text(g,"Delete project folder?",8,60,304,24,19);colour(g,WHITE);text(g,leaf?leaf+1:delete_dir,8,94,304,30,15);
-  text(g,"The folder and its samples are removed.",8,140,304,20,13);text(g,"This cannot be undone.",8,162,304,20,13);
+  colour(g,AMBER);text(g,"Delete folder?",8,60,304,24,19);colour(g,WHITE);text(g,leaf?leaf+1:delete_dir,8,94,304,30,15);
+  text(g,"The folder and all contents are removed.",8,140,304,20,13);text(g,"This cannot be undone.",8,162,304,20,13);
   text(g,"B3: delete  |  B1: cancel",8,196,304,20,12);return;}
  if(!search){storage_paint(p,g);if(shift){colour(g,0xff000000);rect(g,107,6,213,25);colour(g,WHITE);text(g,"Search",214,6,106,23,14);
 #ifdef MPC_PROGRAM_IMPORT
  if(sample_browser())text(g,"Programs",107,6,106,23,13);
 #endif
- if(sample_browser()){colour(g,0xff000000);rect(g,0,6,106,25);colour(g,WHITE);text(g,seq_audition_active&&seq_audition_active()?"Audition: On":"Audition",0,6,106,23,13);}}else if(selected_audio)volume_paint(g);if(browser_message[0]&&now_ms()<browser_message_until){colour(g,0xff000000);rect(g,0,181,320,15);colour(g,AMBER);text(g,browser_message,0,181,320,15,10);}
+ if(sample_browser()){colour(g,0xff000000);rect(g,0,6,106,25);colour(g,WHITE);text(g,seq_audition_active&&seq_audition_active()?"Audition: On":"Audition",0,6,106,23,13);}}else if(selected_audio)volume_paint(g);if(arrange_browser_target){colour(g,0xff000000);rect(g,0,198,320,16);colour(g,AMBER);text(g,"DATA: add audio at Arrange cursor",0,198,320,16,11);}
+ if(browser_message[0]&&now_ms()<browser_message_until){colour(g,0xff000000);rect(g,0,181,320,15);colour(g,AMBER);text(g,browser_message,0,181,320,15,10);}
 
  audition_panels(g);return;}
  if(project_confirm){colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);text(g,"Cancel",0,6,106,23,14);text(g,"Open",214,6,106,23,14);colour(g,AMBER);text(g,"Open project?",8,64,304,24,19);struct file_result candidate={project_candidate,1,{0}};text(g,filename(&candidate),8,98,304,38,15);colour(g,WHITE);text(g,"Unsaved changes may be lost.",8,150,304,20,13);text(g,"B3: confirm  |  B1: cancel",8,180,304,20,12);return;}

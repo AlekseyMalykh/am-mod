@@ -66,7 +66,12 @@ int source_monitor_begin(unsigned frames){
  input_mask=0;
 #endif
  atomic_fetch_add_explicit(&submitted,1,memory_order_relaxed);
- monitor.frames=frames;monitor.active=1;monitor.consumed=0;monitor.external_audible=1;memset(monitor.pcm,0,sizeof monitor.pcm);return 1;
+ monitor.frames=frames;monitor.active=1;monitor.consumed=0;monitor.external_audible=1;
+ /* SOURCE-OPT2: consumers are bounded by monitor.frames. Do not evict the
+  * render's working set by clearing the unused maximum-size tail. */
+ if(frames==8192)memset(monitor.pcm,0,sizeof monitor.pcm);
+ else for(unsigned ch=0;ch<2;++ch)memset(monitor.pcm[ch],0,(size_t)frames*sizeof(float));
+ return 1;
 }
 void source_monitor_external_monitor(int audible){if(monitor_owner&&monitor.active&&!monitor.consumed)monitor.external_audible=audible!=0;}
 int source_monitor_external_audible(void){return !monitor_owner||!monitor.active?1:(int)monitor.external_audible;}
@@ -75,8 +80,9 @@ void source_monitor_accumulate(unsigned channel,const float*l,const float*r,unsi
  if(!monitor_owner||!monitor.active||monitor.consumed||frames!=monitor.frames||channel>1||rate<8000||rate>192000)return;
  float peak[2]={0};for(unsigned n=0;n<frames;++n){inputs[channel][0][n]=l?sample(l[n]):0;inputs[channel][1][n]=r?sample(r[n]):0;for(unsigned side=0;side<2;++side)peak[side]=fmaxf(peak[side],fabsf(inputs[channel][side][n]));}
  input_mask|=1u<<channel;
- for(unsigned side=0;side<2;++side){float previous[2];source_channel_peaks(channel,previous);publish_peak(channel,side,fmaxf(peak[side],previous[side]*expf(-(float)frames/(rate*.25f))));}
- if(channel==SOURCE_REAR_STEREO)for(unsigned side=0;side<2;++side){unsigned mono=side?SOURCE_REAR_R:SOURCE_REAR_L;float previous[2];source_channel_peaks(mono,previous);float value=fmaxf(peak[side],previous[0]*expf(-(float)frames/(rate*.25f)));publish_peak(mono,0,value);publish_peak(mono,1,value);}
+ const float decay=expf(-(float)frames/(rate*.25f));
+ for(unsigned side=0;side<2;++side){float previous[2];source_channel_peaks(channel,previous);publish_peak(channel,side,fmaxf(peak[side],previous[side]*decay));}
+ if(channel==SOURCE_REAR_STEREO)for(unsigned side=0;side<2;++side){unsigned mono=side?SOURCE_REAR_R:SOURCE_REAR_L;float previous[2];source_channel_peaks(mono,previous);float value=fmaxf(peak[side],previous[0]*decay);publish_peak(mono,0,value);publish_peak(mono,1,value);}
 #else
  if(monitor_owner&&monitor.active&&!monitor.consumed&&frames==monitor.frames)source_channel_process(channel,l,r,monitor.pcm[0],monitor.pcm[1],frames,rate);
 #endif

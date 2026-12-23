@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static unsigned audio,calls,created,destroyed,test_pad;
+static unsigned audio,calls,created,destroyed,test_pad,external_off;
 void*__real_malloc(size_t);void*__real_calloc(size_t,size_t);void*__real_realloc(void*,size_t);void __real_free(void*);
 void*__wrap_malloc(size_t n){assert(!audio);return __real_malloc(n);}void*__wrap_calloc(size_t n,size_t m){assert(!audio);return __real_calloc(n,m);}void*__wrap_realloc(void*p,size_t n){assert(!audio);return __real_realloc(p,n);}void __wrap_free(void*p){assert(!audio);__real_free(p);}
 static void*create(void*u,uint32_t id,double rate,const float*params){(void)u;(void)params;assert(id==12345&&rate==48000);++created;return malloc(1);}
@@ -16,7 +16,7 @@ static const struct fx_backend backend={NULL,create,destroy,process};
 #define N 512u
 static float synth[2][N],rear[2][N];
 static void block(struct source_mixer*s,struct mixer_buses*d,int live){
- assert(source_monitor_begin(N));source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],N,48000);source_monitor_accumulate(SOURCE_REAR_STEREO,rear[0],rear[1],N,48000);
+ assert(source_monitor_begin(N));source_monitor_external_monitor(!external_off);source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],N,48000);source_monitor_accumulate(SOURCE_REAR_STEREO,rear[0],rear[1],N,48000);
  audio=1;assert(mixer_buses_begin(d,N)==MIXER_BUS_OK);if(test_pad)assert(mixer_buses_accumulate(d,0,synth[0],synth[1],2,0)==MIXER_BUS_OK);assert(source_mixer_render(s,d,N,live));assert(mixer_buses_finish(d,NULL,0)==MIXER_BUS_OK);if(live)assert(source_monitor_complete(N));audio=0;assert(source_monitor_end()==live);
 }
 static void codec(void){
@@ -62,5 +62,12 @@ int main(void){
   assert(mixer_buses_view(d,9,&v)&&fabsf(v.channel[0][N-1]-.1f)<1e-5f&&fabsf(v.channel[1][N-1]-.15f)<1e-5f);
   source_mixer_destroy(s);mixer_buses_destroy(d);
  }
+ /* Explicit Synth input suppresses physical monitor while preserving Synth. */
+ mixer_defaults(&p);s=source_mixer_prepare(&p,48000,N,NULL,&error);d=mixer_buses_prepare(&p,0,48000,N,NULL,&error);assert(s&&d);external_off=1;
+ for(unsigned pass=0;pass<4;++pass)block(s,d,1);
+ assert(mixer_buses_view(d,9,&v));assert(fabsf(v.channel[0][N-1]-.1f)<1e-5f&&fabsf(v.channel[1][N-1]-.15f)<1e-5f);
+ external_off=0;for(unsigned pass=0;pass<4;++pass)block(s,d,1);
+ assert(mixer_buses_view(d,9,&v));assert(fabsf(v.channel[0][N-1]-.3f)<1e-5f&&fabsf(v.channel[1][N-1]-.05f)<1e-5f);
+ source_mixer_destroy(s);mixer_buses_destroy(d);
  assert(created==destroyed);puts("PASS Master/A-H source routes, source Solo isolates pads sharing destination and other inputs, Mic/Rear/USB physical pair selection, smooth update, equal-power Split, no offline leakage or render allocation");return 0;
 }

@@ -1,0 +1,9 @@
+{
+  "sample_plugin_sdk_commit": "aba372e51204c6dc72d1cca164572175d971e9e9",
+  "legacy_header_url": "https://raw.githubusercontent.com/hdslave/hdslave-MoonBass-Synth/v0.2.2/src/melodee_screen.h",
+  "files_sha256": {
+    "LICENSE": "8ee35bb23991f6ec42ba1abc6e0be25fa883ea1ef13d681342981f791443268f",
+    "melodee_screen.h": "cb0d7f9b98e34b1163ff00e0ac72c60b84a525c055527059a9e638459970994f",
+    "sample_screen.h": "3e2cb62d3b1f5f8bbb0e2e60651ca7a6f2e2e23a9d4e918800d11f01ae5f84c3"
+  }
+}

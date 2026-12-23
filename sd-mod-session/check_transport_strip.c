@@ -15,7 +15,8 @@ int step_native_transport_progress(int64_t*p,int64_t*d){*p=progress_position;*d=
 int song_ui_arrange_progress(int64_t*p,int64_t*d){return step_native_transport_progress(p,d);}
 void step_native_transport_view(struct step_transport_view*out){*out=native_view;}
 int song_ui_arrange_playback(void){return arranging;}
-static unsigned strip_boxes,strip_labels,repaints;
+static unsigned strip_boxes,strip_labels,repaints,status_boxes,status_labels;
+static char status_values[3][32];
 static uint32_t strip_colour;
 static int fill_width=-1;
 static uint32_t strip_pixels[TRANSPORT_STRIP_NATIVE_HEIGHT][320];
@@ -27,6 +28,7 @@ unsigned record_count_in_left(void){return count_left;}
 unsigned sample_record_state(void){return recorder_state;}
 static char count_title[96],count_hint[96];
 static void strip_rect(void*g,int x,int y,int w,int h){
+    if(y==32){assert(h==14&&((x==0&&w==320)||(x==106&&w==1)||(x==213&&w==1)));++status_boxes;return;}
     if(y==74){assert(x==80&&w==160&&h==79);return;}
     (void)g;assert(x==0&&((y==0&&w==320&&(h==TRANSPORT_STRIP_NATIVE_HEIGHT||h==TRANSPORT_STRIP_HEIGHT||h==1))||(y==1&&w>0&&w<=320&&h==2)));++strip_boxes;strip_colour=last_ink;
     for(int row=y;row<y+h;++row)for(int col=0;col<w;++col)strip_pixels[row][col]=last_ink;
@@ -34,6 +36,7 @@ static void strip_rect(void*g,int x,int y,int w,int h){
     if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,last_ink);
 }
 static void strip_label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
+    if(y==32){assert(h==14&&w==102&&x>=2&&x<=216);snprintf(status_values[(unsigned)x/107],32,"%s",(const char*)(uintptr_t)*s);++status_labels;return;}
     if(y>=77){
         assert(x==84&&w==152);
         if(y==77)snprintf(count_title,sizeof count_title,"%s",(const char*)(uintptr_t)*s);
@@ -91,7 +94,20 @@ int main(int argc,char**argv){
     edit_valid=0;transport_paint(display,(void*)1);assert(fill_width==80); 
     char pref[]="/tmp/step-preview-ui-XXXXXX";assert(mkdtemp(pref)&&music_lighting_preferences_open(pref));mod_tab=3;mod_row=2;
     assert(mod_rows()==3&&steppreview_row(mod_row)&&!mod_value()&&!row_disabled(mod_row));mod_change(127,0);assert(mod_value()==1&&music_step_preview());mod_change(0,0);assert(!mod_value());
-    char path[512];snprintf(path,sizeof path,"%s/.am-mod-step-preview",pref);assert(!unlink(path)&&!rmdir(pref));
+    assert(!music_status_overlay()&&music_set_status_overlay(1)&&music_status_overlay());
+    developer_metrics.count=1;developer_metrics.cpu[0].valid=1;developer_metrics.cpu[0].percent=37;
+    developer_metrics.audio_valid=1;developer_metrics.audio_percent=21;developer_metrics.rss_kib=512*1024;
+    transport_paint(display,(void*)1);assert(status_boxes==3&&status_labels==3);
+    assert(!strcmp(status_values[0],"CPU 37%")&&!strcmp(status_values[1],"AUD 21%")&&!strcmp(status_values[2],"RAM 512M"));
+    assert(music_lighting_preferences_open(pref)&&music_status_overlay());
+    assert(music_set_status_overlay(0)&&!music_status_overlay());transport_paint(display,(void*)1);assert(status_boxes==3&&status_labels==3);
+    assert(!music_set_status_overlay(2));
+    assert(music_app_trace()&&music_app_trace_active()&&music_set_app_trace(0)&&!music_app_trace()&&music_app_trace_active());
+    assert(music_lighting_preferences_open(pref)&&!music_app_trace());assert(!music_set_app_trace(2));
+    assert(music_set_app_trace(1)&&music_app_trace()&&music_app_trace_active()==music_app_trace());
+    {char log_path[512];snprintf(log_path,sizeof log_path,"%s/.am-mod-app-trace",pref);assert(!unlink(log_path));}
+
+    char path[512];snprintf(path,sizeof path,"%s/.am-mod-step-preview",pref);assert(!unlink(path));snprintf(path,sizeof path,"%s/.am-mod-status-overlay",pref);assert(!unlink(path)&&!rmdir(pref));
     assert(strip_labels==0);
     count_active=RCI_ARRANGE;count_left=0;arranging=independent=1;arrange_view.flags=3;
     recorder_state=SAMPLE_RECORD_WAITING;transport_paint(display,(void*)1);

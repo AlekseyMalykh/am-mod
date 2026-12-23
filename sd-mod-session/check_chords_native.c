@@ -80,6 +80,27 @@ int main(int argc,char**argv){
  unsigned old_count=chord_count;physical(global_controls,physical_input,2,0x99,100);physical(global_controls,physical_input,2,0x89,0);
  assert(chord_count==old_count+1&&chord_off_count==16); /* Ordinary Poly physical release. */
  assert(!mprotect((void*)((uintptr_t)slot&~(uintptr_t)4095),4096,PROT_READ));
+ /* NOTE REPEAT can start after a chord was pressed, and releasing it
+  * resumes the held chord without consuming the next physical release. */
+ chord_count=chord_off_count=release_count=0;
+ chords_open();chords_context(0,0,0,0,1);chords_set(CHORD_ARP,ARP_UP);
+ input_pad(mode,0,.8f);assert(chord_count==3);
+ int held[16];assert(poly_record_arp_notes(held,16,NULL)==3);
+ chords_set(CHORD_REPEAT,1);poly_record_arp_gate(1,1);
+ assert(chord_off_count==3&&release_count==1);
+ assert(poly_record_arp_emit(held[0],1,.8f));assert(chord_count==4);
+ assert(poly_record_arp_emit(held[0],0,1.f));
+ chords_set(CHORD_REPEAT,0);poly_record_arp_gate(0,1);
+ assert(chord_count==7&&release_count==2);
+ input_pad(mode,0,0);assert(poly_record_arp_notes(held,16,NULL)==0&&release_count==3);
+ /* Closing with a lost physical key-up must not block a new Poly strike. */
+ input_pad(mode,1,.8f);chords_close();poly_record_arp_gate(0,0);
+ unsigned resumed=chord_count;input_pad(mode,1,.7f);assert(chord_count==resumed+1);input_pad(mode,1,0);
+ chords_open();chords_context(0,0,0,0,1);input_pad(mode,2,.8f);
+ unsigned before_forget=chord_off_count;poly_record_arp_gate(0,-1);
+ assert(!poly_record_arp_notes(held,16,NULL)&&chord_off_count==before_forget);
+ assert(!poly_record_arp_emit(0,0,1.f));chords_close();
+ puts("PASS held chord -> Note Repeat arp -> held chord, balanced route transitions and retrigger after close without key-up");
  puts("PASS physical MIDI NoteOff and NoteOn-zero, repeated strikes, Back while held and normal Poly; old empty release reproduces stuck root and blocked retrigger");
  puts("PASS actual native Chords NoteOn payloads and pitch-specific recorder NoteOffs; overlapping roots, seven-note extensions, held exit, duplicate edges and ordinary Poly regression");
  return 0;

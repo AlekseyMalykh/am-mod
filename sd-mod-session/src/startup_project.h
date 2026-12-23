@@ -7,6 +7,8 @@ extern "C" {
 #endif
 int startup_project_install(uintptr_t image);
 int startup_song_export_ready(void);
+/* Reserve a new output only; never overwrite an existing file or stem folder. */
+int startup_song_export_reserve(int external,const char*name,char*out,size_t size);
 /* Stock External destination: <card>/Samples/User/Export/... is writable SD. */
 int startup_song_export_external(const char *path);
 /* Pinned Internal exports retain their native location; External stays on SD.

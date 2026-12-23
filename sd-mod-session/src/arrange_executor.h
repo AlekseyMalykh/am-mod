@@ -67,6 +67,13 @@ bool arrange_executor_process(
 bool arrange_executor_stop(
     ArrangeExecutor&
 );
+/* Content replacement at a PCM boundary. mapping is prepared off RT and maps
+ * old event indices to unchanged events, SIZE_MAX for edited/deleted notes.
+ * Tempo segments/from/loop mode must match; song end may grow/shrink.
+ * Keeps sample frame, current position, unchanged gates and probability IDs.
+ * Failed cancellations retain the old executor and may be retried. */
+bool arrange_executor_replace(ArrangeExecutor&,const am_arrange_timeline_plan&,
+ const IndependentEventPlan&,const ArrangeExecutorStorage&,const std::size_t*mapping,std::size_t count);
 
 }
 

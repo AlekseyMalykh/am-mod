@@ -7,7 +7,8 @@ void set_source_instrument(State&s,Id row,const TrackInstrument&sound,Id request
     if(t==s.song.tracks.end())throw std::runtime_error("Recording row changed");
     if(sound.synth){Id id=requested?requested:source_synth(s,row);auto i=find_synth(s,id);
         if(requested&&!i)throw std::runtime_error("Instrument changed: retry");
-        if(!i){if(s.routing.instruments.size()>=8||s.routing.next_instrument==UINT64_MAX)throw std::runtime_error("Synth instrument limit (8)");
+        if(!i){if(s.routing.instruments.size()>=8)reclaim_unused_instruments(s.routing);
+            if(s.routing.instruments.size()>=8||s.routing.next_instrument==UINT64_MAX)throw std::runtime_error("Synth instrument limit (8)");
             SynthInstrument v;v.id=s.routing.next_instrument++;v.name=t->name;v.sound=sound;v.mix=InstrumentMix(sound.output,t->level,t->pan);s.routing.instruments.push_back(v);i=&s.routing.instruments.back();
         }else if(!requested){i->sound=sound;i->mix.output=sound.output;}
         s.routing.sources[row]=i->id;t->instrument=i->sound;

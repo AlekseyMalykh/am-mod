@@ -40,6 +40,8 @@ static void *songs[1];
 static int ops,last_op,last_step,last_seq,last_rep;
 static unsigned export_native_edges;
 static void export_forward_probe(void*event){assert(FIELD(event,8,unsigned char)==B1);++export_native_edges;}
+static unsigned route_edges;
+static void route_forward_probe(void*event){assert(FIELD(event,8,unsigned char)==B2);++route_edges;}
 #ifdef MPC_MIDI_TOOLS
 static unsigned export_midi_calls;
 unsigned step_native_transport_state(void){return 2;}
@@ -312,8 +314,19 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     atomic_store(&export_menu_active,0);
 
     phase="Song Export binds its name editor before TextEditor paint";
+    /* Acknowledged native transitions need no elapsed-time delay. */
+    void(*route_saved_forward)(void*)=forward_native;forward_native=route_forward_probe;
+    export_route_stage=1;export_route_choice=0;export_route_since=now_ms();
+    song_export_route_tick(1,0);assert(export_route_stage==1&&!route_edges);
+    song_export_route_tick(0,0);assert(export_route_stage==2&&route_edges==2);
+    song_export_route_tick(0,1);assert(!export_route_stage&&route_edges==4&&atomic_load(&stems_name_stage)==1);
+    atomic_store(&stems_name_stage,0);atomic_store(&export_name_kind,0);forward_native=route_saved_forward;
+    puts("PASS Export routing: screen acknowledgement advances immediately; matched edges; no fixed popup delay");
     FIELD(export_obj,0,uintptr_t)=elf_image+EXPORT_VPTR;
     export_paint(export_obj,NULL);
+    export_route_stage=2;drawn[0]=0;export_paint(export_obj,(void*)0x10);
+    assert(strstr(drawn,"Opening name editor"));export_route_stage=0;
+    puts("PASS old native export screen covered during routing; native naming tested below");
     atomic_store(&stems_name_stage,1);
     assert(!song_ui_stems_name_editor());
     FIELD(export_obj,0xa38,uintptr_t)=elf_image+0x6e18e20;
@@ -335,6 +348,13 @@ int SONG_UI_PROOF_MAIN(int argc,char **argv)
     atomic_store(&stems_name_stage,1);fixture_internal_storage=1;song_ui_stems_name_opened();
     assert(!song_ui_owns(PHONE_CONTROLLER,0x12,0,1)&&!song_ui_control(storage_knob));
     song_ui_stems_name_closed();fixture_internal_storage=0;
+    for(unsigned retry=0;retry<3;++retry){
+        atomic_store(&stems_name_stage,1);atomic_store(&export_name_kind,1);song_ui_stems_name_opened();song_ui_stems_input_mode(1);
+        assert(atomic_load(&stems_modal_pads)==1&&song_ui_stems_modal_visible());
+        song_ui_stems_name_button(0x0c,1);assert(!song_ui_stems_name_pending()&&!song_ui_stems_name_active());
+        song_ui_stems_name_closed();assert(!song_ui_stems_modal_visible()&&!atomic_load(&stems_modal_pads)&&!atomic_load(&export_name_kind));
+    }
+    puts("PASS Export naming Cancel/reopen: independent modal sessions, pad mode available again, no stale pending export or footer");
     export_forget(export_obj);
 
     phase="screen destruction";

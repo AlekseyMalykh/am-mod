@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "project_exit.h"
+#include "arrange_audio_store.h"
 extern "C" {
 #include "music_archive.h"
 #ifdef MPC_PROJECT_RECOVERY
@@ -84,7 +85,22 @@ static void remove_tree(const std::string&root,const std::string&path){
     struct stat st{};if(lstat(path.c_str(),&st)||!S_ISDIR(st.st_mode))return;
     nftw(path.c_str(),remove_entry,16,FTW_DEPTH|FTW_PHYS);
 }
+/* Measure the real save without another walk of potentially thousands of
+ * samples. Runs only on the exit worker, never on the audio/UI threads. */
+struct ExitSaveTiming {
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point start=Clock::now(),last=start;
+    void mark(const char *phase){
+        auto now=Clock::now();
+        std::fprintf(stderr,"MOD_EXIT TIMING phase=%s elapsed_ms=%lld total_ms=%lld\n",phase,
+            (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now-last).count(),
+            (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now-start).count());
+        last=now;
+    }
+    ~ExitSaveTiming(){mark("total");}
+};
 static void save(void *saver){
+    ExitSaveTiming timing;
     uint64_t string=0,file=0;std::string root,staging;
     try{
         /* Date-time first so copies sort chronologically in the browser;
@@ -104,6 +120,7 @@ static void save(void *saver){
          * before waiting. Waiting inside its queue submission can retain
          * native locks required by the sample loader in a large project. */
         completion_seen=completion_failed=false;
+        timing.mark("prepare");
         copying=true;
 #ifdef MPC_PROJECT_RECOVERY
         project_recovery_begin_copy();
@@ -111,7 +128,10 @@ static void save(void *saver){
         int ok=FN(0x1508bc0,int(*)(void*,const uint64_t*,bool,bool,bool))
             (saver,&file,true,true,true);
         copying=false;
+        timing.mark("native_save");
         finish_futures();
+        if(am_arrange_audio_save&&!am_arrange_audio_save(destination))throw std::runtime_error(am_arrange_audio_error?am_arrange_audio_error():"Cannot save Freeze audio");
+        timing.mark("native_write_wait");
 #ifdef MPC_PROJECT_RECOVERY
         project_recovery_end_copy();
 #endif
@@ -128,6 +148,7 @@ static void save(void *saver){
         std::fprintf(stderr,"MOD_EXIT FILE_CHECK stat=%d stat_errno=%d mode=%o bytes=%lld syncfs=%d sync_errno=%d\n",
             stat_result,stat_error,(unsigned)st.st_mode,(long long)st.st_size,flushed,flush_error);
         close(fd);
+        timing.mark("flush_data");
         if(!valid||flushed)throw std::runtime_error("Could not flush project copy to SD");
         /* Place the copy as Projects/Mod-Exit-Last.xpj + Mod-Exit-Last_[ProjectData]
          * so the browser lists it as one project (the stock browser hides
@@ -138,6 +159,7 @@ static void save(void *saver){
             legacy=root+"/Mod-Exit-Last",old=root+"/Mod-Exit-Last-old",
             new_xpj=staging+"/Mod-Exit-Last.xpj",new_data=staging+"/Mod-Exit-Last_[ProjectData]";
         remove_tree(root,old);
+        timing.mark("cleanup_previous_staging");
         if(mkdir(old.c_str(),0755))throw std::runtime_error("Could not replace the previous copy");
         struct stat entry{};
         int had_xpj=!lstat(xpj.c_str(),&entry),had_data=!lstat(data.c_str(),&entry),had_legacy=!lstat(legacy.c_str(),&entry)&&S_ISDIR(entry.st_mode);
@@ -155,8 +177,11 @@ static void save(void *saver){
             throw std::runtime_error("Could not replace the previous copy");
         }
         rmdir(staging.c_str());staging.clear();
+        timing.mark("publish_copy");
         remove_tree(root,old);
+        timing.mark("cleanup_previous_copy");
         {int dir=open(root.c_str(),O_RDONLY|O_CLOEXEC|O_DIRECTORY);if(dir>=0){syncfs(dir);close(dir);}}
+        timing.mark("flush_directory");
         std::snprintf(destination,sizeof(destination),"%s",xpj.c_str());
         std::snprintf(message,sizeof(message),"Saved copy: Mod-Exit-Last");
         std::fprintf(stderr,"MOD_EXIT COPY_READY path=%s\n",destination);

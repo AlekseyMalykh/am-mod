@@ -12,6 +12,21 @@
 #include <cerrno>
 #include <sys/stat.h>
 static thread_local bool realtime=false;
+static std::atomic<void*> rings[4]{};
+static std::atomic<unsigned> live_rings{0},peak_rings{0};
+extern "C" void*__real_calloc(size_t,size_t);
+extern "C" void __real_free(void*);
+extern "C" void*__wrap_calloc(size_t n,size_t size){
+ assert(!realtime);void*p=__real_calloc(n,size);
+ if(p&&n*size==(1u<<17)*6*sizeof(float)){
+  bool stored=false;for(auto&slot:rings){void*empty=nullptr;if(slot.compare_exchange_strong(empty,p)){stored=true;break;}}assert(stored);
+  unsigned live=++live_rings,peak=peak_rings.load();while(live>peak&&!peak_rings.compare_exchange_weak(peak,live)){}
+ }return p;
+}
+extern "C" void __wrap_free(void*p){
+ assert(!realtime);if(p)for(auto&slot:rings){void*expected=p;if(slot.compare_exchange_strong(expected,nullptr)){--live_rings;break;}}
+ __real_free(p);
+}
 static std::atomic<bool> fail_write{false},fail_sync{false},fail_directory_sync{false};
 extern "C" int __real_fsync(int);
 extern "C" int __wrap_fsync(int fd){assert(!realtime);struct stat st{};assert(!fstat(fd,&st));if(fail_sync.load()||(fail_directory_sync.load()&&S_ISDIR(st.st_mode))){errno=EIO;return -1;}return __real_fsync(fd);}
@@ -74,5 +89,18 @@ int main(int argc,char**argv){
  sample_record_context(1);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);sample_record_context(0);assert(sample_record_state()==SAMPLE_RECORD_IDLE);
  unlink(kept.c_str());auto slash=kept.rfind('/');rmdir(kept.substr(0,slash).c_str());
  puts("PASS independent pad stop/save/re-arm, uninterrupted other destination, per-pad thresholds, shared-pad sum and legacy/Arrange context isolation");
+ assert(!live_rings.load());
+ /* Four simultaneous contexts across repeated completed/cancelled takes:
+  * exact ownership, rather than allocator-dependent RSS after free. */
+ sample_record_config stress{};stress.rate=48000;stress.tap=SAMPLE_RECORD_SOURCE_FX;stress.limit=64;stress.row[0]={1,0,1,0};
+ for(unsigned pass=0;pass<8;++pass){
+  for(unsigned index=0;index<4;++index){sample_record_context(index);assert(sample_record_begin(argv[1],&stress));wait_for(SAMPLE_RECORD_WAITING);}
+  assert(live_rings.load()==4);
+  if(pass&1){for(unsigned index=0;index<4;++index){sample_record_context(index);sample_record_cancel();wait_for(SAMPLE_RECORD_IDLE);sample_record_release(0);}}
+  else{sample_record_context(0);audio(64,l,r);for(unsigned index=0;index<4;++index){sample_record_context(index);wait_for(SAMPLE_RECORD_READY);sample_record_release(0);}}
+  assert(!live_rings.load());
+ }
+ sample_record_context(0);assert(peak_rings.load()==4);
+ puts("PASS recorder ring ownership: 32 repeated completed/cancelled takes, 4 simultaneous contexts, peak 12 MiB, zero live rings after each round");
  puts("PASS Dry/Source FX/Track FX selection, empty Stop without audio callback, rate change, disk-full and flush errors, cancellation and owned-file cleanup");return 0;
 }

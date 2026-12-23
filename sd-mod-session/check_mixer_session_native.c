@@ -6,6 +6,42 @@
 #include "src/mixer_sources.h"
 #include <pthread.h>
 #include "src/audio_render_budget.h"
+#ifdef MPC_DIAGNOSTIC_LOG_TEST
+#include <time.h>
+static uint64_t diagnostic_clock_ms;
+static unsigned diagnostic_clock_reads;
+static unsigned diagnostic_trace_off;
+unsigned __real_music_app_trace_active(void);
+unsigned __wrap_music_app_trace_active(void){return diagnostic_trace_off?0:__real_music_app_trace_active();}
+int __real_clock_gettime(clockid_t,struct timespec*);
+void __real_mixer_live_native_budget(uint64_t out[8]);
+/* Publish deterministic RT telemetry; this checks UI logging, not DSP speed. */
+void __wrap_mixer_live_native_budget(uint64_t out[8]){
+ if(!diagnostic_clock_ms){__real_mixer_live_native_budget(out);return;}
+ uint64_t blocks=2+(diagnostic_clock_ms-100000)/3000;
+ uint64_t row[8]={blocks,blocks*100000,4428958,blocks>201?5:0,2902490,1525,128,0};memcpy(out,row,sizeof row);
+}
+int __wrap_clock_gettime(clockid_t id,struct timespec*t){
+ if(id==CLOCK_MONOTONIC&&diagnostic_clock_ms){t->tv_sec=diagnostic_clock_ms/1000;t->tv_nsec=(diagnostic_clock_ms%1000)*1000000+(++diagnostic_clock_reads)*1000;assert(t->tv_nsec<1000000000);return 0;}
+ return __real_clock_gettime(id,t);
+}
+static void continuous_log_test(struct mixer_session*s){
+ FILE*log=fopen("build/mixer-session/continuous-captured.log","w+");assert(log);int saved=dup(2);assert(saved>=0);fflush(stderr);assert(dup2(fileno(log),2)>=0);
+ for(unsigned i=0;i<205;++i){diagnostic_clock_ms=100000+(uint64_t)i*3000;diagnostic_clock_reads=0;live_fixture();run_live();mixer_session_ui_tick(s);}
+ diagnostic_trace_off=1;
+ for(unsigned i=0;i<5;++i){diagnostic_clock_ms=715000+(uint64_t)i*3000;diagnostic_clock_reads=0;live_fixture();run_live();mixer_session_ui_tick(s);}
+ diagnostic_trace_off=0;
+ diagnostic_clock_ms=0;fflush(stderr);assert(dup2(saved,2)>=0);close(saved);rewind(log);
+ char line[2048];unsigned sync=0,render=0,late=0;uint64_t last=0;
+ while(fgets(line,sizeof line,log)){
+  unsigned long long ms;if(sscanf(line,"AUDIO_DIAG_SYNC mono_ms=%llu",&ms)==1){assert(ms>last);last=ms;++sync;}
+  if(!strncmp(line,"AUDIO_RENDER_PERF ",18))++render;
+  if(strstr(line,"late_total=5"))++late;
+ }
+ fclose(log);assert(sync==205&&render==205&&last==712000&&late>0);
+ puts("PASS continuous audio diagnostics: 205 simulated telemetry intervals, timestamps, late events beyond former ten-minute limit and applied App trace Off suppression");
+}
+#endif
 static void render_budget_test(void){
  struct am_audio_render_budget b={0};uint64_t d[8];
  am_audio_render_budget_add(&b,1000000,480,48000);
@@ -28,6 +64,9 @@ static void session_test(void)
     struct mixer_session*s=mixer_session_create(30,0,48000,N,engine_owner,program,mixer_live_native_ops(),NULL);assert(s&&mixer_session_status(s)==0);
     struct mixer_control*c=mixer_session_control(s);assert(!mixer_control_open(c,mixer_session_status(s)==1,0));assert(mixer_live_native_attach(mixer_session_live(s)));
     live_fixture();run_live();mixer_session_ui_tick(s);assert(mixer_session_status(s)==1&&mixer_control_open(c,1,0));
+#ifdef MPC_DIAGNOSTIC_LOG_TEST
+    continuous_log_test(s);
+#endif
     uint64_t ticket=mixer_control_ticket(c);assert(mixer_control_cc(c,0x10,0,ticket));mixer_session_ui_tick(s);
     uint64_t after;assert(mixer_archive_snapshot(&observed,&after,&mode)&&after==rev&&observed.track[0].mix.pan==0);
     mixer_session_owner_tick(s);assert(mixer_archive_snapshot(&observed,&after,&mode)&&after==rev);

@@ -50,7 +50,7 @@ void publish(unsigned token,float hz,uint64_t now)
 bool pitch(const float *pcm,unsigned rate,float &hz)
 {
     float normalised[512]={0};
-    const unsigned maximum=std::min(rate/40,511u),minimum=std::max(rate/1000,2u);
+    const unsigned maximum=std::min((unsigned)(rate/27.5),511u),minimum=std::max(rate/2200,2u);
     if(maximum<=minimum||maximum>=window-512)return false;
     unsigned count=window-maximum;double energy=0;
     for(unsigned i=0;i<count;++i)energy+=(double)pcm[i]*pcm[i];
@@ -65,7 +65,7 @@ bool pitch(const float *pcm,unsigned rate,float &hz)
         float period=(float)lag;
         if(lag>1){float a=normalised[lag-1],b=normalised[lag],c=normalised[lag+1],den=a-2*b+c;
             if(den!=0)period+=.5f*(a-c)/den;}
-        hz=rate/period;return std::isfinite(hz)&&hz>=40.f&&hz<=1100.f;
+        hz=rate/period;return std::isfinite(hz)&&hz>=27.f&&hz<=2300.f;
     }
     return false;
 }
@@ -147,11 +147,20 @@ extern "C" void sample_live_tuner_push(uintptr_t program,unsigned pad,const floa
         producer_token=target.token;producer_rate=rate;fill=decimated=0;decimation_sum=0;
     }
     const unsigned step=(rate+11999)/12000;
+    /* A stereo sample can have opposite polarity on L/R. Averaging it to
+     * mono erases a perfectly pitched sound. Analyse the stronger channel. */
+    double left_energy=0,right_energy=0;
+    for(unsigned i=0;i<frames;++i){
+        float l=left?left[i]:0,r=right?right[i]:l;
+        if(std::isfinite(l))left_energy+=(double)l*l;
+        if(std::isfinite(r))right_energy+=(double)r*r;
+    }
+    const bool use_right=right_energy>left_energy;
     for(unsigned i=0;i<frames;++i){
         float l=left?left[i]:0,r=right?right[i]:l;
         if(!std::isfinite(l))l=0;
         if(!std::isfinite(r))r=0;
-        decimation_sum+=(l+r)*.5f;
+        decimation_sum+=use_right?r:l;
         if(++decimated!=step)continue;
         accumulating[fill++]=decimation_sum/step;decimation_sum=0;decimated=0;++produced_samples;
         if(fill==window){

@@ -3,7 +3,9 @@
 #include "pattern_model.h"
 #include <array>
 namespace am_pattern {
-constexpr unsigned library_limit=32;
+/* Archive count is one byte; keep byte/event budgets independent. */
+constexpr unsigned library_limit=255;
+static_assert(library_limit<=255,"Pattern archive count width");
 constexpr std::int64_t library_tick_limit=INT64_C(960)*128*64;
 /* link>=0: legacy live Seq link+1; mask excludes separated rows.
  * keep: explicit project template, protected from automatic/bulk cleanup.

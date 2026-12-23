@@ -37,7 +37,8 @@
  pt_archive_save(nullptr,nullptr,original);assert(arrangement_written.compare(0,5,"AAI2 ")==0);Input saved(written);saved.song(arrangement_written);read(saved);pt_expect_epoch(0);
  assert(pt_arr_clip_instrument(clip1,&got)&&got.id==independent&&pt_arr_clip_instrument(copied,&got)&&got.id==bass.id&&pt_arr_instrument(row1,&got)&&got.id==lead.id);
  assert(pt_arr_synths(all,8)==3&&pt_prepare_song(p));
- assert(pt_arr_remove_track(row1)&&pt_arr_clip_instrument(clip1,&got)&&got.id==independent&&pt_arr_synths(all,8)==3);assert(pt_history(-1)&&pt_arr_clip_instrument(copied,&got)&&got.id==bass.id);
+ // Bass loses its final binding when its row is deleted: it is no longer prepared for DSP.
+ assert(pt_arr_remove_track(row1)&&pt_arr_clip_instrument(clip1,&got)&&got.id==independent&&pt_arr_synths(all,8)==2);assert(pt_history(-1)&&pt_arr_clip_instrument(copied,&got)&&got.id==bass.id);
  // New IDs are not reused when branching after Undo.
  uint64_t discarded=0,fresh=0;assert(pt_arr_copy_synth(bass.id,"Discard",pt_epoch(),pt_serial(),&discarded)&&pt_history(-1));assert(pt_arr_copy_synth(bass.id,"Fresh",pt_epoch(),pt_serial(),&fresh)&&fresh>discarded);
  receipt=pt_serial();assert(!pt_arr_assign_synth(clip1,bass.id,pt_epoch(),receipt-1)&&pt_serial()==receipt);assert(pt_arr_delete_synth(fresh,pt_epoch(),receipt));

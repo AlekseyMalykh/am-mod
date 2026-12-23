@@ -24,6 +24,26 @@ static unsigned arrange_track_record_kind(uint64_t id){
  /* Recording preferences belong to the row, never to its existing blocks. */
  return 0;
 }
+static void arrange_track_record_sync(void){
+ unsigned active=arrange_arm_midi||arrange_arm_audio||sample_record_ui_armed()||
+  arrange_record_take||atomic_load(&arrange_midi_phase)||arrange_midi_audio;
+ atomic_store(&arrange_performance_input,sample_record_ui_arranging()&&
+  (active||!sample_record_ui_minimized()));
+}
+static int arrange_sample_record_lit(void){
+ if(sample_record_ui_arranging()&&!sample_record_ui_minimized())return 2;
+ if(arrange_track_focus){struct pt_arr_track t;return pt_arr_track_at((unsigned)arrange_row,&t)&&arrange_track_record_prepared(t.id)?2:0;}
+ return arrange_arm_midi||arrange_arm_audio||sample_record_ui_armed()||
+  arrange_record_take||atomic_load(&arrange_midi_phase)||arrange_midi_audio?2:0;
+}
+static const char*arrange_track_record_label(uint64_t id){
+ static const char*const labels[]={"In: Off","In: Pads MIDI","In: Synth MIDI","In: Rear ST","In: Rear L","In: Rear R","In: Synth Audio","In: USB ST","In: USB L","In: USB R","In: Mic"};
+ unsigned kind=arrange_track_record_kind(id);return labels[kind<11?kind:0];
+}
+static int arrange_performance_layout(unsigned code){
+ return atomic_load(&arrange_performance_input)&&sample_record_ui_pads_source()&&
+  (code==0x28||sample_record_ui_armed()||arrange_record_take||atomic_load(&arrange_midi_phase)||(!arrange_selected&&!arrange_multi_count));
+}
 static int arrange_track_record_prepare(void){
  arrange_record_prepare_pending=0;
  if(arrange_arm_setup){say("Close source settings before recording");return 0;}
@@ -65,13 +85,13 @@ static int arrange_track_record_set(uint64_t id,unsigned kind){
  arrange_arm_owned=1;
  if(!arrange_arm_midi&&!arrange_arm_audio){unsigned none[3]={32,32,32};(void)sample_record_ui_track_routes(2,32,none,arrange_arm_input_source);}
  else if(!arrange_track_record_prepare()){arrange_arm_midi=midi;arrange_arm_audio=audio;arrange_arm_source=source;arrange_arm_owned=owned;arrange_arm_input_source=old_input;memcpy(arrange_arm_audio_slots,saved,sizeof saved);return 0;}
- arrange_track_record_hint(id,kind);sample_record_ui_arm(0);return 1;
+ arrange_track_record_hint(id,kind);sample_record_ui_arm(0);arrange_track_record_sync();return 1;
 }
 static void arrange_track_record_tick(void){
  if(arrange_arm_epoch!=pt_epoch()){
   arrange_arm_epoch=pt_epoch();arrange_arm_midi=arrange_arm_audio=arrange_arm_setup=0;
   memset(arrange_arm_audio_slots,0,sizeof arrange_arm_audio_slots);arrange_source_apply=0;
-  arrange_arm_owned=0;memset(arrange_record_hints,0,sizeof arrange_record_hints);return;
+  arrange_arm_owned=0;memset(arrange_record_hints,0,sizeof arrange_record_hints);arrange_track_record_sync();return;
  }
  if(arrange_arm_midi&&arrange_track_index(arrange_arm_midi)<0){arrange_arm_midi=0;sample_record_ui_arm(0);}
  for(unsigned i=0;i<3;++i)if(arrange_arm_audio_slots[i]&&arrange_track_index(arrange_arm_audio_slots[i])<0){arrange_arm_audio_slots[i]=0;sample_record_ui_arm(0);}
@@ -82,6 +102,7 @@ static void arrange_track_record_tick(void){
   if(arrange_track_record_set(id,arrange_source_pick)){arrange_source_apply=0;arrange_menu=0;say("Track source saved / Sample Rec: prepare");}
   else{arrange_arm_setup=id;if(!arrange_record_prepare_pending)arrange_source_apply=0;}
  }
+ arrange_track_record_sync();
 }
 static int arrange_track_record_button(unsigned settings){
  if(rear_native_busy()||atomic_load(&arrange_midi_phase)||arrange_midi_audio){say("Finish recording before preparing tracks");return 1;}

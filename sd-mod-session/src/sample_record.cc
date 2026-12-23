@@ -1,5 +1,6 @@
 #include "sample_record.h"
 #include "record_count_in.h"
+#include "record_memory.h"
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -109,12 +110,14 @@ extern "C" int sample_record_begin(const char*directory,const sample_record_conf
   if(c->loop_ticks*(double)c->rate/(c->loop_bpm*16)>(double)((UINT32_MAX-36)/6))return 0;
   unsigned used[8]{};for(unsigned p=0;p<c->loop_count;++p)for(unsigned g=0;g<count;++g){unsigned pad=c->loop_pads[p][g];if(pad>=128||(used[pad/16]&(1u<<(pad%16)))||(!p&&pad!=pads[g]))return 0;used[pad/16]|=1u<<(pad%16);}
  }
+ record_memory_trace("ring-before",context,count);
  auto*ring=static_cast<float*>(std::calloc((size_t)ring_size*6,sizeof(float)));if(!ring)return 0;
  rec.config=*c;rec.config.limit=c->limit?std::min<uint64_t>(c->limit,(UINT32_MAX-36)/6):(UINT32_MAX-36)/6;
  for(auto&group:rec.peaks)for(auto&peak:group)peak.store(0,std::memory_order_relaxed);
  rec.count=count;std::memcpy(rec.pads,pads,sizeof pads);rec.ring=ring;
  /* Touch capture pages on the preparation owner before arming. */
  for(size_t i=0;i<(size_t)ring_size*6;i+=1024)static_cast<volatile float*>(ring)[i]=0;
+ record_memory_trace("ring-ready",context,count);
  std::memset(rec.mix,0,sizeof rec.mix);
  if(std::snprintf(rec.directory,sizeof rec.directory,"%s/RecordInputs-XXXXXX",directory)>=(int)sizeof rec.directory||!mkdtemp(rec.directory)){std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;return 0;}
  char path_directory[1024];std::memcpy(path_directory,rec.directory,sizeof path_directory);
@@ -141,7 +144,8 @@ extern "C" void sample_record_release(int keep){
  unsigned state=rec.state.load(std::memory_order_acquire);if(state!=SAMPLE_RECORD_IDLE&&state!=SAMPLE_RECORD_READY&&state!=SAMPLE_RECORD_ERROR)return;
  rec.state.store(SAMPLE_RECORD_IDLE,std::memory_order_release);if(rec.worker.joinable())rec.worker.join();while(rec.users.load(std::memory_order_acquire))usleep(1000);
  if(!keep&&rec.directory[0]){for(unsigned g=0;g<rec.count;++g)if(rec.paths[g][0])unlink(rec.paths[g]);for(unsigned p=0;p<rec.config.loop_count;++p)for(unsigned g=0;g<rec.count;++g)unlink(rec.loop_paths[p][g]);rmdir(rec.directory);}
- std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;for(auto&path:rec.paths)path[0]=0;rec.count=0;
+ bool had_ring=rec.ring!=nullptr;std::free(rec.ring);rec.ring=nullptr;rec.directory[0]=0;for(auto&path:rec.paths)path[0]=0;rec.count=0;
+ if(had_ring)record_memory_trace("ring-released",context,keep!=0);
 }
 extern "C" int sample_record_loop_take(sample_record_segment*out){
  if(!out||!rec.config.loop_count||!rec.count)return 0;

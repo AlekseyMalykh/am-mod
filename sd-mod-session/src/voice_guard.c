@@ -14,6 +14,12 @@
  * protects admitted Program/voice operations after that timeout without
  * taking the native model/render lock order backwards. */
 #include "voice_guard.h"
+#define AM_AUDIO_LOAD_IMPLEMENTATION
+#include "audio_load.h"
+#ifdef MPC_PCM_CONTINUITY
+#define AM_PCM_CONTINUITY_IMPLEMENTATION
+#include "audio_continuity.h"
+#endif
 #ifdef MPC_REAR_ROUTING
 #include "rear_native.h"
 #endif
@@ -29,8 +35,25 @@ extern float workflow_main_output_gain(void) __attribute__((weak));
 #define F(p,o,T) (*(T*)((char*)(p)+(o)))
 static uintptr_t image,release_original;
 static pthread_mutex_t render_lock,program_lock;
+static unsigned guard_priority_inheritance;
+static _Atomic uint64_t guard_wait[4]; /* calls, sum ns, max ns, waits >100us */
+static uint64_t guard_now_ns(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
+void voice_guard_audio_wait_stats(uint64_t out[5]){
+ if(!out)return;
+ for(unsigned i=0;i<4;++i)out[i]=atomic_load_explicit(&guard_wait[i],memory_order_relaxed);
+ out[4]=guard_priority_inheritance;
+}
+static int guard_mutex_init(pthread_mutex_t*m){
+ pthread_mutexattr_t attr;if(pthread_mutexattr_init(&attr))return 0;
+ if(pthread_mutexattr_settype(&attr,PTHREAD_MUTEX_RECURSIVE)){pthread_mutexattr_destroy(&attr);return 0;}
+ int pi=pthread_mutexattr_setprotocol(&attr,PTHREAD_PRIO_INHERIT)==0;
+ int error=pi?pthread_mutex_init(m,&attr):-1;
+ if(error){pi=0;pthread_mutexattr_setprotocol(&attr,PTHREAD_PRIO_NONE);error=pthread_mutex_init(m,&attr);}
+ pthread_mutexattr_destroy(&attr);return error?0:pi?1:2;
+}
 static _Thread_local unsigned program_owner_depth;
 static _Thread_local unsigned audio_owner_depth;
+int am_audio_load_is_live(void){return audio_owner_depth!=0;}
 
 
 int voice_guard_strict_enabled(void){
@@ -69,14 +92,30 @@ uint64_t voice_guard_lifetime_generation(void){
 }
 
 extern int song_ui_arrange_recording(void) __attribute__((weak));
+extern int am_arrange_playback_owns_clock(void) __attribute__((weak));
 /* Preserve the native metronome's Off/Record/Play/Both, sound, rate, output,
  * volume and count-in. Only its record gate knows about the custom recorder. */
-static void metronome_render(void*m,unsigned offset,void*transport,void*bar,unsigned recording){
- if(song_ui_arrange_recording&&song_ui_arrange_recording())recording=1;
- ((void(*)(void*,unsigned,void*,void*,unsigned))(image+0x21012f0))(m,offset,transport,bar,recording);
+static void metronome_render(void*m,unsigned offset,void*transport,void*bar,unsigned not_recording){
+ /* Independent Arrange already emits sample-positioned clicks. Its native
+  * transport may still carry an old Record flag: never emit a second stream. */
+ if(am_arrange_playback_owns_clock&&am_arrange_playback_owns_clock())return;
+ if(song_ui_arrange_recording&&song_ui_arrange_recording())not_recording=0;
+ ((void(*)(void*,unsigned,void*,void*,unsigned))(image+0x21012f0))(m,offset,transport,bar,not_recording);
 }
+#include "arrange_pad_mix_native.inc"
 static void *audio_render(void *engine,void *a,void *b){
+    uint64_t start=audio_owner_depth?0:guard_now_ns();
+    uint64_t cpu_start=start?am_audio_load_clock(CLOCK_THREAD_CPUTIME_ID):0;
+#ifdef MPC_PCM_CONTINUITY
+    if(start)am_pcm_continuity_begin();
+#endif
     pthread_mutex_lock(&render_lock);
+    if(start){uint64_t end=guard_now_ns(),wait=end>=start?end-start:0;
+        atomic_fetch_add_explicit(&guard_wait[0],1,memory_order_relaxed);atomic_fetch_add_explicit(&guard_wait[1],wait,memory_order_relaxed);
+        if(wait>100000)atomic_fetch_add_explicit(&guard_wait[3],1,memory_order_relaxed);
+        uint64_t peak=atomic_load_explicit(&guard_wait[2],memory_order_relaxed);
+        for(unsigned n=0;n<2&&wait>peak;++n)if(atomic_compare_exchange_strong_explicit(&guard_wait[2],&peak,wait,memory_order_relaxed,memory_order_relaxed))break;
+    }
     ++audio_owner_depth;
 
 
@@ -88,8 +127,30 @@ static void *audio_render(void *engine,void *a,void *b){
 #endif
     if(record_count_in_render&&b){int channels=F(b,0,int),frames=F(b,4,int);float**pcm=F(b,0x10,float**);
         if(channels>=2&&channels<=8&&frames>0&&frames<=8192&&pcm&&pcm[0]&&pcm[1]&&record_count_in_render(pcm[0],pcm[1],(unsigned)frames,44100,workflow_main_output_gain?workflow_main_output_gain():1.f))F(b,0x128,unsigned char)&=(unsigned char)~1u;}
+#ifdef MPC_PCM_CONTINUITY
+    if(start){
+        unsigned n=am_pcm_continuity_frames();
+        if(n&&b){unsigned channels=F(b,0,unsigned),capacity=F(b,4,unsigned);
+            float**pcm=F(b,0x10,float**);unsigned clear=F(b,0x128,unsigned char);
+            if(channels>=2&&channels<=8&&capacity>=n&&pcm)
+                am_pcm_continuity_note(AM_PCM_DEVICE,pcm[0],pcm[1],n,clear);
+            else am_pcm_continuity_note(AM_PCM_DEVICE,NULL,NULL,0,0);
+        }
+        /* This pinned live device engine runs at 44100 Hz. */
+        am_pcm_continuity_cadence(start,guard_now_ns(),n,44100);
+    }
+#endif
     --audio_owner_depth;
     pthread_mutex_unlock(&render_lock);
+    if(start){
+        uint64_t cpu_end=am_audio_load_clock(CLOCK_THREAD_CPUTIME_ID),end=guard_now_ns();
+        unsigned frames=b&&F(b,4,int)>0?(unsigned)F(b,4,int):0;
+        /* This hardware live callback runs at44100Hz. Offline/nested
+         * renders do not enter this outer scope. */
+        if(end>=start)am_audio_load_add(AM_LOAD_FULL,end-start,
+            cpu_start&&cpu_end>=cpu_start?cpu_end-cpu_start:UINT64_MAX,
+            frames,44100,0,0);
+    }
     return r;
 }
 static void release_all(void *player){
@@ -164,13 +225,15 @@ int voice_guard_install(uintptr_t base){
     if(memcmp(entry,expected,sizeof(expected)))return 0;
     const uintptr_t site=0x14e9cfc;
     if(F((void*)base,site,uint32_t)!=(0x94000000u|((uint32_t)((0x18d7630-site)/4)&0x3ffffffu)))return 0;
+    const uintptr_t pad_voice_site=0x286c318;
+    if(F((void*)base,pad_voice_site,uint32_t)!=(0x94000000u|((uint32_t)((0x221ee10-pad_voice_site)/4)&0x3ffffffu)))return 0;
     const uintptr_t metro_site=0x21259c0;
     if(F((void*)base,metro_site,uint32_t)!=(0x94000000u|((uint32_t)((0x21012f0-metro_site)/4)&0x3ffffffu)))return 0;
     const uint32_t metro_expected[]={0xd503233f,0xd10143ff,0xf0028305,0xf941cca5};
     if(memcmp((void*)(base+0x21012f0),metro_expected,sizeof metro_expected))return 0;
-    pthread_mutexattr_t attr;pthread_mutexattr_init(&attr);
-    pthread_mutexattr_settype(&attr,PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&render_lock,&attr);pthread_mutex_init(&program_lock,&attr);pthread_mutexattr_destroy(&attr);
+    int render_init=guard_mutex_init(&render_lock);if(!render_init)return 0;
+    int program_init=guard_mutex_init(&program_lock);if(!program_init){pthread_mutex_destroy(&render_lock);return 0;}
+    guard_priority_inheritance=render_init==1&&program_init==1;
     /* Relay page within BL range of the render call sites. */
     void *relay=MAP_FAILED;
     for(uintptr_t off=0x7700000;off-site<0x7ff0000;off+=0x10000){
@@ -185,16 +248,18 @@ int voice_guard_install(uintptr_t base){
     uint32_t original[]={0xd503245f,expected[0],expected[1],expected[2],expected[3],0x58000070,0xd61f0200,0xd503201f};
     memcpy((char*)relay+32,original,sizeof(original));F(relay,64,uintptr_t)=base+0x2868ec0;
     memcpy((char*)relay+96,jump,sizeof jump);F(relay,112,uintptr_t)=(uintptr_t)metronome_render;
-    __builtin___clear_cache(relay,(char*)relay+128);
+    memcpy((char*)relay+128,jump,sizeof jump);F(relay,144,uintptr_t)=(uintptr_t)arrange_pad_voice_render;
+    __builtin___clear_cache(relay,(char*)relay+160);
     if(mprotect(relay,4096,PROT_READ|PROT_EXEC)){munmap(relay,4096);return 0;}
     image=base;release_original=(uintptr_t)relay+32;
     if(!patch_bl(base+site,base+0x18d7630,(uintptr_t)relay))_exit(121);
     if(!patch_bl(base+metro_site,base+0x21012f0,(uintptr_t)relay+96))_exit(121);
+    if(!patch_bl(base+pad_voice_site,base+0x221ee10,(uintptr_t)relay+128))_exit(121);
     void *page=(void*)((uintptr_t)entry&~(uintptr_t)4095);
     if(mprotect(page,4096,PROT_READ|PROT_WRITE))_exit(121);
     const uint32_t hook[]={0x58000050,0xd61f0200};memcpy(entry,hook,8);F(entry,8,uintptr_t)=(uintptr_t)release_all;
     __builtin___clear_cache(entry,(char*)entry+16);
     if(mprotect(page,4096,PROT_READ|PROT_EXEC))_exit(121);
-    fprintf(stderr,"VOICE_GUARD RENDER_RELEASE_SERIALISED\n");
+    fprintf(stderr,"VOICE_GUARD RENDER_RELEASE_SERIALISED priority_inheritance=%u\n",guard_priority_inheritance);
     return 1;
 }

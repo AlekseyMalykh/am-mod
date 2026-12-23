@@ -133,7 +133,10 @@ static void roll_pattern_audition(unsigned pad){
  if(assignment==3){
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
   int pitch=roll.layer==PR_TUNE?roll_pad_rows[pad]-60:60;roll_synth_release(pad);
-  if(pitch>=0&&pitch<128&&am_synth_instance_preview_on&&am_synth_instance_preview_on(resolved,(unsigned)pitch,(unsigned)clamp((int)(roll_input_velocity*127.f+.5f),1,127),roll_synth_handle+pad)){roll_synth_slot[pad]=resolved;roll_synth_held|=1u<<pad;}else say("Synth audition unavailable");
+  if(pitch>=0&&pitch<128&&am_synth_instance_preview_on&&am_synth_instance_preview_on(resolved,(unsigned)pitch,(unsigned)clamp((int)(roll_input_velocity*127.f+.5f),1,127),roll_synth_handle+pad)){roll_synth_slot[pad]=resolved;roll_synth_held|=1u<<pad;
+   int number=pt_note_number((unsigned)roll_pattern_index,(int)sound);
+   if(number>=0&&number<128){struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)number,0,0,100,0,roll_input_velocity);event_choice_set(&e,0,pitch-60);roll_arrange_note(pad,&e);}
+  }else say("Synth audition unavailable");
 #else
   say("Synth audition unavailable in this build");
 #endif
@@ -144,6 +147,6 @@ static void roll_pattern_audition(unsigned pad){
  struct step_event e=FN(0x27e54d0,struct step_event(*)(unsigned,int64_t,int64_t,unsigned,unsigned,float))((unsigned)note,0,roll_editing?pr_grid_ticks(roll.grid):0,100,0,roll_input_velocity);
  if(roll.layer!=PR_PADS)event_choice_set(&e,roll.layer==PR_TUNE?0:15,roll.layer==PR_TUNE?roll_pad_rows[pad]-120:roll_pad_rows[pad]+1);
  if(roll_editing){if(roll_audition>=0)workflow_event_preview_stop(0);if(workflow_event_preview(program,&e,pad,roll.layer==PR_TUNE?1:8)==1)roll_audition=(int)pad;}
- else if(workflow_piano_input(program,&e,pad))roll_input_held|=1u<<pad;
+ else if(workflow_piano_input(program,&e,pad)){roll_input_held|=1u<<pad;roll_arrange_note(pad,&e);}
  else say("Pad input unavailable");
 }

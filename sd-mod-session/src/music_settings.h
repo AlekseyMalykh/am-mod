@@ -14,6 +14,20 @@ enum { MUSIC_ROOT, MUSIC_MODE, MUSIC_TRANSPOSE, MUSIC_COLOUR0, MUSIC_COLOUR1, MU
 #define MUSIC_DEFAULT_TONIC_COLOUR 5
 #define MUSIC_DEFAULT_FOURTH_COLOUR 3
 #define MUSIC_DEFAULT_FIFTH_COLOUR 8
+/* Card-wide Scale (0..2), Degrees I/key/IV/V (3..6), Original colour (7),
+ * highlight Original (8; default Off). Legacy per-sample colours stay readable. */
+#define MUSIC_LAYOUT_COLOURS 9
+unsigned music_layout_colour(unsigned role);
+unsigned music_levels_k1_octave(void);
+int music_set_levels_k1_octave(unsigned);
+unsigned music_mixer_fader_curve(void);
+int music_set_mixer_fader_curve(unsigned);
+/* Session performance preferences: bank 0 Sample, 1 Synth; fields Arp On,
+ * pattern (1..7), Chords On. Selection alone never starts a note. */
+unsigned music_performance(unsigned synth,unsigned field);
+int music_set_performance(unsigned synth,unsigned field,unsigned value);
+int music_set_layout_colour(unsigned role,unsigned value);
+int music_layout_colours_reset(void);
 struct music_sample { char name[MUSIC_NAME_BYTES]; int root,mode,transpose,colour[3],tonic,scale,original_colour,fifth_colour,fourth_colour; };
 struct music_project { int tonic,scale; unsigned count; struct music_sample samples[MUSIC_MAX_SAMPLES]; uint64_t pad_eq[128]; unsigned char sequence_colours[128]; unsigned char pad_colours[128]; uint64_t sequence_mutes[128][2]; unsigned metronome_volume; };
 #define MUSIC_SEQUENCE_COLOURS 48
@@ -33,14 +47,14 @@ int music_set_relation_colour(unsigned role,unsigned slot);
 uint32_t music_relation_rgb(unsigned role);
 /* LED colour strength: 0 Standard (unchanged), 1 Strong, 2 Max. Removes the
  * white component of mixed colours so they do not look washed out. */
-/* Mixer effect screens: 1 Illustrated (default), 0 Classic (plain traces). Card-wide. */
+/* Plugin graphics: 1 On (default), 0 simple parameters. Card-wide; audio unchanged. */
 /* Default text input in naming/search windows: 1 Pads (default), 0 Encoder. Card-wide. */
 unsigned music_text_input(void);
 /* Project metronome level, 0..100. New/legacy projects default to 80. */
 int music_metronome_volume(void);
 int music_set_metronome_volume(unsigned percent);
 int music_set_text_input(unsigned pads);
-unsigned music_fx_view(void); /* always Illustrated (1); legacy Classic preferences ignored */
+unsigned music_fx_view(void); /* 1 graphics On, 0 simple parameters; live and card-wide */
 int music_set_fx_view(unsigned view);
 unsigned music_fx_mode(void);        /* sole backend: always Am MOD (1) */
 unsigned music_fx_mode_active(void); /* always Am MOD (1), including legacy Stock preferences */
@@ -92,6 +106,11 @@ uint64_t music_mod_settings_snapshot(void);
 int music_mod_settings_valid(uint64_t value);
 int music_mod_settings_restore(uint64_t value); /* project load; no disk write */
 int music_mod_setting(unsigned field);
+unsigned music_status_overlay(void);
+unsigned music_app_trace(void);
+unsigned music_app_trace_active(void);
+int music_set_app_trace(unsigned);
+int music_set_status_overlay(unsigned);
 int music_set_mod_setting(unsigned field,unsigned value);
 int music_mod_restore_recommended(unsigned section);
 unsigned music_service_colour(unsigned role);

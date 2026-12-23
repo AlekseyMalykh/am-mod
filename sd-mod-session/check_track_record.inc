@@ -6,8 +6,14 @@ static void check_track_record(void){
  assert(arrange_create_track(1)&&pt_arr_track_at(2,&synth));assert(arrange_create_track(2)&&pt_arr_track_at(3,&audio));
  arrange_row=0;uint64_t before=pt_serial();press_record(0x49,0);
  assert(arrange_arm_midi==pads.id&&!arrange_arm_audio&&arrange_arm_owned&&sample_record_ui_minimized()&&!sample_record_ui_armed()&&sample_record_ui_pads_requested()&&pt_serial()==before);
+ unsigned ready_led=0;assert(song_ui_button_light(0x49,&ready_led)&&ready_led==2);
+ assert(!strcmp(arrange_track_record_label(pads.id),"In: Pads MIDI"));
+ arrange_row=1;assert(song_ui_button_light(0x49,&ready_led)&&ready_led==0);
+ arrange_track_focus=0;assert(song_ui_button_light(0x49,&ready_led)&&ready_led==2);arrange_row=0;
  /* The same stable row can be prepared from the block workspace. */
  arrange_track_focus=0;press_record(0x49,0);assert(!arrange_arm_midi);
+ assert(!strcmp(arrange_track_record_label(pads.id),"In: Pads MIDI"));
+ assert(song_ui_button_light(0x49,&ready_led)&&ready_led==0&&!song_ui_arrange_pads_monitoring()&&song_ui_arrange_lane());
  press_record(0x49,0);assert(arrange_arm_midi==pads.id&&sample_record_ui_pads_requested()&&pt_serial()==before);
  arrange_track_record_paint(NULL,pads.id,0,40);assert(preview_ink==0xff181818u);
  /* Browse another row; the prepared destination still records the first row. */
@@ -22,6 +28,7 @@ static void check_track_record(void){
  assert(pt_arr_track_move(other.id,0));arrange_row=3;assert(arrange_track_record_prepare()&&sample_record_ui_midi_lane()==0&&arrange_arm_midi==other.id);
  arrange_row=0;press_record(0x49,0);assert(!arrange_arm_midi&&!sample_record_ui_midi_requested()&&!sample_record_ui_audio_requested());
  press_record(0x50,0);assert(!sample_record_ui_armed()); /* no accidental empty capture */
+ arrange_tick();assert(!atomic_load(&arrange_performance_input)&&song_ui_arrange_lane());
  arrange_row=2;press_record(0x49,0);assert(arrange_arm_midi==synth.id&&!sample_record_ui_pads_requested());
  arrange_row=3;press_record(0x49,0);assert(arrange_arm_midi==synth.id&&arrange_arm_audio==audio.id&&sample_record_ui_midi_requested()&&sample_record_ui_audio_requested());
  struct sample_record_arrange_preview preview;sample_record_ui_preview(&preview);assert(preview.count==1&&preview.group[0].track==3);

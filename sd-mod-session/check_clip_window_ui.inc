@@ -8,6 +8,12 @@
  uint64_t window_serial=pt_serial();assert(step_pattern_open_clip(window_id,0,host_redraw,host_separated));
  struct pt_arr_clip window_clip,window_foreign;assert(pt_arr_clip_by_id(window_id,&window_clip));
  assert(roll.length==window_clip.length&&roll.length==2400&&roll.count==3&&roll.notes[1].event.time==960&&pt_serial()==window_serial&&roll_song_offset==0);
+ test_arrange_playing=test_arrange_clock_valid=1;atomic_store(&clock_running,0);atomic_store(&clock_valid,0);
+ test_arrange_tick=window_clip.start+600;assert(step_pattern_paint((void*)1,0)&&was_playing&&roll_show_transport()&&roll_transport_tick()==600);
+ test_arrange_tick=window_clip.start+window_clip.length;assert(step_pattern_paint((void*)1,0)&&!roll_show_transport());
+ test_arrange_clock_valid=0;atomic_store(&clock_valid,1);atomic_store(&clock_running,1);atomic_store(&clock_tick,600);
+ assert(step_pattern_paint((void*)1,0)&&!was_playing&&!roll_show_transport());
+ test_arrange_playing=0;atomic_store(&clock_running,0);assert(pt_serial()==window_serial);
  pr_select_all(&roll);assert(pr_edit(&roll,240,0,0,0)&&pr_apply(&roll)&&roll_refresh(1));
  assert(pt_arr_clip_by_id(window_id,&window_clip)&&window_clip.pattern!=window_source.id&&roll.length==window_clip.length&&roll.notes[0].event.time==240);
  assert(pt_arr_clip_by_id(window_other,&window_foreign)&&window_foreign.pattern==window_source.id&&window_foreign.length==960);

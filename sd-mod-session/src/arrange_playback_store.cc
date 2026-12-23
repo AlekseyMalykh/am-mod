@@ -7,7 +7,7 @@ namespace am_pattern {
 bool prepare_current_arrange_playback(std::int64_t from,std::int64_t to,std::int64_t at,
  unsigned rate,unsigned looping,double fallback,std::unique_ptr<ArrangePlaybackPlan>&out){
  try{
-  PreparedArrangement source;if(!pt_prepare_song(source))return false;
+  PreparedArrangement source;if(!pt_prepare_song_all(source))return false;
   const auto receipt=pt_serial(),epoch=pt_epoch();
   if(epoch!=source.project_epoch||!pt_prepared_current(source))return false;
   // Native preparation also represents WAV as pad-trigger notes. The new

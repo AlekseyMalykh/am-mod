@@ -30,6 +30,7 @@ int step_pattern_open(uint64_t pattern,int64_t phase,void(*redraw)(void));
 int step_pattern_open_clip(uint64_t clip,int64_t phase,void(*redraw)(void),void(*separated)(uint64_t));
 int step_pattern_play_cursor(int64_t*song_tick);
 int step_pattern_active(void);
+void step_pattern_recorded(uint64_t clip); /* UI: accept the recorder's new pattern revision. */
 void step_pattern_close(void);
 int step_pattern_button(unsigned code,int down,int shift);
 int step_pattern_control(unsigned cc,unsigned value,int shift);
@@ -61,6 +62,8 @@ int step_native_insert_pad_note_at(unsigned pad,int64_t tick,uintptr_t current_s
 /* Arrange: whole song into the current sequence (UI, stopped). >=0 notes, -1 error, -2 needs confirm. */
 int step_native_render_arrangement(int confirm,char*msg,unsigned msg_size);
 int step_native_render_arrangement_slot(void*sequencer,int slot,int confirm,char*msg,unsigned msg_size);
+/* Immutable offline snapshot; never obtains or writes a native Sequence. */
+int step_native_prepare_arrangement_export(char*msg,unsigned msg_size);
 int step_native_project_tempo(float*bpm);
 float step_native_sequence_tempo(void*seq);
 float step_native_selected_tempo(void);

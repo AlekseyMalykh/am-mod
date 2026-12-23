@@ -73,7 +73,7 @@ unsigned music_lighting_sample_palette(unsigned source,unsigned bank,unsigned sl
  }
  return mode;
 }
-static int layout_toggle(unsigned mode){
+static void *layout_properties(void){
     void *properties=NULL;unsigned best=0;uint64_t newest=0;
     pthread_mutex_lock(&mutex);
     for(unsigned i=0;i<MAX_LAYERS;++i){void*p=layers[i].layer;if(!p||FIELD(p,0,uintptr_t)!=base+0x6e10a60)continue;
@@ -84,7 +84,23 @@ static int layout_toggle(unsigned mode){
         properties=q;best=on;newest=layers[i].created;
     }
     pthread_mutex_unlock(&mutex);
+    return properties;
+}
+int music_lighting_source_select(unsigned source){
+    if(source>=128||!base)return 0;
+    void *properties=layout_properties();if(!properties)return 0;
+    /* SixteenLevelProperties source Property<int>+108/value+158. Updating
+     * only the mod's chosen-pad variable leaves the native keyboard sounding
+     * its previously selected Sample source. Notify the original listeners. */
+    FN(0x15636c0,void(*)(void*,int))((char*)properties+0x108,(int)source);
+    music_lighting_request_refresh();
+    return FIELD(properties,0x158,int)==(int)source;
+}
+static int layout_toggle(unsigned mode){
+    void *properties=layout_properties();
     if(!properties||!base)return 0;
+    int current=FIELD(properties,0x88,int),origin=FIELD(properties,0x228,int);
+    unsigned best=(FIELD(properties,0x2f8,unsigned char)&1)&&current>=0&&current<=9&&origin>=0&&origin<16;
     unsigned on=!(best&&FIELD(properties,0x88,int)==(int)mode);
     /* Native observable Property<int>/Property<bool> setters, not raw writes.
      * +0x50 holds the value in each property. Both notify native listeners. */
@@ -148,7 +164,7 @@ void music_lighting_tick(void)
             pthread_mutex_unlock(&mutex);continue;}
         /* A Chop/16 Levels transition needs native RefreshAll, not a resend
          * of original_lights cached under the previous lighting layer. */
-        if(state==layers[i].native_state&&(!enabled||mode!=1||(current==layers[i].previous&&generation==layers[i].generation))){
+        if(state==layers[i].native_state&&current==layers[i].previous&&generation==layers[i].generation){
             pthread_mutex_unlock(&mutex);continue;
         }
         void *queue_owner=FIELD(p,0x40,void*);

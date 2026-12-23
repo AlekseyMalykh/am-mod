@@ -9,6 +9,7 @@ void sample_record_ui_tick(int visible);
 unsigned sample_record_ui_record_tap(void);
 int sample_record_ui_record_tap_set(unsigned);
 int sample_record_ui_sample_open(void); /* Native Sample/Seq entry; a running Arrange take retains ownership. */
+int sample_record_ui_input_source(unsigned synth); /* UI: exclusive Sample input choice; 0 physical, 1 Synth Audio. */
 int sample_record_ui_keys_mode(void);
 void sample_record_ui_arrange_visible(int visible); /* UI owner: hidden Arrange keeps capture, releases controls. */
 void sample_record_ui_arrange(int enabled,unsigned first_track,unsigned track_count);
@@ -39,6 +40,7 @@ int sample_record_ui_pads_requested(void);
 int sample_record_ui_pads_source(void); /* Selected source, independent of its row's enabled state. */
 int sample_record_ui_pad_keys_mode(void);
 unsigned sample_record_ui_midi_mode(void); /* 0 new, 1 overdub, 2 replace, 3 loop overdub */
+void sample_record_ui_midi_overdub(void); /* UI: Record in the open MIDI block. */
 int sample_record_ui_midi_only(void);
 int sample_record_ui_audio_requested(void);
 int sample_record_ui_joint_routes(void);

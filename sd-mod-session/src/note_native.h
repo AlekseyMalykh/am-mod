@@ -17,6 +17,9 @@ void note_native_destroyed(void *component);
 void note_native_observe_root(void *component);
 int note_native_current(char *sample_name,size_t size);
 int note_native_pad_index(unsigned *pad);
+/* UI-owned Arrange performance source, independent of native Sample selection.
+ * -1 restores the native selection; no Program properties are changed. */
+int note_native_performance_source(int pad);
 unsigned note_native_chop_count(void); /* UI owner: selected sample slices, 0 when unavailable. */
 void *note_native_context(void); /* Borrowed CurrentThings, UI Timer only. */
 /* UI owner: 0 unavailable, 1 already Poly, 2 queued by native Play command. */

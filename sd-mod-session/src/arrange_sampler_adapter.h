@@ -16,6 +16,7 @@ struct SamplerOwnedVoice {
     std::uint64_t epoch=0;
     SamplerVoiceToken token{};
     bool releasing=false;
+    std::uint64_t clip=0;
 
     SamplerOwnedVoice() = default;
 
@@ -86,6 +87,7 @@ struct SamplerMultiBackend {
     )=nullptr;
 
     bool (*drained)(void*)=nullptr;
+    bool (*audible)(void*,std::uint64_t clip)=nullptr;
 };
 
 struct ArrangeSamplerAdapter {
@@ -129,6 +131,10 @@ bool arrange_sampler_flush(
     ArrangeSamplerAdapter&,
     unsigned offset
 );
+/* Music owner: retire one logical note (including its release tail) for a
+ * content replacement. Retry keeps ownership; Releasing stays reconciled. */
+bool arrange_sampler_cancel(ArrangeSamplerAdapter&,std::uint64_t id,unsigned offset);
+bool arrange_sampler_gate(ArrangeSamplerAdapter&);
 
 bool arrange_sampler_sink(
     void*,

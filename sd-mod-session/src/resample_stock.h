@@ -4,9 +4,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Process RAM only. Pinned1.3.0.12, call once on the control owner before use.
+/* Process RAM only. Pinned1.3.0.12, install before native main/audio startup.
  * The module remains loaded for the lifetime of the cloned application. */
 int resample_stock_install(uintptr_t base);
+/* Read-only; no installation or code mutation from a Render command. */
+int resample_stock_ready(uintptr_t base);
 /* Last serialized Sample export failure; a static string, never UI-owned. */
 const char *resample_stock_error(void);
 /* Native control/model owner only, AFTER destination confirmation and epoch /

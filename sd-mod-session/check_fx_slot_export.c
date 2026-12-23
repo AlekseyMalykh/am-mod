@@ -140,9 +140,9 @@ extern int mixer_live_profile_read(uint64_t out[9]);
 extern void mixer_fx_fixture_export_clock(
     int,const void*,uint64_t);
 
-extern unsigned mixer_live_out_frames;
-extern const float *mixer_live_out_l;
-extern const float *mixer_live_out_r;
+extern _Thread_local unsigned mixer_live_out_frames;
+extern _Thread_local const float *mixer_live_out_l;
+extern _Thread_local const float *mixer_live_out_r;
 
 static unsigned fx_export_closes;
 static void *fx_export_expected_writer;

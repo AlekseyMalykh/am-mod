@@ -4,6 +4,7 @@
 #include "mixer_sources.h"
 #include "mixer_fx.h"
 #include "input_fx.h"
+#include "external_plugin_runtime.h"
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -132,6 +133,10 @@ extern "C" int mixer_runtime_synth_prepare(void){
 }
 extern "C" void mixer_runtime_ui_tick()
 {
+    if(am_external_tick)am_external_tick();
+    /* A saved external FX must not become a permanent empty Handle while
+     * the worker is still discovering its binary. Prepare after publication. */
+    if(am_external_scan_status&&am_external_scan_status()==1){diag("WAIT_PLUGIN_CATALOG");return;}
     input_fx_ui_tick(mixer_live_native_image());
     /* FX mode Stock: no Mixer session, so the stock Pad routing is never touched. */
     if (music_fx_mode_active && !music_fx_mode_active()) {diag("FX_MODE_STOCK");return;}

@@ -17,6 +17,8 @@ static const char*test_path(const char*);
 #endif
 #include WORKFLOW_SOURCE
 #include "src/music_settings.c"
+static int allow_internal_folders=1;
+int internal_storage_enabled(void){return allow_internal_folders;}
 static uintptr_t guard=0x123456;
 static char test_root[]="/tmp/mpc-workflow-check-XXXXXX";
 static const char*test_path(const char*suffix){static char buffers[16][1024];static unsigned next;char*out=buffers[next++%16];int n=snprintf(out,1024,"%s%s",test_root,suffix);assert(n>=0&&n<1024);return out;}
@@ -389,6 +391,30 @@ put_string(&paths[0],test_path("/MPC-Sample/Samples/User/DeleteMe.wav"));
 button_event(0x09,1);assert(native_delete_requests==1&&access(test_path("/MPC-Sample/Samples/User/DeleteMe.wav"),F_OK)==0);
 button_event(0x09,0);assert(native_delete_requests==1);
 put_string(&paths[0],test_path("/Snare.wav"));button_event(0x09,1);assert(native_delete_requests==1); /* nonUser guard */
+/* Confirmed recursive folders use the same native browser selection in
+ * Sample Select and Load Project. Every directory is test-owned. */
+char old_directory[1024];snprintf(old_directory,sizeof old_directory,"%s",(char*)(uintptr_t)FIELD(browser,0x4a0,uint64_t));
+mkdir(test_path("/Card"),0700);mkdir(test_path("/Card/MPC-Sample"),0700);mkdir(test_path("/Card/MPC-Sample/Samples"),0700);mkdir(test_path("/Card/MPC-Sample/Projects"),0700);
+f=fopen(test_path("/storage-meta/save-path"),"w");assert(f);fprintf(f,"%s\n",test_path("/Card/MPC-Sample"));fclose(f);
+mkdir(test_path("/Card/MPC-Sample/Samples/Kit"),0700);mkdir(test_path("/Card/MPC-Sample/Samples/Kit/Nested"),0700);f=fopen(test_path("/Card/MPC-Sample/Samples/Kit/Nested/data.bin"),"wb");assert(f);fputs("data",f);fclose(f);
+put_string(&paths[0],test_path("/Card/MPC-Sample/Samples/Kit"));FIELD(file_root,0x1388,int)=FILE_SAMPLES;
+button_event(0x09,1);button_event(0x09,0);assert(delete_confirm&&!access(test_path("/Card/MPC-Sample/Samples/Kit/Nested/data.bin"),F_OK));
+uint64_t stale_delete_ticket=workflow_ticket()-1;unsigned char confirm_delete[16]={0};confirm_delete[8]=0x0e;confirm_delete[9]=1;assert(workflow_button(confirm_delete,stale_delete_ticket)&&delete_confirm);
+button_event(0x0c,1);assert(!delete_confirm&&atomic_load(&delete_button_pairs));button_event(0x0c,0);assert(!atomic_load(&delete_button_pairs)&&!access(test_path("/Card/MPC-Sample/Samples/Kit/Nested/data.bin"),F_OK));
+button_event(0x09,1);button_event(0x09,0);assert(delete_confirm);simulate_navigation=1;put_string(&locate_file,test_path("/Card"));
+uint64_t confirm_ticket=workflow_ticket();button_event(0x0e,1);assert(!delete_confirm&&access(test_path("/Card/MPC-Sample/Samples/Kit"),F_OK));confirm_delete[9]=0;assert(workflow_button(confirm_delete,confirm_ticket)&&!atomic_load(&delete_button_pairs));simulate_navigation=0;clear_locate();
+mkdir(test_path("/Card/MPC-Sample/Projects/ProjectFolder"),0700);f=fopen(test_path("/Card/MPC-Sample/Projects/ProjectFolder/notes.txt"),"wb");assert(f);fclose(f);put_string(&paths[0],test_path("/Card/MPC-Sample/Projects/ProjectFolder"));FIELD(file_root,0x1388,int)=FILE_PROJECTS;
+button_event(0x09,1);assert(delete_confirm);button_event(0x0c,1);button_event(0x0c,0);assert(!delete_confirm&&!access(test_path("/Card/MPC-Sample/Projects/ProjectFolder/notes.txt"),F_OK));
+// Card root and boot module cannot become a recursive target.
+put_string(&paths[0],test_path("/Card"));button_event(0x09,1);assert(!delete_confirm);mkdir(test_path("/Card/autorun"),0700);put_string(&paths[0],test_path("/Card/autorun"));button_event(0x09,1);assert(!delete_confirm);
+// Internal permits song-export folders, never Projects or ordinary Samples.
+mkdir(test_path("/Internal"),0700);mkdir(test_path("/Internal/UserContent"),0700);mkdir(test_path("/Internal/UserContent/Samples"),0700);mkdir(test_path("/Internal/UserContent/Samples/User"),0700);mkdir(test_path("/Internal/UserContent/Samples/User/Export"),0700);mkdir(test_path("/Internal/UserContent/Samples/User/Export/Song"),0700);
+FIELD(file_root,0x1388,int)=FILE_SAMPLES;put_string(&paths[0],test_path("/Internal/UserContent/Samples/User/Export/Song"));button_event(0x09,1);assert(delete_confirm);button_event(0x0c,1);button_event(0x0c,0);
+put_string(&paths[0],test_path("/Internal/UserContent/Samples/User"));button_event(0x09,1);assert(!delete_confirm);
+mkdir(test_path("/Internal/UserContent/Projects"),0700);mkdir(test_path("/Internal/UserContent/Projects/Keep"),0700);FIELD(file_root,0x1388,int)=FILE_PROJECTS;put_string(&paths[0],test_path("/Internal/UserContent/Projects/Keep"));button_event(0x09,1);assert(!delete_confirm);
+allow_internal_folders=0;put_string(&paths[0],test_path("/Internal/UserContent/Samples/User/Export/Song"));button_event(0x09,1);assert(!delete_confirm);allow_internal_folders=1;
+f=fopen(test_path("/storage-meta/save-path"),"w");assert(f);fprintf(f,"%s\n",test_path("/MPC-Sample"));fclose(f);put_string(browser+0x4a0,old_directory);FIELD(file_root,0x1388,int)=FILE_SAMPLES;
+puts("PASS folder Erase UI: B1 cancel leaves content, B3 recursively deletes only confirmed selection, stale input and paired release consumed; SD Sample/Project folders within writable sections, root/boot protected; Internal only song exports");
 put_string(&paths[0],test_path("/Kick drum.wav"));
 /* A large library must not search only its first4096 files: the cap applies
  * to stored matching results. A new query restarts a truncated scan. */

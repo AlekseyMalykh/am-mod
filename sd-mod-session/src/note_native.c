@@ -28,6 +28,9 @@ static void give_back_knob_focus(void);
 static int original_note = -1, previous_shift = -1, selection_valid;
 static int selected_tuning;
 static char selected_pad[16], selected_sample[513];
+static int performance_source=-1;
+extern int song_ui_active(void) __attribute__((weak));
+#pragma weak music_lighting_source_select
 static unsigned log_count;
 static uint64_t selection_generation;
 #define FN(off,type) ((type)(base+(off)))
@@ -167,7 +170,8 @@ static void *selection_instrument(unsigned *pad)
     music_lighting_levels_state(&enabled,&mode,&origin);
     int index=(int)FIELD(things,0x5f8,unsigned);
     void *instrument;
-    if(enabled){
+    if(performance_source>=0&&song_ui_active&&song_ui_active()){index=performance_source;instrument=FN(0x286bbe0,void*(*)(void*,int))(program,index);}
+    else if(enabled){
         instrument=FIELD(things,0x668,void*);
         index=instrument?FN(0x286bc20,int(*)(void*,void*))(program,instrument):-1;
     }else instrument=index>=0&&index<128?FN(0x286bbe0,void*(*)(void*,int))(program,index):NULL;
@@ -239,6 +243,15 @@ int note_native_pad_index(unsigned*out){
     unsigned pad=128;selection_instrument(&pad);
     if(pad>=128)return 0;
     *out=pad;return 1;
+}
+int note_native_performance_source(int pad){
+ if(pad< -1||pad>=128)return 0;
+ if(pad>=0){void*t=note_native_context();void*p=t?FIELD(t,0xb8,void*):NULL;
+  void*i=p?FN(0x286bbe0,void*(*)(void*,int))(p,pad):NULL;
+  if(!i||!FIELD(i,0x22e8,void*))return 0;
+  if(!music_lighting_source_select||!music_lighting_source_select((unsigned)pad))return 0;
+ }
+ performance_source=pad;selection_generation=UINT64_MAX;return 1;
 }
 unsigned note_native_chop_count(void){
  unsigned pad=128;void *instrument=selection_instrument(&pad);

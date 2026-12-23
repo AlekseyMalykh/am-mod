@@ -103,7 +103,7 @@ void am_dsp_profile_failure(void)
 }
 
 /* One live writer; immutable keys, bounded table, coherent per-row snapshots.
- * Key: encoded bus [40..], slot [36..39], kind [32..35], effect ID [0..31]. */
+ * Key: encoded bus [40..], slot [36..39], bypass [35], kind [32..34], effect ID [0..31]. */
 _Static_assert(ATOMIC_LLONG_LOCK_FREE==2,"FX profiling requires lock-free 64-bit counters");
 struct fx_profile_row {
     _Atomic uint64_t seq,key,calls,frames,silent_calls,ns,silent_ns,max_ns;
@@ -125,7 +125,8 @@ uint64_t am_fx_profile_begin(const float*pcm,size_t frames,unsigned*silent)
 }
 void am_fx_profile_end(unsigned slot,unsigned kind,uint32_t id,size_t frames,unsigned silent,uint64_t start)
 {
-    if(!dsp_local.active||!dsp_local.fx_sample||!dsp_local.fx_bus||!start||slot>=5||kind>3)return;
+    unsigned base_kind=kind&~AM_FX_PROFILE_BYPASS;
+    if(!dsp_local.active||!dsp_local.fx_sample||!dsp_local.fx_bus||!start||slot>=5||!base_kind||base_kind>FX_STAGE_EXTERNAL)return;
     uint64_t end=render_now_ns();if(!end||end<start)return;
     uint64_t ns=end-start,key=((uint64_t)dsp_local.fx_bus<<40)|((uint64_t)slot<<36)|((uint64_t)kind<<32)|id;
     unsigned index=(unsigned)((key^(key>>32)^(key>>16))*UINT64_C(2654435761))&(AM_FX_PROFILE_SLOTS-1);

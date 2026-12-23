@@ -1,24 +1,27 @@
 #include "chords.h"
+#include "music_settings.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <stdio.h>
 #include "pad_palette.h"
 static pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
 static struct chord_config state;
 /* Physical ownership survives close/reopen until the matching key-up. */
 static unsigned owned_params;
 static _Atomic unsigned active;
+extern void workflow_performance_cancel(unsigned) __attribute__((weak));
 static _Atomic uint64_t generation;
 static const unsigned masks[8]={0xab5,0x5ad,0x6ad,0x5ab,0xad5,0x6b5,0x56b,0xfff};
 static int clamp(int x,int lo,int hi){return x<lo?lo:x>hi?hi:x;}
 static void changed(void){atomic_fetch_add(&generation,1);}
-void chords_open(void){pthread_mutex_lock(&mutex);state.enabled=1;state.latch=1;state.types=1;
- /* Every entry starts with the arpeggiator Off; when turned on it runs at
-  * 1/4 over one octave. */
- state.arp=ARP_OFF;state.arp_rate=0;state.arp_range=1;state.repeat=0;
+void chords_open(void){pthread_mutex_lock(&mutex);state.enabled=1;state.latch=1;state.types=16;
+ /* Retain the selected pattern; NOTE REPEAT is the performance gate. */
+ if(!state.arp_range)state.arp_range=1;
+ state.repeat=0;
  state.extensions=state.held_params=state.held_roots=0;state.octave=state.inversion=0;state.last_root=0;
  atomic_store(&active,1);changed();pthread_mutex_unlock(&mutex);}
-void chords_close(void){pthread_mutex_lock(&mutex);if(state.enabled){state.enabled=0;atomic_store(&active,0);changed();}pthread_mutex_unlock(&mutex);}
+void chords_close(void){pthread_mutex_lock(&mutex);if(state.enabled){state.enabled=0;state.repeat=0;if(workflow_performance_cancel)workflow_performance_cancel(0);music_set_performance(0,2,0);atomic_store(&active,0);changed();}pthread_mutex_unlock(&mutex);}
 int chords_active(void){return atomic_load(&active)!=0;}
 uint64_t chords_generation(void){return atomic_load(&generation);}
 void chords_get(struct chord_config*out){pthread_mutex_lock(&mutex);*out=state;pthread_mutex_unlock(&mutex);}
@@ -32,15 +35,15 @@ void chords_context(int root,int tonic,int scale,int semi,int valid){
 void chords_set(int field,int value){pthread_mutex_lock(&mutex);
  if(field==CHORD_OCTAVE)state.octave=clamp(value,-2,2);
  else if(field==CHORD_INVERSION)state.inversion=clamp(value,-3,3);
- else if(field==CHORD_ARP)state.arp=clamp(value,0,ARP_PATTERNS-1);
+ else if(field==CHORD_ARP){state.arp=clamp(value,0,ARP_PATTERNS-1);music_set_performance(0,0,state.arp!=0);if(state.arp)music_set_performance(0,1,state.arp);}
  else if(field==CHORD_ARP_RATE)state.arp_rate=clamp(value,0,ARP_RATES-1);
  else if(field==CHORD_ARP_RANGE)state.arp_range=clamp(value,1,2);
  else if(field==CHORD_REPEAT)state.repeat=!!value;
  else if(field==CHORD_REPEAT_RATE)state.repeat_rate=clamp(value,0,ARP_RATES-1);
- else if(field==CHORD_LATCH){state.latch=!!value;if(!state.latch){state.types=(state.held_params>>12)&15;state.extensions=(state.held_params>>8)&15;}}
+ else if(field==CHORD_LATCH){state.latch=!!value;}
  changed();pthread_mutex_unlock(&mutex);
 }
-void chords_reset(void){pthread_mutex_lock(&mutex);state.types=1;state.extensions=0;state.octave=state.inversion=0;changed();pthread_mutex_unlock(&mutex);}
+void chords_reset(void){pthread_mutex_lock(&mutex);state.types=16;state.extensions=0;state.octave=state.inversion=0;changed();pthread_mutex_unlock(&mutex);}
 int chords_parameter(unsigned pad,int down){
  if(pad<8||pad>=16)return 0;
  unsigned bit=1u<<pad;pthread_mutex_lock(&mutex);
@@ -53,7 +56,7 @@ int chords_parameter(unsigned pad,int down){
    owned_params|=bit;
   }
  }else {state.held_params&=~bit;owned_params&=~bit;}
- if(!state.latch){state.types=(state.held_params>>12)&15;state.extensions=(state.held_params>>8)&15;}
+ if(!state.latch){unsigned types=(state.held_params>>12)&15;state.types=types?types:16;state.extensions=(state.held_params>>8)&15;}
  changed();pthread_mutex_unlock(&mutex);return 1;
 }
 void chords_roots(unsigned held,int last){pthread_mutex_lock(&mutex);state.held_roots=held&255;if(last>=0&&last<8)state.last_root=last;changed();pthread_mutex_unlock(&mutex);}
@@ -64,14 +67,26 @@ int chords_degree(int scale,unsigned degree){
  for(int i=0;i<12;++i)if(mask&(1u<<i)){if(!target--)return (int)octave*12+i;}
  return 0;
 }
-int chords_quality(unsigned types){if((types&3)==3)return 4;for(int i=3;i>=0;--i)if(types&(1u<<i))return i;return 5;}
-const char*chords_quality_name(unsigned types){static const char*names[]={"Maj","Min","Dim","Aug","Sus4","Single"};return names[chords_quality(types)];}
+int chords_quality(unsigned types){if(types&16)return 6;if((types&3)==3)return 4;for(int i=3;i>=0;--i)if(types&(1u<<i))return i;return 6;}
+const char*chords_quality_name(unsigned types){static const char*names[]={"Maj","Min","Dim","Aug","Sus4","Single","Scale"};return names[chords_quality(types)];}
+int chords_degree_name(const struct chord_config*c,unsigned root,char*out,size_t size){
+ if(!c||!out||!size||root>=8||c->tonic<0||c->tonic>11)return 0;
+ int quality=chords_quality(c->types);
+ if(quality==6){quality=0;if(c->scale!=7){int base=chords_degree(c->scale,root),third=(chords_degree(c->scale,root+2)-base)%12,fifth=(chords_degree(c->scale,root+4)-base)%12;
+  quality=third==3?(fifth==6?2:1):fifth==8?3:0;}}
+ static const char*const suffix[]={"","m","dim","aug","sus4","",""};
+ int n=snprintf(out,size,"%s%s",music_note_names[(c->tonic+chords_degree(c->scale,root))%12],suffix[quality]);
+ return n>=0&&(size_t)n<size;
+}
 static void sort(int *p,int n){for(int i=1;i<n;++i){int v=p[i],j=i;while(j&&p[j-1]>v){p[j]=p[j-1];--j;}p[j]=v;}}
 int chords_make(const struct chord_config*c,unsigned root,int out[CHORD_NOTES]){
  if(!c||!c->valid||root>=8)return 0;
  int quality=chords_quality(c->types),interval[CHORD_NOTES]={0},n=1;
  if(quality==5&&c->extensions)quality=0;
- if(quality!=5){static const int thirds[]={4,3,3,4,5},fifths[]={7,7,6,8,7};interval[n++]=thirds[quality];interval[n++]=fifths[quality];}
+ if(quality==6&&c->scale==7){interval[n++]=4;interval[n++]=7;
+ }else if(quality==6){int scale=c->scale;int origin=chords_degree(scale,root);
+  interval[n++]=chords_degree(scale,root+2)-origin;interval[n++]=chords_degree(scale,root+4)-origin;
+ }else if(quality!=5){static const int thirds[]={4,3,3,4,5},fifths[]={7,7,6,8,7};interval[n++]=thirds[quality];interval[n++]=fifths[quality];}
  static const int extensions[]={9,10,11,14};for(int i=0;i<4;++i)if(c->extensions&(1u<<i))interval[n++]=extensions[i];
  sort(interval,n);
  for(int i=0;i<c->inversion;++i){interval[0]+=12;sort(interval,n);}
@@ -107,8 +122,8 @@ int chords_light(unsigned pad,uint64_t*out){
  uint32_t bits;memcpy(&bits,&strength,4);*out=((uint64_t)bits<<32)|colour;return 1;
 }
 const char *const chords_arp_names[ARP_PATTERNS]={"Off","Up","Down","Up-Down","Up-Down+","Random","As Played","Chord"};
-const char *const chords_arp_rate_names[ARP_RATES]={"1/4","1/8","1/8T","1/16","1/16T","1/32"};
-const unsigned chords_arp_rate_ticks[ARP_RATES]={960,480,320,240,160,120};
+const char *const chords_arp_rate_names[ARP_RATES]={"1/4","1/8","1/8T","1/16","1/16T","1/32","1/32T"};
+const unsigned chords_arp_rate_ticks[ARP_RATES]={960,480,320,240,160,120,80};
 int chords_arp_step(int pattern,int range,const int*notes,int n,unsigned*step,unsigned*seed,int out[CHORD_NOTES*2]){
  if(!notes||n<=0||n>CHORD_NOTES*2||pattern<=ARP_OFF||pattern>=ARP_PATTERNS||!step)return 0;
  range=range==2?2:1;

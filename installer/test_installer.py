@@ -149,6 +149,21 @@ class InstallerTest(unittest.TestCase):
         for name, data in boot.items():
             self.assertEqual((self.card / name).read_bytes(), data)
 
+    def test_rc_installs_to_versioned_module_and_retains_rollback(self):
+        self.sampleboot_card()
+        old = self.card / "autorun/mods/AM-Mod-r33c-arrange-audio4_1.4"
+        old.mkdir(parents=True)
+        (old / "sentinel").write_bytes(b"rollback")
+        sh = b"#!/bin/sh\n# revision=r34-rc1_1.4\n# sd-filesystems=exfat,vfat\n# BOOTLOADER_START_CLEAN_STOCK\n"
+        pkg = m.Package(make_package({"autorun/sampleboot.inplace": b"",
+                                     "autorun/sampleboot.txt": b"Am MOD r34 RC1 FW 1.4\n"}, sh=sh), "am-mod-r34-rc1.zip")
+        self.assertEqual(m.sampleboot_destination(pkg), "autorun/mods/AM-Mod-r34-rc1_1.4")
+        info = m.install(pkg, self.card_obj(), self.log.append)
+        self.assertEqual(info["mode"], "sampleboot")
+        self.assertTrue((self.card / "autorun/mods/AM-Mod-r34-rc1_1.4/autorun.sh").is_file())
+        self.assertEqual((old / "sentinel").read_bytes(), b"rollback")
+        self.assertEqual((self.card / "MPC-Sample/Projects/song.xpj").read_text(), "mine")
+
     def test_package_release_notes_available_offline(self):
         package = m.Package(make_package({"README.md": b"English notes",
                                          "README.ru.md": "Русские заметки".encode()}), "release.zip")

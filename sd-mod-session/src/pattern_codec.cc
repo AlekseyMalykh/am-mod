@@ -19,6 +19,7 @@ struct Reader {
 std::uint32_t checksum(const std::string&s){std::uint32_t h=2166136261u;for(unsigned char c:s)h=(h^c)*16777619u;return h;}
 }
 std::string library_encode(const Library&library){
+    if(library.entries.size()>library_limit)throw std::runtime_error("Project pattern count exceeds archive capacity");
     bool v5=false,v4=false,v2=false,v3=false;for(const auto&entry:library.entries){if(entry.recorded)v5=true;if(entry.keep||!entry.setup.empty())v4=true;if(entry.colour)v3=true;if(entry.link>=0)v2=true;else for(unsigned char mask:entry.mask)if(mask)v2=true;}if(v5)v4=true;if(v4)v3=true;if(v3)v2=true;
     Writer w;w.number(library.next,8);w.number(library.revision,8);w.number(library.entries.size(),1);
     for(const auto&entry:library.entries){const auto&p=entry.pattern;

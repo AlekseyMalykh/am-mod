@@ -49,6 +49,7 @@ private:
  enum : unsigned {Free,Queued,Sounding};
  struct Voice {
   std::uint64_t generation=0;
+  std::uint64_t clip=0;
   am_synth_handle handle{};
   unsigned state=Free,binding=0,off_queued=0;
  };

@@ -5,17 +5,20 @@
  * pattern library once per pattern revision. */
 #include <fcntl.h>
 #include <stdlib.h>
+#include "arrange_audio_asset.h"
 #define ARRANGE_WAVE_BUCKETS 256
 #define ARRANGE_WAVE_SLOTS 24
-#define ARRANGE_WAVE_DIR "/data/TempProjects/Temp-Project_[ProjectData]"
-struct arrange_wave {char asset[128];_Atomic unsigned state;uint64_t used;unsigned char peak[ARRANGE_WAVE_BUCKETS];}; /* state 0 free, 1 reading, 2 ready, 3 failed */
+#define ARRANGE_WAVE_DIR AM_ARRANGE_AUDIO_DIRECTORY
+struct arrange_wave {char asset[128];_Atomic unsigned state;uint64_t used,epoch;unsigned char peak[ARRANGE_WAVE_BUCKETS];}; /* state 0 free, 1 reading, 2 ready, 3 failed */
 static struct arrange_wave arrange_waves[ARRANGE_WAVE_SLOTS];
 static _Atomic unsigned arrange_wave_dirty;
 static unsigned arrange_le(const unsigned char*p,unsigned n){unsigned v=0;for(unsigned i=0;i<n;++i)v|=(unsigned)p[i]<<(8*i);return v;}
 static void*arrange_wave_worker(void*arg){
-    struct arrange_wave*w=arg;char path[300];unsigned state=3;
-    snprintf(path,sizeof path,"%s/%s",ARRANGE_WAVE_DIR,w->asset);
-    int fd=open(path,O_RDONLY|O_CLOEXEC);
+    struct arrange_wave*w=arg;char path[1600];unsigned state=3;
+    int found=1;
+    if(am_arrange_audio_resolve)found=am_arrange_audio_resolve(ARRANGE_WAVE_DIR,w->asset,path,sizeof path);
+    else {int n=snprintf(path,sizeof path,"%s/%s",ARRANGE_WAVE_DIR,w->asset);if(n<0||(unsigned)n>=sizeof path)found=-1;}
+    int fd=found==1?open(path,O_RDONLY|O_CLOEXEC):-1;
     if(fd>=0){unsigned char h[12];unsigned format=0,channels=0,bits=0;off_t data=0;uint64_t bytes=0;
         if(pread(fd,h,12,0)==12&&!memcmp(h,"RIFF",4)&&!memcmp(h+8,"WAVE",4)){off_t at=12;
             for(int guard=0;guard<32;++guard){unsigned char c[24];if(pread(fd,c,8,at)!=8)break;unsigned size=arrange_le(c+4,4);
@@ -47,13 +50,13 @@ extern int pt_arr_clip_asset(uint64_t id,char*out,size_t size) __attribute__((we
 /* NULL until the peaks are ready (a read starts the first time a clip is drawn). */
 static const unsigned char*arrange_wave_for(uint64_t clip){
     char asset[128];if(!pt_arr_clip_asset||!pt_arr_clip_asset(clip,asset,sizeof asset)||!asset[0])return NULL;
-    static uint64_t tick;struct arrange_wave*free_slot=NULL;++tick;
+    uint64_t epoch=pt_epoch();static uint64_t tick;struct arrange_wave*free_slot=NULL;++tick;
     for(unsigned i=0;i<ARRANGE_WAVE_SLOTS;++i){struct arrange_wave*w=arrange_waves+i;unsigned s=atomic_load(&w->state);
-        if(s&&!strcmp(w->asset,asset)){w->used=tick;return s==2?w->peak:NULL;}
+        if(s&&w->epoch==epoch&&!strcmp(w->asset,asset)){w->used=tick;return s==2?w->peak:NULL;}
         if(s==1)continue;
         if(!free_slot||(!s&&atomic_load(&free_slot->state))||(s&&atomic_load(&free_slot->state)&&w->used<free_slot->used))free_slot=w;}
     if(!free_slot)return NULL;
-    snprintf(free_slot->asset,sizeof free_slot->asset,"%s",asset);free_slot->used=tick;atomic_store(&free_slot->state,1);
+    snprintf(free_slot->asset,sizeof free_slot->asset,"%s",asset);free_slot->used=tick;free_slot->epoch=epoch;atomic_store(&free_slot->state,1);
     pthread_t thread;pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
     if(pthread_create(&thread,&attr,arrange_wave_worker,free_slot))atomic_store(&free_slot->state,3);
     pthread_attr_destroy(&attr);return NULL;
@@ -62,9 +65,12 @@ static void arrange_draw_wave(void*g,const struct pt_arr_clip*c,int x,int end,in
     const unsigned char*peak=arrange_wave_for(c->id);if(!peak||c->audio_ticks<=0||bh<6)return;
     int x0=arrange_x(c->start),x1=arrange_x(c->start+c->length);if(x1<=x0)return;
     int mid=y+bh/2,half=bh/2-2;if(half<1)return;
+    struct pt_audio_edit edit={0};int edited=pt_arr_audio_parameters&&pt_arr_audio_parameters(c->id,&edit)&&edit.end&&edit.span>0;
     uint32_t ink=0xff000000u|(((rgb>>16&255)*3/4+64)<<16)|(((rgb>>8&255)*3/4+64)<<8)|((rgb&255)*3/4+64);colour(g,ink);
     for(int px=x;px<end;++px){int64_t t=c->offset+(int64_t)(px-x0)*c->length/(x1-x0);if(t<0||t>=c->audio_ticks)continue;
-        unsigned b=(unsigned)(t*ARRANGE_WAVE_BUCKETS/c->audio_ticks);int a=peak[b<ARRANGE_WAVE_BUCKETS?b:ARRANGE_WAVE_BUCKETS-1]*half/255;if(a<1)a=1;rect(g,px,mid-a,1,2*a);}
+        unsigned b=(unsigned)(t*ARRANGE_WAVE_BUCKETS/c->audio_ticks);
+        if(edited&&c->audio_frames){uint64_t source=(uint64_t)((__int128)t*(edit.end-edit.first)/edit.span);source=edit.reverse?edit.end-1-source:edit.first+source;b=(unsigned)(source*ARRANGE_WAVE_BUCKETS/c->audio_frames);}
+        int a=peak[b<ARRANGE_WAVE_BUCKETS?b:ARRANGE_WAVE_BUCKETS-1]*half/255;if(a<1)a=1;rect(g,px,mid-a,1,2*a);}
 }
 /* Synth thumbnails use decoded pitch/gate; pad parts retain their pad rows.
  * Include project generation and binding mode in cache identity. */

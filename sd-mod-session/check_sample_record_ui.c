@@ -1,4 +1,5 @@
 #include "src/sample_record_ui.h"
+#include "src/sample_record_repeat_gate.h"
 #include "src/record_count_in.h"
 static uint64_t test_count_now=1000;
 uint64_t record_count_in_now_ms(void){return test_count_now;}
@@ -9,7 +10,10 @@ uint64_t record_count_in_now_ms(void){return test_count_now;}
 #include <string.h>
 #include <math.h>
 static struct mixer_project model;
-static unsigned monitor_mode;
+static unsigned monitor_mode,repeat_held_test,repeat_labels;
+int music_ui_repeat_held(void){return repeat_held_test!=0;}
+unsigned music_ui_repeat_ticks(void){return 240;}
+
 int rear_native_monitor(void){return (int)monitor_mode;}
 int rear_native_monitor_set(unsigned mode){if(mode>2)return 0;monitor_mode=mode;return 1;}
 static unsigned synth_record_mode;
@@ -53,7 +57,7 @@ uint32_t music_user_rgb(unsigned raw){(void)raw;return 0xff0000;}
 int music_pad_colour(unsigned pad){(void)pad;return 0;}
 int music_pad_lighting_mode(void){return 0;}
 static void r(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==68){if(x==161)++choice_left;if(x==299)++choice_right;}(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);if(h==3&&colour==0xff1fd8a0u)++meters;if(colour==0xff00c8ffu)++blue;if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,colour);}
-static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strcmp(s,"To Seq");recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
+static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);repeat_labels+=!strcmp(s,"1/8")||!strcmp(s,"1/16")||!strcmp(s,"1/32");replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strcmp(s,"To Seq");recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
 static void button(unsigned code){assert(sample_record_ui_button(code,1));assert(sample_record_ui_button(code,0));}
 static void shifted(unsigned code){assert(sample_record_ui_button_at(code,1,1));assert(sample_record_ui_button_at(code,0,1));}
 /* Navigate by the visible label rather than a stale menu row number. */
@@ -162,5 +166,15 @@ int main(int argc,char**argv){
  button(0x6f);sample_record_ui_control(0x64,127,0);sample_record_ui_control(0x64,127,0);button(0x6f);assert(monitor_mode==0);
  sample_record_ui_paint(&choice_painter);
  puts("PASS Arrange monitor setting: real Settings navigation and staged DATA editing select Off/Auto/On without changing audio routes");
+ sample_record_ui_arrange(0,0,0);sample_record_ui_tick(1);assert(sample_record_ui_active()&&!sample_record_ui_arranging());
+ unsigned repeat_pair=0;assert(am_sample_record_repeat_gate(&repeat_pair,0x0b,1,1)&&repeat_pair);
+ assert(am_sample_record_repeat_gate(&repeat_pair,0x0b,1,0)&&am_sample_record_repeat_gate(&repeat_pair,0x0b,0,0)&&!repeat_pair);
+ assert(!am_sample_record_repeat_gate(&repeat_pair,0x0b,1,0)&&!am_sample_record_repeat_gate(&repeat_pair,0x0b,0,1));
+ assert(sample_record_ui_owns(2,0x0b)&&sample_record_ui_button_at(0x0b,1,0));sample_record_ui_tick(1);
+ assert(sample_record_ui_button_at(0x0b,0,0)&&sample_record_ui_active());
+ repeat_held_test=1;repeat_labels=0;sample_record_ui_paint(&painter);assert(repeat_labels==3);
+ repeat_held_test=0;repeat_labels=0;sample_record_ui_paint(&painter);assert(!repeat_labels);
+ puts("PASS recorder Repeat toolbar: host hold paints 1/8, 1/16 and 1/32 on the custom Sample Record screen; release removes it");
+ puts("PASS Sample Record Note Repeat paired hold: Sample capture UI retains ownership and never forwards to stock screen");
  puts("PASS Sample/Arrange routing: shared Mixer outputs, Dry/Source FX/Track FX, per-source Auto/manual pads, occupied and Arrange-reference exclusion, manual reservations before Auto, shared-pad sum, cross-lane conflict refusal, frozen routes during capture, deliberate Auto arm; bounded painter");return 0;
 }

@@ -17,13 +17,18 @@ int main(void){
  assert(music_set_usb_audio(1)&&music_usb_audio()==1);
  assert(music_lighting_preferences_open(dir)&&music_usb_audio()==1);
  assert(music_set_usb_audio(0));
- assert(music_lighting_preferences_open(dir)&&!music_usb_audio()&&music_mpc_mix());
- /* Each profile is one atomic preference: USB18 excludes Mix; Stereo enables it.
-  * The independent Off switch retains plain stereo across reopen. */
+ assert(music_lighting_preferences_open(dir)&&!music_usb_audio()&&!music_mpc_mix());
+ /* Each profile is one atomic preference: USB18 excludes Mix. Selecting
+  * Stereo preserves Mix Off, including after USB18 and across reopen. */
  assert(music_set_mpc_mix(0)&&!music_mpc_mix()&&!music_usb_audio());
  assert(music_lighting_preferences_open(dir)&&!music_mpc_mix()&&!music_usb_audio());
  assert(music_set_usb_audio(1)&&music_usb_audio()&&!music_mpc_mix());
+ assert(music_set_mpc_mix(0)&&music_usb_audio()&&!music_mpc_mix());
+ assert(music_lighting_preferences_open(dir)&&music_usb_audio()&&!music_mpc_mix());
+ assert(music_set_usb_audio(0)&&!music_usb_audio()&&!music_mpc_mix());
+ assert(music_lighting_preferences_open(dir)&&!music_usb_audio()&&!music_mpc_mix());
  assert(music_set_mpc_mix(1)&&music_mpc_mix()&&!music_usb_audio());
+ assert(music_set_usb_audio(0)&&music_mpc_mix()&&!music_usb_audio());
  assert(!music_set_mpc_mix(2)&&!music_set_usb_audio(2));
  assert(music_lighting_preferences_open(dir)&&music_mpc_mix()&&!music_usb_audio());
  music_reset();assert(music_set_pad_colour(0,13)&&music_set_sequence_colour(3,5));
@@ -188,14 +193,17 @@ int main(void){
  {char fxclean[512];snprintf(fxclean,sizeof(fxclean),"%s/.am-mod-fx-view",dir);unlink(fxclean);}
  {char tclean[512];snprintf(tclean,sizeof(tclean),"%s/.am-mod-text-input",dir);unlink(tclean);}
  {char uclean[512];snprintf(uclean,sizeof(uclean),"%s/.am-mod-connectivity",dir);assert(!unlink(uclean));}
- {const char *extra[]={".am-mod-colour-roles",".am-mod-piano-roll",".am-mod-play-cursor",".am-mod-step-preview"};
-  for(unsigned i=0;i<4;++i){char clean[512];snprintf(clean,sizeof(clean),"%s/%s",dir,extra[i]);unlink(clean);}}
+ {const char *extra[]={".am-mod-colour-roles",".am-mod-piano-roll",".am-mod-play-cursor",".am-mod-step-preview",".am-mod-fader-curve",".am-mod-levels-k1"};
+  for(unsigned i=0;i<sizeof(extra)/sizeof(extra[0]);++i){char clean[512];snprintf(clean,sizeof(clean),"%s/%s",dir,extra[i]);unlink(clean);}}
  assert(!unlink(palette_path)&&!unlink(sentinel)&&!unlink(path)&&!rmdir(dir));
  assert(!music_palette_set_rgb(0,0)&&music_palette_rgb(0)==music_palette_default_rgb(0));
  assert(!music_set_pad_lighting_mode(MUSIC_LIGHTING_MOD)&&music_pad_lighting_mode()==MUSIC_LIGHTING_STANDARD);
  int saved_link=music_pad_link_lighting(),saved_group=music_mute_group_lighting();
  assert(!music_set_pad_link_lighting(MUSIC_LINK_OFF)&&!music_set_mute_group_lighting(0));
  assert(music_pad_link_lighting()==saved_link&&music_mute_group_lighting()==saved_group);
+ unsigned saved_usb=music_usb_audio(),saved_mix=music_mpc_mix();
+ assert(!music_set_usb_audio(!saved_usb)&&!music_set_mpc_mix(!saved_mix));
+ assert(music_usb_audio()==saved_usb&&music_mpc_mix()==saved_mix);
 
  puts("PASS global lighting persistence, reset/project independence, legacy colour preservation, unchanged pitch/transpose, malformed/symlink handling and failed-save rollback");return 0;
 }

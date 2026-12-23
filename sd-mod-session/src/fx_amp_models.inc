@@ -30,6 +30,7 @@ int fx_amp_model_apply(struct fx_stage*s,unsigned index)
 }
 float fx_catalog_parameter_default(const struct fx_stage*s,unsigned index)
 {
+    if(s&&s->kind==FX_STAGE_EXTERNAL)return am_external_parameter_default?am_external_parameter_default(s->external_state,index):0;
     const struct fx_catalog_entry*e=s?fx_catalog_find(s->native_id):NULL;
     if(!e||index>=e->count)return 0;
     if(s->native_id==0x61464153u&&index<11)return amp_voices[fx_amp_model_index(s)].p[index];
@@ -39,6 +40,7 @@ float fx_catalog_parameter_default(const struct fx_stage*s,unsigned index)
 float fx_catalog_parameter_value(const struct fx_stage*s,unsigned index)
 {
     if(!s)return 0;
-    if(index==FX_CONTROL_AMP_MODEL)return fx_amp_model_index(s)/(float)(fx_amp_model_count()-1);
+    if(s->kind==FX_STAGE_EXTERNAL)return am_external_stage_value?am_external_stage_value(s->external_state,index):0;
+    if(index==FX_CONTROL_AMP_MODEL&&s->native_id==0x61464153u)return fx_amp_model_index(s)/(float)(fx_amp_model_count()-1);
     return index<FX_CHAIN_PARAMETERS?s->parameter[index]:0;
 }

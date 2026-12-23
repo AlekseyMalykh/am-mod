@@ -126,7 +126,7 @@ static void invalid_payloads(void)
     saved=project;
     for(size_t cut=0;cut<n;++cut){assert(mixer_decode(encoded,cut,&project)!=MIXER_OK);assert(!memcmp(&project,&saved,sizeof(project)));}
     memcpy(damaged,encoded,n+1);damaged[20]='z';assert(mixer_decode(damaged,n,&project)==MIXER_CORRUPT);
-    memcpy(damaged,encoded,n+1);set_byte(damaged,0,6);repair_crc(damaged,n); /* v5 stores independent sources */
+    memcpy(damaged,encoded,n+1);set_byte(damaged,0,8);repair_crc(damaged,n); /* v7 adds stable external instrument bindings */
     assert(mixer_decode(damaged,n,&project)==MIXER_UNSUPPORTED&&!memcmp(&project,&saved,sizeof(project)));
     memcpy(damaged,encoded,n+1);set_byte(damaged,2,1);repair_crc(damaged,n);
     assert(mixer_decode(damaged,n,&project)==MIXER_UNSUPPORTED);

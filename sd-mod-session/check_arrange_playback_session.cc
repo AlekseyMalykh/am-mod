@@ -35,7 +35,34 @@ static bool process(ArrangePlaybackSession&s,Backend&b,std::uint64_t epoch=1,boo
  am_arrange_timeline_span span;music_thread=true;bool result=s.process(epoch,rate,frames,admitted,backend(),&b,span);music_thread=false;return result;
 }
 static PlaybackSessionSnapshot read(ArrangePlaybackSession&s){PlaybackSessionSnapshot v;assert(s.read(v));return v;}
+static std::unique_ptr<ArrangePlaybackPlan>contents(unsigned revision,bool remove=false,int length=3840,bool reindexed=false){
+ PreparedArrangement p;p.project_epoch=1;p.arrangement_revision=revision;p.library_revision=revision;p.length=length;
+ InstrumentTarget target;target.program_key="fixture";target.pad=3;target.source_note=3;p.targets.push_back(target);
+ for(std::int64_t tick:{0,960,1920,2880}){
+  if(remove&&tick==0)continue;
+  ScheduledNote n;n.track=1;n.clip=1;n.pattern=reindexed?42:1;n.event=(reindexed?100:1)+(unsigned)(tick/960);n.native.time=tick;n.native.type=3;
+  float v=.8f;std::memcpy(n.native.data,&v,4);std::int64_t gate=960;std::memcpy(n.native.data+24,&gate,8);
+  n.native.data[32]=3;n.native.data[34]=100;p.notes.push_back(n);
+ }
+ am_arrange_tempo_point tempo[]={{0,120,AM_TEMPO_STEP}};
+ std::unique_ptr<ArrangePlaybackPlan>out;assert(prepare_arrange_playback(p,tempo,1,revision,0,length,0,44100,1,out));return out;
+}
 int main(){
+ {
+  ArrangePlaybackSession live;Backend b;auto p=contents(1);assert(live.start(p,32,32,32));assert(process(live,b));
+  auto before=read(live);assert(b.ons==1&&b.live==1);
+  p=contents(2,false,7680,true);auto ticket=live.replace(p);assert(ticket&&!p);assert(process(live,b));
+  auto after=read(live);assert(after.receipt==2&&after.ticket==ticket&&after.frame==before.frame+128&&after.tick>before.tick&&b.ons==1&&!b.kills&&!b.offs&&b.live==1);
+  live.collect();p=contents(3,true,7680);ticket=live.replace(p);assert(ticket);b.retry=true;
+  before=read(live);assert(process(live,b));assert(read(live).receipt==2&&read(live).frame==before.frame+128&&b.live==1);
+  b.retry=false;assert(process(live,b));assert(read(live).receipt==3&&!b.live&&b.ons==1);live.collect();
+  p=contents(4,false,7680);assert(live.replace(p));assert(process(live,b));assert(!b.live&&b.ons==1); // no duplicate/chase of an old onset
+  for(unsigned i=0;i<200;++i)assert(process(live,b));
+  assert(b.ons>=2); // next new onset is audible
+  live.collect();p=contents(5);assert(live.replace(p));auto stop=live.stop();assert(!process(live,b));
+  assert(read(live).stopped==stop&&live.quiescent()&&!b.live);live.collect();
+  puts("PASS live content replacement: current gate retained across shared-pattern clone/event renumbering, end grows, deleted voice cancelled with retry, Undo has no duplicate past onset, future events sound, frame/clock continuous, Stop wins, zero RT allocation/free");
+ }
  ArrangePlaybackSession s;Backend b;
  for(unsigned run=0;run<6;++run){
   auto p=plan();auto start=s.start(p,32,32,32);assert(start&&!p);assert(process(s,b)&&b.offset==0);

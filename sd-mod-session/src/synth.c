@@ -2,6 +2,10 @@
 #include <stdint.h>
 #include <time.h>
 #include "synth.h"
+#include "external_plugin_runtime.h"
+extern uint64_t am_synth_track_slot_id(unsigned) __attribute__((weak));
+extern int am_synth_slot_sleeping(unsigned) __attribute__((weak));
+extern void am_synth_slot_quiet(unsigned,unsigned,int) __attribute__((weak));
 static int legacy_instance(void);
 #ifdef MPC_MULTI_INPUT_STAGE1
 extern unsigned music_fx_mode_active(void);
@@ -16,6 +20,7 @@ extern int rear_native_use_synth(void) __attribute__((weak));
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <stdlib.h>
 #if ATOMIC_INT_LOCK_FREE != 2
 #error Synth scope requires lock-free 32-bit atomics
 #endif
@@ -26,6 +31,7 @@ enum { ENV_OFF, ENV_ATTACK, ENV_DECAY, ENV_SUSTAIN, ENV_RELEASE };
 struct voice { unsigned note,env,fst;float phase[4],phase2[4],subph,fl,inc,ginc,level,velocity,lp[2],svf_low[2],svf_band[2];unsigned long age;
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  struct am_synth_handle owner;
+ uint64_t arrange_clip;
 #endif
 };
 /* Trial: UI, MIDI and native music worker can produce concurrently. The
@@ -33,16 +39,16 @@ struct voice { unsigned note,env,fst;float phase[4],phase2[4],subph,fl,inc,ginc,
 #define QUEUE 64u
 struct synth_command {unsigned value;
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
- unsigned epoch;uint64_t owner;
+ unsigned epoch;uint64_t owner,arrange_clip;
 #endif
 };
 struct synth_queue_slot {_Atomic unsigned sequence;struct synth_command command;};
 struct synth_instance {
  unsigned noise_state;float last_inc;struct voice voices[VOICES];
  _Atomic int hold_note;unsigned char held_voice[VOICES];unsigned long clock_age;
- _Atomic unsigned parameters[AM_SYNTH_PARAMS];_Atomic int used,active_voices;
+ _Atomic unsigned parameters[AM_SYNTH_PARAMS],activity;_Atomic int used,active_voices;
  _Atomic unsigned scope_version,scope_count,scope_bits[AM_SYNTH_SCOPE_POINTS];
- unsigned scope_elapsed,scope_was_active;
+ unsigned scope_elapsed,scope_was_active,played;
  _Atomic float st_peak,st_env_level,st_bend,st_mod;_Atomic unsigned st_env_stage,st_voices,st_notes[4];
  float lfo2_phase,bend_semitones,mod_depth,lfo_phase;
  _Atomic unsigned event_head,event_tail,hard_reset;
@@ -64,8 +70,12 @@ struct synth_instance {
 #define INSTANCE_INIT {INSTANCE_QUEUE .noise_state=22222u,.hold_note=-1,.parameters={0,100,2,40,90,40,100,15,0,0,1,0,0,0,40,0,0,0,30,64,0,127,0,0,64,0,0,0,64,21,2,40,90,40,0,0},.cfg_transpose=24,.cfg_layout=2,.cfg_octave=3,.cfg_cols={5,1,10,4,8,3}}
 static struct synth_instance instances[AM_SYNTH_INSTANCES]={INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT,INSTANCE_INIT};
 static _Thread_local struct synth_instance*instance_scope;
+static _Thread_local unsigned offline_scope;
+static _Thread_local unsigned sleep_bypass;
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 static _Thread_local unsigned preview_command;
+static _Thread_local uint64_t arrange_clip_command;
+uint64_t am_synth_arrange_clip_scope(uint64_t clip){uint64_t old=arrange_clip_command;arrange_clip_command=clip;return old;}
 #endif
 static struct synth_instance*state(void){return instance_scope?instance_scope:instances;}
 static int legacy_instance(void){return state()==instances;}
@@ -115,7 +125,7 @@ int am_synth_owned_on(unsigned note,unsigned velocity,struct am_synth_handle*out
   if(atomic_compare_exchange_weak_explicit(&state()->owned_serial,&serial,serial+1,memory_order_relaxed,memory_order_relaxed)){claimed=1;break;}
  }
  if(!claimed)return 0;
- struct synth_command command={1u<<16|velocity<<8|note,atomic_load_explicit(preview_command?&state()->preview_epoch:&state()->owned_epoch,memory_order_acquire),(serial+1)|(preview_command?(UINT64_C(1)<<59):0)|((uint64_t)(state()-instances)<<60)};
+ struct synth_command command={1u<<16|velocity<<8|note,atomic_load_explicit(preview_command?&state()->preview_epoch:&state()->owned_epoch,memory_order_acquire),(serial+1)|(preview_command?(UINT64_C(1)<<59):0)|((uint64_t)(state()-instances)<<60),arrange_clip_command};
  if(!try_push_command(command,16))return 0;
  struct am_synth_handle handle={command.owner,command.epoch};*out=handle;
  if(source_autoselect()&&input_fx_set_mode&&input_fx_mode&&input_fx_mode()!=2)input_fx_set_mode(2);
@@ -126,7 +136,7 @@ int am_synth_owned_off(struct am_synth_handle handle){
  unsigned epoch=atomic_load_explicit((handle.id&(UINT64_C(1)<<59))?&state()->preview_epoch:&state()->owned_epoch,memory_order_acquire);
  if(handle.epoch<epoch)return 1; /* Reset already revoked this ownership. */
  if(handle.epoch!=epoch)return 0;
- struct synth_command command={0,handle.epoch,handle.id};return try_push_command(command,0);
+ struct synth_command command={0,handle.epoch,handle.id,0};return try_push_command(command,0);
 }
 int am_synth_owned_reset(void){
  unsigned epoch=atomic_load_explicit(&state()->owned_epoch,memory_order_relaxed);
@@ -167,7 +177,7 @@ void am_synth_key(const unsigned char *d,unsigned n){
   case 0xb0:if(d[1]==1)am_synth_cc(1,d[2]);break;
   case 0xe0:push(3u<<16|(d[2]&127u)<<8|(d[1]&127u));break;}
 }
-int am_synth_active(void){return atomic_load_explicit(&state()->hold_note,memory_order_acquire)>=0||atomic_load_explicit(&state()->active_voices,memory_order_acquire)>0||atomic_load_explicit(&state()->event_head,memory_order_acquire)!=atomic_load_explicit(&state()->event_tail,memory_order_acquire);}
+int am_synth_active(void){return (am_external_instrument_active&&am_external_instrument_active((unsigned)(state()-instances)))||atomic_load_explicit(&state()->hold_note,memory_order_acquire)>=0||atomic_load_explicit(&state()->active_voices,memory_order_acquire)>0||atomic_load_explicit(&state()->event_head,memory_order_acquire)!=atomic_load_explicit(&state()->event_tail,memory_order_acquire);}
 static float freq(unsigned note){return 440.0f*powf(2.0f,((float)note-69.0f)/12.0f);}
 static struct voice*start(unsigned note,unsigned velocity,const struct synth_command*command){
  struct voice *pick=&state()->voices[0];
@@ -175,6 +185,7 @@ static struct voice*start(unsigned note,unsigned velocity,const struct synth_com
  state()->held_voice[pick-state()->voices]=0;memset(pick,0,sizeof *pick);pick->note=note;pick->env=ENV_ATTACK;pick->inc=freq(note)/RATE;pick->ginc=(atomic_load(&state()->parameters[20])&&state()->last_inc>0.0f)?state()->last_inc:pick->inc;state()->last_inc=pick->inc;
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  pick->owner=(struct am_synth_handle){command->owner,command->epoch};
+ pick->arrange_clip=command->arrange_clip;
 #else
  (void)command;
 #endif
@@ -188,7 +199,7 @@ static void stop(unsigned note){for(unsigned i=0;i<VOICES;++i)if(!state()->held_
 #endif
  )state()->voices[i].env=ENV_RELEASE;}
 static void drain(void){
- if(atomic_exchange_explicit(&state()->hard_reset,0,memory_order_acq_rel)){memset(state()->voices,0,sizeof state()->voices);memset(state()->held_voice,0,sizeof state()->held_voice);state()->last_inc=0;state()->lfo_phase=state()->lfo2_phase=state()->bend_semitones=state()->mod_depth=0;}
+ if(atomic_exchange_explicit(&state()->hard_reset,0,memory_order_acq_rel)){memset(state()->voices,0,sizeof state()->voices);memset(state()->held_voice,0,sizeof state()->held_voice);state()->played=0;state()->last_inc=0;state()->lfo_phase=state()->lfo2_phase=state()->bend_semitones=state()->mod_depth=0;}
 
  struct synth_command command;unsigned budget=QUEUE;
  while(budget--&&pop_command(&command)){unsigned e=command.value,kind=e>>16,b=(e>>8)&127,a=e&127;
@@ -235,11 +246,29 @@ static float osc_wave(unsigned w,float ph){return w==0?sinf(6.2831853f*ph):w==1?
 static float seconds(unsigned cc,float low,float high){float x=(float)cc/127.0f;return low*powf(high/low,x);}
 void am_synth_render_add(float *left,float *right,unsigned frames){
  if(!left||!frames)return;
+ if(!offline_scope&&!sleep_bypass&&am_synth_slot_sleeping&&am_synth_slot_sleeping((unsigned)(state()-instances))){
+  float rate=.1f*powf(200.f,(float)atomic_load(&state()->parameters[14])/127.f);
+  state()->lfo2_phase=fmodf(state()->lfo2_phase+frames*rate/RATE,1.f);
+  state()->lfo_phase=fmodf(state()->lfo_phase+frames*5.5f/RATE,1.f);return;
+ }
  /* Subtract pre-existing bus audio: the scope belongs only to this synth.
   * Keep one real channel, never an L+R downmix that can cancel in stereo. */
  unsigned scope_count=frames<AM_SYNTH_SCOPE_POINTS?frames:AM_SYNTH_SCOPE_POINTS;
  float scope_l[AM_SYNTH_SCOPE_POINTS],scope_r[AM_SYNTH_SCOPE_POINTS];
  drain();
+ for(unsigned i=0;i<VOICES;++i)if(state()->voices[i].env!=ENV_OFF){state()->played=1;break;}
+ if(!offline_scope&&am_external_instrument_render){
+  unsigned slot=(unsigned)(state()-instances),notes[VOICES],velocities[VOICES],n=0;uint64_t tokens[VOICES];
+  for(unsigned i=0;i<VOICES;++i){struct voice*v=state()->voices+i;if(v->env!=ENV_OFF&&v->env!=ENV_RELEASE){notes[n]=v->note;velocities[n]=(unsigned)lroundf(v->velocity*127);tokens[n++]=v->age;}}
+  uint64_t id=slot&&am_synth_track_slot_id?am_synth_track_slot_id(slot):0;
+  if(am_external_instrument_render(slot,id,left,right,frames,notes,velocities,tokens,n,state()->bend_semitones,state()->mod_depth)){
+   for(unsigned i=0;i<VOICES;++i)if(state()->voices[i].env==ENV_RELEASE)state()->voices[i].env=ENV_OFF;
+   atomic_store_explicit(&state()->active_voices,n,memory_order_release);atomic_store(&state()->st_voices,n);
+   atomic_fetch_add(&state()->scope_version,1);unsigned total=frames<AM_SYNTH_SCOPE_POINTS?frames:AM_SYNTH_SCOPE_POINTS;
+   for(unsigned i=0;i<total;++i){uint32_t bits;float v=left[(unsigned)((uint64_t)i*frames/total)];memcpy(&bits,&v,4);atomic_store(state()->scope_bits+i,bits);}
+   atomic_store(&state()->scope_count,total);atomic_fetch_add(&state()->scope_version,1);return;
+  }
+ }
 
  /* SYNTH-OPT5: keep command processing and free-running
   * modulation alive, but avoid voice DSP setup when idle. */
@@ -411,11 +440,12 @@ publish_render_state:
  state()->lfo2_phase+=(float)frames*lrate/RATE;state()->lfo2_phase-=(float)(int)state()->lfo2_phase;
  state()->lfo_phase+=(float)frames*5.5f/RATE;if(state()->lfo_phase>=1.0f)state()->lfo_phase-=(float)(int)state()->lfo_phase;
  atomic_store_explicit(&state()->active_voices,alive,memory_order_release);
+ if(!offline_scope&&legacy_instance()&&am_synth_slot_quiet)am_synth_slot_quiet(0,frames,!has_voice);
 }
 unsigned am_synth_param_get(unsigned index){return index<AM_SYNTH_PARAMS?atomic_load(&state()->parameters[index]):0;}
 static unsigned param_value(unsigned index,unsigned value){return index==0?value%4:index==7?value%16:index==8?value%2:index==9?value%3:index==10?value%2:index==11||index==16?value%3:index==17?value%4:index==22||index==35?value%4:value>127?127:value;}
 int am_synth_param_value_valid(unsigned index,unsigned value){return index<AM_SYNTH_PARAMS&&value==param_value(index,value);}
-void am_synth_param_set(unsigned index,unsigned value){if(index<AM_SYNTH_PARAMS)atomic_store(&state()->parameters[index],param_value(index,value));}
+void am_synth_param_set(unsigned index,unsigned value){if(index<AM_SYNTH_PARAMS&&atomic_exchange(&state()->parameters[index],param_value(index,value))!=param_value(index,value))atomic_fetch_add(&state()->activity,1);}
 int am_synth_direct_out(void){return atomic_load(&state()->parameters[10])!=0;}
 
 /* The microphone is muted only while the synth is being played (10 s after the last note), so the mic works again by itself. */
@@ -510,15 +540,62 @@ void am_synth_keys_set(int on){
 
 /* Explicit contexts never change a global UI selection or another thread's owner. */
 unsigned am_synth_instance_param_get(unsigned slot,unsigned index){return slot<AM_SYNTH_INSTANCES&&index<AM_SYNTH_PARAMS?atomic_load(&instances[slot].parameters[index]):0;}
-int am_synth_instance_param_set(unsigned slot,unsigned index,unsigned value){if(slot>=AM_SYNTH_INSTANCES||!am_synth_param_value_valid(index,value))return 0;atomic_store(&instances[slot].parameters[index],value);return 1;}
+int am_synth_instance_param_set(unsigned slot,unsigned index,unsigned value){if(slot>=AM_SYNTH_INSTANCES||!am_synth_param_value_valid(index,value))return 0;if(atomic_exchange(&instances[slot].parameters[index],value)!=value)atomic_fetch_add(&instances[slot].activity,1);return 1;}
 void am_synth_instance_render(unsigned slot,float*l,float*r,unsigned frames){if(slot>=AM_SYNTH_INSTANCES||!l)return;struct synth_instance*old=instance_scope;instance_scope=instances+slot;am_synth_render_add(l,r,frames);instance_scope=old;}
+void am_synth_instance_render_offline(unsigned slot,float*l,float*r,unsigned frames){unsigned old=sleep_bypass;sleep_bypass=1;am_synth_instance_render(slot,l,r,frames);sleep_bypass=old;}
 int am_synth_instance_active(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_active();instance_scope=old;return result;}
 int am_synth_instance_peek(unsigned slot,struct am_synth_state*out){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_peek(out);instance_scope=old;return result;}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 int am_synth_instance_owned_on(unsigned slot,unsigned note,unsigned velocity,struct am_synth_handle*out){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_owned_on(note,velocity,out);instance_scope=old;return result;}
+/* Serialized music/render owner only. Include release envelopes, whose logical
+ * Note Off has already retired from the Arrange adapter. Manual/preview voices
+ * carry clip 0 and retain their independent ownership. */
+void am_synth_instance_arrange_gate(unsigned slot,int(*audible)(void*,uint64_t),void*user){
+ if(slot>=AM_SYNTH_INSTANCES||!audible)return;
+ for(unsigned i=0;i<VOICES;++i){struct voice*v=instances[slot].voices+i;
+  if(v->arrange_clip&&v->env!=ENV_OFF&&!audible(user,v->arrange_clip)){v->env=ENV_OFF;v->level=0;}
+ }
+}
 int am_synth_instance_preview_on(unsigned slot,unsigned note,unsigned velocity,struct am_synth_handle*out){unsigned old=preview_command;preview_command=1;int result=am_synth_instance_owned_on(slot,note,velocity,out);preview_command=old;return result;}
 int am_synth_instance_owned_off(unsigned slot,struct am_synth_handle handle){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_owned_off(handle);instance_scope=old;return result;}
 int am_synth_instance_owned_reset(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_owned_reset();instance_scope=old;return result;}
 int am_synth_instance_preview_reset(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;unsigned epoch=atomic_load(&instances[slot].preview_epoch);for(unsigned n=0;n<64;++n){if(epoch==UINT32_MAX)return 0;if(atomic_compare_exchange_weak(&instances[slot].preview_epoch,&epoch,epoch+1))return 1;}return 0;}
 int am_synth_instance_clear(unsigned slot){if(!slot||slot>=AM_SYNTH_INSTANCES||!am_synth_instance_owned_reset(slot))return 0;if(atomic_load(&instances[slot].preview_epoch)==UINT32_MAX)return 0;atomic_fetch_add(&instances[slot].preview_epoch,1);atomic_store(&instances[slot].hard_reset,1);return 1;}
 #endif
+
+struct offline_synth {struct synth_instance synth;uint64_t tokens[VOICES];};
+void*am_synth_offline_create(const unsigned char parameters[AM_SYNTH_PARAMS]){
+ if(!parameters)return NULL;
+ for(unsigned i=0;i<AM_SYNTH_PARAMS;++i)if(!am_synth_param_value_valid(i,parameters[i]))return NULL;
+ struct offline_synth*p=calloc(1,sizeof *p);if(!p)return NULL;
+ p->synth.noise_state=22222u;atomic_init(&p->synth.hold_note,-1);
+ for(unsigned i=0;i<AM_SYNTH_PARAMS;++i)atomic_init(p->synth.parameters+i,parameters[i]);
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+ for(unsigned i=0;i<QUEUE;++i)atomic_init(&p->synth.event_queue[i].sequence,i);
+ atomic_init(&p->synth.owned_epoch,1);atomic_init(&p->synth.preview_epoch,1);
+#endif
+ return p;
+}
+void am_synth_offline_destroy(void*p){free(p);}
+int am_synth_offline_note(void*context,uint64_t token,unsigned pitch,unsigned velocity,int on){
+ if(!context||!token||pitch>127||velocity>127)return 0;
+ struct offline_synth*p=context;struct synth_instance*old=instance_scope;instance_scope=&p->synth;
+ if(on&&velocity){struct synth_command command={0};struct voice*v=start(pitch,velocity,&command);p->tokens[v-p->synth.voices]=token;}
+ else for(unsigned i=0;i<VOICES;++i)if(p->tokens[i]==token){p->synth.voices[i].env=ENV_RELEASE;p->tokens[i]=0;}
+ instance_scope=old;return 1;
+}
+void am_synth_offline_render(void*context,float*l,float*r,unsigned frames){
+ if(!context||!l||!r)return;
+ struct offline_synth*p=context;struct synth_instance*old=instance_scope;unsigned previous=offline_scope;
+ instance_scope=&p->synth;offline_scope=1;am_synth_render_add(l,r,frames);offline_scope=previous;instance_scope=old;
+}
+int am_synth_instance_has_notes(unsigned slot){
+ if(slot>=AM_SYNTH_INSTANCES)return 1;
+ struct synth_instance*s=instances+slot;
+ if(atomic_load(&s->hard_reset)||atomic_load(&s->hold_note)>=0||atomic_load(&s->event_head)!=atomic_load(&s->event_tail))return 1;
+ for(unsigned i=0;i<VOICES;++i)if(s->voices[i].env!=ENV_OFF)return 1;
+ return 0;
+}
+int am_synth_instance_ready(unsigned slot){return slot<AM_SYNTH_INSTANCES&&atomic_load(&instances[slot].keys_on);}
+unsigned am_synth_instance_activity(unsigned slot){return slot<AM_SYNTH_INSTANCES?atomic_load(&instances[slot].activity):0;}
+int am_synth_instance_unplayed(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*s=instances+slot;if(atomic_load(&s->hold_note)>=0||atomic_load(&s->event_head)!=atomic_load(&s->event_tail))return 0;if(atomic_load(&s->hard_reset))return 1;if(s->played)return 0;for(unsigned i=0;i<VOICES;++i)if(s->voices[i].env!=ENV_OFF)return 0;return 1;}

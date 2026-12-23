@@ -1,5 +1,12 @@
 #define _GNU_SOURCE
 #include "usb_audio.h"
+#include "usb_audio_pack.h"
+#ifdef MPC_PCM_CONTINUITY
+#include "audio_continuity.h"
+extern int voice_guard_audio_owned(void) __attribute__((weak));
+static uint64_t rt_start(void){return voice_guard_audio_owned&&voice_guard_audio_owned()?am_pcm_continuity_now():0;}
+static void rt_end(unsigned phase,uint64_t start){if(start)am_pcm_continuity_phase(phase,start,am_pcm_continuity_now());}
+#endif
 #include "mpc_mix.h"
 #include <dlfcn.h>
 #include <errno.h>
@@ -82,8 +89,28 @@ int snd_pcm_close(pcm_t*p){
  if(ours(p)){atomic_store(&target,NULL);configured=0;target_params=NULL;usb_audio_enable(0);}
  return real_close?real_close(p):-ENOSYS;
 }
-int snd_pcm_drop(pcm_t*p){if(ours(p))usb_audio_reset();return real_drop?real_drop(p):-ENOSYS;}
-int snd_pcm_prepare(pcm_t*p){if(ours(p))usb_audio_reset();return real_prepare?real_prepare(p):-ENOSYS;}
+int snd_pcm_drop(pcm_t*p){
+#ifdef MPC_PCM_CONTINUITY
+ uint64_t started=ours(p)?rt_start():0;
+#endif
+ if(ours(p))usb_audio_reset();
+ int result=real_drop?real_drop(p):-ENOSYS;
+#ifdef MPC_PCM_CONTINUITY
+ rt_end(5,started);
+#endif
+ return result;
+}
+int snd_pcm_prepare(pcm_t*p){
+#ifdef MPC_PCM_CONTINUITY
+ uint64_t started=ours(p)?rt_start():0;
+#endif
+ if(ours(p))usb_audio_reset();
+ int result=real_prepare?real_prepare(p):-ENOSYS;
+#ifdef MPC_PCM_CONTINUITY
+ rt_end(4,started);
+#endif
+ return result;
+}
 int snd_pcm_hw_params_any(pcm_t*p,params_t*a){
  if(ours(p))target_params=a;
  return real_any?real_any(p,a):-ENOSYS;
@@ -151,6 +178,9 @@ static frames_t write_expanded(pcm_t*p,const void*input,void**noninterleaved,uns
     alsa_diag_add(0,1);
     return -EINVAL;
  }
+#ifdef MPC_PCM_CONTINUITY
+ uint64_t started=rt_start();
+#endif
  unsigned size=(unsigned)bytes(sample_format),have=usb_audio_peek(block,(unsigned)n);
 
  alsa_diag_add(1,1);
@@ -160,15 +190,21 @@ static frames_t write_expanded(pcm_t*p,const void*input,void**noninterleaved,uns
     alsa_diag_add(3,1);
     alsa_diag_add(4,n-have);
  }
- /* Missing mixer blocks never replay a previous project. Preserve stock
-  * Master in the gap; all additional outputs are explicitly silent. */
- for(unsigned f=have;f<n;++f)for(unsigned c=0;c<AM_USB_CHANNELS;++c){
-  const unsigned char*src=c<2?(noninterleaved?(const unsigned char*)noninterleaved[c]+f*size:(const unsigned char*)input+(f*2+c)*size):NULL;
-  block[f*AM_USB_CHANNELS+c]=src?decode(src,sample_format):0;
+ /* Convert only available FIFO frames. Missing stems are zero-filled in
+  * bulk. Native integer Master bytes bypass float roundtrip (S32 lost LSBs). */
+ am_usb_pack(packed,block,have,(unsigned)n,AM_USB_CHANNELS,sample_format,noninterleaved!=NULL);
+ if(noninterleaved){
+  for(unsigned c=0;c<AM_USB_CHANNELS;++c){
+   planes[c]=packed+(size_t)c*n*size;
+   if(have<n)memset((unsigned char*)planes[c]+(size_t)have*size,0,(n-have)*size);
+  }
+ }else if(have<n)memset(packed+(size_t)have*AM_USB_CHANNELS*size,0,(n-have)*AM_USB_CHANNELS*size);
+ for(unsigned f=have;f<n;++f)for(unsigned c=0;c<2;++c){
+  const unsigned char*src=noninterleaved?(const unsigned char*)noninterleaved[c]+f*size:(const unsigned char*)input+((size_t)f*2+c)*size;
+  unsigned char*dst=packed+(noninterleaved?((size_t)c*n+f):((size_t)f*AM_USB_CHANNELS+c))*size;
+  if(sample_format==14||sample_format==16)encode(dst,decode(src,sample_format),sample_format);
+  else memcpy(dst,src,size);
  }
- for(unsigned c=0;c<AM_USB_CHANNELS;++c){planes[c]=packed+(size_t)c*n*size;
-  for(unsigned f=0;f<n;++f){size_t offset=noninterleaved?((size_t)c*n+f)*size:((size_t)f*AM_USB_CHANNELS+c)*size;
-   encode(packed+offset,block[f*AM_USB_CHANNELS+c],sample_format);}}
  frames_t r=noninterleaved?real_writen(p,planes,n):real_writei(p,packed,n);
  if(r>0){
     unsigned accepted=(unsigned)r;
@@ -190,6 +226,9 @@ static frames_t write_expanded(pcm_t*p,const void*input,void**noninterleaved,uns
  }else if(r<0){
     alsa_diag_add(9,1);
  }
+#ifdef MPC_PCM_CONTINUITY
+ rt_end(3,started);
+#endif
  return r;
 }
 frames_t snd_pcm_writei(pcm_t*p,const void*data,unsigned long n){

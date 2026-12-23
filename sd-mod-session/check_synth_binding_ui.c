@@ -40,7 +40,8 @@ int batch_piano_input(uintptr_t b,void*c,void*p,const void*event,unsigned key){
 }
 #include "src/synth_pad_record.inc"
 int song_ui_arrange_repeat_enabled(void){return (int)repeat_allowed_test;}
-unsigned music_ui_repeat_ticks(void){return 240;}
+static unsigned repeat_ticks_test=240;
+unsigned music_ui_repeat_ticks(void){return repeat_ticks_test;}
 int music_ui_repeat_held(void){return (int)repeat_held_test;}int music_ui_repeat_rate(void){return 3;}
 int64_t song_ui_arrange_repeat_clock(void){return repeat_clock_test;}
 static unsigned scheduled_ons,scheduled_offs;static int64_t scheduled_last;

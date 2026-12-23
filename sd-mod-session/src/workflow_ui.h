@@ -40,6 +40,7 @@ int workflow_pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int d
 int workflow_pads_record_tuned_queue(unsigned key,unsigned pad,unsigned velocity,unsigned pitch,int down);
 int workflow_pads_record_chopped_queue(unsigned key,unsigned pad,unsigned velocity,unsigned slice,int down);
 int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down);
+int workflow_synth_audio_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down);
 void workflow_synth_pad_queue_cancel(void); /* producer-safe Stop/context invalidation */
 int workflow_synth_record_error(void); /* atomic status; no native access on producer. */
 uint64_t workflow_synth_record_fault_serial(void); /* sticky evidence of dropped input; UI observer */

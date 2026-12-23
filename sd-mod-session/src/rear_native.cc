@@ -1,6 +1,16 @@
+#ifdef MPC_PCM_CONTINUITY
+#include "audio_continuity.h"
+#endif
 #include "native_command_table.h"
+#include "record_memory.h"
+static void rear_pad_freeze_context_dead(void*);
+static int rear_rendered_sample_apply(const char*,unsigned,uint64_t);
+static void rear_arrange_export_context_dead(void*);
+extern "C" uint64_t pt_epoch(void);
 struct RearAssignmentHistoryTag {};
 #include "rear_native.h"
+#include "freeze_resources.h"
+#include "pad_freeze_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
 #include "sample_record_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -187,14 +197,15 @@ struct Assignment {
     alignas(8) unsigned char header[0x50]{};
     NativeCommandTable<RearAssignmentHistoryTag> table;
     Session *session;
+    std::shared_ptr<Session> owned_session;uint64_t rendered_epoch=0;
     void *copy, *properties, *program, *pool;
     uint64_t epoch;
     pad_resample_commit *parts[3]{};
     unsigned count = 0;
     bool quarantined = false;
-    explicit Assignment(Session *s): session(s),copy(s->copy),properties(s->properties),program(s->program),pool(s->pool),epoch(s->start_epoch) {
+    explicit Assignment(Session *s,const char*label="Record Inputs"): session(s),copy(s->copy),properties(s->properties),program(s->program),pool(s->pool),epoch(s->start_epoch) {
         uint64_t title = 0;
-        native<void(*)(void *,const char *)>(0xf535c0)(&title,"Record Inputs");
+        native<void(*)(void *,const char *)>(0xf535c0)(&title,label);
         try { native<void(*)(void *,const uint64_t *,int,int)>(0x19c9850)(this,&title,1,0); }
         catch (...) { native<void(*)(void *)>(0xf0a290)(&title); throw; }
         native<void(*)(void *)>(0xf0a290)(&title);
@@ -209,6 +220,7 @@ struct Assignment {
 };
 int valid_assignment(void *p, pad_commit_operation) {
     auto *a = static_cast<Assignment *>(p);
+    if(a->rendered_epoch&&pt_epoch()!=a->rendered_epoch)return 0;
     if (!a->session->live.load() || a->session->epoch.load() != a->epoch) return 0;
 #ifdef MPC_MULTI_INPUT_STAGE3
     if(a->session->parent&&(!a->session->parent->live.load()||a->session->parent->epoch.load()!=a->epoch))return 0;
@@ -274,7 +286,14 @@ bool assign(Session *s) {
 struct RecordContext {unsigned previous;explicit RecordContext(unsigned id):previous(sample_record_context(id)){}~RecordContext(){sample_record_context(previous);}};
 #endif
 int guarded_tick(void*);
+struct RenderedPadRequest {std::atomic<int>state{0};char path[1600]{};unsigned pad=128;uint64_t epoch=0;};
+RenderedPadRequest rendered_pad_request;
+static void rendered_pad_request_tick(){int queued=1;if(!rendered_pad_request.state.compare_exchange_strong(queued,3,std::memory_order_acq_rel))return;
+ int ok=rear_rendered_sample_apply(rendered_pad_request.path,rendered_pad_request.pad,rendered_pad_request.epoch);
+ rendered_pad_request.state.store(ok?2:-1,std::memory_order_release);
+}
 int owner_tick(void *p) {
+    rendered_pad_request_tick();
     auto *s = static_cast<Session *>(p);
     unsigned command = s->command.exchange(0);
     if (!s->live.load()) return 0;
@@ -362,6 +381,9 @@ int owner_tick(void *p) {
             s->result_tick=0;sample_record_loop_ack();s->record_complete.store(1,std::memory_order_release);s->phase.store(2);message(s,2,"Loop pass saved; capture continues");return 0;
         }
 #endif
+#ifdef MPC_MULTI_INPUT_STAGE3
+        record_memory_trace("assign-before",s->context_id,s->destinations);
+#endif
         bool applied = false;
         try { applied = assign(s); } catch (...) {}
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -373,6 +395,7 @@ int owner_tick(void *p) {
                     const char*path=sample_record_file(g);const char*asset=std::strstr(path,"RecordInputs-");std::snprintf(info.assets[g],sizeof info.assets[g],"%s",asset?asset:path);}
                 s->result_tick=sample_record_start_tick();s->record_complete.store(1,std::memory_order_release);message(s,2,"Recorded pads saved");}
             else{for(unsigned g=0;g<s->destinations;++g)std::fprintf(stderr,"MULTI_RECORD_RECOVERY %s\n",sample_record_file(g));message(s,3,"Cannot assign pads; WAV files retained");}
+            record_memory_trace("assign-after",s->context_id,applied!=0);
             sample_record_release(1);
         }else
 #endif
@@ -461,8 +484,17 @@ static void clear_native_input(void*buffer){
 }
 #endif
 extern "C" void *rear_native_process(void *thread, void *position, void *buffer,rear_render_fn original) {
+#ifdef MPC_PCM_CONTINUITY
+    uint64_t entered=am_pcm_continuity_now(),native_ended=0;
+    struct TailTiming {uint64_t&start;~TailTiming(){if(start)am_pcm_continuity_phase(2,start,am_pcm_continuity_now());}} tail_timing{native_ended};
+    auto timed_original=[&](){uint64_t before=am_pcm_continuity_now();am_pcm_continuity_phase(0,entered,before);
+        void*result=original(thread,position,buffer);native_ended=am_pcm_continuity_now();am_pcm_continuity_phase(1,before,native_ended);return result;};
+#else
+    auto timed_original=[&](){return original(thread,position,buffer);};
+#endif
+
 #ifdef MPC_RECORD_CHAIN_BYPASS
-    return original(thread,position,buffer);
+    return timed_original();
 #endif
     int channels = FIELD(buffer,0,int), frames = FIELD(buffer,4,int);
     auto **pcm = FIELD(buffer,0x10,float **);
@@ -472,7 +504,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
 #ifdef MPC_MULTI_INPUT_STAGE3
             clear_native_input(buffer);
 #endif
-            return original(thread,position,buffer);
+            return timed_original();
         }
         struct MonitorScope {~MonitorScope(){(void)source_monitor_end();}} scoped_monitor;
         /* Keep each physical source apart from Synth and from native recording.
@@ -497,7 +529,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
         /* Mic Off in the instrument mutes only the microphone's live monitor
          * while Synth is active. Raw input remains available to an armed take;
          * Rear and USB are never muted by this synth preference. */
-        source_monitor_external_monitor(external_monitor_audible.load(std::memory_order_relaxed)&&source_input_monitor_allowed(selected_source,am_synth_mic_muted?am_synth_mic_muted():0));
+        source_monitor_external_monitor((!input_fx_mode||input_fx_mode()!=2)&&external_monitor_audible.load(std::memory_order_relaxed)&&source_input_monitor_allowed(selected_source,am_synth_mic_muted?am_synth_mic_muted():0));
         source_monitor_accumulate(SOURCE_SYNTH,synth[0],synth[1],(unsigned)frames,44100);
 #ifdef MPC_MULTI_INPUT_STAGE2
         if(source_input_external(selected_source)){
@@ -549,7 +581,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
          * isolation does not depend on the asynchronous monitor property. */
         clear_native_input(buffer);
 #endif
-        void*result=original(thread,position,buffer);
+        void*result=timed_original();
         return result;
     }
 #endif
@@ -631,7 +663,7 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
         if (seq && rs == REAR_RECORDING && hit_last_rear_state != REAR_RECORDING) note_hit();
         hit_last_rear_state = rs;
     }
-    void *result=original(thread,position,buffer);
+    void *result=timed_original();
     if (synth_direct > 0 && !monitor_active.load(std::memory_order_acquire) && (!am_synth_direct_out || am_synth_direct_out())) {
         /* Synth is heard even when the input is not monitored: add it to the output buffer like the monitor path does. */
         float **op = FIELD(buffer,0x10,float **);
@@ -749,6 +781,9 @@ extern "C" void rear_native_bind(void *copy, void *services) {
 }
 extern "C" void rear_native_dead(void *copy) {
     auto *s = session.load(); if (!s || s->copy != copy) return;
+    rear_pad_freeze_context_dead(copy);
+    rear_arrange_export_context_dead(copy);
+    rear_freeze_resources_context_dead(copy);
     s->live.store(false); s->epoch.fetch_add(1); resample_queue_stop(s->queue);
     rear_record_cancel(); input_active.store(0); monitor_active.store(0);
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -761,7 +796,7 @@ extern "C" void rear_native_project_changed() {
 #ifdef MPC_MULTI_INPUT_STAGE1
     source_channel_reset();
 #endif
-    auto *s = session.load(); if (s) s->epoch.fetch_add(1);
+    auto *s = session.load(); if (s){rear_freeze_resources_context_dead(s->copy);s->epoch.fetch_add(1);}
     rear_record_cancel();
 #ifdef MPC_MULTI_INPUT_STAGE3
     sample_record_cancel();
@@ -893,6 +928,7 @@ extern "C" int rear_native_source_set(int v) {
  * One action for every way of choosing it (K1, Mixer ROUTE, 16 Levels keyboard): off Resample, then Synth mode.
  * Returns 0 while a recording holds the source. */
 extern "C" int rear_native_use_synth(void) {
+    if(rear_native_busy())return 0;
     int cur = rear_native_source();
     if (cur != 0 && cur != 1 && cur != 5 && cur != 6 && cur != 7 && !rear_native_source_set(0)) return 0;
     if (input_fx_set_mode) input_fx_set_mode(2);
@@ -991,7 +1027,11 @@ extern "C" int sample_record_native_resume_group(unsigned g,unsigned pad,float t
  c->command.store(0);c->phase.store(0);c->busy.store(false);return 0;
 }
 extern "C" unsigned sample_record_native_state(){
- auto*s=session.load();if(!s||!s->independent.load())return sample_record_state();unsigned state=SAMPLE_RECORD_IDLE;
+ auto*s=session.load();if(!s)return sample_record_state();
+ /* Arm is accepted before the owner queue allocates the ring/starts the WAV
+  * worker. Publish that interval as PREPARING, never as raw recorder IDLE. */
+ if(!s->independent.load())return s->busy.load(std::memory_order_acquire)&&s->multirecord&&s->phase.load(std::memory_order_acquire)==1?(unsigned)SAMPLE_RECORD_PREPARING:sample_record_state();
+ unsigned state=SAMPLE_RECORD_IDLE;
  for(unsigned g=0;g<s->groups.load();++g){unsigned v=sample_record_native_group_state(g);if(v==SAMPLE_RECORD_RUNNING)return v;if(v==SAMPLE_RECORD_WAITING)state=v;else if(v!=SAMPLE_RECORD_IDLE&&state!=SAMPLE_RECORD_WAITING)state=v;}return state;
 }
 extern "C" uint64_t sample_record_native_frames(){auto*s=session.load();if(!s||!s->independent.load())return sample_record_frames();uint64_t frames=0;for(unsigned g=0;g<s->groups.load();++g){auto*c=sample_child(g);if(c&&c->busy.load()){RecordContext scope(c->context_id);frames=std::max(frames,sample_record_frames());}}return frames;}
@@ -1041,3 +1081,50 @@ extern "C" const char *rear_native_message() {
     std::lock_guard<std::mutex> lock(s->message_mutex); std::memcpy(text,s->message,sizeof(text)); return text;
 }
 extern "C" void rear_native_clear() { auto *s = session.load(); if (!s || s->busy.load()) return; rear_record_release(1); message(s,0,""); }
+
+#include "freeze_resources.inc"
+#include "pad_freeze_submit.inc"
+#include "arrange_export_submit.inc"
+
+extern "C" int rear_rendered_sample_can_assign(unsigned pad,uint64_t epoch){
+ auto*s=session.load();if(!s||!s->live.load()||s->busy.load()||!s->copy||pad>=128||epoch!=pt_epoch())return 0;
+ void*things=FIELD(s->copy,0x78,void*);void*program=things?FIELD(things,0xb8,void*):nullptr;
+ void*instrument=program?native<void*(*)(void*,int)>(0x286bbe0)(program,(int)pad):nullptr;
+ return instrument&&!native<int(*)(void*)>(0x2804760)(instrument);
+}
+static int rear_rendered_sample_apply(const char*path,unsigned pad,uint64_t epoch){try{
+ if(!path||path[0]!='/'||!rear_rendered_sample_can_assign(pad,epoch))return 0;
+ auto*live=session.load();auto owned=std::make_shared<Session>();auto*s=owned.get();s->copy=live->copy;s->services=live->services;
+ s->properties=FIELD(s->copy,0xc8,void*);void*things=FIELD(s->copy,0x78,void*);s->program=things?FIELD(things,0xb8,void*):nullptr;s->pool=s->properties?FIELD(s->properties,0x1278,void*):nullptr;
+ s->loader=live->loader?live->loader:lookup(s->services,image+0x6e08dd0);
+#ifdef MPC_MULTI_INPUT_STAGE3
+ s->parent=live;s->epoch.store(live->epoch.load());
+#endif
+ s->start_epoch=s->epoch.load();
+ if(!s->loader||!s->pool||!s->program||!model(s))return 0;
+ auto command=std::shared_ptr<Assignment>(new Assignment(s,"Audio block to pad"),dispose);command->owned_session=owned;command->rendered_epoch=epoch;
+ command->table[0]=reinterpret_cast<uintptr_t>(dispose);command->table[1]=reinterpret_cast<uintptr_t>(dispose);command->table[8]=reinterpret_cast<uintptr_t>(perform);command->table[9]=reinterpret_cast<uintptr_t>(undo);FIELD(command.get(),0,uintptr_t*)=command->table.data();
+ uint64_t file=0;uintptr_t sample[2]{};native<void(*)(void*,const char*)>(0xf535c0)(&file,path);
+ try{rear_load_sample(s->loader,&file,sample,image+0x1df3db0,44100.f);}catch(...){native<void(*)(void*)>(0xf0a290)(&file);pad_assignment_release(image,sample);throw;}
+ native<void(*)(void*)>(0xf0a290)(&file);
+ pad_commit_context context{image,s->properties,s->program,FIELD(s->copy,0x70,void*),s->pool,command.get(),valid_assignment,nullptr,nullptr};
+ auto*part=pad_commit_prepare(&context,sample,pad,0);pad_assignment_release(image,sample);if(!part)return 0;
+ command->parts[command->count++]=part;if(!model(s)||epoch!=pt_epoch())return 0;
+ return native<int(*)(void*,const void*)>(0x19d0a00)(FIELD(s->copy,0x68,void*),&command)==0;
+ }catch(...){return 0;}}
+
+extern "C" int rear_rendered_sample_assign(const char*path,unsigned pad,uint64_t epoch){
+ auto*s=session.load();if(!path||path[0]!='/'||strnlen(path,sizeof rendered_pad_request.path)>=sizeof rendered_pad_request.path||!s||!s->queue||!rear_rendered_sample_can_assign(pad,epoch))return 0;
+ int idle=0;if(!rendered_pad_request.state.compare_exchange_strong(idle,4,std::memory_order_acq_rel))return 0;
+ snprintf(rendered_pad_request.path,sizeof rendered_pad_request.path,"%s",path);rendered_pad_request.pad=pad;rendered_pad_request.epoch=epoch;rendered_pad_request.state.store(1,std::memory_order_release);
+ if(!resample_queue_wake(s->queue)){int queued=1;if(rendered_pad_request.state.compare_exchange_strong(queued,0))return 0;}
+ return 1;
+}
+extern "C" int rear_rendered_sample_poll(){
+ int state=rendered_pad_request.state.load(std::memory_order_acquire);
+ if(state==1){auto*s=session.load();if(!s||!s->live.load()||pt_epoch()!=rendered_pad_request.epoch){int queued=1;rendered_pad_request.state.compare_exchange_strong(queued,-1);state=rendered_pad_request.state.load(std::memory_order_acquire);}}
+ if(state==1||state==3||state==4)return 1;
+ if(state==2||state==-1){rendered_pad_request.state.store(0,std::memory_order_release);return state;}
+ return 0;
+}
+extern "C" void rear_rendered_sample_cancel(){int queued=1;rendered_pad_request.state.compare_exchange_strong(queued,-1,std::memory_order_acq_rel);}

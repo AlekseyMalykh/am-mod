@@ -3,6 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #define AM_FX_PROFILE_SLOTS 128u
+/* Bit 3 of the encoded kind separates bypass work without changing the
+ * seven-counter snapshot ABI or the bus/slot/effect identity fields. */
+#define AM_FX_PROFILE_BYPASS 8u
+#define AM_FX_PROFILE_KIND_MASK 7u
 #ifdef __cplusplus
 extern "C" {
 #endif

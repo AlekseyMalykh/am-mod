@@ -1,6 +1,48 @@
 #include "arrange_executor.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace am_pattern {
+
+bool arrange_executor_replace(ArrangeExecutor&e,const am_arrange_timeline_plan&timeline,
+ const IndependentEventPlan&events,const ArrangeExecutorStorage&storage,const std::size_t*mapping,std::size_t count){
+ if(e.state!=ArrangeExecutorState::Running||e.faulted||!e.scheduler.plan||!e.sampler.configured||
+    events.project_epoch!=e.epoch||timeline.epoch!=e.epoch||timeline.rate!=e.rate||
+    timeline.from!=e.timeline.plan.from||timeline.looping!=e.timeline.plan.looping||
+    count!=e.scheduler.plan->events.size()||(count&&!mapping)||
+    !storage.voices||!storage.pending||!storage.sampler||storage.voice_capacity<e.scheduler.count||
+    storage.pending_capacity<e.scheduler.pending_count||storage.sampler_capacity<e.sampler.count)return false;
+ for(std::size_t i=0;i<count;++i)if(mapping[i]!=SIZE_MAX&&mapping[i]>=events.events.size())return false;
+ auto peek=e.timeline;am_arrange_timeline_span position{};
+ if(!am_arrange_timeline_advance(&peek,e.epoch,e.rate,1,&position))return false;
+ am_arrange_timeline_transport next{};
+ if(!am_arrange_timeline_start(&next,&timeline,timeline.from))return false;
+ long double seconds=0;
+ if(!am_arrange_prepared_seconds(&timeline.tempo,position.tick,&seconds))return false;
+ next.frames=e.timeline.frames;
+ next.origin=(long double)position.lap*(next.to_seconds-next.from_seconds)+seconds-next.from_seconds-(long double)next.frames/e.rate;
+ if(!std::isfinite(next.origin))return false;
+ for(std::size_t i=0;i<e.scheduler.count;++i){const auto&v=e.scheduler.storage[i];
+  if(v.event_index>=count)return false;
+  if(mapping[v.event_index]==SIZE_MAX&&!arrange_sampler_cancel(e.sampler,v.id,0))return false;
+ }
+ std::size_t voices=0,pending=0;
+ for(std::size_t i=0;i<e.scheduler.count;++i){auto v=e.scheduler.storage[i];
+  if(mapping[v.event_index]!=SIZE_MAX){v.event_index=mapping[v.event_index];storage.voices[voices++]=v;}
+ }
+ for(std::size_t i=0;i<e.scheduler.pending_count;++i){auto v=e.scheduler.pending[i];
+  if(v.event_index>=count)return false;
+  if(mapping[v.event_index]!=SIZE_MAX){v.event_index=mapping[v.event_index];storage.pending[pending++]=v;}
+ }
+ std::copy(e.sampler.storage,e.sampler.storage+e.sampler.count,storage.sampler);
+ e.scheduler.storage=storage.voices;e.scheduler.capacity=storage.voice_capacity;e.scheduler.count=voices;
+ e.scheduler.pending=storage.pending;e.scheduler.pending_capacity=storage.pending_capacity;e.scheduler.pending_count=pending;
+ std::make_heap(e.scheduler.storage,e.scheduler.storage+voices,[](const ArrangeVoice&a,const ArrangeVoice&b){return a.off_frame!=b.off_frame?a.off_frame>b.off_frame:a.id>b.id;});
+ std::make_heap(e.scheduler.pending,e.scheduler.pending+pending,[](const ArrangePendingOn&a,const ArrangePendingOn&b){return a.frame!=b.frame?a.frame>b.frame:a.event_index!=b.event_index?a.event_index>b.event_index:a.repeat_index>b.repeat_index;});
+ e.scheduler.plan=&events;e.sampler.plan=&events;e.sampler.storage=storage.sampler;e.sampler.capacity=storage.sampler_capacity;
+ e.timeline=next;return true;
+}
 
 bool arrange_executor_stop(
     ArrangeExecutor& e
@@ -165,6 +207,11 @@ bool arrange_executor_process(
         e.state=ArrangeExecutorState::Draining;
         am_arrange_timeline_stop(&e.timeline);
         return false;
+    }
+
+    if(!arrange_sampler_gate(e.sampler)){
+        e.faulted=true;e.state=ArrangeExecutorState::Draining;
+        am_arrange_timeline_stop(&e.timeline);return false;
     }
 
     am_arrange_timeline_span span{};

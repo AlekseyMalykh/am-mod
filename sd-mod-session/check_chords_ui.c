@@ -7,7 +7,7 @@
 #define F(p,o,T) (*(T*)((char*)(p)+(o)))
 static unsigned char things[0x700],instrument[0x1700];
 static FILE*svg;
-static unsigned ink,texts,rects,repaints;
+static unsigned ink,texts,rects,repaints,underlines;static int underline_x;
 static unsigned poly_requests;
 static float font_size;
 void *note_native_context(void){return things;}
@@ -37,6 +37,7 @@ static void redirect(uintptr_t offset,void*fn){
 }
 static void set_colour(void*g,uint32_t c){assert(g==(void*)0x1234);ink=c&0xffffff;}
 static void rectangle(void*g,int x,int y,int w,int h){assert(g==(void*)0x1234&&x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);++rects;
+ if(y==26&&h==3&&ink==0xffc247){++underlines;underline_x=x;}
  fprintf(svg,"<rect x='%d' y='%d' width='%d' height='%d' fill='#%06x'/>\n",x,y,w,h,ink);}
 static void font_create(uint64_t*f,int family,float height){(void)family;*f=0;font_size=height;}
 static void font_destroy(uint64_t*f){(void)f;}
@@ -70,7 +71,30 @@ int main(int argc,char**argv){
   * repeat rate (1/16 until the native overlay was seen). */
  assert(chords_ui_button_owns(0x0b)&&button(0x0b,1)&&chords_active());
  chords_get(&c);assert(c.repeat&&c.repeat_rate==3&&chords_arp_pattern(&c)==ARP_CHORD&&chords_arp_rate(&c)==3);
+ /* B1-B3 change rate even with roots held, instead of Back/Reset/Latch. */
+ chords_roots(1,0);int latch=c.latch,inversion=c.inversion;
+ for(unsigned shifted=0;shifted<2;++shifted){
+  static const int rates[2][3]={{0,1,3},{2,4,5}};
+  if(shifted)assert(button(0x31,1));
+  for(unsigned i=0;i<3;++i){unsigned code=0x0c+i;chords_ui_button_input(code,1);assert(chords_active());
+   assert(button(code,1)&&button(code,0));
+   chords_get(&c);assert(c.enabled&&c.repeat&&c.repeat_rate==rates[shifted][i]&&c.latch==latch&&c.inversion==inversion);
+   svg=fopen("/dev/null","w");assert(svg);underlines=0;assert(chords_ui_paint(NULL,(void*)0x1234));fclose(svg);
+   assert(underlines==1&&underline_x==(int)i*106+10);
+  }
+  if(shifted)assert(button(0x31,0));
+ }
  assert(button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_arp_pattern(&c)==ARP_OFF);
+ assert(button(0x0b,1));chords_get(&c);assert(c.repeat&&c.repeat_rate==5);assert(button(0x0b,0));
+ assert(button(0x0b,1));e[8]=0x12;e[9]=43;assert(chords_ui_control(e));
+ chords_get(&c);assert(c.repeat_rate==2&&chords_arp_rate(&c)==2); // 1/8T via K3
+ assert(chords_ui_reset_knob(2,0));chords_get(&c);assert(c.repeat_rate==3);
+ assert(button(0x0b,0));
+ assert(button(0x31,1));e[8]=0x11;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,0));
+ e[8]=0x12;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,1)==ARP_CHORD);
+ assert(chords_ui_reset_knob(1,1)&&!music_performance(0,0));assert(chords_ui_reset_knob(2,1)&&music_performance(0,1)==ARP_UP);
+ assert(button(0x31,0));
+ chords_roots(0,-1);
  assert(button(0x0c,1)&&button(0x0c,0)&&!chords_active());
  F(instrument,0x1690,int)=1;chords_ui_tick(1);unsigned requests=poly_requests;
  assert(button(0x4b,1)&&button(0x4b,0)&&chords_active());

@@ -1,0 +1,6 @@
+{
+  "tool": "built-in image_gen",
+  "prompt": "Use case: ads-marketing. Create a wide landscape release cover for the existing Am MOD software project for the Akai MPC Sample. Editorial electronic-music software release graphic, understated and precise. Dark charcoal background with an abstract rhythm of waveform traces and overlapping colored timeline strips, no imitation software screenshots, no hardware product photography, no fake UI, no Akai logo. Strong typographic hierarchy. Exact visible text only: 'Am MOD' as main title, 'r34 RC1' as large secondary title, 'Arrange • Audio • Mixer' as small supporting text, 'FW 1.3 / 1.4 Legacy' and 'Release candidate' as discreet footer. The RC status must be clearly legible; do not imply a stable final or new unsupported features. Balanced ample negative space, crisp white typography and restrained orange, teal, muted purple accents related to audio editing. Finished professional release banner suitable for a GitHub release page. All typography legible with no extra words.",
+  "file": "r34-rc1-cover.png",
+  "kind": "illustration; not a device capture"
+}

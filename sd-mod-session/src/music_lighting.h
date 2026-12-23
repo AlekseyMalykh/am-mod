@@ -13,6 +13,8 @@ int music_lighting_levels_state(unsigned *enabled,unsigned *mode,unsigned *origi
 /* UI owner only: Sample-matching Tune palette or only existing Chop slices.
  * Returns native mode1/8; zero when no performance layout owns the pads. */
 unsigned music_lighting_sample_palette(unsigned source,unsigned bank,unsigned slices,uint64_t lights[16]);
+/* UI owner: publish the same source pad used by the native Sample keyboard. */
+int music_lighting_source_select(unsigned source);
 int music_lighting_chop_toggle(void);
 int music_lighting_levels_tune_toggle(void); /* UI owner: native properties, independent of active screen. */
 #endif

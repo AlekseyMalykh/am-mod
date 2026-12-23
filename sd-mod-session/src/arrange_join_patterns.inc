@@ -1,8 +1,5 @@
-/* Different MIDI patterns are flattened by their audible placement windows.
- * One private State publication preserves sources and one shared Undo entry. */
-extern "C" int pt_arr_join(uint64_t first,uint64_t second){
- if(!first||first==second||!pt_sequence_mutes_refresh())return 0;
- return edit_state([&](State&s){
+namespace {
+static Result join_arrange_pair(State&s,uint64_t first,uint64_t second){
   ArrangementClip a,b;bool found_a=false,found_b=false;
   for(const auto&c:s.song.clips){if(c.id==first){a=c;found_a=true;}if(c.id==second){b=c;found_b=true;}}
   if(!found_a||!found_b)return Result::stale;
@@ -10,7 +7,7 @@ extern "C" int pt_arr_join(uint64_t first,uint64_t second){
   if(a.track!=b.track||a.start+a.length!=b.start)throw std::runtime_error("Join needs adjacent blocks on one track");
   auto quick=s.routing.join_clips(first,second,s.library);
   if(quick==Result::ok){s.arr_mode=1;return quick;}
-  if(!a.audio_asset.empty()||!b.audio_asset.empty())throw std::runtime_error("Join different MIDI patterns only");
+  if(!a.audio_asset.empty()||!b.audio_asset.empty())throw std::runtime_error("Audio join: adjacent parts of the same source/settings");
   if(a.muted!=b.muted)throw std::runtime_error("Match block mute states before joining");
   const auto left_binding=s.routing.blocks.at(a.id),right_binding=s.routing.blocks.at(b.id);
   if(left_binding.synth!=right_binding.synth||left_binding.program_key!=right_binding.program_key||left_binding.pad!=right_binding.pad)
@@ -57,5 +54,22 @@ extern "C" int pt_arr_join(uint64_t first,uint64_t second){
   for(auto&c:s.song.clips)if(c.id==a.id){c.pattern=pattern;c.length=a.length+b.length;c.offset=0;if(a.source_bpm!=b.source_bpm)c.source_bpm=0;}
   s.song.clips.erase(std::remove_if(s.song.clips.begin(),s.song.clips.end(),[&](const ArrangementClip&c){return c.id==b.id;}),s.song.clips.end());
   s.routing.blocks.erase(b.id);++s.song.revision;s.arr_mode=1;return Result::ok;
- });
+}
+}
+extern "C" int pt_arr_join(uint64_t first,uint64_t second){
+ if(!first||first==second||!pt_sequence_mutes_refresh())return 0;
+ return edit_state([&](State&s){return join_arrange_pair(s,first,second);});
+}
+extern "C" int pt_arr_join_many(const uint64_t*ids,unsigned count,uint64_t generation,uint64_t receipt,uint64_t*out){
+ if(!ids||count<2||count>arrangement_clip_limit||!out||generation!=pt_epoch()||!pt_sequence_mutes_refresh())return 0;
+ uint64_t merged=0;
+ int ok=edit_state([&](State&s){
+  if(generation!=pt_epoch()||receipt!=pt_serial())return Result::stale;
+  std::set<uint64_t>seen;std::vector<ArrangementClip>clips;
+  for(unsigned n=0;n<count;++n){auto id=ids[n];if(!seen.insert(id).second)return Result::invalid;bool found=false;for(const auto&c:s.song.clips)if(c.id==id){clips.push_back(c);found=true;break;}if(!found)return Result::stale;}
+  std::sort(clips.begin(),clips.end(),[](const ArrangementClip&a,const ArrangementClip&b){return a.start<b.start;});
+  for(unsigned i=1;i<clips.size();++i)if(clips[i].track!=clips[0].track||clips[i-1].start+clips[i-1].length!=clips[i].start)throw std::runtime_error("Join: select adjacent blocks on one track");
+  merged=clips[0].id;for(unsigned i=1;i<clips.size();++i){auto result=join_arrange_pair(s,merged,clips[i].id);if(result!=Result::ok)return result;}
+  return Result::ok;
+ });if(ok)*out=merged;return ok;
 }

@@ -4,6 +4,18 @@
 #include "synth.h"
 #include <time.h>
 #include "synth_archive.h"
+#ifdef MPC_CHORDS
+#include "performance_keys.h"
+#include "chords.h"
+static struct am_performance_keys performance_keys;
+static unsigned performance_ready,performance_scope,performance_audio_keys;
+static _Atomic unsigned performance_cancel;
+void workflow_performance_cancel(unsigned scope){if(scope<2)atomic_fetch_or(&performance_cancel,1u<<scope);}
+static struct am_synth_handle performance_audio_handles[16];
+struct synth_input_event;
+static int performance_input(struct synth_input_event*);
+static int performance_tick(void);
+#endif
 #ifdef MPC_SYNTH_NATIVE_PLAYBACK_TRIAL
 #include "synth_route.h"
 #endif
@@ -70,13 +82,15 @@ static void synth_record_note(unsigned key,const struct step_event*note){if(synt
 
 int workflow_synth_pad(unsigned,unsigned,unsigned,int);
 /* One native pad receiver -> UI owner. No native calls or archive mutex here. */
-int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down){
+static int synth_pad_input_queue(unsigned key,unsigned pitch,unsigned velocity,int down,unsigned kind){
  if(key>=16||pitch>=128||velocity>=128)return 0;
  unsigned write=atomic_load_explicit(&synth_input_write,memory_order_relaxed),read=atomic_load_explicit(&synth_input_read,memory_order_acquire);
  if(write-read>=64){atomic_store(&synth_input_fault,1);synth_input_failed(-5);return 1;}
- synth_inputs[write%64]=(struct synth_input_event){key,pitch,velocity,down!=0,atomic_load(&synth_input_epoch),0,am_synth_archive_generation(),synth_input_now(),0};
+ synth_inputs[write%64]=(struct synth_input_event){key,pitch,velocity,down!=0,atomic_load(&synth_input_epoch),kind,am_synth_archive_generation(),synth_input_now(),0};
  atomic_store_explicit(&synth_input_write,write+1,memory_order_release);return 1;
 }
+int workflow_synth_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down){return synth_pad_input_queue(key,pitch,velocity,down,0);}
+int workflow_synth_audio_pad_queue(unsigned key,unsigned pitch,unsigned velocity,int down){return synth_pad_input_queue(key,pitch,velocity,down,2);}
 static int pads_record_queue(unsigned key,unsigned pad,unsigned velocity,int down,unsigned modifier){
  if(key>=16||pad>=128||velocity>=128||modifier>256)return 0;
  unsigned write=atomic_load_explicit(&synth_input_write,memory_order_relaxed),read=atomic_load_explicit(&synth_input_read,memory_order_acquire);
@@ -125,6 +139,10 @@ static void synth_binding_tick(void){
 }
 void workflow_synth_record_stop(void){
  synth_repeat_reset();
+#ifdef MPC_CHORDS
+ for(unsigned key=0;key<16;++key)if(performance_audio_keys&(1u<<key))am_synth_owned_off(performance_audio_handles[key]);
+ performance_audio_keys=0;am_keys_reset(&performance_keys);performance_ready=1;
+#endif
  for(unsigned key=0;key<16;++key)if(synth_arrange_keys&(1u<<key)){if(!synth_arrange_off(key))synth_input_failed(-7);}
  synth_arrange_keys=0;
  synth_record_keys=0;pads_record_keys=0;synth_record_stopping=1;
@@ -135,13 +153,18 @@ void workflow_synth_record_disarm(void){
  workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;synth_record_carrier=128;synth_visual_slot=0;
 }
 static void synth_input_validate(void){
+#ifdef MPC_CHORDS
+ if(atomic_exchange(&performance_cancel,0)&(1u<<performance_scope))workflow_synth_record_stop();
+#endif
  if(pads_record_keys&&!workflow_pads_record_valid())workflow_synth_record_stop();
  if(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO&&synth_record_enabled)workflow_synth_record_disarm();
  if(synth_record_enabled&&(current_program()!=synth_record_program||am_synth_archive_loading()||synth_record_generation!=am_synth_archive_generation())){
   workflow_synth_record_stop();synth_record_enabled=0;synth_record_program=NULL;
  }
 }
+extern void am_synth_tracks_live_slot(unsigned) __attribute__((weak));
 void workflow_synth_record_tick(void){
+ if(am_synth_tracks_live_slot){unsigned slot=synth_record_enabled&&am_synth_keys_get()&&song_ui_arrange_synth_slot?song_ui_arrange_synth_slot():AM_SYNTH_INSTANCES;am_synth_tracks_live_slot(slot);}
  synth_input_validate();
  synth_binding_tick();
  if(synth_record_stopping){
@@ -186,6 +209,13 @@ int workflow_synth_record_ensure(void){
  if(result>0)atomic_store(&synth_input_error,0);else synth_input_failed(result);return result;
 }
 static void synth_input_apply(struct synth_input_event e){
+#ifdef MPC_CHORDS
+  if(e.pads==2){unsigned bit=1u<<e.key;
+   if(e.down){if(!(performance_audio_keys&bit)&&am_synth_owned_on(e.pitch,e.velocity,performance_audio_handles+e.key))performance_audio_keys|=bit;}
+   else if(performance_audio_keys&bit){if(am_synth_owned_off(performance_audio_handles[e.key]))performance_audio_keys&=~bit;else synth_input_failed(-7);}
+   return;
+  }
+#endif
   if(e.pads){
    void *c=(void*)atomic_load(&copy_context);unsigned bit=1u<<e.key;
    if(!workflow_pads_record_valid()){
@@ -218,10 +248,16 @@ static void synth_input_apply(struct synth_input_event e){
   synth_input_at=e.at;workflow_synth_pad(e.key,e.pitch,e.velocity,(int)e.down);synth_input_at=0;
 }
 static int64_t synth_repeat_clock(void){int64_t tick=song_ui_arrange_repeat_clock?song_ui_arrange_repeat_clock():-1;if(tick>=0)return tick;float bpm=record_count_in_tempo?record_count_in_tempo():120.f;if(bpm<20||bpm>999)bpm=120;return (int64_t)(synth_input_now()*(double)bpm*960./60000.);}
+#ifdef MPC_CHORDS
+#include "performance_keys_ui.inc"
+#endif
 static void synth_input_drain(void){
  unsigned read=atomic_load_explicit(&synth_input_read,memory_order_relaxed),write=atomic_load_explicit(&synth_input_write,memory_order_acquire);
  if(atomic_exchange(&synth_input_fault,0)){workflow_synth_record_disarm();atomic_store(&synth_input_error,-5);atomic_store_explicit(&synth_input_read,write,memory_order_release);return;}
  for(unsigned n=0;n<64&&read!=write;++n,++read){struct synth_input_event e=synth_inputs[read%64];if(e.generation!=am_synth_archive_generation()||e.epoch!=atomic_load(&synth_input_epoch)){workflow_synth_record_disarm();continue;}
+  #ifdef MPC_CHORDS
+  if(performance_input(&e))continue;
+  #endif
   synth_input_apply(e);if(!synth_repeat_ready)synth_repeat_reset();unsigned bit=1u<<e.key;if(!e.down||((e.pads?pads_record_keys:synth_record_keys)&bit)){if(e.down)synth_repeat_inputs[e.key]=e;am_performance_repeat_key(&synth_repeat,e.key,(int)e.down,synth_repeat_clock());}
  }atomic_store_explicit(&synth_input_read,read,memory_order_release);
 }
@@ -270,6 +306,10 @@ struct synth_repeat_timer {uintptr_t*vtable;int64_t id;int32_t interval,padding;
 static struct synth_repeat_timer repeat_timer;static uintptr_t repeat_vtable[3];static int repeat_timer_created,repeat_timer_running;
 static int synth_repeat_emit(void*unused,unsigned key,int down,int64_t tick){(void)unused;struct synth_input_event e=synth_repeat_inputs[key];if(e.generation!=am_synth_archive_generation()||e.epoch!=atomic_load(&synth_input_epoch))return 0;e.down=down!=0;e.at=synth_input_now();synth_input_tick=tick;synth_input_apply(e);synth_input_tick=-1;unsigned bit=1u<<key;return !down||((e.pads?pads_record_keys:synth_record_keys)&bit)!=0;}
 static int synth_repeat_step(void){
+#ifdef MPC_CHORDS
+ performance_adopt();
+ if(performance_ready&&performance_keys.physical)return performance_tick();
+#endif
  if(!synth_repeat_ready){synth_repeat_reset();}int gate=song_ui_arrange_repeat_enabled&&song_ui_arrange_repeat_enabled();
  if(!gate){if(synth_repeat.enabled)workflow_synth_record_stop();return 0;}
  unsigned ticks=music_ui_repeat_ticks?music_ui_repeat_ticks():240;int held=music_ui_repeat_held&&music_ui_repeat_held();
@@ -278,6 +318,9 @@ static int synth_repeat_step(void){
 }
 static void synth_repeat_noop(void*p){(void)p;}
 static int synth_input_fast_needed(void){
+#ifdef MPC_CHORDS
+ if(performance_ready&&performance_keys.physical)return 1;
+#endif
  return (song_ui_arrange_midi_monitoring&&song_ui_arrange_midi_monitoring())||synth_record_keys||pads_record_keys||synth_arrange_keys||atomic_load_explicit(&synth_input_read,memory_order_relaxed)!=atomic_load_explicit(&synth_input_write,memory_order_acquire);
 }
 static void synth_repeat_callback(void*p){

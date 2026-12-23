@@ -332,6 +332,7 @@ int main(){
 #include "check_track_instrument.inc"
 #include "check_pads_store.inc"
 #include "check_tempo_store.inc"
+#include "check_sequence_colour_store.inc"
 #include "check_overdub_store.inc"
 #include "check_pattern_capacity.inc"
 #include "check_pattern_manager.inc"

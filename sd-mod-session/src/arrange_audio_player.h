@@ -13,6 +13,8 @@ int arrange_audio_player_prepare(const struct arrange_audio_window*,const char a
 int arrange_audio_player_commit(uint64_t epoch,uint64_t receipt);
 const char*arrange_audio_player_error(void);
 void arrange_audio_player_enable(int);
+/* UI marks exclusive offline ownership; live callbacks must not play this graph. */
+void arrange_audio_player_export(int on);
 /* UI/control heartbeat: reclaim retired graphs and release stopped/stale PCM off RT. */
 void arrange_audio_player_collect(uint64_t epoch,int retain);
 /* Single audio owner. The callback receives already cleared stereo scratch per clip.
@@ -25,6 +27,7 @@ typedef int (*arrange_audio_emit)(void*,unsigned,unsigned,const float*,const flo
 void arrange_audio_player_mix_begin(void);
 void arrange_audio_player_mix(unsigned,uint64_t,unsigned,float,float);
 void arrange_audio_player_mix_end(unsigned);
+int arrange_audio_player_render_offline_at(double tick,double step,unsigned frames,unsigned rate,int64_t frame,arrange_audio_emit,void*);
 int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit,void*);
 /* Sample-clock playback: tempo changes never resample the source WAV.
  * Musical block bounds still determine when it may sound. */

@@ -13,6 +13,17 @@ struct ArrangementTrack {Id id=0;std::string name;bool muted=false,solo=false;Tr
     /* Row mix for audio blocks: out 0 Master Direct, 1..8 Mixer A-H, 255 legacy route of the source pad;
      * level dB*10 (-600 = off), pan -50..50. Not part of Undo; stored as AAR6. */
     unsigned out=0;int level=0,pan=0;};
+struct AudioClipEdit {
+    /* end==0 means the unchanged legacy source. span is the canonical edited
+     * sound in ticks; clip.offset/length select a view, so Chop shares one
+     * transformation and never duplicates fades or restarts spectral phase. */
+    std::uint64_t first=0,end=0;std::int64_t span=0;
+    std::uint32_t fade_in=0,fade_out=0; /* output samples at 44100 Hz */
+    int pitch=0,gain=0; /* cents and dB*10 */
+    unsigned warp=0,reverse=0,crossfade=0,curve=0,normalize=0;
+    bool operator==(const AudioClipEdit&o)const{return first==o.first&&end==o.end&&span==o.span&&fade_in==o.fade_in&&fade_out==o.fade_out&&pitch==o.pitch&&gain==o.gain&&warp==o.warp&&reverse==o.reverse&&crossfade==o.crossfade&&curve==o.curve&&normalize==o.normalize;}
+    bool operator!=(const AudioClipEdit&o)const{return !(*this==o);}
+};
 struct ArrangementClip {
     Id id=0,track=0,pattern=0;
     std::int64_t start=0,length=0,offset=0;
@@ -24,6 +35,11 @@ struct ArrangementClip {
     std::uint64_t audio_frames=0;
     std::int64_t audio_ticks=0;
     unsigned audio_rate=0,audio_pad=0,audio_sources=0,audio_tap=0;
+    AudioClipEdit audio_edit;
+    /* AAR8: replacement audio owns a reversible link to the muted MIDI.
+     * The original clip and its instrument binding remain in the project. */
+    Id frozen_from=0;
+    bool frozen_was_muted=false;
 };
 struct Arrangement {
     Id next=1;std::uint64_t revision=1;

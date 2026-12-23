@@ -1,6 +1,6 @@
 #include <dirent.h>
 /* Production worker and real host filesystem; native saver/DI/string calls are receivers.
- * Full native SaveProject and reload are exercised separately in the QEMU lab. */
+ * Native SaveProject remains a receiver; device Save/Load acceptance is separate. */
 #include <cassert>
 #include <chrono>
 #include <sys/mman.h>

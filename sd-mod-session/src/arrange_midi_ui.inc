@@ -5,6 +5,17 @@ static uint64_t arrange_midi_input_serial;
 extern int workflow_pads_record_prepare(char*,unsigned,int[128]) __attribute__((weak));
 extern int workflow_pads_record_valid(void) __attribute__((weak));
 static struct pt_track_instrument arrange_midi_instrument;static uint64_t arrange_midi_source_track;
+extern int sample_record_instrument_snapshot(unsigned,uint64_t*) __attribute__((weak));
+extern int sample_record_instrument_bind(uint64_t,uint64_t) __attribute__((weak));
+static uint64_t arrange_midi_external;
+static int arrange_midi_bind_plugin(uint64_t clip){
+ if(!arrange_midi_external)return 1;
+ struct pt_track_instrument sound;
+ if(pt_arr_clip_instrument(clip,&sound)&&sound.synth&&sound.id&&sample_record_instrument_bind&&sample_record_instrument_bind(sound.id,arrange_midi_external))return 1;
+ /* This is called immediately after the new Store transaction, on its UI
+  * owner. Never leave a successful-looking block playing the builtin synth. */
+ pt_expect_epoch(arrange_midi.epoch);(void)pt_history(-1);return 0;
+}
 static unsigned arrange_midi_pads;static int arrange_midi_pad_notes[128];
 static unsigned arrange_midi_mode,arrange_midi_once;static struct pt_arr_clip arrange_midi_target;
 static uint64_t arrange_midi_receipt;
@@ -129,7 +140,7 @@ static int arrange_midi_start(int64_t from){
  if(arrange_midi_mode&&!range_loop){struct pt_arr_clip c;if(!arrange_selected||!pt_arr_clip_by_id(arrange_selected,&c)||c.audio||c.track!=arrange_midi_track||(arrange_midi_mode!=3&&(from<c.start||from>=c.start+c.length)))unsuitable=1;}
  if(arrange_arm_owned&&arrange_arm_midi&&(unsuitable||!arrange_midi_track)){say("Prepared track occupied: choose its block / Overdub or a free position");return 0;}
  if(unsuitable||!arrange_midi_track){if(a.tracks>=32){say("Free a track before recording");return 0;}lane=a.tracks;arrange_midi_track=0;if(arrange_midi_mode==3&&!range_loop){arrange_loop_bounds(&arrange_loop_from,&arrange_loop_to);from=arrange_loop_from;range_loop=1;}arrange_midi_mode=range_loop?3:0;}
- if(!arrange_midi_pads&&(!arrange_midi_track||(!arrange_midi_mode&&!instrument.synth))){struct pt_track_synth synths[8];if(pt_arr_synths(synths,8)>=8){say("Synth instrument limit (8): use an existing Synth track");return 0;}}
+ if(!arrange_midi_pads&&!arrange_midi_instrument.id&&(!arrange_midi_track||(!arrange_midi_mode&&!instrument.synth))){int room=pt_arr_synth_room();if(room<=0){say(room<0?"Synth capacity unavailable: retry":"Synth instrument limit (8): use an existing Synth track");return 0;}}
  sample_record_ui_midi_destination(lane);if(joint&&!sample_record_ui_joint_routes()){say(sample_record_ui_notice());return 0;}
  arrange_midi_lane=lane;
  arrange_loop_initial_track=arrange_midi_track;arrange_loop_created=0;
@@ -160,6 +171,12 @@ static int arrange_midi_start(int64_t from){
   memset(&arrange_loop_clock,0,sizeof arrange_loop_clock);arrange_loop_clock.length=arrange_loop_to-from;
   arrange_loop_commits=arrange_loop_limit=0;arrange_loop_ms=0;arrange_loop_half_ms=duration/2;
  }
+ arrange_midi_external=0;
+ if(!arrange_midi_pads&&!arrange_midi_instrument.id){
+  unsigned slot=song_ui_arrange_synth_slot();
+  if(slot>=AM_SYNTH_INSTANCES||(sample_record_instrument_snapshot&&!sample_record_instrument_snapshot(slot,&arrange_midi_external))){say("Played instrument unavailable; retry");return 0;}
+  if(am_synth_instance_param_get)for(unsigned i=0;i<36;++i)arrange_midi_instrument.parameters[i]=(unsigned char)am_synth_instance_param_get(slot,i);
+ }
  am_arrange_midi_begin(&arrange_midi,from,pt_epoch());arrange_midi.active=0;
  arrange_midi.grid=sample_record_ui_midi_grid();arrange_midi_early_keys=arrange_midi_buffer_count=arrange_midi_early_gates=0;arrange_midi_punch=!joint&&arrange_play_state==2;arrange_midi_audio=joint;arrange_midi_pending=0;
  arrange_midi_punch_count=arrange_midi_punch_ticks=0;arrange_midi_punch_until=0;
@@ -178,10 +195,13 @@ static int arrange_midi_commit_target(int64_t end){
  if(arrange_midi_mode==3&&!arrange_midi_target.id){
   struct pt_arrangement a;uint64_t id=0;if(!pt_arr_info(&a)||arrange_midi_receipt!=pt_serial())return 0;
   int ok=arrange_midi_pads?pt_arr_record_pads(arrange_midi_track,arrange_loop_from,arrange_loop_to-arrange_loop_from,arrange_midi.events,arrange_midi.count,arrange_midi_binding.program_key,map,arrange_midi.epoch,a.revision,&id):pt_arr_record_synth_setup(arrange_midi_track,arrange_loop_from,arrange_loop_to-arrange_loop_from,arrange_midi.events,arrange_midi.count,arrange_midi_binding.program_key,arrange_midi_binding.carrier,&arrange_midi_instrument,arrange_midi.epoch,a.revision,&id);
-  if(ok&&pt_arr_clip_by_id(id,&arrange_midi_target)){arrange_midi_track=arrange_midi_target.track;arrange_selected=id;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);return 1;}return 0;
+  if(ok&&arrange_midi_bind_plugin(id)&&pt_arr_clip_by_id(id,&arrange_midi_target)){arrange_midi_track=arrange_midi_target.track;arrange_selected=id;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);arrange_record_content_epoch=pt_epoch();arrange_record_content_receipt=pt_serial();return 1;}return 0;
  }
- return pt_arr_record_into(arrange_midi_target.id,arrange_midi.from,end,arrange_midi.events,arrange_midi.count,
+ int ok=pt_arr_record_into(arrange_midi_target.id,arrange_midi.from,end,arrange_midi.events,arrange_midi.count,
       arrange_midi_binding.program_key,map,arrange_midi_mode==2,arrange_midi.epoch,arrange_midi_receipt);
+ if(ok&&step_pattern_recorded)step_pattern_recorded(arrange_midi_target.id);
+ if(ok){arrange_record_content_epoch=pt_epoch();arrange_record_content_receipt=pt_serial();}
+ return ok;
 }
 #include "arrange_loop_record.inc"
 static void arrange_midi_publish(void){
@@ -197,6 +217,8 @@ static void arrange_midi_publish(void){
  if(arrange_midi_pads?pt_arr_record_pads(arrange_midi_track,arrange_midi.from,length,arrange_midi.events,arrange_midi.count,
       arrange_midi_binding.program_key,arrange_midi_pad_notes,arrange_midi.epoch,arrange_midi_revision,&clip):pt_arr_record_synth_setup(arrange_midi_track,arrange_midi.from,length,arrange_midi.events,arrange_midi.count,
       arrange_midi_binding.program_key,arrange_midi_binding.carrier,&arrange_midi_instrument,arrange_midi.epoch,arrange_midi_revision,&clip)){
+  if(!arrange_midi_bind_plugin(clip)){say("MIDI not added: plugin binding failed");return;}
+  arrange_record_content_epoch=pt_epoch();arrange_record_content_receipt=pt_serial();
   arrange_selected=clip;struct pt_arr_clip saved_clip;if(pt_arr_clip_by_id(clip,&saved_clip))arrange_row=arrange_track_index(saved_clip.track);struct pt_arrangement a;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);
   say(arrange_midi_pads?"Pads MIDI block saved; save project":"Synth MIDI block saved; save project");
  }else say(pt_error()[0]?pt_error():"MIDI take not added; retry");
@@ -237,7 +259,11 @@ static int arrange_joint_complete(const struct sample_record_take_info*info,cons
  int ok=arrange_midi_pads?pt_arr_record_pads_bundle(arrange_midi_lane,arrange_midi.from,length,arrange_midi.events,notes,arrange_midi_binding.program_key,arrange_midi_pad_notes,
   takes,info->count,arrange_record_epoch,arrange_midi_revision,&first,resolved):pt_arr_record_bundle_setup(arrange_midi_lane,arrange_midi.from,length,arrange_midi.events,notes,arrange_midi_binding.program_key,arrange_midi_binding.carrier,&arrange_midi_instrument,
   takes,info->count,arrange_record_epoch,arrange_midi_revision,&first,resolved);
- if(ok){struct pt_arrangement a;sample_record_ui_arrange_committed(resolved,info->count);arrange_selected=first;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);say(notes?"Audio + MIDI saved; save project":"Audio saved; no valid MIDI notes");}
+ /* Bundle's first receipt is an audio clip. Its MIDI clip is appended last. */
+ uint64_t midi_clip=0;if(ok&&notes&&arrange_midi_external){struct pt_arrangement a;struct pt_arr_clip c;
+  if(pt_arr_info(&a)&&a.clips&&pt_arr_clip_at(a.clips-1,&c)&&!c.audio)midi_clip=c.id;}
+ if(ok&&notes&&!arrange_midi_bind_plugin(midi_clip)){ok=0;say("Take not added: plugin failed; WAV pads retained");}
+ else if(ok){struct pt_arrangement a;sample_record_ui_arrange_committed(resolved,info->count);arrange_selected=first;if(pt_arr_info(&a))sample_record_ui_arrange_track_count(a.tracks);say(notes?"Audio + MIDI saved; save project":"Audio saved; no valid MIDI notes");}
  else{say(pt_error()[0]?pt_error():"Take not added; WAV pads retained");report("ARRANGE_JOINT commit refused; WAV pads retained");}
  repaint(screen);return ok;
 }

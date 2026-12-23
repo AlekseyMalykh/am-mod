@@ -67,11 +67,19 @@ Result InstrumentArrangement::add_clip(Id row,Id pattern,std::int64_t start,std:
 Result InstrumentArrangement::copy_clip(Id id,Id row,std::int64_t start,const Library&l,Id&out){Id created=0;auto r=change(*this,l,[&](InstrumentArrangement&s){auto r=s.layout.copy_clip(id,row,start,l,created);if(r==Result::ok)s.blocks.emplace(created,s.blocks.at(id));return r;});if(r==Result::ok)out=created;return r;}
 Result InstrumentArrangement::cut_clip(Id id,std::int64_t at,const Library&l,Id&out){Id created=0;auto r=change(*this,l,[&](InstrumentArrangement&s){auto r=s.layout.cut_clip(id,at,l,created);if(r==Result::ok)s.blocks.emplace(created,s.blocks.at(id));return r;});if(r==Result::ok)out=created;return r;}
 Result InstrumentArrangement::join_clips(Id a,Id b,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){auto x=s.blocks.find(a),y=s.blocks.find(b);if(x==s.blocks.end()||y==s.blocks.end()||!same(x->second,y->second))return Result::invalid;auto r=s.layout.join_clips(a,b,l);if(r==Result::ok)for(auto i=s.blocks.begin();i!=s.blocks.end();){bool used=false;for(const auto&c:s.layout.clips)used|=c.id==i->first;if(!used)i=s.blocks.erase(i);else ++i;}return r;});}
-Result InstrumentArrangement::erase_clip(Id id,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){auto r=s.layout.erase_clip(id,l);if(r==Result::ok)s.blocks.erase(id);return r;});}
+Result InstrumentArrangement::erase_clip(Id id,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){auto r=s.layout.erase_clip(id,l);if(r==Result::ok)for(auto i=s.blocks.begin();i!=s.blocks.end();){bool used=false;for(const auto&c:s.layout.clips)used|=c.id==i->first;if(!used)i=s.blocks.erase(i);else ++i;}return r;});}
 Result InstrumentArrangement::erase_track(Id id,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){std::vector<Id>removed;for(const auto&c:s.layout.clips)if(c.track==id)removed.push_back(c.id);auto r=s.layout.erase_track(id,l);if(r==Result::ok){s.sources.erase(id);for(auto c:removed)s.blocks.erase(c);}return r;});}
 Result InstrumentArrangement::assign_clip(Id clip,Id synth,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){auto b=s.blocks.find(clip);if(!synth||!instrument(s,synth)||b==s.blocks.end())return Result::invalid;for(const auto&c:s.layout.clips)if(c.id==clip&&!c.audio_asset.empty())return Result::invalid;b->second.synth=synth;b->second.program_key.clear();b->second.pad=0;return Result::ok;});}
 Result InstrumentArrangement::source(Id row,Id synth,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){if(synth&&!instrument(s,synth))return Result::stale;for(const auto&t:s.layout.tracks)if(t.id==row){s.sources[row]=synth;return Result::ok;}return Result::invalid;});}
-Result InstrumentArrangement::create_instrument(const SynthInstrument&value,const Library&l,Id&out){Id created=0;auto r=change(*this,l,[&](InstrumentArrangement&s){if(s.instruments.size()>=8||s.next_instrument==UINT64_MAX)return Result::limit;auto i=value;i.id=created=s.next_instrument++;s.instruments.push_back(i);return Result::ok;});if(r==Result::ok)out=created;return r;}
+bool instrument_referenced(const InstrumentArrangement&s,Id id){
+    for(const auto&t:s.layout.tracks){auto i=s.sources.find(t.id);if(i!=s.sources.end()&&i->second==id)return true;}
+    for(const auto&c:s.layout.clips){auto i=s.blocks.find(c.id);if(i!=s.blocks.end()&&i->second.synth==id)return true;}
+    return false;
+}
+void reclaim_unused_instruments(InstrumentArrangement&s){
+    s.instruments.erase(std::remove_if(s.instruments.begin(),s.instruments.end(),[&](const SynthInstrument&i){return !instrument_referenced(s,i.id);}),s.instruments.end());
+}
+Result InstrumentArrangement::create_instrument(const SynthInstrument&value,const Library&l,Id&out){Id created=0;auto r=change(*this,l,[&](InstrumentArrangement&s){if(s.instruments.size()>=8)reclaim_unused_instruments(s);if(s.instruments.size()>=8||s.next_instrument==UINT64_MAX)return Result::limit;auto i=value;i.id=created=s.next_instrument++;s.instruments.push_back(i);return Result::ok;});if(r==Result::ok)out=created;return r;}
 Result InstrumentArrangement::copy_instrument(Id id,const std::string&name,const Library&l,Id&out){auto i=instrument(*this,id);if(!i)return Result::stale;auto copy=*i;copy.name=name;return create_instrument(copy,l,out);}
 Result InstrumentArrangement::erase_instrument(Id id,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){for(const auto&b:s.blocks)if(b.second.synth==id)return Result::invalid;for(const auto&r:s.sources)if(r.second==id)return Result::invalid;auto i=std::find_if(s.instruments.begin(),s.instruments.end(),[&](const SynthInstrument&i){return i.id==id;});if(i==s.instruments.end())return Result::stale;s.instruments.erase(i);return Result::ok;});}
 Result prepare_block_instruments(const InstrumentArrangement&s,const Library&l,std::uint64_t epoch,PreparedArrangement&out){
@@ -82,7 +90,7 @@ Result prepare_block_instruments(const InstrumentArrangement&s,const Library&l,s
     /* Reuse the proven onset/gate compiler per block. This runs before Play,
      * never on the audio thread. It cannot inherit a destination row's sound. */
     for(unsigned row=0;row<s.layout.tracks.size();++row){const auto&t=s.layout.tracks[row];if(t.muted||(solo&&!t.solo))continue;
-        for(const auto&c:s.layout.clips)if(c.track==t.id&&!c.muted){Arrangement one;one.next=s.layout.next;one.revision=s.layout.revision;one.length=s.layout.length;one.tracks={t};one.clips={c};one.tracks[0].solo=false;
+        for(const auto&c:s.layout.clips)if(c.track==t.id&&!c.muted){Arrangement one;one.next=s.layout.next;one.revision=s.layout.revision;one.length=s.layout.length;one.tracks={t};one.clips={c};one.clips[0].frozen_from=0;one.clips[0].frozen_was_muted=false;one.tracks[0].solo=false;
             auto&v=one.tracks[0].instrument;v=TrackInstrument{};const auto&b=s.blocks.at(c.id);
             if(b.synth)v=instrument(s,b.synth)->sound;else {v.program_key=b.program_key;v.pad=b.pad;}
             PreparedArrangement p;r=prepare_arrangement(one,l,epoch,p);if(r!=Result::ok)return r;

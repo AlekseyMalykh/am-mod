@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "app_trace.h"
 #include "music_settings.h"
 #ifdef MPC_MIDI_TOOLS
 #include "midi_tools.h"
@@ -41,11 +42,27 @@ static _Atomic unsigned reserve_system; /* Off: every colour may be reused. */
 static _Atomic unsigned led_vivid=1;
 unsigned music_led_vivid(void){return atomic_load(&led_vivid);}
 static _Atomic unsigned text_input=1; /* 1 Pads (default), 0 Encoder; card file .am-mod-text-input */
+static _Atomic unsigned levels_k1_octave;
+static _Atomic unsigned mixer_fader_curve;
+static _Atomic unsigned performance_keys[2]={2,2}; /* Arp Off, Up, Chords Off. */
+unsigned music_performance(unsigned synth,unsigned field){if(synth>1||field>2)return 0;unsigned v=atomic_load(performance_keys+synth);return field==0?v&1u:field==1?(v>>1)&7u:(v>>4)&1u;}
+int music_set_performance(unsigned synth,unsigned field,unsigned value){
+ if(synth>1||field>2||value>(field==1?7u:1u)||(field==1&&!value))return 0;
+ unsigned mask=field==0?1u:field==1?14u:16u,shift=field==0?0:field==1?1:4;
+ unsigned v=atomic_load(performance_keys+synth);while(!atomic_compare_exchange_weak(performance_keys+synth,&v,(v&~mask)|(value<<shift))){}return 1;
+}
+unsigned music_mixer_fader_curve(void){return atomic_load(&mixer_fader_curve);}
+unsigned music_levels_k1_octave(void){return atomic_load(&levels_k1_octave);}
 static _Atomic int metronome_volume=80;
 int music_metronome_volume(void){return atomic_load(&metronome_volume);}
 unsigned music_text_input(void){return atomic_load(&text_input);}
-/* Illustrated animated effects are the only presentation. */
-unsigned music_fx_view(void){return 1;}
+/* Card-wide plugin graphics, independent of project/DSP state. */
+static _Atomic unsigned fx_view=1;
+extern void am_external_ui_graphics_changed(void) __attribute__((weak));
+unsigned music_fx_view(void){return atomic_load_explicit(&fx_view,memory_order_acquire);}
+static void fx_view_apply(unsigned value){
+ if(atomic_exchange_explicit(&fx_view,value,memory_order_acq_rel)!=value&&am_external_ui_graphics_changed)am_external_ui_graphics_changed();
+}
 /* FX mode: 0 Stock (mixer off, stock FX Select/Knob FX), 1 Am MOD (default). Saved on the
  * card (.am-mod-fx-mode); the value in force is latched at start-up, so a change
  * applies after a restart. */
@@ -80,7 +97,25 @@ uint32_t music_led_correct(uint32_t rgb){
  return (rgb&0xff000000u)|(c[0]<<16)|(c[1]<<8)|c[2];
 }
 static int lighting_directory=-1;
+static _Atomic unsigned status_overlay;
+static _Atomic unsigned app_trace=1,app_trace_active=1;
+unsigned music_app_trace_active(void){return atomic_load(&app_trace_active);}
+unsigned music_app_trace(void){return atomic_load(&app_trace);}
+unsigned music_status_overlay(void){return atomic_load(&status_overlay);}
 static unsigned lighting_write_serial;
+static const unsigned layout_defaults[MUSIC_LAYOUT_COLOURS]={5,1,10,5,1,3,8,4,0};
+static _Atomic unsigned layout_colours[MUSIC_LAYOUT_COLOURS]={5,1,10,5,1,3,8,4,0};
+unsigned music_layout_colour(unsigned role){return role<MUSIC_LAYOUT_COLOURS?atomic_load(&layout_colours[role]):0;}
+static void load_layout_colours(int dir){
+ unsigned char data[4+MUSIC_LAYOUT_COLOURS+1];int valid=0;
+ int fd=openat(dir,".am-mod-layout-colours",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+ if(fd>=0){struct stat st;ssize_t n=read(fd,data,sizeof data);
+  valid=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&n==4+MUSIC_LAYOUT_COLOURS&&!memcmp(data,"AML1",4);
+  close(fd);
+  if(valid)for(unsigned i=0;i<MUSIC_LAYOUT_COLOURS;++i)if(data[4+i]>(i==8?1:43))valid=0;
+ }
+ for(unsigned i=0;i<MUSIC_LAYOUT_COLOURS;++i)atomic_store(&layout_colours[i],valid?data[4+i]:layout_defaults[i]);
+}
 static const uint32_t mod_palette_rgb[MUSIC_PALETTE_SIZE]={0x0040ff,0x8800ff,0xff00cc,0xff6600,0xff2050,0x99ff00,0x00ff99,0xffff00,0xffffff,0x00ff00,0xff0000,0xffb000,0x00ffff,0x707070};
 /* Bit 24 distinguishes a saved colour, including black, from an empty slot. */
 static _Atomic uint32_t custom_palette[MUSIC_PALETTE_SLOTS];
@@ -223,7 +258,12 @@ static void load_palette(int dir){
 }
 int music_lighting_preferences_open(const char *directory){
  int dir=open(directory,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(dir<0)return 0;
+ load_layout_colours(dir);
  uint64_t value=MOD_DEFAULT;unsigned relations=5,rel_colours=12u|(11u<<4),vivid=1;
+ {unsigned on=0;int sf=openat(dir,".am-mod-status-overlay",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(sf>=0){char v[3]={0};struct stat st;ssize_t n=read(sf,v,sizeof v);if(!fstat(sf,&st)&&S_ISREG(st.st_mode)&&n==2&&v[1]=='\n'&&(v[0]=='0'||v[0]=='1'))on=v[0]-'0';close(sf);}atomic_store(&status_overlay,on);}
+ {unsigned on=1;int sf=openat(dir,".am-mod-app-trace",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(sf>=0){char v[3]={0};struct stat st;ssize_t n=read(sf,v,sizeof v);if(!fstat(sf,&st)&&S_ISREG(st.st_mode)&&n==2&&v[1]=='\n'&&(v[0]=='0'||v[0]=='1'))on=v[0]-'0';close(sf);}atomic_store(&app_trace,on);}
  int fd=openat(dir,".am-mod-settings",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
  int legacy=fd<0&&errno==ENOENT;
  if(legacy)fd=openat(dir,".am-mod-pad-lighting",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -250,6 +290,10 @@ int music_lighting_preferences_open(const char *directory){
   }
   close(fd);
  }
+ {unsigned view=1;int vf=openat(dir,".am-mod-fx-view",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(vf>=0){char t[16]={0};struct stat st;ssize_t n=read(vf,t,sizeof t);
+   if(!fstat(vf,&st)&&S_ISREG(st.st_mode)&&n==12&&!memcmp(t,"AM_FXVIEW ",10)&&(t[10]=='0'||t[10]=='1')&&t[11]=='\n')view=(unsigned)(t[10]-'0');
+   close(vf);}fx_view_apply(view);}
  {unsigned on=0;int mf=openat(dir,".am-mod-mpc-mix",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if(mf>=0){char t[13]={0};struct stat st;ssize_t n=read(mf,t,sizeof(t));
    if(!fstat(mf,&st)&&S_ISREG(st.st_mode)&&n==12&&!memcmp(t,"AM_MPCMIX ",10)&&(t[10]=='0'||t[10]=='1')&&t[11]=='\n')on=(unsigned)(t[10]-'0');
@@ -292,6 +336,10 @@ int music_lighting_preferences_open(const char *directory){
   atomic_store(&hide_play_cursor,value);}
  {unsigned value=0;char text[3]={0};int pf=openat(dir,".am-mod-step-preview",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
   if(pf>=0){struct stat st;ssize_t n=read(pf,text,sizeof text);if(!fstat(pf,&st)&&S_ISREG(st.st_mode)&&n==2&&(text[0]=='0'||text[0]=='1')&&text[1]=='\n')value=(unsigned)(text[0]-'0');close(pf);}atomic_store(&step_preview,value);}
+ {unsigned value=0;char text[3]={0};int pf=openat(dir,".am-mod-levels-k1",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(pf>=0){struct stat st;ssize_t n=read(pf,text,sizeof text);if(!fstat(pf,&st)&&S_ISREG(st.st_mode)&&n==2&&(text[0]=='0'||text[0]=='1')&&text[1]=='\n')value=(unsigned)(text[0]-'0');close(pf);}atomic_store(&levels_k1_octave,value);}
+ {unsigned value=0;char text[3]={0};int pf=openat(dir,".am-mod-fader-curve",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(pf>=0){struct stat st;ssize_t n=read(pf,text,sizeof text);if(!fstat(pf,&st)&&S_ISREG(st.st_mode)&&n==2&&text[0]>='0'&&text[0]<='3'&&text[1]=='\n')value=(unsigned)(text[0]-'0');close(pf);}atomic_store(&mixer_fader_curve,value);}
  load_palette(dir);
  atomic_store(&extended_roles,0);atomic_store(&reserve_system,0);
  unsigned char roles[14]={0};int rf=openat(dir,".am-mod-colour-roles",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -315,6 +363,8 @@ void music_lighting_preferences_init(void){
  if(strncmp(path,"/media/",7)||strstr(path,"/../")||n+10>=(ssize_t)sizeof(path))return;
  memcpy(path+n,"/Projects",10);music_lighting_preferences_open(path);
  global_load();
+ unsigned trace=music_app_trace();
+ if(am_app_trace_startup(trace))atomic_store(&app_trace_active,trace);
 }
 static int save_preference(const char*name,const void*data,size_t size){
  if(lighting_directory<0)return 1;
@@ -332,6 +382,18 @@ static int save_preference(const char*name,const void*data,size_t size){
  fsync(lighting_directory);
  return 1;
 }
+static int save_layout_colours(unsigned role,unsigned value,int reset){
+ unsigned char data[4+MUSIC_LAYOUT_COLOURS]={'A','M','L','1'};
+ for(unsigned i=0;i<MUSIC_LAYOUT_COLOURS;++i)data[4+i]=(unsigned char)(reset?layout_defaults[i]:i==role?value:music_layout_colour(i));
+ if(!save_preference(".am-mod-layout-colours",data,sizeof data))return 0;
+ for(unsigned i=0;i<MUSIC_LAYOUT_COLOURS;++i)atomic_store(&layout_colours[i],data[4+i]);
+ return 1;
+}
+int music_set_layout_colour(unsigned role,unsigned value){
+ if(role>=MUSIC_LAYOUT_COLOURS||value>(role==8?1:43))return 0;
+ return save_layout_colours(role,value,0);
+}
+int music_layout_colours_reset(void){return save_layout_colours(0,0,1);}
 /* Card-wide defaults kept next to .am-mod-settings in the shared Projects folder: the MIDI map (maps and
  * buttons) and the Synth parameters. A project that carries its own MIDI map keeps it; every other project
  * starts from these, and editing either one updates them. */
@@ -480,10 +542,10 @@ int music_set_text_input(unsigned pads){
  atomic_store(&text_input,pads);return 1;
 }
 int music_set_fx_view(unsigned view){
- if(view!=1)return 0;
+ if(view>1)return 0;
  char text[13];snprintf(text,sizeof(text),"AM_FXVIEW %u\n",view);
  if(!save_preference(".am-mod-fx-view",text,12))return 0;
- return 1;
+ fx_view_apply(view);return 1;
 }
 int music_pad_colour_locked(void){return atomic_load(&pad_colour_source)&&music_pad_lighting_mode()&&music_fx_mode_active()==1;}
 unsigned music_pad_colour_source(void){return atomic_load(&pad_colour_source);}
@@ -492,6 +554,18 @@ int music_set_step_preview(unsigned value){
  char text[2]={(char)('0'+value),'\n'};
  if(!save_preference(".am-mod-step-preview",text,2))return 0;
  atomic_store(&step_preview,value);return 1;
+}
+int music_set_levels_k1_octave(unsigned value){
+ if(value>1)return 0;
+ char text[2]={(char)('0'+value),'\n'};
+ if(!save_preference(".am-mod-levels-k1",text,2))return 0;
+ atomic_store(&levels_k1_octave,value);return 1;
+}
+int music_set_mixer_fader_curve(unsigned value){
+ if(value>3)return 0;
+ char text[2]={(char)('0'+value),'\n'};
+ if(!save_preference(".am-mod-fader-curve",text,2))return 0;
+ atomic_store(&mixer_fader_curve,value);return 1;
 }
 int music_set_hide_play_cursor(unsigned value){
  if(value>1)return 0;
@@ -532,11 +606,25 @@ static int save_connectivity(unsigned profile){
  if(!save_preference(".am-mod-connectivity",text,13))return 0;
  atomic_store(&usb_audio_saved,profile==2);atomic_store(&mpc_mix_saved,profile==1);return 1;
 }
+int music_set_app_trace(unsigned on){
+ if(on>1)return 0;
+ char value[2]={(char)('0'+on),'\n'};
+ if(!save_preference(".am-mod-app-trace",value,2))return 0;
+ atomic_store(&app_trace,on);return 1;
+}
+int music_set_status_overlay(unsigned on){
+ if(on>1)return 0;
+ char value[2]={(char)('0'+on),'\n'};
+ if(!save_preference(".am-mod-status-overlay",value,2))return 0;
+ atomic_store(&status_overlay,on);return 1;
+}
 int music_set_mpc_mix(unsigned on){
  return on<=1&&save_connectivity(on?1:music_usb_audio()?2:0);
 }
 int music_set_usb_audio(unsigned mode){
- return mode<=1&&save_connectivity(mode?2:1);
+ /* Selecting Stereo must preserve an explicit Mix Off. Mix On is a separate
+  * choice; USB18 always excludes it. Re-selecting Stereo/Mix keeps Mix On. */
+ return mode<=1&&save_connectivity(mode?2:music_mpc_mix()?1:0);
 }
 int music_set_led_vivid(unsigned level){
  return level<=2&&save_card_settings(atomic_load(&mod_settings),atomic_load(&relation_lighting),atomic_load(&relation_colours),level);
@@ -567,7 +655,8 @@ int music_set_service_colour(unsigned role,unsigned colour){
 int music_mod_restore_recommended(unsigned section){
  uint64_t mask=section==0?1:section==1?6|TAIL_MASK:section==2?UINT64_C(0x1fffffffffffffe0):section==3?24:0;
  if(section>3)return 0;
- if(section==1&&!music_set_piano_roll_colour(0))return 0;
+ if(section==0&&(!music_set_mixer_fader_curve(0)||!music_set_fx_view(1)))return 0;
+ if(section==1&&(!music_set_piano_roll_colour(0)||!music_set_levels_k1_octave(0)))return 0;
  if(section==3&&(!music_set_hide_play_cursor(0)||!music_set_step_preview(0)))return 0;
  if(section==2&&!save_global_roles(100,0,0))return 0;
  return save_card_settings((atomic_load(&mod_settings)&~mask)|(MOD_DEFAULT&mask),
@@ -944,11 +1033,11 @@ uint64_t music_light_snapshot(const struct music_sample *p,int semitones)
     int mode=p->mode==MUSIC_TONIC?MUSIC_SCALE:p->mode;
     uint64_t v=(uint64_t)(p->root+1) | ((uint64_t)(mode&3)<<4) | ((uint64_t)(p->transpose+24)<<6)
         | ((uint64_t)(semitones+96)<<12) | ((uint64_t)tonic<<20) | ((uint64_t)scale<<24);
-    for (unsigned i=0;i<3;++i) v|=light_pack((unsigned)p->colour[i],i);
+    for (unsigned i=0;i<3;++i) v|=light_pack(music_layout_colour(p->mode==MUSIC_DEGREES?(i==0?3:4):i),i);
     v|=(uint64_t)(mode>>2)<<40;
-    v|=light_pack((unsigned)p->original_colour,3);
-    v|=light_pack((unsigned)p->fifth_colour,4);
-    v|=light_pack((unsigned)p->fourth_colour,5);
+    v|=light_pack(p->mode==MUSIC_PIANO?(unsigned)p->original_colour:music_layout_colour(7),3);
+    v|=light_pack(music_layout_colour(6),4);
+    v|=light_pack(music_layout_colour(5),5);
     return v;
 }
 void music_publish(const struct music_sample *p,int semitones)
@@ -1001,7 +1090,7 @@ uint64_t music_pitch_light(uint64_t v,int semitones,int *replace)
         }
     }
     /* Mark the reference pitch, not every octave of its pitch class. */
-    if(semitones==0){colour=music_light_colour_rgb(light_unpack(v,3));brightness=.75f;}
+    if(semitones==0&&music_layout_colour(8)){colour=music_light_colour_rgb(light_unpack(v,3));brightness=.75f;}
     uint32_t bits; memcpy(&bits,&brightness,sizeof(bits)); *replace=1;
     return colour|((uint64_t)bits<<32);
 }

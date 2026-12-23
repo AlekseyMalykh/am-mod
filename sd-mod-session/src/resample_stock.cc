@@ -1,5 +1,15 @@
 #include "resample_stock.h"
+#include "pad_freeze_native.h"
 #include "resample_file_probe.h"
+#include "resample_output_file.h"
+#ifdef MPC_MIXER_LIVE
+#include "mixer_stems.h"
+#pragma weak mixer_stems_armed
+#pragma weak mixer_stems_finished
+#endif
+#include "arrange_export_private.h"
+#include <algorithm>
+#include <cmath>
 #ifdef MPC_FAST_RESAMPLE
 #include "resample_fast_native.h"
 #include "resample_fault.h"
@@ -13,12 +23,16 @@
 #include <cerrno>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <fcntl.h>
 #define F(p,o,T) (*reinterpret_cast<T*>(reinterpret_cast<char*>(p)+(o)))
 namespace {
 using Export=void(*)(void*,void*,void*,unsigned,unsigned,unsigned,void*);
 using PadExport=void(*)(void*,void*,void*,unsigned,unsigned,unsigned,void*,unsigned,unsigned);
 std::atomic<uintptr_t> image{0};
 std::mutex install_mutex;
+bool arrange_export_private_dispatch(void*,void*,void*,unsigned,unsigned,unsigned,void*);
 #ifdef MPC_FAST_RESAMPLE
 std::atomic<unsigned> terminal_error{0};
 #endif
@@ -72,10 +86,17 @@ void*trigger_relay(uintptr_t b){
     }std::fprintf(stderr,"RESAMPLE INSTALL_ERROR stage=relay errno=%d\n",last_error);return nullptr;
 }
 int install_error(const char*stage){std::fprintf(stderr,"RESAMPLE INSTALL_ERROR stage=%s errno=%d\n",stage,errno);return 0;}
-struct Scope {void *properties;unsigned source;bool single,called,rejected;void(*completed)(void*,int);void*user;std::string source_name;};
+struct Scope {void *properties;unsigned source;bool single,called,rejected;void(*completed)(void*,int);void*user;std::string source_name;std::shared_ptr<PadFreezeRequest>freeze;};
+/* Only the exact private writer name belongs to this task. The durable
+ * Freeze WAV has a different name and is retained for resource registration. */
+void freeze_scratch_remove(const std::string&file){
+ if(file.empty())return;
+ struct stat st{};
+ if(!lstat(file.c_str(),&st)&&S_ISREG(st.st_mode)&&st.st_nlink==1)unlink(file.c_str());
+}
 struct Completion {
-    void(*callback)(void*,int);void*user;std::atomic<bool> delivered{false},invoking{false};
-    void finish(int invoked){if(!delivered.exchange(true,std::memory_order_acq_rel))callback(user,invoked);}
+    void(*callback)(void*,int);void*user;std::string scratch;std::atomic<bool> delivered{false},invoking{false};
+    void finish(int invoked){if(!delivered.exchange(true,std::memory_order_acq_rel)){freeze_scratch_remove(scratch);callback(user,invoked);}}
     ~Completion(){finish(0);}
 };
 thread_local Scope *scope=nullptr;
@@ -97,6 +118,16 @@ void export_dispatch(void*runner,void*path,void*properties,unsigned option,unsig
        (scope->single&&F(properties,0x500,unsigned)!=scope->source)){
         scope->rejected=true;return;
     }
+    uint64_t private_path=0;
+    struct PathGuard{uintptr_t base;uint64_t&value;~PathGuard(){if(value)reinterpret_cast<void(*)(void*)>(base+0xf0a290)(&value);}}path_guard{b,private_path};
+    if(scope->freeze){
+        std::string path=scope->freeze->path.substr(0,scope->freeze->path.size()-4)+"-native.wav";
+        reinterpret_cast<void(*)(void*,const char*)>(b+0xf535c0)(&private_path,path.c_str());
+        void*services=runner?F(runner,0xb0,void*):nullptr;
+        if(!pad_freeze_native_arm||!pad_freeze_native_arm(services,scope->freeze)){scope->rejected=true;return;}
+        rate=44100;depth=24;
+    }
+    if(private_path)path=&private_path;
     std::function<void()> watched;
     if(scope->completed){
         static_assert(sizeof(watched)==32,"Pinned native std::function<void()> ABI");
@@ -104,8 +135,12 @@ void export_dispatch(void*runner,void*path,void*properties,unsigned option,unsig
         auto original=*static_cast<std::function<void()>*>(callback);
         const char*name=path?F(path,0,const char*):nullptr;
         std::string file=name&&strnlen(name,4096)<4096?name:"";bool single=scope->single;
-        watched=[original,token,file,single](){
+        auto freeze=scope->freeze;if(freeze)token->scratch=file;
+        watched=[original,token,file,single,freeze](){
             if(token->invoking.exchange(true,std::memory_order_acq_rel))return;
+            /* The native task closes its writers before delivery. Do not call
+             * the PadMode Assign/Undo callback for an Arrange Freeze. */
+            if(freeze){token->finish(1);return;}
 #ifdef MPC_FAST_RESAMPLE
             resample_fault_stage(12);
             if(single&&!resample_fast_native_error())resample_fast_native_prepare_import(file.c_str());
@@ -150,6 +185,7 @@ void export_dispatch(void*runner,void*path,void*properties,unsigned option,unsig
     else reinterpret_cast<Export>(b+0x18c62f0)(runner,path,properties,option,rate,depth,callback);
 }
 }
+#include "arrange_export_stock.inc"
 extern "C" const char*resample_stock_error(){
 #ifdef MPC_FAST_RESAMPLE
     switch(terminal_error.load(std::memory_order_acquire)){
@@ -160,10 +196,13 @@ extern "C" const char*resample_stock_error(){
 #endif
     return nullptr;
 }
+extern "C" int resample_stock_ready(uintptr_t b){
+ return b&&image.load(std::memory_order_acquire)==b&&F(reinterpret_cast<void*>(b),0x7167218,uintptr_t)==reinterpret_cast<uintptr_t>(export_dispatch)&&F(reinterpret_cast<void*>(b),0x7167220,uintptr_t)==b+0x18c6330;
+}
 extern "C" int resample_stock_install(uintptr_t b){
     if(!b)return 0;
     std::lock_guard<std::mutex> lock(install_mutex);
-    if(image.load(std::memory_order_acquire))return image.load()==b&&F(reinterpret_cast<void*>(b),0x7167218,uintptr_t)==reinterpret_cast<uintptr_t>(export_dispatch);
+    if(image.load(std::memory_order_acquire))return resample_stock_ready(b);
     /* RELRO slot used by native2a02ee0 only. Keep neighbouring Song/Track
      * exports intact; never patch firmware files or running instructions. */
     auto*slot=reinterpret_cast<uintptr_t*>(b+0x7167218);
@@ -228,7 +267,7 @@ extern "C" int resample_stock_start_named_observed(uintptr_t b,void*mode,int sin
     }
 #endif
     std::string name=source_name&&*source_name?source_name:"Sample";name+=" Resample";
-    Scope request{properties,source,single!=0,false,false,completed,user,name};ScopedCall guard(&request);
+    Scope request{properties,source,single!=0,false,false,completed,user,name,{}};ScopedCall guard(&request);
     /* Stock creates its output file, executes its renderer, loads Sample,
      * resets destination processing and performs assignment in its own Undo
      * group via153f200. We do not construct a MemorySample or invoke an
@@ -238,3 +277,39 @@ extern "C" int resample_stock_start_named_observed(uintptr_t b,void*mode,int sin
 }
 extern "C" int resample_stock_start_observed(uintptr_t b,void*mode,int single,unsigned source,unsigned destination,void(*completed)(void*,int),void*user){return resample_stock_start_named_observed(b,mode,single,source,destination,nullptr,completed,user);}
 extern "C" int resample_stock_start(uintptr_t b,void*mode,int single,unsigned source,unsigned destination){return resample_stock_start_observed(b,mode,single,source,destination,nullptr,nullptr);}
+
+int resample_stock_freeze_start(uintptr_t b,void*mode,const std::shared_ptr<PadFreezeRequest>&freeze,void(*done)(void*,int),void*user){
+#ifndef MPC_FAST_RESAMPLE
+ (void)b;(void)mode;(void)freeze;(void)done;(void)user;return 0;
+#else
+ auto reject=[&](const char*why){if(freeze)freeze->error=why;std::fprintf(stderr,"PAD_FREEZE SUBMIT_REJECTED reason=%s\n",why);return 0;};
+ if(!freeze||!done||scope||!mode||!b||image.load(std::memory_order_acquire)!=b||!resample_fast_native_ready(b))return reject("Pad Freeze export services unavailable");
+ if(F(mode,0,uintptr_t)!=b+0x6e10598||F(mode,0x48,uintptr_t)!=b+0x6e105f0||F(mode,0x90,uintptr_t)!=b+0x6e10678)return reject("Pad Freeze native mode mismatch");
+ void*behavior=(char*)mode+0x48;
+ if(F(behavior,0x80,unsigned))return reject("Native Resample is busy");
+ void*properties=F(behavior,0xe8,void*),*things=F(behavior,0xb0,void*);
+ void*program=things?F(things,0xb8,void*):nullptr;
+ const char*key=program?F(program,0xdc8,const char*):nullptr;
+ if(!properties||!things||!F(things,0x1c8,void*)||!F(properties,0x1278,void*)||!key||key!=freeze->key)return reject("Pad Freeze Program changed or unavailable");
+ void*transport=F(behavior,0x110,void*);
+ if(transport){uintptr_t vt=F(transport,0,uintptr_t),playing=vt?F((void*)vt,0x18,uintptr_t):0;
+  if(!playing||(reinterpret_cast<unsigned(*)(void*)>(playing)(transport)&1u))return reject("Stop native playback before Pad Freeze");
+ }
+ /*153ed50 is a UI action: it generates a name from the selected Seq, checks
+  * its estimated duration/temporary storage and opens another mode. It can
+  * refuse before export submission even though the block plan is valid.
+  *153ef88 loads behavior+d8 as x3 (MixdownGenerator).2a03a30 saves that
+  * x3 and forwards it as x1 to2a02ee0, which passes it as the export runner.
+  * behavior+f0 is QuestionsHub, used only by the Stop question wrapper.
+  * Submit directly on the model owner: existing native export tasks still
+  * own the copied Project/Engine and close their writers before callback. */
+ void*runner=F(behavior,0xd8,void*);
+ if(!runner||!F(runner,0xb0,void*))return reject("Native AudioExport runner unavailable");
+ Scope request{properties,0,false,false,false,done,user,"Arrange Freeze",freeze};ScopedCall guard(&request);
+ std::function<void()> no_assignment=[](){};
+ export_dispatch(runner,nullptr,properties,0,44100,24,&no_assignment);
+ if(!request.called||request.rejected)return reject("Pad Freeze export submission rejected");
+ std::fprintf(stderr,"PAD_FREEZE SUBMITTED direct=1 frames=%llu body=%llu\n",(unsigned long long)freeze->total,(unsigned long long)freeze->body);
+ return 1;
+#endif
+}

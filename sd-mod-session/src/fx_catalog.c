@@ -4,6 +4,7 @@
 #include "fx_radio.h"
 #include "fx_own.h"
 #include "fx_addon.h"
+#include "external_plugin_runtime.h"
 #include <math.h>
 #include <string.h>
 /* Defaults/complete labels read from actual 1.3.0.12 AIR/MPC instances.
@@ -38,6 +39,7 @@ static const struct fx_catalog_entry entries[]={
 };
 unsigned fx_catalog_parameter_count(const struct fx_catalog_entry*e)
 {
+    if(e&&AM_EXTERNAL_ID(e->id))return am_external_parameter_count?am_external_parameter_count(e->id):0;
     unsigned n=0;
     if(e)for(unsigned i=0;i<e->count;++i)if(e->parameter[i]&&*e->parameter[i])++n;
     return n;
@@ -67,6 +69,7 @@ const char*fx_catalog_page_name(const struct fx_catalog_entry*e,unsigned page)
 }
 int fx_catalog_parameter_index(const struct fx_catalog_entry*e,unsigned position)
 {
+    if(e&&AM_EXTERNAL_ID(e->id))return position<e->count?(int)position:-1;
     unsigned pages;const signed char*cells;
     if(addon_layout(e,&pages,0,&cells))return position<pages*6?cells[position]:-1;
     const struct fx_layout*l=layout_for(e);
@@ -77,6 +80,7 @@ int fx_catalog_parameter_index(const struct fx_catalog_entry*e,unsigned position
 }
 const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned index)
 {
+    if(e&&AM_EXTERNAL_ID(e->id))return am_external_parameter_name?am_external_parameter_name(e->id,index):"";
     if(e&&e->id==0x61464153u&&index==FX_CONTROL_AMP_MODEL)return "Amp Model";
     if(!e||index>=e->count||!e->parameter[index])return "";
     const char*label=e->parameter[index];
@@ -170,7 +174,8 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
 /* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
 static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}
 static unsigned addon_count(void){return fx_addon_count?fx_addon_count():0u;}
-unsigned fx_mixer_catalog_count(void){return base_mixer_count()+addon_count();}
+static unsigned external_count(void){return am_external_catalog_count?am_external_catalog_count():0;}
+unsigned fx_mixer_catalog_count(void){return base_mixer_count()+addon_count()+external_count();}
 static unsigned category_list(const char**out,unsigned max)
 {
     unsigned n=0;
@@ -219,6 +224,7 @@ static int in_filter(unsigned filter,unsigned i)
     if(search_text[0]&&!ci_find(fx_mixer_catalog_at(i)->name,search_text))return 0;
     if(!filter)return 1;
     const char*name=fx_mixer_category_name(filter);
+    if(!strcmp(name,"Guitar")&&fx_mixer_catalog_at(i)->id==0x61464153)return 1;
     return name[0]=='H'&&name[1]=='S'&&!name[2]?is_hs(i):!strcmp(fx_mixer_catalog_at(i)->category,name);
 }
 unsigned fx_mixer_filtered_count(unsigned filter)
@@ -233,11 +239,13 @@ unsigned fx_mixer_filtered_index(unsigned filter,unsigned position)
     return 0;
 }
 const struct fx_catalog_entry *fx_mixer_catalog_at(unsigned i)
-{if(i>=base_mixer_count()&&i<fx_mixer_catalog_count())return fx_addon_entry_at(i-base_mixer_count());
+{if(i>=base_mixer_count()+addon_count()&&i<fx_mixer_catalog_count())return am_external_catalog_at(i-base_mixer_count()-addon_count());
+ if(i>=base_mixer_count()&&i<base_mixer_count()+addon_count())return fx_addon_entry_at(i-base_mixer_count());
  return i==fx_catalog_count()?&sidechain:i>fx_catalog_count()&&i<fx_mixer_catalog_count()?own_entries+(i-fx_catalog_count()-1):fx_catalog_at(i);}
 int fx_mixer_catalog_stage(unsigned i,double rate,struct fx_stage*out)
 {
-    if(i>=base_mixer_count()&&i<fx_mixer_catalog_count()){
+    if(i>=base_mixer_count()+addon_count()&&i<fx_mixer_catalog_count())return am_external_catalog_stage&&am_external_catalog_stage(i-base_mixer_count()-addon_count(),rate,out);
+    if(i>=base_mixer_count()&&i<base_mixer_count()+addon_count()){
         const struct fx_catalog_entry*e=fx_addon_entry_at(i-base_mixer_count());
         if(!e||!out||rate<8000||rate>192000)return 0;
         memset(out,0,sizeof(*out));out->kind=FX_STAGE_NATIVE;out->native_id=e->id;
@@ -256,7 +264,7 @@ int fx_mixer_catalog_stage(unsigned i,double rate,struct fx_stage*out)
 }
 unsigned fx_catalog_count(void){return sizeof(entries)/sizeof(entries[0]);}
 const struct fx_catalog_entry*fx_catalog_at(unsigned i){return i<fx_catalog_count()?entries+i:0;}
-const struct fx_catalog_entry*fx_catalog_find(uint32_t id){if(id==FX_SIDECHAIN_ID)return &sidechain;if(FX_ADDON_ID(id))return fx_addon_find?fx_addon_find(id):0;if(fx_own_is(id))return own_entries+(id-FX_OWN_SHIMMER);for(unsigned i=0;i<fx_catalog_count();++i)if(entries[i].id==id)return entries+i;return 0;}
+const struct fx_catalog_entry*fx_catalog_find(uint32_t id){if(AM_EXTERNAL_ID(id))return am_external_catalog_find?am_external_catalog_find(id):0;if(id==FX_SIDECHAIN_ID)return &sidechain;if(FX_ADDON_ID(id))return fx_addon_find?fx_addon_find(id):0;if(fx_own_is(id))return own_entries+(id-FX_OWN_SHIMMER);for(unsigned i=0;i<fx_catalog_count();++i)if(entries[i].id==id)return entries+i;return 0;}
 const char*fx_catalog_stage_name(const struct fx_stage*s){const struct fx_catalog_entry*e=s?fx_catalog_find(s->kind==FX_STAGE_EQ?0:s->native_id):0;return e?e->name:"Unknown effect";}
 int fx_catalog_stage(unsigned i,double rate,struct fx_stage*out){const struct fx_catalog_entry*e=fx_catalog_at(i);if(!e||!out||rate<8000||rate>192000)return 0;
  memset(out,0,sizeof(*out));if(!e->id){out->kind=FX_STAGE_EQ;fx_eq_default(&out->eq);for(unsigned b=0;b<out->eq.count;++b)out->eq.band[b].hz=fmin(out->eq.band[b].hz,rate*.45);}

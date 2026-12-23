@@ -156,12 +156,18 @@ static void fx_slots(void)
     pad(c,8,1);pad(c,8,0);assert(view(c).fx_parameters&&view(c).fx_slot==0);
     /* Shift+B3 pastes from an effect page and never toggles the chain. */
     mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);
-    ack(c);assert(accepted.track[1].fx_bypass==1&&!view(c).fx_parameters);
+    ack(c);assert(accepted.track[1].fx_bypass==1&&!view(c).fx_parameters&&accepted.track[1].fx.count==4);
     button(c,MIXER_SELECT);
     mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
     ack(c);assert(accepted.track[1].fx_bypass==0&&view(c).fx_parameters);
     mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
     ack(c);assert(accepted.track[1].fx_bypass==1);
+    /* Deleting slot 0 leaves a gap; slots 1..3 keep their positions. */
+    button(c,MIXER_B1);button(c,MIXER_ERASE);button(c,MIXER_B3);ack(c);
+    assert(accepted.track[1].fx.count==4&&accepted.track[1].fx.stage[0].kind==FX_STAGE_EMPTY);
+    /* Restore slot 0, then explicitly free slot 3 for the catalog regression. */
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);ack(c);
+    cc(c,0x64,3);button(c,MIXER_ERASE);button(c,MIXER_B3);ack(c);cc(c,0x64,125);button(c,MIXER_SELECT);
     unsigned bank=view(c).bank;
     button(c,MIXER_BANK);assert(view(c).bank==bank);
     button(c,MIXER_BANK_PREVIOUS);assert(view(c).fx_parameters&&view(c).primary==0&&view(c).fx_slot==0);
@@ -212,10 +218,10 @@ static void master_comp_row(void)
     assert(mixer_control_focus_sound_fx(c,255)&&view(c).page==MIXER_KNOB_FX&&view(c).master);
     button(c,MIXER_KNOB);assert(view(c).page==MIXER_OVERVIEW);pad(c,15,1);pad(c,15,0);
     button(c,MIXER_KNOB);assert(view(c).page==MIXER_KNOB_FX&&view(c).comp.visible);
-    /* Empty chain: slot 0 is "+ ADD"; one more step reaches the pinned Sample compressor. */
+    /* Four insert positions precede the separately pinned Sample compressor. */
+    cc(c,0x64,4);assert(view(c).fx_slot==MIXER_COMP_SLOT);
     cc(c,0x64,1);assert(view(c).fx_slot==MIXER_COMP_SLOT);
-    cc(c,0x64,1);assert(view(c).fx_slot==MIXER_COMP_SLOT);
-    cc(c,0x64,127);assert(view(c).fx_slot==0);cc(c,0x64,1);
+    cc(c,0x64,127);assert(view(c).fx_slot==3);cc(c,0x64,1);
     fake.available=0;button(c,MIXER_SELECT);assert(!view(c).fx_parameters);
     fake.available=1;button(c,MIXER_SELECT);assert(view(c).fx_parameters&&view(c).comp.available);
     cc(c,0x10,100);assert(fake.knob[0][0]==100);
@@ -372,21 +378,21 @@ static void input_controls(void){
  cc(c,0x14,127);ack(c);assert(accepted.input.mix.level_db>5);mixer_control_reset(c,0x14,0,t);ack(c);assert(accepted.input.mix.level_db==0);
  button(c,MIXER_MUTE);ack(c);assert(accepted.input.mix.mute);button(c,MIXER_MUTE);ack(c);assert(!accepted.input.mix.mute);
  button(c,MIXER_B3);assert(view(c).input_tab==2&&view(c).cursor==0);
- rear_source=0;cc(c,0x11,127);ack(c);assert(accepted.input.mix.pan>.9f);mixer_control_reset(c,0x11,0,t);ack(c);assert(accepted.input.mix.pan==0);rear_source=1;
+ rear_source=0;cc(c,0x10,127);ack(c);assert(accepted.input.mix.pan>.9f);mixer_control_reset(c,0x10,0,t);ack(c);assert(accepted.input.mix.pan==0);rear_source=1;
+ while(mixer_view_input_row(view(c).cursor,1)!=0)cc(c,0x64,1);
+ unsigned tuner_row=view(c).cursor;
  button(c,MIXER_SELECT);assert(!view(c).input_edit&&view(c).input_tuner); /* Tuner row opens the tuner window */
- cc(c,0x14,127);cc(c,0x64,1);assert(view(c).input_tuner&&view(c).cursor==0); /* modal */
+ cc(c,0x14,127);cc(c,0x64,1);assert(view(c).input_tuner&&view(c).cursor==tuner_row); /* modal */
  button(c,MIXER_B1);assert(!view(c).input_tuner&&view(c).master==2&&view(c).input_tab==2);
- cc(c,0x64,1);assert(view(c).cursor==1);cc(c,0x64,1);cc(c,0x64,1);cc(c,0x64,1);cc(c,0x64,1);assert(view(c).cursor==5);
- cc(c,0x10,127);cc(c,0x11,0);cc(c,0x12,127);assert(rear_values[0][4]==4&&rear_values[0][2]==0&&rear_values[1][2]==100);
- mixer_control_button(c,MIXER_SHIFT,1,t);cc(c,0x11,64);cc(c,0x12,32);mixer_control_button(c,MIXER_SHIFT,0,t);assert(rear_values[0][1]==50&&rear_values[1][1]==25);
- rear_busy=1;cc(c,0x10,0);assert(rear_values[0][4]==4);rear_busy=0;
- rear_source=0;cc(c,0x11,127);assert(rear_values[0][2]==0);rear_source=5;cc(c,0x10,0);assert(rear_values[0][4]==4);rear_source=1;
- assert(mixer_control_reset(c,0x11,0,t)&&mixer_control_reset(c,0x12,1,t));assert(rear_values[0][2]==0&&rear_values[1][1]==100);
+ for(unsigned i=0;i<mixer_view_input_rows(1);++i)assert(mixer_view_input_row(i,1)!=8);
+ /* Rear mode is edited on its row; K1/K2 remain Input Pan/Threshold. */
+ assert(!mixer_input_row_apply(6,0,1,127)&&rear_values[0][4]==4);
+ rear_busy=1;assert(mixer_input_row_apply(6,0,1,0)&&rear_values[0][4]==4);rear_busy=0;
 
  button(c,MIXER_B2);assert(view(c).input_tab==1);button(c,MIXER_SELECT);cc(c,0x10,0);assert(rear_values[0][4]==4);button(c,MIXER_SELECT);ack(c);assert(accepted.input.fx.count==1&&!accepted.master.fx.count&&!accepted.track[0].fx.count);
  button(c,MIXER_SELECT);cc(c,0x10,80);ack(c);assert(rear_values[0][4]==4&&view(c).fx_parameters);button(c,MIXER_B1);
  cc(c,0x14,127);mixer_control_reset(c,0x14,0,t);ack(c);assert(accepted.master.mix.level_db==-3&&accepted.input.mix.level_db==0);
- mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,t);ack(c);assert(accepted.input.fx_bypass&&!accepted.master.fx_bypass);
+ mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,t);ack(c);assert(accepted.input.fx_bypass&&!accepted.master.fx_bypass);
  mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_B1);mixer_control_button(c,MIXER_SHIFT,0,t);assert(view(c).page==MIXER_OVERVIEW&&view(c).master==1);
  pad(c,14,1);pad(c,14,0);assert(view(c).master==2&&view(c).page==MIXER_KNOB_FX);
  pad(c,0,1);pad(c,0,0);assert(!view(c).master&&!accepted.track[0].fx.count);
@@ -464,8 +470,34 @@ static void routing_omits_self(void){
  }
  puts("PASS all eight tracks: Send To DATA forward/back and full K2 sweep omit own track; Sidechain Key full K1 sweep omits own track");
 }
+static void plugin_insert_controls(void){
+    mixer_defaults(&accepted);++revision;++epoch;
+    for(unsigned i=0;i<3;++i)assert(fx_mixer_catalog_stage(i+1,44100,&accepted.track[0].fx.stage[i]));
+    accepted.track[0].fx.count=3;struct fx_chain_config before=accepted.track[0].fx;
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
+    button(c,MIXER_KNOB);cc(c,0x64,1);assert(view(c).fx_slot==1);
+    uint64_t t=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_SELECT);mixer_control_button(c,MIXER_SHIFT,0,t);
+    assert(view(c).fx_catalog);button(c,MIXER_SELECT);ack(c);
+    assert(accepted.track[0].fx.count==4&&accepted.track[0].fx.stage[1].kind==FX_STAGE_EQ);
+    assert(!memcmp(&before.stage[0],&accepted.track[0].fx.stage[0],sizeof(struct fx_stage)));
+    assert(!memcmp(&before.stage[1],&accepted.track[0].fx.stage[2],2*sizeof(struct fx_stage)));
+    mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_SELECT);
+    assert(!view(c).fx_catalog&&!strcmp(mixer_control_message(c),"FX chain full"));
+    button(c,MIXER_BANK_PREVIOUS);ack(c);assert(!memcmp(&accepted.track[0].fx,&before,sizeof before));
+    button(c,MIXER_BANK_NEXT);ack(c);assert(accepted.track[0].fx.count==4);
+    pad(c,7,1);pad(c,7,0);mixer_control_button(c,MIXER_SHIFT,0,t);
+    assert(view(c).page==MIXER_OVERVIEW&&view(c).selected==129&&view(c).primary==7);
+    for(unsigned filter=0;filter<fx_mixer_category_count();++filter)if(!strcmp(fx_mixer_category_name(filter),"Guitar")||!strcmp(fx_mixer_category_name(filter),"Drive")){
+        unsigned found=0;for(unsigned i=0;i<fx_mixer_filtered_count(filter);++i)found+=fx_mixer_catalog_at(fx_mixer_filtered_index(filter,i))->id==0x61464153;
+        assert(found==1);
+    }
+    for(int kind=0;kind<3;++kind)for(unsigned i=0;i<mixer_view_input_rows(kind);++i)assert(mixer_view_input_row(i,kind)!=8);
+    mixer_control_destroy(c);puts("PASS insert before selected slot preserves successors, full-chain refusal, Undo/Redo, Shift+Track H from FX, Amp Sim Guitar/Drive and no MIDI Config row");
+}
 int main(void)
 {
+    plugin_insert_controls();
     takeover_controls();routing_omits_self();routing_omits_cycles();
     group_fader_limits();
     master_comp_row();

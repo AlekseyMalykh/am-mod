@@ -20,6 +20,10 @@ static unsigned named_saved;static std::string named_target;
 #define STARTUP_TEMP_ROOT temp_root
 #define STARTUP_USB_RESUME_PATH usb_resume_path
 #include "src/startup_project.cc"
+static unsigned audio_saves,audio_loads;static bool audio_ok=true;static std::string audio_loaded;
+extern "C" int am_arrange_audio_save(const char*){++audio_saves;return audio_ok;}
+extern "C" void am_arrange_audio_loaded(const char*p){++audio_loads;audio_loaded=p;}
+extern "C" const char*am_arrange_audio_error(){return "fixture missing Freeze audio";}
 static bool fixture_internal_allowed;
 extern "C" int internal_storage_project_path(const char*path){return fixture_internal_allowed&&!std::strcmp(path,"/data/UserContent/Projects/Internal-Proof.xpj");}
 extern "C" int internal_storage_enabled(void){return fixture_internal_allowed;}
@@ -86,8 +90,9 @@ int main(int argc,char**argv){
  puts("PASS USB resume loads the exact older saved copy once; ordinary newest-project selection returns, outside-root and symlink targets rejected");
  original_save=explicit_save;File explicit_file(b.c_str());
  auto save_method=*reinterpret_cast<Save*>(image+0x6d8cc18);
- assert(save_method((void*)0x1234,&explicit_file.value,true,false,true)==7&&explicit_calls==1&&named_saved==1&&named_target==b);
+ assert(save_method((void*)0x1234,&explicit_file.value,true,false,true)==7&&explicit_calls==1&&named_saved==1&&named_target==b&&audio_saves==2);
  explicit_ok=false;assert(!save_method((void*)0x1234,&explicit_file.value,true,false,true)&&explicit_calls==2&&named_saved==1);
+ audio_ok=false;explicit_ok=true;assert(!save_method((void*)0x1234,&explicit_file.value,true,false,true)&&explicit_calls==2&&named_saved==1);audio_ok=true;explicit_ok=false;
  File internal("/data/UserContent/Projects/Internal.xpj");
  File linked((projects+"/Z.xpj").c_str());
  assert(!save_method((void*)0x1234,&internal.value,true,false,true));
@@ -150,6 +155,8 @@ int main(int argc,char**argv){
  assert(!startup_song_export_target("/data/UserContent/Samples/User/Export/../evil.wav",export_result,sizeof(export_result)));
  fixture_internal_allowed=false;
  puts("PASS native save guard admits pinned Internal project destinations and keeps arbitrary internal/system paths rejected");
+ original=[](void*,const uint64_t*)->Errors{return {};};phase=3;auto loaded_before=audio_loads;{File reloaded(b.c_str());auto result=native_load((void*)0x1234,&reloaded.value);assert(result.begin==result.end&&audio_loads==loaded_before+1&&audio_loaded==b);}
+ puts("PASS Freeze Save hooks: resource check before native mutation, resource publication after success, failure blocks native Save, successful manual Load selects project-owned audio");
  unlink(meta.c_str());assert(!rmdir(workspace.c_str())&&!rmdir(temp_root)&&!rmdir(projects.c_str())&&!rmdir(root.c_str())&&!rmdir(dir));
  puts("PASS deterministic newest-XPJ selection skips links and unfinished exit copies; empty SD preserves native recovery without extra autoload");
  return 0;

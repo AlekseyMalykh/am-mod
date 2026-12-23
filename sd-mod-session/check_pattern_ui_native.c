@@ -19,6 +19,15 @@ static ssize_t pattern_fixture_readv(pid_t pid,const struct iovec*local,unsigned
 }
 
 static int synth_view_bound,sample_context_available;
+static unsigned test_arrange_playing,test_arrange_clock_valid;static int64_t test_arrange_tick;
+int song_ui_arrange_playback(void){return (int)test_arrange_playing;}
+int song_ui_arrange_transport_read(struct am_arrange_transport_view*v){
+ if(!test_arrange_clock_valid)return 0;
+ memset(v,0,sizeof *v);v->flags=AM_ARRANGE_RUNNING|AM_ARRANGE_CLOCK_VALID;v->position=test_arrange_tick;return 1;
+}
+static unsigned capture_phase,capture_ons,capture_offs;static struct step_event capture_note;
+unsigned song_ui_arrange_midi_status(unsigned*count){if(count)*count=0;return capture_phase;}
+int song_ui_arrange_midi_input(unsigned key,const struct step_event*note){assert(key<16);if(note){assert(capture_phase==2);capture_note=*note;++capture_ons;}else ++capture_offs;return 1;}
 void *note_native_context(void){return sample_context_available?things:NULL;}
 int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){
  if(native_roll_synth_fixture){memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
@@ -105,6 +114,11 @@ roll_patterns_paint((void*)1);
  assert(step_pattern_pad_velocity((unsigned)host_sound%16,0,83)&&audition_starts==heard+1&&roll_input_held);
  assert(fabsf(FIELD(&audition_event,0x10,float)-83.f/127.f)<.0001f&&roll.count==before_audition_count);
  assert(step_pattern_pad_release((unsigned)host_sound%16)&&audition_stops==stopped+1&&!roll_input_held);
+ capture_phase=2;atomic_store(&roll_write_armed,1);unsigned record_count=roll.count;
+ assert(step_pattern_pad_velocity((unsigned)host_sound%16,0,83)&&capture_ons==1&&roll_arrange_held&&roll.count==record_count);
+ assert(!memcmp(&capture_note,&audition_event,sizeof capture_note));capture_phase=0;
+ assert(step_pattern_pad_release((unsigned)host_sound%16)&&capture_offs==1&&!roll_arrange_held);atomic_store(&roll_write_armed,0);
+ puts("PASS Arrange Piano Roll physical audition routes accepted events to live recorder while Write is armed, no cursor insertion, exact velocity/native payload, paired release after punch-out");
  uint64_t muted_rows[2];uint64_t before_row_mute=pt_serial();host_press(BUTTON_MUTE,0);
  assert(pt_serial()>before_row_mute&&roll_sequence_mutes(muted_rows)&&((muted_rows[host_sound/64]>>(host_sound%64))&1));
  assert(roll.count==before_audition_count);host_press(BUTTON_MUTE,0);assert(!roll_sequence_mutes(muted_rows));

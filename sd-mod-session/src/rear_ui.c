@@ -7,10 +7,16 @@
 #include "music_settings.h"
 #include "music_ui.h"
 #include "music_lighting.h"
+#include "control_takeover.h"
+#ifdef MPC_CHORDS
+#include "chords.h"
+#endif
+static struct am_control_takeover pad_layout_knobs[3],synth_layout_knobs[3];
 #include "note_native.h"
 #pragma weak music_lighting_levels_state
 #pragma weak note_native_current
 #pragma weak note_native_tick
+#pragma weak music_light_colour_index
 #include "pad_workflow_colour.h"
 #include "step_native.h"
 #include "resample_view.h"
@@ -189,6 +195,13 @@ static void synth_keys_paint(const struct resample_painter*p,unsigned compact){
     for(unsigned k=0;k<3;++k){static const unsigned normal[]={14,11,12},shift[]={10,16,15};
         int x=(int)k*106,w=k==2?108:106;
         mixer_view_synth_cfg_text(shifted?shift[k]:normal[k],l,r,sc,t,rec_role,cols,lab,sizeof lab,val,sizeof val);
+#ifdef MPC_CHORDS
+        if(shifted){snprintf(lab,sizeof lab,"%s",k==0?"Layout":k==1?"Arp":"Pattern");
+         if(!k){static const char*const layouts[]={"Monochrome","Piano","Scale","Degrees","Chords"};snprintf(val,sizeof val,"%s",layouts[music_performance(1,2)?4:l%4]);}
+         else snprintf(val,sizeof val,"%s",k==1?(music_performance(1,0)?"On":"Off"):chords_arp_names[music_performance(1,1)]);
+        }
+#endif
+        if(!shifted&&!k&&music_levels_k1_octave()){snprintf(lab,sizeof lab,"Octave");snprintf(val,sizeof val,"%+d",((int)t-24)/(l==3?7:12));}
         p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,0xff153e48u);
         p->text(p->user,lab,x+4,compact?210:200,w-8,compact?11:12,compact?10:11,0xffaaaaaau,1);
         p->text(p->user,val,x+4,compact?222:214,w-8,compact?16:20,compact?13:16,0xffffffffu,1);
@@ -208,10 +221,26 @@ int rear_ui_pad_keys_control(unsigned cc,unsigned value,unsigned shift){
  if(cc<0x10||cc>0x12||value>127)return 0;
  char name[MUSIC_NAME_BYTES];struct music_sample s;if(!pad_keys_settings(name,&s))return 0;
  int field,next;
- if(shift){if(cc!=0x10)return 1;field=MUSIC_MODE;next=music_mode_from_ui_index((int)(value*MUSIC_LAYOUT_CHOICES/128));}
+ if(shift&&cc!=0x10){
+#ifdef MPC_CHORDS
+ unsigned field=cc==0x11?0:1;int current=(int)music_performance(0,field),next=current;
+ if(am_control_takeover_input(pad_layout_knobs+cc-0x10,am_control_takeover_mode(image,cc),0x800000u+field,value,current,field?1:0,field?ARP_PATTERNS-1:1,&next))music_set_performance(0,field,(unsigned)next);
+#endif
+ return 1;
+ }
+ if(shift){field=MUSIC_MODE;next=music_mode_from_ui_index((int)(value*MUSIC_LAYOUT_CHOICES/128));}
  else if(cc==0x10){field=MUSIC_TRANSPOSE;next=(int)(value*49/128)-24;}
  else if(cc==0x11){field=MUSIC_LOCAL_TONIC;next=(int)(value*13/128)-1;}
  else{field=MUSIC_LOCAL_SCALE;next=(int)(value*9/128)-1;}
+ int lo=field==MUSIC_MODE?0:field==MUSIC_TRANSPOSE?-24:-1,hi=field==MUSIC_MODE?MUSIC_LAYOUT_CHOICES-1:field==MUSIC_TRANSPOSE?24:field==MUSIC_LOCAL_TONIC?11:7;
+ int current=field==MUSIC_MODE?music_mode_ui_index(s.mode):field==MUSIC_TRANSPOSE?s.transpose:field==MUSIC_LOCAL_TONIC?s.tonic:s.scale;
+ unsigned octave=field==MUSIC_TRANSPOSE&&music_levels_k1_octave(),unit=s.mode==MUSIC_DEGREES?7:12;
+ if(octave){current=s.transpose/(int)unit;if(current< -2)current=-2;if(current>2)current=2;lo=-2;hi=2;}
+ uint64_t key=(uint64_t)(unsigned)s.mode<<16|(unsigned)field|((uint64_t)octave<<32);
+ for(const unsigned char*n=(const unsigned char*)name;*n;++n)key=key*131+*n;
+ if(!am_control_takeover_input(pad_layout_knobs+cc-0x10,am_control_takeover_mode(image,cc),key,value,current,lo,hi,&next))return 1;
+ if(field==MUSIC_MODE)next=music_mode_from_ui_index(next);
+ if(octave)next*=(int)unit;
  music_set_sample(name,field,next);if(note_native_tick)note_native_tick();return 1;
 }
 void rear_ui_pad_keys_paint(const struct resample_painter*p,unsigned compact){
@@ -219,9 +248,12 @@ void rear_ui_pad_keys_paint(const struct resample_painter*p,unsigned compact){
  unsigned shift=music_ui_shift_active()!=0;
  for(unsigned k=0;k<3;++k){char value[32];const char*label;
   if(shift){static const char*const layouts[]={"Monochrome","Piano","Scale","Degrees"};label=k?"":"Layout";snprintf(value,sizeof value,"%s",k?"--":layouts[music_mode_ui_index(s.mode)]);}
-  else if(!k){label="Transpose";snprintf(value,sizeof value,"%+d st",s.transpose);}
-  else if(k==1){label="Key";snprintf(value,sizeof value,"%s",s.tonic<0?"Project":music_note_names[s.tonic%12]);}
-  else{label="Scale";snprintf(value,sizeof value,"%s",s.scale<0?"Project":music_scale_names[s.scale%8]);}
+#ifdef MPC_CHORDS
+  if(shift&&k){label=k==1?"Arp":"Pattern";snprintf(value,sizeof value,"%s",k==1?(music_performance(0,0)?"On":"Off"):chords_arp_names[music_performance(0,1)]);}
+#endif
+  else if(!shift&&!k){label=music_levels_k1_octave()?"Octave":"Transpose";snprintf(value,sizeof value,"%+d%s",music_levels_k1_octave()?s.transpose/(s.mode==MUSIC_DEGREES?7:12):s.transpose,music_levels_k1_octave()?"":" st");}
+  else if(!shift&&k==1){label="Key";snprintf(value,sizeof value,"%s",s.tonic<0?"Project":music_note_names[s.tonic%12]);}
+  else if(!shift){label="Scale";snprintf(value,sizeof value,"%s",s.scale<0?"Project":music_scale_names[s.scale%8]);}
   int x=(int)k*106,w=k==2?108:106;
   p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,0xff153e48u);
   p->text(p->user,label,x+4,compact?210:200,w-8,compact?11:12,compact?10:11,0xffaaaaaau,1);
@@ -232,27 +264,45 @@ int rear_ui_keys_control(unsigned cc,unsigned value,unsigned shift){
     if(cc<0x10||cc>0x12||!synth_keys_knobs())return 0;
     unsigned l,r,sc,o,t;unsigned char cols[16]={0};
     am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);
-    if(cc==0x10){if(shift){l=value*4/128;rec_role%=synth_role_count(l);}else t=value*49/128;}
-    else if(cc==0x11){if(shift)rec_role=value*synth_role_count(l)/128;else r=value*13/128;}
-    else if(shift){unsigned n=music_light_colour_count?music_light_colour_count():6;
-        if(music_light_colour_choice)cols[synth_role_field(l,rec_role%synth_role_count(l))]=(unsigned char)music_light_colour_choice(value*n/128);
-    }else sc=value*9/128;
+#ifdef MPC_CHORDS
+    if(shift&&cc!=0x10){unsigned field=cc==0x11?0:1;int current=(int)music_performance(1,field),next=current;
+     if(am_control_takeover_input(synth_layout_knobs+cc-0x10,am_control_takeover_mode(image,cc),0x900000u+field,value,current,field?1:0,field?ARP_PATTERNS-1:1,&next))music_set_performance(1,field,(unsigned)next);
+     return 1;
+    }
+#endif
+    int current,lo=0,hi,next=0;unsigned octave=!shift&&cc==0x10&&music_levels_k1_octave(),unit=l==3?7:12;
+    if(cc==0x10){current=shift?(music_performance(1,2)?4:(int)l):octave?((int)t-24)/(int)unit:(int)t;lo=octave?-2:0;hi=shift?4:octave?2:48;}
+    else if(cc==0x11){current=shift?(int)rec_role:(int)r;hi=shift?(int)synth_role_count(l)-1:12;}
+    else if(shift){unsigned n=music_light_colour_count?music_light_colour_count():6;unsigned colour=cols[synth_role_field(l,rec_role%synth_role_count(l))];current=music_light_colour_index?(int)music_light_colour_index(colour):0;hi=(int)n-1;}
+    else{current=(int)sc;hi=8;}
+    if(current<lo)current=lo;
+    if(current>hi)current=hi;
+    uint64_t key=((uint64_t)(shift!=0)<<32)|((uint64_t)l<<16)|(unsigned)(cc-0x10)|((uint64_t)octave<<8);
+    if(!am_control_takeover_input(synth_layout_knobs+cc-0x10,am_control_takeover_mode(image,cc),key,value,current,lo,hi,&next))return 1;
+    if(cc==0x10){if(shift){music_set_performance(1,2,next==4);l=next==4?3u:(unsigned)next;rec_role%=synth_role_count(l);}else t=(unsigned)(octave?next*(int)unit+24:next);}
+    else if(cc==0x11){if(shift)rec_role=(unsigned)next;else r=(unsigned)next;}
+    else if(shift){if(music_light_colour_choice)cols[synth_role_field(l,rec_role%synth_role_count(l))]=(unsigned char)music_light_colour_choice((unsigned)next);}
+    else sc=(unsigned)next;
     am_synth_keys_cfg(l,r,sc,o,t,cols);knob_focus=(int)(cc-0x10);return 1;
 }
 int rear_ui_keys_reset(unsigned column,unsigned shift){
     if(column>2||!synth_keys_knobs())return 0;
     unsigned l,r,sc,o,t;unsigned char cols[16]={0};
     am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);
-    if(!column){if(shift){l=2;rec_role=0;}else t=24;}
-    else if(column==1){if(shift)rec_role=0;else r=0;}
-    else if(shift){static const unsigned char defaults[]={5,1,10,4,8,3};unsigned f=synth_role_field(l,rec_role%synth_role_count(l));cols[f]=defaults[f];}
+    if(!column){if(shift){l=2;rec_role=0;music_set_performance(1,2,0);}else t=24;}
+    else if(column==1){if(shift)music_set_performance(1,0,0);else r=0;}
+    else if(shift)music_set_performance(1,1,1);
     else sc=0;
     am_synth_keys_cfg(l,r,sc,o,t,cols);return 1;
 }
 static void paint(void *p,void *g){
     unsigned kind=FIELD(p,0,uintptr_t)==image+0x6e22970?1:0;
     rear_ui_wake();roots[kind]=p;atomic_store(&dead[kind],0);
-    if(!visible(p)||music_ui_repeat_active()||music_ui_knob_fx_active())return;
+    int host_repeat=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+    host_repeat=kind&&music_ui_repeat_host_owned()&&sample_record_ui_active()&&!sample_record_ui_arranging();
+#endif
+    if(!visible(p)||(music_ui_repeat_active()&&!host_repeat)||music_ui_knob_fx_active())return;
     if(!kind&&am_midi_ui_input_opened)am_midi_ui_input_opened(p);
     if(!kind&&am_midi_ui_input_host&&am_midi_ui_input_host(p)&&am_midi_ui_paint){am_midi_ui_paint(p,g);return;}
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -446,6 +496,7 @@ int rear_ui_tick(void){
     if(used_start)start_tick=-1;
     {static int last_keys=-1;int keys=synth_keys_knobs()?1:0;if(keys!=last_keys){last_keys=keys;if(visible_mask&2)repaint();}} /* K panels switch between Source and the synth keyboard settings */
     {static int k2_busy;uint64_t until=atomic_load(&k2_until);int now=until&&now_ms_ui()<until;if((now||k2_busy)&&(visible_mask&2))repaint();k2_busy=now;}
+    {static unsigned last_repeat=~0u;unsigned state=(unsigned)music_ui_repeat_held()|(music_ui_repeat_ticks()<<1);if(state!=last_repeat){last_repeat=state;if(visible_mask&2)repaint();}}
     {static int last_shift=-1;int sh=music_ui_shift_active()!=0;if(sh!=last_shift){last_shift=sh;if(visible_mask&2)repaint();}} /* Shift badge and the shifted K1/K3 values follow the button */
     static int last_monitor=-1;
     int monitor=rear_native_monitor();

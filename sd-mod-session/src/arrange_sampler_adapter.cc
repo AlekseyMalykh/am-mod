@@ -98,6 +98,7 @@ struct SamplerCollectContext {
     ArrangeSamplerAdapter* adapter;
     std::uint64_t id;
     bool failed;
+    std::uint64_t clip;
 };
 
 static bool collect_voice(
@@ -136,6 +137,7 @@ static bool collect_voice(
     a.storage[a.count++]=SamplerOwnedVoice(
         c.id,a.epoch,token
     );
+    a.storage[a.count-1].clip=c.clip;
 
     return true;
 }
@@ -196,6 +198,24 @@ static bool multi_release(
     return true;
 }
 
+bool arrange_sampler_gate(ArrangeSamplerAdapter& a){
+    if(!a.multi_backend.audible)return true;
+    if(a.dispatching)return false;
+    SamplerDispatchGuard guard(a.dispatching);
+    for(std::size_t i=0;i<a.count;){
+        const auto owned=a.storage[i];
+        if(a.multi_backend.audible(a.context,owned.clip)){++i;continue;}
+        const auto result=a.multi_backend.kill(a.context,owned.token,0);
+        const auto pos=find_owned(a,owned);
+        if(pos==a.count){i=0;continue;}
+        // Queued synth Off is consumed by this block's renderer. Keep its
+        // ownership for reconciliation without stopping the transport.
+        if(result==SamplerOffResult::Retry||result==SamplerOffResult::Releasing){++i;continue;}
+        erase_voice(a,pos);i=0;
+    }
+    return true;
+}
+
 bool arrange_sampler_flush(
     ArrangeSamplerAdapter& a,
     unsigned offset
@@ -228,6 +248,21 @@ bool arrange_sampler_flush(
     return true;
 }
 
+bool arrange_sampler_cancel(ArrangeSamplerAdapter&a,std::uint64_t id,unsigned offset){
+ if(!a.configured||!a.multi||a.dispatching||!a.multi_backend.kill)return false;
+ SamplerDispatchGuard guard(a.dispatching);
+ for(std::size_t i=0;i<a.count;){
+  if(a.storage[i].id!=id){++i;continue;}
+  const auto owned=a.storage[i];
+  const auto result=a.multi_backend.kill(a.context,owned.token,offset);
+  const auto pos=find_owned(a,owned);
+  if(pos==a.count){i=0;continue;}
+  if(result==SamplerOffResult::Retry)return false;
+  if(result==SamplerOffResult::Releasing){a.storage[pos].releasing=true;++i;}
+  else{erase_voice(a,pos);i=0;}
+ }
+ return true;
+}
 static bool multi_dispatch(
     ArrangeSamplerAdapter& a,
     const ArrangeVoiceMessage& msg
@@ -246,6 +281,10 @@ static bool multi_dispatch(
     const auto& event=
         a.plan->events[msg.voice.event_index];
 
+    if(a.multi_backend.audible&&!a.multi_backend.audible(a.context,event.note.clip)){
+        a.last_id=msg.voice.id;return true;
+    }
+
     if(event.note.target>=a.plan->targets.size())
         return false;
 
@@ -253,7 +292,7 @@ static bool multi_dispatch(
         a.plan->targets[event.note.target];
 
     SamplerCollectContext collector={
-        &a,msg.voice.id,false
+        &a,msg.voice.id,false,event.note.clip
     };
 
     const bool accepted=a.multi_backend.on(

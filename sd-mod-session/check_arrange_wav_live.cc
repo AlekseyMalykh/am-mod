@@ -60,6 +60,35 @@ static void exercise(bool loop,long long at,bool step,long long left=960){
 }
 int main(int argc,char**argv){
  assert(argc==2);wav();check_pad_native_init(argv[1],&image,&program);am_arrange_playback_bind(image);pt_init(0x100000);
+ {auto id=setup(true);pt_audio_edit edit{};assert(pt_arr_audio_parameters(id,&edit));edit.first=4410;edit.end=22050;edit.span=960;unsigned before=check_pad_native_ons();uint64_t receipt=pt_serial();
+  assert(am_arrange_playback_audio_preview(id,&edit,0,480,1,120)==1);ready();auto o=block();assert(o.calls&&std::fabs(o.l[0]-pcm(4410))<1e-5);
+  for(unsigned n=0;n<500;++n)block();
+  assert(check_pad_native_ons()==before&&pt_serial()==receipt);drain();
+  edit.warp=1;edit.pitch=700;edit.fade_in=441;assert(am_arrange_playback_audio_preview(id,&edit,0,960,0,120)==1);ready();double energy=0;for(unsigned n=0;n<800&&am_arrange_playback_state();++n){auto output=block();for(float value:output.l)energy+=std::fabs(value);}assert(energy>1&&check_pad_native_ons()==before&&pt_serial()==receipt);drain();
+  assert(am_arrange_playback_audio_preview(id,&edit,0,960,1,120)==1);drain();assert(pt_serial()==receipt);
+  edit={};assert(pt_arr_audio_parameters(id,&edit));edit.first=4410;edit.end=22050;edit.span=960;edit.normalize=1;
+  assert(am_arrange_playback_audio_preview(id,&edit,0,480,0,120)==1);ready();auto norm=block();float normalized_peak=0;
+  for(float v:norm.l)normalized_peak=std::max(normalized_peak,std::fabs(v));
+  drain();edit.normalize=0;assert(am_arrange_playback_audio_preview(id,&edit,0,480,0,120)==1);ready();auto plain=block();float plain_peak=0;
+  for(float v:plain.l)plain_peak=std::max(plain_peak,std::fabs(v));
+  drain();
+  assert(plain_peak>0&&normalized_peak>plain_peak*1.5f&&pt_serial()==receipt);
+  fprintf(stderr,"NORMALIZE_LIVE raw_peak=%g normalized_peak=%g ratio=%g\n",plain_peak,normalized_peak,normalized_peak/plain_peak);
+  puts("PASS live Normalize: measurable gain on actual audition PCM without changing source/Store");
+  auto missing=setup(false,"missing.wav");assert(am_arrange_playback_audio_preview(missing,&edit,0,480,0,120)==-1);
+  puts("PASS block audition: draft-only Start/End/Warp/Pitch/fade PCM, selected audio alone in Pads+Synth+WAV project, loop/natural end/stop, no MIDI dispatch, no Store writes and missing source refused");
+ }
+ for(unsigned mode=0;mode<3;++mode){
+  auto id=setup();pt_arr_clip clip{};assert(pt_arr_clip_by_id(id,&clip));uint64_t other=0;assert(pt_arr_add_track("Solo",&other));
+  auto mute=[&](bool on){return mode==0?pt_arr_track_state(clip.track,on,0):mode==1?pt_arr_clips_mute(&id,1,on):pt_arr_track_state(other,0,on);};
+  assert(am_arrange_playback_start(480,1920,480,1,120)==1);ready();assert(block().calls);
+  assert(mute(true));for(unsigned k=0;k<20;++k)assert(!block().calls);
+  assert(am_arrange_playback_state()==2&&!am_arrange_playback_fault());assert(mute(false));assert(block().calls);drain();
+  id=setup();assert(pt_arr_clip_by_id(id,&clip));assert(pt_arr_add_track("Solo",&other));assert(mute(true));
+  assert(am_arrange_playback_start(480,1920,480,1,120)==1);ready();assert(!block().calls);
+  assert(pt_history(-1));assert(block().calls);assert(pt_history(1));assert(!block().calls);drain();
+ }
+ puts("PASS live WAV track/clip Mute/Solo: next-buffer silence and resume, initially muted decode, Undo/Redo, no transport restart");
  setup(false,"take.wav",true);uint64_t count_origin=frame;
  assert(am_arrange_playback_record_start(480,0,480,0,120,4,960,4)==1);ready();
  while(frame-count_origin<88200){auto o=block();assert(!o.calls);}

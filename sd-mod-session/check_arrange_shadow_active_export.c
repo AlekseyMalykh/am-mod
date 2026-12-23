@@ -63,9 +63,9 @@ static void export_block(uintptr_t ret){
 
 #ifdef AM_SHADOW_ACTIVE_EXPORT_TEST
 
-extern unsigned mixer_live_out_frames;
-extern const float *mixer_live_out_l;
-extern const float *mixer_live_out_r;
+extern _Thread_local unsigned mixer_live_out_frames;
+extern _Thread_local const float *mixer_live_out_l;
+extern _Thread_local const float *mixer_live_out_r;
 
 static void shadow_active_export(void){
     static _Alignas(16) unsigned char context[0xb00];

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
 #include "step_native.h"
+#include "arrange_export_private.h"
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
 #include "arrange_independent.h"
 #include "arrange_tempo_runtime.h"
@@ -497,7 +498,7 @@ int step_native_sound_layout(void)
 {uint64_t t=atomic_load(&ticket);return !!(t&T_VISIBLE)&&!(t&(T_STEPS|T_MENU|T_PIANO));}
 int step_native_record_light(unsigned *value)
 {
-    if (atomic_load(&piano_active)) {*value=atomic_load(&roll_write_armed)?2u:0u;return 1;}
+    if (atomic_load(&piano_active)) {*value=(atomic_load(&roll_write_armed)||atomic_load(&clock_recording))?2u:0u;return 1;}
     if (!(atomic_load(&ticket)&T_STEPS)) return 0;
     *value=atomic_load(&write_armed) ? 1u : 0u;return 1;
 }
@@ -1480,6 +1481,7 @@ static int add_event(const struct step_event *e)
 extern int am_arrange_render(const char*,const int*,int,struct step_event*,unsigned,unsigned*,int64_t*);
 extern const char*pt_error(void);
 static struct step_event render_added[8192],render_removed[8192];
+static float render_added_mix[8192][2];
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
 static struct step_event independent_events[8192];
 #endif
@@ -1502,11 +1504,54 @@ int step_native_arrange_audio_export(void){return atomic_load(&render_audio_dire
 extern int am_arrange_playback_owns_clock(void) __attribute__((weak));
 void step_native_arrange_audio_collect(void){arrange_audio_player_collect(pt_epoch(),render_audio_direct||(am_arrange_playback_owns_clock&&am_arrange_playback_owns_clock()));}
 void step_native_arrange_audio_enable(int on){arrange_audio_player_enable(on&&render_audio_direct);}
-void step_native_set_audio_direct(int on){if(am_synth_tracks_export_enabled)am_synth_tracks_export_enabled(on==2);render_audio_direct=on==1||on==2?(unsigned)on:0;if(!on)arrange_audio_player_enable(0);}
+#pragma weak arrange_audio_player_export
+void step_native_set_audio_direct(int on){
+ /* Stop the graph before returning its ownership to the live callback. */
+ if(!on)arrange_audio_player_enable(0);
+ if(arrange_audio_player_export)arrange_audio_player_export(on==2);
+ if(am_synth_tracks_export_enabled)am_synth_tracks_export_enabled(on==2);
+ render_audio_direct=on==1||on==2?(unsigned)on:0;
+}
 #endif
 static struct arrange_audio_window render_audio[ARRANGE_AUDIO_WINDOWS];
 #endif
 static int render_live;
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+int step_native_arrange_synth_prepare(void);
+#endif
+int step_native_prepare_arrangement_export(char*msg,unsigned msg_size){
+ if(!msg||!msg_size)return -1;
+ msg[0]=0;
+#if defined(MPC_PATTERN_TOOLS_TRIAL) && defined(MPC_MULTI_INPUT_STAGE5) && defined(MPC_ARRANGE_PCM_TRIAL) && defined(MPC_ARRANGE_INDEPENDENT_TRIAL)
+ if(!on_ui()||atomic_load(&clock_running)||atomic_load(&clock_recording)){snprintf(msg,msg_size,"Stop transport before Export");return -1;}
+ void*c=core_step_controller(),*things=c?FIELD(c,0x248,void*):NULL,*program=things?FIELD(things,0xb8,void*):NULL;
+ const char*key=program?FIELD(program,0xdc8,const char*):NULL;
+ if(!key||!*key||strnlen(key,128)>=128){snprintf(msg,msg_size,"Export Program unavailable");return -1;}
+ struct am_arrange_tempo_point tempo[128];unsigned tempo_count=0;
+ if(!pt_arr_tempo_points(tempo,128,&tempo_count)){snprintf(msg,msg_size,"Arrange tempo unavailable");return -1;}
+ double bpm=0;if(!pt_arr_tempo_at(0,&bpm)){float selected=step_native_selected_tempo();if(!(selected>=20&&selected<=999))step_native_project_tempo(&selected);bpm=selected;}
+ if(!(bpm>=20&&bpm<=999)){snprintf(msg,msg_size,"Export tempo unavailable");return -1;}
+ for(unsigned i=1;i<tempo_count;++i)if(tempo[i].bpm!=tempo[0].bpm){snprintf(msg,msg_size,"Variable tempo export is not enabled yet");return -1;}
+ if(!tempo_count){tempo[0]=(struct am_arrange_tempo_point){0,bpm,AM_TEMPO_STEP};tempo_count=1;}
+ if(!am_arrange_tempo_publish(tempo,tempo_count,0)){snprintf(msg,msg_size,"Export tempo invalid");return -1;}
+ if(!step_native_arrange_synth_prepare()){snprintf(msg,msg_size,"Synth export routing unavailable");return -1;}
+ int map[128];for(unsigned pad=0;pad<128;++pad)map[pad]=FN(0x157f800,int(*)(void*,int))(c,(int)pad);
+ uint64_t epoch=pt_epoch(),receipt=0;int count=pt_arr_audio_windows(0,0,render_audio,ARRANGE_AUDIO_WINDOWS,&receipt);
+ if(count<0){snprintf(msg,msg_size,"Invalid audio clip window");return -1;}
+ char assets[ARRANGE_AUDIO_WINDOWS][128];
+ for(int i=0;i<count;++i){render_audio[i].pad=128;if(!pt_arr_clip_asset(render_audio[i].clip,assets[i],sizeof assets[i])){snprintf(msg,msg_size,"Audio asset unavailable");return -1;}}
+ struct pt_arrangement a;if(!pt_arr_info(&a)||a.length<=0)return -1;
+ pt_arr_mix_sync();
+ int prepared=arrange_audio_player_prepare(render_audio,assets,(unsigned)count,"/data/TempProjects/Temp-Project_[ProjectData]",epoch,receipt,a.length,0);
+ if(prepared<=0){snprintf(msg,msg_size,"%s",prepared<0?arrange_audio_player_error():"Preparing export audio...");return prepared<0?-1:-3;}
+ unsigned added=0;int64_t ticks=0;
+ if(am_arrange_render_window_mixed(key,map,0,0,render_audio,(unsigned)count,receipt,render_added,8192,&added,&ticks,render_added_mix)<=0||ticks<=0){snprintf(msg,msg_size,"%s",pt_error()[0]?pt_error():"Arrange export snapshot refused");return -1;}
+ if(!am_arrange_tempo_publish(tempo,tempo_count,0)||!arrange_audio_player_commit(epoch,receipt)||!resample_stock_arrange_prepare_mixed((uintptr_t)program,key,render_added,added,ticks,bpm,epoch,receipt,render_added_mix)){snprintf(msg,msg_size,"Arrange export publication became stale");return -1;}
+ step_native_set_audio_direct(2);snprintf(msg,msg_size,"Export: %u notes",added);return 1;
+#else
+ snprintf(msg,msg_size,"Arrange export unavailable in this build");return -1;
+#endif
+}
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 int step_native_arrange_synth_prepare(void);
 #endif

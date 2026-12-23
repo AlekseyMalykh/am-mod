@@ -18,6 +18,7 @@ static void*original_fixture(void*,void*,void*buffer){
  ++original_calls;float**p=FIELD(buffer,0x10,float**);unsigned frames=(unsigned)FIELD(buffer,4,int);
  assert(p[0][0]==(selected_mode==2?.125f:.25f));assert(p[1][0]==(selected_mode==2?.25f:-.5f));
  if(throw_before_mix)throw 1;
+ assert(source_monitor_external_audible()==(selected_mode!=2));
  /* Simulate the live engine accumulating sources before its Master processing. */
  std::memset(output_pcm,0,sizeof output_pcm);assert(source_monitor_mix(output_pcm[0],output_pcm[1],frames,1));
  assert(!source_monitor_mix(output_pcm[0],output_pcm[1],frames,0));

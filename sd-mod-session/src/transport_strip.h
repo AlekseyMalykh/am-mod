@@ -17,15 +17,15 @@ static inline void transport_strip_format(struct transport_strip*out,const struc
     char source[28],position[24]="";
     if(arrange)snprintf(source,sizeof source,"Arrange");
     else if(v->song&&running)snprintf(source,sizeof source,"Song");
-    else if(running&&v->sequence>=0&&v->sequence<127)snprintf(source,sizeof source,"Seq %02d",v->sequence+1);
-    else if(!running&&editing>=0&&editing<127)snprintf(source,sizeof source,"Seq %02d",editing+1);
+    else if(running&&v->sequence>=0&&v->sequence<128)snprintf(source,sizeof source,"Seq %02d",v->sequence+1);
+    else if(!running&&editing>=0&&editing<128)snprintf(source,sizeof source,"Seq %02d",editing+1);
     else snprintf(source,sizeof source,"Playback");
     if(running&&v->bar>=0&&v->beat>=0)snprintf(position,sizeof position," %d.%d",v->bar+1,v->beat+1);
     out->background=recording?0xffff4747u:running?(arrange||v->song?0xffffc247u:0xff42ce88u):0xff242930u;
     out->foreground=recording||running?0xff000000u:0xffb9c1cbu;
     if(audio_recording&&!arrange)snprintf(out->playing,sizeof out->playing,"REC Input%s%s",running?" / ":"",running?source:"");
     else snprintf(out->playing,sizeof out->playing,"%s %s%s",recording?"REC":running?"PLAY":v->state&4u?"ARM":"STOP",source,position);
-    if(editing>=0&&editing<127)snprintf(out->editing,sizeof out->editing,"Edit Seq %02d",editing+1);
+    if(editing>=0&&editing<128)snprintf(out->editing,sizeof out->editing,"Edit Seq %02d",editing+1);
     else snprintf(out->editing,sizeof out->editing,"Edit --");
 }
 #endif

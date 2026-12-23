@@ -57,6 +57,10 @@ struct mixer_scene {
     struct mixer_mix track[MIXER_TRACKS];
 };
 struct mixer_project {
+    /* Stable instrument IDs, never transient synth runtime slots. ID 0 is
+     * the legacy input instrument; other IDs belong to Arrange instruments. */
+    unsigned external_instrument_count;
+    struct {uint64_t id,state;} external_instrument[9];
     struct mixer_channel track[MIXER_TRACKS],master,input; /* input is independent of Pad/Track/Master buses */
     struct mixer_channel source[MIXER_SOURCES];
     unsigned char source_output[MIXER_SOURCES],source_monitor[MIXER_SOURCES]; /* 0 Master, 1..8 A-H; monitor 0/1 */

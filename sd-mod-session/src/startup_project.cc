@@ -2,6 +2,8 @@
  * loader still owns sample staging, events, effects, errors and Temp-Project
  * autosave. No project bytes or persistent preferences are rewritten here. */
 #include "startup_project.h"
+#include "song_export_file.h"
+#include "arrange_audio_store.h"
 #ifdef MPC_STARTUP_METRICS
 #include "startup_metrics.h"
 #endif
@@ -78,7 +80,9 @@ void stage_project_data(const char*xpj){
  char data[PATH_MAX];std::snprintf(data,sizeof(data),"%.*s_[ProjectData]",(int)(n-4),xpj);
  DIR*source=opendir(data);if(!source){std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA none path=%s errno=%d\n",data,errno);return;}
  int sfd=dirfd(source);
- int wfd=open(STARTUP_TEMP_ROOT "/Temp-Project_[ProjectData]",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+ char workspace[PATH_MAX];int path_bytes=std::snprintf(workspace,sizeof workspace,"%s/Temp-Project_[ProjectData]",STARTUP_TEMP_ROOT);
+ if(path_bytes<0||size_t(path_bytes)>=sizeof workspace){closedir(source);return;}
+ int wfd=open(workspace,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
  if(wfd<0){std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA workspace errno=%d\n",errno);closedir(source);return;}
  static char buffer[1<<20];
  unsigned copied=0,present=0,failed=0;unsigned long long bytes=0;
@@ -114,9 +118,12 @@ struct Errors { uintptr_t begin,end,capacity; ~Errors(){} };
 using Load=Errors(*)(void*,const uint64_t*);
 Load original;
 Errors native_load(void*saver,const uint64_t*file){
+ char loaded_path[1200]={0};const char*path=file?reinterpret_cast<const char*>(*file):nullptr;
+ if(path&&strnlen(path,sizeof loaded_path)<sizeof loaded_path)std::snprintf(loaded_path,sizeof loaded_path,"%s",path);
  workspace_checked.store(false);
  prepare_workspace();
  Errors result=original(saver,file);
+ if(result.begin==result.end&&am_arrange_audio_loaded)am_arrange_audio_loaded(loaded_path);
  /* Native project cleanup may remove the old temporary workspace. */
  prepare_workspace();workspace_checked.store(true);
  return result;
@@ -176,12 +183,14 @@ int save(void*saver,const uint64_t*file,bool a,bool b,bool c){
   std::fprintf(stderr,"STARTUP_PROJECT SAVE_REQUIRES_PERSISTENT_STORAGE\n");
   return 0;
  }
+ if(am_arrange_audio_save&&!am_arrange_audio_save(target)){std::fprintf(stderr,"ARRANGE_AUDIO SAVE_FAILED %s\n",am_arrange_audio_error?am_arrange_audio_error():"");return 0;}
  int result;
 #ifdef MPC_PROJECT_RECOVERY
  if(redirect){File chosen(target);result=original_save(saver,&chosen.value,a,b,c);}
  else
 #endif
  result=original_save(saver,file,a,b,c);
+ if(result&&am_arrange_audio_save&&!am_arrange_audio_save(target)){std::fprintf(stderr,"ARRANGE_AUDIO SAVE_FAILED %s\n",am_arrange_audio_error?am_arrange_audio_error():"");return 0;}
 #ifdef MPC_PROJECT_RECOVERY
  if(result&&target[0])project_recovery_saved(target);
 #endif
@@ -311,6 +320,13 @@ extern "C" int startup_song_export_ready(void){
  if(!(card_ok&&alias_ok&&same&&writable))std::fprintf(stderr,"STARTUP_PROJECT SONG_EXPORT_NOT_READY card_dir=%d native=%d same_inode=%d writable=%d folder=%s\n",card_ok,alias_ok,same,writable,folder);
  return card_ok&&alias_ok&&same&&writable;
 }
+extern "C" int startup_song_export_reserve(int external,const char*name,char*out,size_t size){
+ char root[PATH_MAX];
+ if(external){if(!card_root(root))return 0;}
+ else {if(!internal_storage_enabled||!internal_storage_enabled())return 0;std::snprintf(root,sizeof root,"/data/UserContent");}
+ return song_export_reserve_at(root,name,out,size);
+}
+
 extern "C" int startup_song_export_external(const char*path){
  char root[PATH_MAX],prefix[PATH_MAX];
  if(!path||!card_root(root)||std::snprintf(prefix,sizeof(prefix),"%s/Samples/User/Export/",root)>=(int)sizeof(prefix))return 0;

@@ -10,4 +10,6 @@ void poly_record_release_event(void *engine,void *track,unsigned source,unsigned
  * time through the same native Engine/recorder route as a chord. */
 int poly_record_arp_notes(int *notes,int max,float *velocity);
 int poly_record_arp_emit(int pitch,int on,float velocity);
+/* UI owner under voice guard: hand held notes between chords and Repeat. */
+void poly_record_arp_gate(int repeating,int resume) __attribute__((weak));
 #endif

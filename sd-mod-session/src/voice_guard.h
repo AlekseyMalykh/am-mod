@@ -12,6 +12,7 @@ int voice_guard_program_enter(void);
 void voice_guard_program_leave(void);
 int voice_guard_program_owned(void);
 void voice_guard_stats(unsigned out[3]);
+void voice_guard_audio_wait_stats(uint64_t out[5]); /* Before DSP timer: calls,sum ns,max ns,>100us,PI. */
 
 /* True only inside the guarded live render on this thread. */
 int voice_guard_audio_owned(void);

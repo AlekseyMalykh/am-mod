@@ -26,6 +26,16 @@ static void routing(){mixer_project project;mixer_defaults(&project);assert(mixe
 static Output render(double tick,unsigned n){Output o;assert(arrange_audio_player_render(tick,1,n,emit,&o)>=0);return o;}
 int main(int argc,char**argv){assert(argc==2);std::string file=std::string(argv[1])+"/take.wav";wav(file);char assets[1][128]={"take.wav"};arrange_audio_window w{};w.clip=1;w.frames=8;w.first=2;w.end=6;w.start=1;w.length=4;w.source=w.pad=5;
  assert(prepare(&w,assets,1,argv[1],1,1)==1);arrange_audio_player_collect(1,1);arrange_audio_player_enable(1);auto o=render(0,8);assert(o.calls==1);for(unsigned i=0;i<8;++i){float expect=i>=1&&i<5?float(i+1)/8:0;assert(o.l[i]==expect&&o.r[i]==expect);}
+
+ arrange_audio_player_export(1);Output live_export=render(1,4);assert(!live_export.calls);
+ Output offline_export;assert(arrange_audio_player_render_offline_at(1,1,4,44100,0,emit,&offline_export)==1);
+ assert(offline_export.calls&&offline_export.l[0]==.25f&&offline_export.l[3]==.625f);
+ /* Nested callback must not overwrite the outer renderer's shared scratch. */
+ auto nested=[](void*,unsigned,unsigned,const float*,const float*,unsigned)->int{
+   Output inner;assert(arrange_audio_player_render_offline_at(1,1,4,44100,0,emit,&inner)==-1);return 1;};
+ assert(arrange_audio_player_render_offline_at(1,1,4,44100,0,nested,nullptr)==1);
+ arrange_audio_player_export(0);assert(render(1,4).calls);
+ puts("PASS export PCM: live callbacks silent, offline WAV samples exact, nested render refused, live restored");
  natural_enabled=true;Output natural_a,natural_b,natural_same,natural_seek;
  assert(arrange_audio_player_render_at(1,.5,2,44100,100,emit,&natural_a)==1&&natural_a.l[0]==.25f&&natural_a.l[1]==.375f);
  assert(arrange_audio_player_render_at(2,1,2,44100,102,emit,&natural_b)==1&&natural_b.l[0]==.5f&&natural_b.l[1]==.625f);

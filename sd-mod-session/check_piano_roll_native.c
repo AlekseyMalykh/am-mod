@@ -73,6 +73,12 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
   assert(!atomic_load(&piano_forwarded_buttons[code]));
  }
  stub(0x211f960,cursor_seek);FIELD(sequence,0x480,int)=0;atomic_store(&clock_valid,1);atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
+ /* During Play Seq Record belongs to the native live recorder, not Write at
+  * the stationary yellow cursor; punch-out keeps the same ownership. */
+ atomic_store(&clock_running,1);assert(roll_button(BUTTON_RECORD,0)==2&&!atomic_load(&roll_write_armed));
+ atomic_store(&clock_recording,1);assert(roll_button(BUTTON_RECORD,0)==2);
+ assert(step_native_record_light(&record_light)&&record_light==2);
+ atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
  pr_cursor(&roll,480,roll.cursor_row);assert(roll_button(BUTTON_PLAY,1)==1&&cursor_play_state==1);
  static _Alignas(16) unsigned char piano_position[0x800];
  void *saved_position=FIELD(engine,0x790,void*);

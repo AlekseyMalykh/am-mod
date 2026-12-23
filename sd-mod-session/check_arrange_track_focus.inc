@@ -7,6 +7,26 @@ static void focus_button(void){
  assert(!arrange_focus_button&&!arrange_editing&&!song_ui_owns(PHONE_BUTTON,B1,0,0));
 }
 static void check_track_focus(void){
+ phase="Shift+Mute in block area";
+ pt_reset();pt_expect_epoch(0);uint64_t one,two,three,empty_row;
+ assert(pt_arr_new_pattern(0,0,0,960,&one));struct pt_arr_clip ca,cb,cc;assert(pt_arr_clip_by_id(one,&ca));
+ assert(pt_arr_new_pattern(ca.track,0,1920,960,&two)&&pt_arr_clip_by_id(two,&cb));
+ assert(pt_arr_new_pattern(0,1,0,960,&three)&&pt_arr_clip_by_id(three,&cc));
+ assert(pt_arr_add_track("Empty",&empty_row));
+ screen=screen_obj;atomic_store(&shown,1);atomic_store(&arrangement_active,0);arrange_open();arrange_epoch=pt_epoch();
+ arrange_selected=one;uint64_t receipt=pt_serial();press(0x2b,1);struct pt_arr_track row;
+ assert(pt_serial()==receipt+1&&pt_arr_track_at(0,&row)&&row.muted&&pt_arr_clip_by_id(one,&ca)&&!ca.muted);
+ press(0x2b,1);assert(pt_arr_track_at(0,&row)&&!row.muted&&pt_history(-1));assert(pt_arr_track_at(0,&row)&&row.muted&&pt_history(1));
+ arrange_multi[0]=one;arrange_multi[1]=two;arrange_multi[2]=three;arrange_multi_count=3;
+ receipt=pt_serial();press(0x2b,1);assert(pt_serial()==receipt+1&&pt_arr_track_at(0,&row)&&row.muted&&pt_arr_track_at(1,&row)&&row.muted);
+ assert(pt_history(-1)&&pt_arr_track_at(0,&row)&&!row.muted&&pt_arr_track_at(1,&row)&&!row.muted&&pt_history(1));
+ press(0x2b,1);assert(pt_arr_track_at(0,&row)&&!row.muted&&pt_arr_track_at(1,&row)&&!row.muted);
+ assert(pt_arr_track_at(0,&row)&&pt_arr_track_state(row.id,1,1));receipt=pt_serial();press(0x2b,1);
+ assert(pt_serial()==receipt+1&&pt_arr_track_at(0,&row)&&row.muted&&row.solo&&pt_arr_track_at(1,&row)&&row.muted);
+ arrange_multi_count=0;arrange_selected=0;arrange_row=2;arrange_cursor=960;press(0x2b,1);assert(pt_arr_track_at(2,&row)&&row.muted);
+ arrange_row=0;arrange_cursor=0;arrange_selected=one;press(0x2b,0);assert(pt_arr_clip_by_id(one,&ca)&&ca.muted&&pt_arr_clip_by_id(two,&cb)&&!cb.muted);
+ uint64_t bad[2]={row.id,UINT64_MAX};int muted=99;receipt=pt_serial();assert(!pt_arr_tracks_toggle_mute(bad,2,&muted)&&pt_serial()==receipt&&muted==99);
+ puts("PASS block-area Shift+Mute: selected block/empty row, multiple rows deduplicated, mixed Mute, Solo and block Mute preserved, atomic Undo/Redo, stale input refused");
  phase="B1 focus and scoped track deletion";
  pt_reset();pt_expect_epoch(0);uint64_t block,empty;
  assert(pt_arr_new_pattern(0,0,0,3840,&block)&&pt_arr_add_track("Empty",&empty));

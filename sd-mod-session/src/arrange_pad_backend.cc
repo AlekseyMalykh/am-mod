@@ -3,11 +3,18 @@
 #include <limits>
 #include <climits>
 using namespace am_pattern;
-namespace {std::atomic<ArrangePadBackend*> observed{nullptr};thread_local ArrangePadBackend*capture=nullptr;}
+namespace {std::atomic<ArrangePadBackend*> observed{nullptr};thread_local ArrangePadBackend*capture=nullptr,*owner_override=nullptr;}
+/* A native resample task owns its private Program on this worker until close.
+ * Its observations must not change the live audio owner's backend. */
+extern "C" void*am_arrange_pad_observer_enter(void*p){auto*old=owner_override;owner_override=static_cast<ArrangePadBackend*>(p);return old;}
+extern "C" void am_arrange_pad_observer_leave(void*p){owner_override=static_cast<ArrangePadBackend*>(p);}
 extern "C" void am_arrange_pad_observer_bind(void*p){observed.store(static_cast<ArrangePadBackend*>(p),std::memory_order_release);}
-extern "C" void am_arrange_pad_initialized(void*p){auto*b=observed.load(std::memory_order_acquire);if(b)b->initialized(reinterpret_cast<std::uintptr_t>(p));}
-extern "C" void am_arrange_pad_retired(void*p){auto*b=observed.load(std::memory_order_acquire);if(b)b->retired(reinterpret_cast<std::uintptr_t>(p));}
+extern "C" void am_arrange_pad_initialized(void*p){auto*b=owner_override?owner_override:observed.load(std::memory_order_acquire);if(b)b->initialized(reinterpret_cast<std::uintptr_t>(p));}
+extern "C" void am_arrange_pad_retired(void*p){auto*b=owner_override?owner_override:observed.load(std::memory_order_acquire);if(b)b->retired(reinterpret_cast<std::uintptr_t>(p));}
 extern "C" void am_arrange_pad_registered(void*owner,void*p){if(capture)capture->registered(reinterpret_cast<std::uintptr_t>(owner),reinterpret_cast<std::uintptr_t>(p));}
+extern "C" unsigned arrange_audio_player_mix_revision(void) __attribute__((weak));
+extern "C" int arrange_audio_player_clip_gain(uint64_t,float*,float*) __attribute__((weak));
+extern "C" int am_arrange_pad_voice_mix(void*p,float*l,float*r){auto*b=owner_override?owner_override:observed.load(std::memory_order_acquire);return b&&b->voice_mix(reinterpret_cast<std::uintptr_t>(p),l,r);}
 namespace am_pattern {
 ArrangePadBackend::Slot*ArrangePadBackend::find(std::uintptr_t p,bool create,unsigned*out) noexcept {
  if(!p)return nullptr;
@@ -17,6 +24,25 @@ ArrangePadBackend::Slot*ArrangePadBackend::find(std::uintptr_t p,bool create,uns
   if(key==p){if(out)*out=i;return &s;}
   if(!key)return nullptr;
  }return nullptr;
+}
+bool ArrangePadBackend::capture_external(std::uintptr_t program,float l,float r)noexcept{
+ if(capture||capturing_||view_.identity||!program)return false;
+ capture_clip_=0;capture_fixed_=true;capture_gl_=l;capture_gr_=r;view_.identity=program;
+ collect_=[](void*,const SamplerVoiceToken&)->bool{return true;};collector_=nullptr;collected_=true;capturing_=true;capture=this;return true;
+}
+void ArrangePadBackend::capture_external_end()noexcept{if(capture==this)capture=nullptr;capturing_=capture_fixed_=false;collect_=nullptr;collector_=nullptr;view_={};}
+bool ArrangePadBackend::voice_mix(std::uintptr_t p,float*l,float*r) noexcept {
+ auto*s=find(p,false);if(!row_mix_||!s||!s->live.load(std::memory_order_acquire))return false;
+ if(s->fixed){*l=s->gl;*r=s->gr;return true;}
+ if(!s->clip||!arrange_audio_player_clip_gain)return false;
+ if(arrange_audio_player_mix_revision){auto revision=arrange_audio_player_mix_revision();
+  if(revision==s->mix_revision){*l=s->gl;*r=s->gr;return true;}
+  if(revision&1){*l=s->gl;*r=s->gr;return true;}
+  if(!arrange_audio_player_clip_gain(s->clip,l,r))return false;
+  if(revision==arrange_audio_player_mix_revision()){s->mix_revision=revision;s->gl=*l;s->gr=*r;}
+  return true;
+ }
+ return arrange_audio_player_clip_gain(s->clip,l,r)!=0;
 }
 bool ArrangePadBackend::any()const noexcept {for(unsigned n=0;n<count_;++n)if(slots_[used_[n]].live.load(std::memory_order_acquire))return true;return false;}
 bool ArrangePadBackend::configure(std::uint64_t epoch,const char*key,am_midi_choice_get get) noexcept {
@@ -40,7 +66,7 @@ void ArrangePadBackend::registered(std::uintptr_t owner,std::uintptr_t key) noex
  if(!capturing_||capture!=this||owner!=view_.identity)return;
  unsigned index=0;auto*s=find(key,true,&index);
  if(!s||generation_==ULLONG_MAX){fault_=true;collected_=false;return;}
- s->program=view_.identity;s->killing=false;auto gen=++generation_;s->live.store(gen,std::memory_order_release);
+ s->program=view_.identity;s->clip=capture_clip_;s->mix_revision=~0u;s->fixed=capture_fixed_;s->gl=capture_fixed_?capture_gl_:1;s->gr=capture_fixed_?capture_gr_:1;s->killing=false;auto gen=++generation_;s->live.store(gen,std::memory_order_release);
  SamplerVoiceToken t;t.owner=reinterpret_cast<std::uintptr_t>(this);t.voice=index+1;t.generation=gen;
  if(!collect_(collector_,t)){collected_=false;fault_=true;}
 }
@@ -59,7 +85,7 @@ bool ArrangePadBackend::on(void*p,const InstrumentTarget&t,const IndependentEven
  unsigned channel=(e.note.native.type>>12)&15;std::memcpy(command+4,&channel,4);
  std::memcpy(command+8,e.note.native.data,4);std::memcpy(command+12,e.note.native.data+4,18);
  const float neutral=.5f;std::memcpy(command+32,&neutral,4);std::memcpy(command+36,&neutral,4);command[40]=e.note.native.data[35];
- s.collect_=collect;s.collector_=ctx;s.collected_=true;s.capturing_=true;capture=&s;
+ s.capture_clip_=e.note.clip;s.capture_fixed_=false;s.collect_=collect;s.collector_=ctx;s.collected_=true;s.capturing_=true;capture=&s;
  bool ok=false;try{ok=s.view_.on(s.view_.context,offset,command);}catch(...){ok=false;}
  capture=nullptr;s.capturing_=false;s.collect_=nullptr;s.collector_=nullptr;
  if(!ok||!s.collected_)s.fault_=true;

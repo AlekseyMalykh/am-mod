@@ -7,7 +7,7 @@
  struct pr_plan title_plan={.revision=title_entry.revision,.added=title_notes,.added_count=3};assert(pt_commit((unsigned)title_pattern,&title_plan)&&pt_rename(title_clip.pattern,"Guitar phrase"));
  struct pt_arrangement title_arr;assert(pt_arr_info(&title_arr));struct pt_arr_audio_take title_take={.track=1,.pad=126,.sources=2,.tap=1,.rate=44100,.frames=88200,.start=0,.length=3840};strcpy(title_take.asset,"RecordInputs-preview/Guitar.wav");unsigned title_rows[3];uint64_t title_audio;assert(pt_arr_add_audio(&title_take,1,pt_epoch(),title_arr.revision,&title_audio,title_rows));
  /* Cached waveform fixture: no user files or worker I/O needed for layout. */
- struct arrange_wave*title_wave=&arrange_waves[0];strcpy(title_wave->asset,title_take.asset);for(unsigned i=0;i<ARRANGE_WAVE_BUCKETS;++i)title_wave->peak[i]=(unsigned char)(30+(i*17)%190);atomic_store(&title_wave->state,2);
+ struct arrange_wave*title_wave=&arrange_waves[0];strcpy(title_wave->asset,title_take.asset);title_wave->epoch=pt_epoch();for(unsigned i=0;i<ARRANGE_WAVE_BUCKETS;++i)title_wave->peak[i]=(unsigned char)(30+(i*17)%190);atomic_store(&title_wave->state,2);
  arrange_missing_epoch=pt_epoch();arrange_missing_serial=pt_serial();arrange_missing_count=0;arrange_missing_at=now_ms()+10000;
  arrange_rows=4;arrange_row=arrange_top=arrange_cursor=arrange_left=0;arrange_span=7680;arrange_loop=arrange_loop_explicit=0;atomic_store(&arrangement_active,1);atomic_store(&arrangement_editor,0);
  FILE*title_saved_trace=draw_trace;char title_path[4096];snprintf(title_path,sizeof title_path,"%s-titles.txt",argv[2]);draw_trace=fopen(title_path,"w");assert(draw_trace);title_probe=1;title_count=0;shot();assert(title_count==2);fclose(draw_trace);draw_trace=NULL;

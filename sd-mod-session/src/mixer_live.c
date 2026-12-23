@@ -1,4 +1,12 @@
 #include "mixer_live.h"
+#include "pad_freeze_native.h"
+#pragma weak am_pad_freeze_native_active
+#pragma weak am_pad_freeze_native_mix
+#include "arrange_export_private.h"
+#pragma weak am_arrange_export_private_mix
+#ifdef MPC_PCM_CONTINUITY
+#include "audio_continuity.h"
+#endif
 #include "audio_dsp_profile.h"
 #ifdef MPC_MULTI_INPUT_STAGE2
 #include "source_mixer.h"
@@ -13,6 +21,7 @@
 #include "arrange_audio_player.h"
 extern int am_arrange_playback_audio(unsigned,unsigned,arrange_audio_emit,void*) __attribute__((weak));
 #pragma weak arrange_audio_player_render_at
+#pragma weak arrange_audio_player_render_offline_at
 #include "arrange_pcm_clock.h"
 #include "synth_tracks.h"
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
@@ -135,6 +144,7 @@ static void commit(void*user)
 static _Thread_local uintptr_t offline_kit_vptr;
 static int render_sources(void*user,struct mixer_buses*destination,unsigned frames){
     struct mixer_live*s=user;
+    if(offline_kit_vptr&&am_pad_freeze_native_active&&am_pad_freeze_native_active()){s->source_rendered=1;return 1;}
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
     unsigned solo,previous,position,total;am_synth_mixer_begin(s->synth,offline_kit_vptr!=0,&solo,&previous,&position,&total);
 #endif
@@ -163,7 +173,8 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
                     uint64_t start=offline_kit_vptr?0:am_dsp_begin();
 
                     int64_t sample_frame;memcpy(&sample_frame,position+16,8);
-                    int result=arrange_audio_player_render_at?arrange_audio_player_render_at(
+                    int result=offline_kit_vptr&&arrange_audio_player_render_offline_at?
+                        arrange_audio_player_render_offline_at(tick,step,frames,(unsigned)s->rate,sample_frame,arrange_emit,destination):arrange_audio_player_render_at?arrange_audio_player_render_at(
                         tick,step,frames,(unsigned)s->rate,sample_frame,arrange_emit,destination):arrange_audio_player_render(tick,step,frames,arrange_emit,destination);
 
                     am_dsp_end(AM_DSP_ARRANGE_PCM,start);
@@ -202,6 +213,7 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
 #endif
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
 static int synth_refresh(struct mixer_live*s,int reset){
+ if(am_pad_freeze_native_active&&am_pad_freeze_native_active())return am_synth_mixer_update(s->synth,NULL,0,s->epoch,reset);
  struct am_synth_channel channels[AM_SYNTH_CHANNELS];uint64_t epoch=0;
  int count=pt_arr_synth_channels?pt_arr_synth_channels(channels,AM_SYNTH_CHANNELS,&epoch):0;
  if(count<0)return 0;
@@ -416,7 +428,10 @@ void mixer_live_program(const struct mixer_route_ops*ops,void*p,void*clock,unsig
 }
 static void*pointer(void*p,unsigned offset){void*v;memcpy(&v,(char*)p+offset,sizeof(v));return v;}
 static unsigned integer(void*p,unsigned offset){unsigned v;memcpy(&v,(char*)p+offset,4);return v;}
-const float *mixer_live_out_l,*mixer_live_out_r;unsigned mixer_live_out_frames;
+/* Live ALSA and offline export render on different threads. The writer must
+ * consume the output of its own callback, never the latest live callback. */
+_Thread_local const float *mixer_live_out_l,*mixer_live_out_r;
+_Thread_local unsigned mixer_live_out_frames;
 int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames)
 {
     if(!s||!engine)return 0;
@@ -438,6 +453,8 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
     if(s->matched_program)atomic_fetch_add_explicit(&diag_engine_matched,1,memory_order_relaxed);
     struct mixer_meter_input taps[MIXER_METER_BUSES]={0};
     if (!s->matched_program) {
+        if(offline_kit_vptr&&am_pad_freeze_native_mix)am_pad_freeze_native_mix(NULL,NULL,frames,1,0);
+        if(offline_kit_vptr&&am_arrange_export_private_mix)am_arrange_export_private_mix(NULL,NULL,frames,1,0);
         route_diag_add(4);
         mixer_meters_push(s->meters,s->epoch,frames,taps);
         return 0;
@@ -450,7 +467,12 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
 #if defined(MPC_MULTI_INPUT_STAGE1) && !defined(MPC_MULTI_INPUT_STAGE2)
             if(!offline_kit_vptr&&source_monitor_mix(pcm[0],pcm[1],frames,(int)clear))clear=0;
 #endif
+            if(offline_kit_vptr&&am_pad_freeze_native_mix)am_pad_freeze_native_mix(pcm[0],pcm[1],frames,(int)clear,s->block_result==MIXER_ROUTE_APPLIED);
+            if(offline_kit_vptr&&am_arrange_export_private_mix)am_arrange_export_private_mix(pcm[0],pcm[1],frames,(int)clear,s->block_result==MIXER_ROUTE_APPLIED);
             mixer_buses_key_source(s->master,s->block_result==MIXER_ROUTE_APPLIED?mixer_route_buses(s->track):NULL);
+#ifdef MPC_PCM_CONTINUITY
+            if(!offline_kit_vptr)am_pcm_continuity_note(AM_PCM_PRE_MASTER,pcm[0],pcm[1],frames,clear);
+#endif
             mixer_buses_accumulate(s->master,0,pcm[0],pcm[1],2,clear);
             uint64_t master_start=offline_kit_vptr?0:am_dsp_begin();
 
@@ -466,6 +488,9 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
                 struct mixer_pcm_view v;if(mixer_buses_view(s->master,9,&v)){unsigned silent=1;
                     for(unsigned c=0;c<2;++c){memcpy(pcm[c],v.channel[c],frames*sizeof(float));
                         for(unsigned i=0;i<frames;++i)if(pcm[c][i]!=0)silent=0;}
+#ifdef MPC_PCM_CONTINUITY
+                    if(!offline_kit_vptr)am_pcm_continuity_note(AM_PCM_POST_MASTER,pcm[0],pcm[1],frames,silent);
+#endif
                     *((unsigned char*)out+0x128)=(unsigned char)silent;
                     mixer_live_out_l=pcm[0];mixer_live_out_r=pcm[1];mixer_live_out_frames=frames;
                     

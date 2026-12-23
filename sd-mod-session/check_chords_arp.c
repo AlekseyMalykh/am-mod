@@ -6,6 +6,11 @@ static void seq(int pattern,int range,const int*n,int c,int steps,const int*expe
  if(expect&&out[0]!=expect[i]){printf("pattern %d step %d got %d want %d\n",pattern,i,out[0],expect[i]);assert(0);}}
 }
 int main(void){
+ struct chord_config config={.arp=ARP_UP,.arp_range=1};
+ assert(chords_arp_pattern(&config)==ARP_OFF);
+ config.repeat=1;assert(chords_arp_pattern(&config)==ARP_UP);
+ config.arp=ARP_OFF;assert(chords_arp_pattern(&config)==ARP_CHORD);
+ config.repeat=0;assert(chords_arp_pattern(&config)==ARP_OFF);
  int ceg[3]={7,0,4}; /* pressed order G C E */
  int up[6]={0,4,7,0,4,7},down[6]={7,4,0,7,4,0},ud[6]={0,4,7,4,0,4},ude[7]={0,4,7,7,4,0,0},asp[4]={7,0,4,7};
  seq(ARP_UP,1,ceg,3,6,up);seq(ARP_DOWN,1,ceg,3,6,down);seq(ARP_UP_DOWN,1,ceg,3,6,ud);

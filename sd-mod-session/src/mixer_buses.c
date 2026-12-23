@@ -33,6 +33,7 @@ struct mixer_buses {
     unsigned char send_to[MIXER_TRACKS];
     unsigned order[MIXER_TRACKS];
     float send[MIXER_TRACKS];
+    uint32_t input_mask; /* Audio-owned; uses the pointer-alignment padding. */
     struct fx_exchange*fx[9];
     struct fx_chain_config config[9];
     unsigned char previous_output[MIXER_PADS];
@@ -135,6 +136,7 @@ static int same_fx(const struct fx_chain_config*a,const struct fx_chain_config*c
     if(a->count!=c->count)return 0;
     for(unsigned i=0;i<a->count;++i){const struct fx_stage*x=a->stage+i,*y=c->stage+i;
         if(x->kind!=y->kind||x->bypass!=y->bypass)return 0;
+        if(x->kind==FX_STAGE_EXTERNAL&&x->external_state!=y->external_state)return 0;
         if(x->kind!=FX_STAGE_EQ){if(x->native_id!=y->native_id)return 0;
             for(unsigned p=0;p<FX_CHAIN_PARAMETERS;++p)if(x->parameter[p]!=y->parameter[p])return 0;
         }else{if(x->eq.count!=y->eq.count||x->eq.bypass!=y->eq.bypass||x->eq.output_db!=y->eq.output_db)return 0;
@@ -187,7 +189,7 @@ enum mixer_bus_result mixer_buses_begin(struct mixer_buses*b,unsigned frames)
     if(!b||!frames||frames>b->max_frames)return MIXER_BUS_INVALID;
     if(b->state==1)return MIXER_BUS_STATE;
     accept_update(b);
-    b->frames=frames;b->state=1;b->fault=MIXER_BUS_OK;b->synth_solo=b->synth_previous=0;
+    b->frames=frames;b->state=1;b->fault=MIXER_BUS_OK;b->synth_solo=b->synth_previous=0;b->input_mask=0;
     /* MIX-OPT1: clear only the current frame span of each plane. */
     if(frames==b->max_frames){
         memset(b->pcm,0,(size_t)b->max_frames*20*sizeof(float));
@@ -207,6 +209,7 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
     unsigned bus=b->output[pad]?(unsigned)b->output[pad]-1u:MIXER_METER_DIRECT;
     unsigned old=b->transition?(b->previous_output[pad]?(unsigned)b->previous_output[pad]-1u:MIXER_METER_DIRECT):bus;
     float*l=channel(b,bus,0),*r=channel(b,bus,1),*old_l=channel(b,old,0),*old_r=channel(b,old,1);
+    b->input_mask|=(1u<<bus)|(1u<<old);
     if(channels==1)right=left;
     for(unsigned i=0;i<b->frames;++i){
         float gate=(b->pad_mask&(1u<<bus))?1:0;
@@ -275,6 +278,7 @@ enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*b,un
     if(b->fault!=MIXER_BUS_OK)return b->fault;
     if(destination>MIXER_TRACKS||!left||!right)return b->fault=MIXER_BUS_INVALID;
     unsigned bus=destination?destination-1:MIXER_METER_DIRECT;float*l=channel(b,bus,0),*r=channel(b,bus,1);
+    b->input_mask|=1u<<bus;
     for(unsigned n=0;n<b->frames;++n){if(!isfinite(left[n])||!isfinite(right[n])||!isfinite(l[n]+left[n])||!isfinite(r[n]+right[n]))return b->fault=MIXER_BUS_AUDIO_ERROR;l[n]+=left[n];r[n]+=right[n];}
     return MIXER_BUS_OK;
 }
@@ -338,6 +342,8 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
 
     if(b->fx[fx]&&
        (monitored||!fx_exchange_empty_audio(b->fx[fx]))){
+        /* Even a zero input can produce tails or autonomous plugin output. */
+        b->input_mask|=1u<<bus;
         for(unsigned i=0;i<b->frames;++i){b->scratch[i*2]=l[i];b->scratch[i*2+1]=r[i];}
         const struct mixer_buses*source=b->key_source?b->key_source:b;
         const float*keys[FX_SIDECHAIN_KEYS]={0};
@@ -378,6 +384,25 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
 #endif
         for(unsigned i=0;i<b->frames;++i){l[i]=b->scratch[i*2];r[i]=b->scratch[i*2+1];}
     }
+    /* MIX-OPT4: begin cleared this bus and no producer or FX touched it.
+     * Keep all FX/state transitions above; skip only proven zero PCM work. */
+    if(bus<MIXER_TRACKS&&!(b->input_mask&(1u<<bus)))return 1;
+    /* MIX-OPT5: fixed gains are a block property. Unity leaves PCM intact,
+     * so one finite-input check suffices; ramps retain the original path. */
+    if(!b->transition){
+        const float gain_l=b->gain[fx][0],gain_r=b->gain[fx][1];
+        if(gain_l==1.f&&gain_r==1.f){
+            for(unsigned i=0;i<b->frames;++i)
+                if(!isfinite(l[i])||!isfinite(r[i]))return 0;
+            return 1;
+        }
+        for(unsigned i=0;i<b->frames;++i){
+            if(!isfinite(l[i])||!isfinite(r[i]))return 0;
+            l[i]*=gain_l;r[i]*=gain_r;
+            if(!isfinite(l[i])||!isfinite(r[i]))return 0;
+        }
+        return 1;
+    }
     for(unsigned i=0;i<b->frames;++i){
         if(!isfinite(l[i])||!isfinite(r[i]))return 0;
         float wet=blend(b,i);
@@ -398,11 +423,13 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
         for(unsigned i=0;i<FX_SIDECHAIN_KEYS;++i){
             float *key=b->keys+(size_t)i*b->max_frames;
             const float *l=channel(b,i,0),*r=channel(b,i,1);
-            for(unsigned frame=0;frame<b->frames;++frame)key[frame]=fmaxf(fabsf(l[frame]),fabsf(r[frame]));
+            if(!(b->input_mask&(1u<<i)))memset(key,0,b->frames*sizeof(float));
+            else for(unsigned frame=0;frame<b->frames;++frame)key[frame]=fmaxf(fabsf(l[frame]),fabsf(r[frame]));
         }
         for(unsigned n=0;n<MIXER_TRACKS;++n){
             unsigned i=b->order[n];
             if(b->return_mask&(1u<<i)){
+                b->input_mask|=1u<<i;
                 float peak=0;
                 for(unsigned ch=0;ch<2;++ch){
                     float*input=channel(b,i,ch);
@@ -451,6 +478,7 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
     if(b->fault==MIXER_BUS_OK){
         for(unsigned ch=0;ch<2;++ch){float*out=channel(b,MIXER_METER_MASTER,ch);
             for(unsigned bus=0;bus<=MIXER_METER_DIRECT;++bus){const float*in=channel(b,bus,ch);
+                if(!(b->input_mask&(1u<<bus)))continue;
                 for(unsigned i=0;i<b->frames;++i){out[i]+=in[i];if(!isfinite(out[i]))b->fault=MIXER_BUS_AUDIO_ERROR;}
             }
         }

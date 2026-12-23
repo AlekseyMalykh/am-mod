@@ -1,5 +1,6 @@
 #include "fx_native.h"
 #include "fx_catalog.h"
+#include "record_memory.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <atomic>
 #define F(p,o,T) (*reinterpret_cast<T*>(reinterpret_cast<char*>(p)+(o)))
 namespace {
+std::atomic<unsigned> live_processors{0};
 std::atomic<void*> registry{nullptr};
 struct Object {};
 struct NativeDelete {void operator()(Object*p)const{if(p){auto*v=F(p,0,uintptr_t*);reinterpret_cast<void(*)(void*)>(v[1])(p);}}};
@@ -33,6 +35,7 @@ struct PlayHead {
     }
 };
 struct Processor {
+    uint32_t id=0;
     NativePtr object;
     PlayHead playhead;
     float left[256]{},right[256]{};
@@ -43,7 +46,7 @@ struct Processor {
     int (*position)(void*,void*,uint64_t*)=nullptr;
     uint64_t block=0,offset=0;
     bool have_block=false;
-    ~Processor(){object.reset();} // playhead is still alive during native destruction
+    ~Processor(){object.reset();if(id)record_memory_trace("native-fx-destroyed",id,live_processors.fetch_sub(1)-1);} // playhead stays alive during native destruction
 };
 static void*create(void*user,uint32_t id,double rate,const float*parameters){
     auto*c=static_cast<fx_native_context*>(user);
@@ -51,7 +54,9 @@ static void*create(void*user,uint32_t id,double rate,const float*parameters){
      * bank (200fb40), rather than an isolated DSP. Do not create that wrapper
      * in the independent resampling chain. */
     if(!id||!fx_catalog_find(id)||!parameters||!c||!c->base||!std::isfinite(rate)||rate<8000||rate>192000||!std::isfinite(c->bpm)||c->bpm<20||c->bpm>999||!c->numerator||!c->denominator)return nullptr;
+    record_memory_trace("native-fx-before",id,live_processors.load());
     auto*p=new(std::nothrow)Processor{};if(!p)return nullptr;
+    p->id=id;live_processors.fetch_add(1);
     try{
         alignas(8) unsigned char description[112]{};F(description,72,uint32_t)=id;
         for(void*format:{c->air_format,c->mpc_format}){
@@ -80,7 +85,7 @@ static void*create(void*user,uint32_t id,double rate,const float*parameters){
         reinterpret_cast<void(*)(void*,void*)>(c->base+0xe9fe30)(p->object.get(),&p->playhead);
         reinterpret_cast<void(*)(void*,double,int)>(v[4])(p->object.get(),rate,256);
         F(p->audio,0,int)=2;F(p->audio,16,float**)=p->channels;
-        std::fprintf(stderr,"RESAMPLE NATIVE_FX_READY id=%08x parameters=%u\n",id,n);return p;
+        std::fprintf(stderr,"RESAMPLE NATIVE_FX_READY id=%08x parameters=%u\n",id,n);record_memory_trace("native-fx-ready",id,live_processors.load());return p;
     }catch(...){delete p;std::fprintf(stderr,"RESAMPLE NATIVE_FX_FAILED id=%08x\n",id);return nullptr;}
 }
 static void destroy(void*,void*processor){delete static_cast<Processor*>(processor);}
@@ -185,4 +190,12 @@ extern "C" int fx_native_context_capture(uintptr_t base,fx_native_context*out){
     out->bpm=F(position,0,double);out->numerator=F(position,8,unsigned);out->denominator=F(position,12,unsigned);
     if(!std::isfinite(out->bpm)||out->bpm<20||out->bpm>999||!out->numerator||!out->denominator){std::fprintf(stderr,"RESAMPLE FX_CAPTURE_REJECTED stage=tempo\n");*out={};return 0;}
     return 1;
+}
+extern "C" int fx_native_external_position(const fx_backend*backend,void*out,uint64_t*block)
+{
+    if(!backend||backend->create!=create||!backend->user||!out||!block)return 0;
+    auto*c=static_cast<fx_native_context*>(backend->user);
+    if(c->position)return c->position(c->position_user,out,block);
+    std::memset(out,0,88);F(out,0,double)=c->bpm;F(out,8,unsigned)=c->numerator;F(out,12,unsigned)=c->denominator;
+    F(out,60,unsigned char)=1;*block=0;return 1;
 }

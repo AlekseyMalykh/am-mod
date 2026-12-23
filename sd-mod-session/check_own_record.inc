@@ -37,7 +37,9 @@ static void check_own_record(void){
   select_midi_mode(mode);assert(arrange_midi_start(480)&&arrange_own);independent_status=2;own_record_tick=480;arrange_play_tick();arrange_midi_tick();
   own_record_tick=600;if(mode==1)assert(song_ui_arrange_midi_input(0,&note));
   own_record_tick=720;if(mode==1)assert(song_ui_arrange_midi_input(0,NULL));
+  unsigned refreshed=own_record_refreshes,stopped=independent_stops;
   before=pt_serial();press_record(0x50,0);assert(!atomic_load(&arrange_midi_phase)&&arrange_play_state==2&&pt_serial()!=before);
+  arrange_play_tick();assert(own_record_refreshes>refreshed&&independent_stops==stopped&&arrange_play_state==2&&arrange_own_receipt==pt_serial());
   assert(pt_arr_clip_by_id(first_clip,&clip)&&clip.start==480&&clip.length==480);
   arrange_transport_stop(0);arrange_play_tick();
  }

@@ -2,6 +2,7 @@
 #include "fx_slot_profile.h"
 #include "fx_own.h"
 #include "fx_addon.h"
+#include "external_plugin_runtime.h"
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -10,7 +11,7 @@ struct sidechain {
     unsigned source;
     float threshold,slope,attack,release,mix,gain;
 };
-struct fx_instance { unsigned kind,bypass; struct fx_eq eq; struct sidechain duck; void *native; void *own; };
+struct fx_instance { unsigned kind,bypass; struct fx_eq eq; struct sidechain duck; void *native; void *own; void *external; const void *external_snapshot; };
 struct fx_program { unsigned delta,reuse; struct fx_chain_config config; unsigned count; double rate; struct fx_backend backend; struct fx_instance stage[FX_CHAIN_MAX]; };
 struct fx_exchange {
     _Atomic(struct fx_program*) pending,retired;
@@ -54,7 +55,12 @@ static float sidechain_process(struct sidechain*d,float*pcm,size_t frames,const 
 static int stage_valid(const struct fx_stage *s,double rate)
 {
     if(!s||s->bypass>1)return 0;
+    if(s->kind==FX_STAGE_EMPTY)return !s->bypass&&!s->native_id&&!s->external_state;
     if(s->kind==FX_STAGE_EQ)return fx_eq_valid(&s->eq,rate);
+    if(s->kind==FX_STAGE_EXTERNAL)return AM_EXTERNAL_ID(s->native_id)&&s->external_state&&
+        (!am_external_snapshot_is_instrument||!am_external_snapshot_is_instrument(s->external_state))&&
+        (!am_external_snapshot_valid||(am_external_snapshot_valid(s->external_state)&&
+          am_external_snapshot_id(s->external_state)==s->native_id));
     if(s->kind!=FX_STAGE_NATIVE&&(s->kind!=FX_STAGE_SIDECHAIN||s->native_id!=FX_SIDECHAIN_ID))return 0;
     for(unsigned i=0;i<FX_CHAIN_PARAMETERS;++i)
         if(!isfinite(s->parameter[i])||s->parameter[i]<0||s->parameter[i]>1)return 0;
@@ -99,9 +105,15 @@ struct fx_program *fx_program_prepare(const struct fx_chain_config *c,double rat
     p->config=*c;p->rate=rate;if(backend)p->backend=*backend;
     for(unsigned i=0;i<c->count;++i){const struct fx_stage *s=&c->stage[i];struct fx_instance *t=&p->stage[i];
         t->kind=s->kind;t->bypass=s->bypass;p->count=i+1;
+        if(s->kind==FX_STAGE_EMPTY)continue;
         if(s->kind==FX_STAGE_EQ){struct fx_eq_config config=s->eq;config.bypass|=s->bypass;
             if(!fx_eq_init(&t->eq,rate,&config))goto fail;}
         else if(s->kind==FX_STAGE_SIDECHAIN)sidechain_init(&t->duck,s->parameter,rate);
+        else if(s->kind==FX_STAGE_EXTERNAL){
+            if(!am_external_fx_create||!am_external_snapshot_resolve)goto fail;
+            t->external_snapshot=am_external_snapshot_resolve(s->external_state);
+            t->external=am_external_fx_create(s->external_state,rate,backend);if(!t->external)goto fail;
+        }
         else if(fx_own_is(s->native_id)&&fx_own_retired(s->native_id))t->kind=0; /* r32: removed effect, audio passes through */
         else if(fx_own_is(s->native_id)||FX_ADDON_ID(s->native_id)){t->own=fx_own_create(s->native_id,rate,s->parameter);if(!t->own)goto fail;}
         else {if(!backend||!backend->create||!backend->destroy||!backend->process)goto fail;
@@ -124,7 +136,12 @@ struct fx_program *fx_program_prepare_delta(const struct fx_chain_config*c,doubl
     p->delta=1;p->config=*c;p->rate=rate;p->count=c->count;if(backend)p->backend=*backend;
     for(unsigned i=0;i<c->count;++i){
         const struct fx_stage*a=previous->stage+i,*b=c->stage+i;
-        if(b->kind==FX_STAGE_EQ||(a->bypass==b->bypass&&
+        if(b->kind==FX_STAGE_EXTERNAL&&am_external_snapshot_same_base&&
+           am_external_snapshot_same_base(a->external_state,b->external_state)){
+            p->reuse|=1u<<i;p->stage[i].external_snapshot=am_external_snapshot_resolve(b->external_state);
+            continue;
+        }
+        if(b->kind==FX_STAGE_EQ||(b->kind!=FX_STAGE_EXTERNAL&&a->bypass==b->bypass&&
            (!memcmp(a->parameter,b->parameter,sizeof(a->parameter))||
             (b->kind==FX_STAGE_NATIVE&&fx_own_can_update(b->native_id,a->parameter,b->parameter))))){
             p->reuse|=1u<<i;
@@ -142,8 +159,11 @@ static int adopt_delta(struct fx_program*p,struct fx_program*old)
     int fading=0;
     for(unsigned i=0;i<p->count;++i){
         if(!(p->reuse&(1u<<i))){fading=1;continue;}
+        const void*external_snapshot=p->stage[i].external_snapshot;
         p->stage[i]=old->stage[i];memset(old->stage+i,0,sizeof(old->stage[i]));
         const struct fx_stage*s=p->config.stage+i;
+        if(s->kind==FX_STAGE_EXTERNAL){p->stage[i].bypass=s->bypass;p->stage[i].external_snapshot=external_snapshot;
+            if(am_external_fx_update_audio)am_external_fx_update_audio(p->stage[i].external,external_snapshot);}
         if(s->kind==FX_STAGE_EQ){struct fx_eq_config c=s->eq;c.bypass|=s->bypass;fx_eq_update(&p->stage[i].eq,&c);}
         else if(p->stage[i].own&&memcmp(s->parameter,old->config.stage[i].parameter,sizeof(s->parameter)))
             fx_own_update(p->stage[i].own,s->parameter);
@@ -153,7 +173,7 @@ static int adopt_delta(struct fx_program*p,struct fx_program*old)
 void fx_program_destroy(struct fx_program *p)
 {
     if(!p)return;
-    for(unsigned i=0;i<p->count;++i){if(p->stage[i].own)fx_own_destroy(p->stage[i].own);else if(p->stage[i].native)p->backend.destroy(p->backend.user,p->stage[i].native);}
+    for(unsigned i=0;i<p->count;++i){if(p->stage[i].external){if(am_external_fx_destroy)am_external_fx_destroy(p->stage[i].external);}else if(p->stage[i].own)fx_own_destroy(p->stage[i].own);else if(p->stage[i].native)p->backend.destroy(p->backend.user,p->stage[i].native);}
     free(p);
 }
 static float instance_process_impl(struct fx_program*p,struct fx_instance*s,float*samples,size_t frames,
@@ -161,12 +181,19 @@ static float instance_process_impl(struct fx_program*p,struct fx_instance*s,floa
 {
     if(!s->kind)return 1;
     if(s->kind==FX_STAGE_EQ){fx_eq_process(&s->eq,samples,frames);return 1;}
-    if(s->bypass)return 1;
+    if(s->bypass){
+        /* Author screens may queue audio-side changes even while bypassed. */
+        if(s->external&&am_external_fx_process){float scratch[512];size_t at=0;
+            while(at<frames){size_t n=frames-at;if(n>256)n=256;
+                memcpy(scratch,samples+at*2,n*2*sizeof(float));am_external_fx_process(s->external,scratch,n);at+=n;}}
+        return 1;
+    }
     if(s->kind==FX_STAGE_SIDECHAIN){unsigned source=s->duck.source;
         const float*key=keys&&source?keys[source-1]:NULL;
         return sidechain_process(&s->duck,samples,frames,key?key+offset:NULL,monitored);
     }
     if(s->own)return fx_own_process(s->own,samples,frames);
+    if(s->external){if(am_external_fx_process)am_external_fx_process(s->external,samples,frames);return 1;}
     p->backend.process(p->backend.user,s->native,samples,frames);return 1;
 }
 /* FX-OPT1: observation only. EQ bypass still advances filter state. */
@@ -176,14 +203,15 @@ static float instance_process(struct fx_program*p,struct fx_instance*s,float*sam
 #ifdef MPC_AUDIO_DSP_PROFILE
     unsigned silent=0;
     uint64_t start=0;
-    if(s->kind&&(s->kind==FX_STAGE_EQ||!s->bypass)&&am_fx_profile_begin&&am_fx_profile_end)
+    if(s->kind&&(s->kind==FX_STAGE_EQ||!s->bypass||(s->external&&am_external_fx_process))&&am_fx_profile_begin&&am_fx_profile_end)
         start=am_fx_profile_begin(samples,frames,&silent);
 #endif
     float gain=instance_process_impl(p,s,samples,frames,keys,offset,monitored);
 #ifdef MPC_AUDIO_DSP_PROFILE
     if(start){
         unsigned slot=(unsigned)(s-p->stage);
-        am_fx_profile_end(slot,s->kind,s->kind==FX_STAGE_EQ?0:p->config.stage[slot].native_id,
+        unsigned bypass=s->kind==FX_STAGE_EQ?(p->config.stage[slot].bypass||p->config.stage[slot].eq.bypass):s->bypass;
+        am_fx_profile_end(slot,s->kind|(bypass?AM_FX_PROFILE_BYPASS:0),s->kind==FX_STAGE_EQ?0:p->config.stage[slot].native_id,
                           frames,silent,start);
     }
 #endif

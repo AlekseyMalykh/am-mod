@@ -5,7 +5,7 @@ static void check_record_auto(void){
  /* Saved Overdub mode plus a cursor outside the selected block becomes a new take. */
  arrange_row=1;tick_record=1920;assert(arrange_midi_start(1920)&&!arrange_midi_mode&&!arrange_midi_track&&arrange_midi_lane==2);arrange_midi_tick();arrange_midi_finish();assert(pt_arr_info(&a)&&a.tracks==2&&a.clips==2); /* Silent cancelled take has no orphan row. */
  arrange_play_state=0;tr=2;arrange_record_take=0;arrange_menu=arrange_editing=0;arrange_row=1;arrange_track_focus=1;keys_enabled=pad_keys_enabled=1;sample_record_ui_minimize(1);unsigned old_keys=pad_keys_value;before=pt_serial();uint64_t mix=pt_arr_mix_serial();assert(arrange_control(0x10,127,0)&&arrange_control(0x11,0,0)&&arrange_control(0x12,127,0));struct pt_arr_track row;assert(pt_arr_track_at(1,&row)&&row.level==60&&row.pan==-50&&row.out==8&&pad_keys_value==old_keys&&pt_serial()==before&&pt_arr_mix_serial()==mix+3);struct pt_track_synth synths[8];assert(pt_arr_synths(synths,8)==1&&synths[0].output==8&&synths[0].level==60&&synths[0].pan==-50);
- keys_enabled=pad_keys_enabled=0;arrange_track_focus=0;arrange_selected=0;arrange_multi_count=0;arrange_tick();assert(song_ui_arrange_repeat_enabled());
+ keys_enabled=pad_keys_enabled=0;arrange_track_focus=0;arrange_selected=0;arrange_multi_count=0;sample_record_ui_arm(1);arrange_tick();assert(song_ui_arrange_repeat_enabled());
  unsigned char event[16]={0};event[8]=0x0b;event[9]=1;
  assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(event,0)==1&&!(arrange_forwarded&16)&&!arrange_track_moving&&arrange_repeat_visible());
  assert(song_ui_owns(PHONE_CONTROLLER,0x10,0,1));

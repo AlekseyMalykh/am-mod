@@ -13,6 +13,16 @@ struct route { _Atomic uint64_t id,serial;_Atomic unsigned carrier,output;_Atomi
 #error Synth track publication requires lock-free atomics
 #endif
 static struct route routes[AM_TRACK_SYNTHS];
+#pragma weak am_synth_instance_has_notes
+#pragma weak am_synth_instance_ready
+#pragma weak am_synth_instance_activity
+#pragma weak am_synth_instance_unplayed
+extern int pt_arr_synth_muted(uint64_t,uint64_t) __attribute__((weak));
+extern int am_external_instrument_pending(unsigned) __attribute__((weak));
+static _Atomic unsigned live_slot=AM_SYNTH_INSTANCES;
+static struct {uint64_t id,epoch,generation;unsigned quiet,activity;} sleep_state[AM_SYNTH_INSTANCES];
+void am_synth_tracks_live_slot(unsigned slot){atomic_store_explicit(&live_slot,slot,memory_order_release);}
+
 static _Atomic unsigned char program_key[128];
 static _Atomic uint64_t version,project_epoch,project_generation;
 static uint64_t next_serial=2;
@@ -20,6 +30,42 @@ static _Atomic unsigned exporting;
 static atomic_flag render_busy=ATOMIC_FLAG_INIT;
 static float left[8192],right[8192];
 static int current(void){return (!am_synth_archive_loading||!am_synth_archive_loading())&&(!am_synth_archive_generation||am_synth_archive_generation()==atomic_load_explicit(&project_generation,memory_order_acquire))&&(!pt_epoch||pt_epoch()==atomic_load_explicit(&project_epoch,memory_order_acquire));}
+uint64_t am_synth_track_slot_id(unsigned slot){if(!slot||slot>8||!current())return 0;uint64_t v=atomic_load_explicit(&version,memory_order_acquire);if(v&1)return 0;uint64_t id=atomic_load(&routes[slot-1].id);return v==atomic_load_explicit(&version,memory_order_acquire)?id:0;}
+int am_synth_slot_sleeping(unsigned slot){
+ if(slot>=AM_SYNTH_INSTANCES||!am_synth_instance_has_notes)return 0;
+ uint64_t id=slot?am_synth_track_slot_id(slot):1,epoch=pt_epoch?pt_epoch():0,generation=am_synth_archive_generation?am_synth_archive_generation():0;
+ unsigned activity=am_synth_instance_activity?am_synth_instance_activity(slot):0;
+ /* A loaded all-Freeze arrangement has never played these MIDI sources.
+  * There is no tail to drain; prepared plugins need not process 30 seconds
+  * of empty buffers. Queued first notes and the live keyboard bypass this. */
+ if(id&&slot!=atomic_load_explicit(&live_slot,memory_order_acquire)&&!(am_synth_instance_ready&&am_synth_instance_ready(slot))&&pt_arr_synth_muted&&pt_arr_synth_muted(slot?id:0,epoch)&&am_synth_instance_unplayed&&am_synth_instance_unplayed(slot))return 1;
+ if(!id||sleep_state[slot].id!=id||sleep_state[slot].epoch!=epoch||sleep_state[slot].generation!=generation||sleep_state[slot].activity!=activity||slot==atomic_load_explicit(&live_slot,memory_order_acquire)||(am_synth_instance_ready&&am_synth_instance_ready(slot))||am_synth_instance_has_notes(slot)||(am_external_instrument_pending&&am_external_instrument_pending(slot))){
+  sleep_state[slot].id=id;sleep_state[slot].epoch=epoch;sleep_state[slot].generation=generation;sleep_state[slot].activity=activity;sleep_state[slot].quiet=0;return 0;
+ }
+ return sleep_state[slot].quiet>=44100u*30;
+}
+void am_synth_slot_quiet(unsigned slot,unsigned frames,int silent){
+ if(slot>=AM_SYNTH_INSTANCES)return;
+ (void)am_synth_slot_sleeping(slot);
+ if(!silent||slot==atomic_load(&live_slot)||(am_synth_instance_ready&&am_synth_instance_ready(slot))||!am_synth_instance_has_notes||am_synth_instance_has_notes(slot))sleep_state[slot].quiet=0;
+ else if(sleep_state[slot].quiet<44100u*30){unsigned remaining=44100u*30-sleep_state[slot].quiet;sleep_state[slot].quiet+=frames<remaining?frames:remaining;}
+}
+void am_synth_track_wake(uint64_t epoch,uint64_t id){
+ if(!current()||epoch!=atomic_load(&project_epoch))return;
+ for(unsigned i=0;i<AM_TRACK_SYNTHS;++i)if(atomic_load(&routes[i].id)==id)sleep_state[i+1].quiet=0;
+}
+int am_synth_track_sleeping(uint64_t epoch,uint64_t id){
+ if(!current()||epoch!=atomic_load(&project_epoch))return 0;
+ for(unsigned i=0;i<AM_TRACK_SYNTHS;++i)if(atomic_load(&routes[i].id)==id)return am_synth_slot_sleeping(i+1);
+ return 0;
+}
+void am_synth_track_quiet(uint64_t epoch,uint64_t id,unsigned frames,int silent){
+ if(!current()||epoch!=atomic_load(&project_epoch))return;
+ for(unsigned i=0;i<AM_TRACK_SYNTHS;++i)if(atomic_load(&routes[i].id)==id){
+  am_synth_slot_quiet(i+1,frames,silent);
+  return;
+ }
+}
 void am_synth_tracks_stop(void){for(unsigned slot=1;slot<AM_SYNTH_INSTANCES;++slot)(void)am_synth_instance_owned_reset(slot);}
 void am_synth_tracks_clear(void){
  atomic_fetch_add_explicit(&version,1,memory_order_acq_rel);
@@ -90,7 +136,8 @@ static int render_at(unsigned frames,int offline,am_synth_track_emit emit,am_syn
  if(current())for(unsigned i=0;i<AM_TRACK_SYNTHS;++i){uint64_t before=atomic_load_explicit(&version,memory_order_acquire);if(before&1)break;
   uint64_t id=atomic_load(&routes[i].id);unsigned output=atomic_load(&routes[i].output);float gl=atomic_load(&routes[i].gain_left),gr=atomic_load(&routes[i].gain_right);if(!id)continue;
   memset(left,0,frames*sizeof(float));memset(right,0,frames*sizeof(float));uint64_t dsp_start=offline?0:am_dsp_begin();
-  if(offline||!am_arrange_synth_render||!am_arrange_synth_render(i+1,left,right,frames))am_synth_instance_render(i+1,left,right,frames);
+  if(offline)am_synth_instance_render_offline(i+1,left,right,frames);
+  else if(!am_arrange_synth_render||!am_arrange_synth_render(i+1,left,right,frames))am_synth_instance_render(i+1,left,right,frames);
   am_dsp_end(AM_DSP_SYNTH_GEN,dsp_start);
   if(before!=atomic_load_explicit(&version,memory_order_acquire)||!current()||(!offline&&atomic_load(&exporting)))continue;
   if(channel){if(!channel(user,atomic_load(&project_epoch),id,left,right,frames)){ok=0;break;}}
@@ -105,6 +152,13 @@ int am_synth_tracks_render_channels(unsigned n,int o,am_synth_channel_emit e,voi
 int am_synth_tracks_render_at(unsigned n,int o,am_synth_track_emit e,void*p){return render_at(n,o,e,NULL,p);}
 int am_synth_tracks_render(unsigned n,am_synth_track_emit e,void*p){return am_synth_tracks_render_at(n,0,e,p);}
 #else
+void am_synth_tracks_live_slot(unsigned s){(void)s;}
+int am_synth_slot_sleeping(unsigned s){(void)s;return 0;}
+void am_synth_slot_quiet(unsigned s,unsigned f,int q){(void)s;(void)f;(void)q;}
+void am_synth_track_wake(uint64_t e,uint64_t i){(void)e;(void)i;}
+int am_synth_track_sleeping(uint64_t e,uint64_t i){(void)e;(void)i;return 0;}
+void am_synth_track_quiet(uint64_t e,uint64_t i,unsigned f,int q){(void)e;(void)i;(void)f;(void)q;}
+uint64_t am_synth_track_slot_id(unsigned s){(void)s;return 0;}
 uint64_t am_synth_tracks_audio_epoch(int o){(void)o;return 0;}
 int am_synth_tracks_render_channels(unsigned n,int o,am_synth_channel_emit e,void*p){(void)n;(void)o;(void)e;(void)p;return 1;}
 int am_synth_tracks_publish(const char*k,uint64_t e,uint64_t g,const struct am_track_synth*v,unsigned n){(void)k;(void)e;(void)g;(void)v;return !n;}

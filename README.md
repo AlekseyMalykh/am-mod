@@ -1,95 +1,75 @@
-# Am MOD r33a
+# Am MOD r34 RC1
 
-**Firmware 1.4 support and MPC Mix integration — with firmware 1.3 support retained.**
+Mixer, effects, synths, recording and an independent Arrange timeline for **Akai MPC Sample**. Starts from SD and runs the application in RAM without flashing the MPC. Separate packages for **1.3.0.12** and **1.4.0.8 Legacy**.
 
-Mixer, effects, Synth, recording tools and an arranger for **Akai MPC Sample**. Am MOD starts from the SD card and runs the application in RAM; it does not flash your MPC.
+[English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[English](README.md) · [Español](README.es.md) · [Русский](README.ru.md)
+## Download
 
-| Your MPC firmware | Choose this release | Boot-menu title |
+**[Windows installer 1.7.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/MPC-Sample-Mod-Installer.exe)** · **[Release and all downloads](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc1)**
+
+| Your MPC firmware | Universal ZIP for the installer | Optional SampleBoot-only ZIP |
 |---|---|---|
-| 1.3.0.12 | [r33a_1.3](https://github.com/AlekseyMalykh/am-mod/releases/tag/r33a_1.3) | Am MOD r33a · FW 1.3 |
-| 1.4.0.8 | [r33a_1.4](https://github.com/AlekseyMalykh/am-mod/releases/tag/r33a_1.4) | Am MOD r33a · FW 1.4 |
+| **1.3.0.12** | **[Download for 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** | [SampleBoot 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/sampleboot-r34-rc1_1.3.zip) |
+| **1.4.0.8 Legacy** | **[Download for 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)** | [SampleBoot 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/sampleboot-r34-rc1_1.4.zip) |
 
-**r33a is a pre-release.** The new builds have automated checks; the 1.3 build also boots the real MPC application in a full OS 1.3 virtual machine. MPC Mix connection, audio and control were confirmed on physical OS 1.4 with the FIX3 integration. The latest r33a naming changes still need physical-device confirmation. [Release notes and verification](docs/RELEASE_NOTES-r33a.md).
+[Python installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/mpc_mod_installer.py) · [Complete kit, about 103 MiB](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/r34-rc1-release-kit.zip) · [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/SHA256SUMS)
 
-## What's new
+Download the installer and the ZIP matching your firmware, then select that local ZIP. Automatic `latest` selects the stable release and skips this RC. Firmware 1.4 requires your own verified local Akai 1.3.0.12 application, supplied through the installer. No Akai application/firmware, factory content or external plugin collection is distributed.
 
-- **OS 1.4 compatibility:** a dedicated startup and USB profile, while keeping a separate build for OS 1.3. OS 1.4 currently uses the compatible 1.3 application in a Legacy environment.
-- **MPC Mix on iPhone/iPad:** the integrated bridge connects the MPC to the author's mixer and effects app. Choose USB Stereo and enable MPC Mix in Mod Settings, then restart the MPC.
-- **Arrange block editing:** preview MIDI block length on the visible grid, join adjacent MIDI patterns, extend the current block when pasting, and edit its trim/repeat/offset window in Piano Roll.
-- **Recording:** independent source assignments for prepared tracks and supported simultaneous Pads MIDI + physical audio recording, including separate Rear L/R.
-- **Export and naming:** a scrolling export menu, a visible **Input (K1)** label for **DATA / Pads**, improved DATA ownership in name dialogs, and full-field caret rendering for Pads input.
-- **Startup:** earlier handoff, splash handling and fewer repeated checks of unchanged files during the same startup.
+**RC1 is a pre-release.** Software checks passed; complete physical acceptance, five cold boots and sustained-load testing remain pending. Keep the working module and project backups. [Release notes](docs/RELEASE_NOTES-r34-rc1.md) · [Русский](docs/RELEASE_NOTES-r34-rc1.ru.md) · [Hardware checklist](docs/HARDWARE_ACCEPTANCE-r34-rc1.ru.md)
 
-## MPC Mix — special thanks to orrpunk-art
+![Am MOD r34 RC1](docs/media/r34-rc1/r34-rc1-cover.png)
 
-**A huge thank-you to [orrpunk-art](https://github.com/orrpunk-art) for MPC Mix, the bridge, and permission to integrate and publish this work with Am MOD. This integration would not exist without the author's work and generosity. Please support the original project and follow its updates.**
+## Arrange and audio
 
-**[MPC Mix app, AltStore downloads and installation guide](https://github.com/orrpunk-art/altstore)**
+- Independent playback/export without using the user's Seq128 as a service sequence.
+- Start/End, gain, pitch/warp, reverse, normalization and fades, with audition, auto-save, Chop and Undo/Redo.
+- Overlap lanes, block-at-cursor picker and crossfade curves.
+- Consolidate different WAVs on one row into a new WAV, keeping positions, gaps and overlaps without overwriting sources.
+- Save a block as an Internal/SD sample or assign it to an empty pad.
+- Pad/Synth and batch Freeze retains the source MIDI; new audio is copied into ProjectData on Save/Save As.
 
-1. Install MPC Mix using the author's instructions.
-2. In Am MOD open **Project → Mod Settings → Quick**, select **USB Stereo**, and turn **MPC Mix** on.
-3. Restart the MPC, connect the iPhone/iPad using a data-capable USB cable, and allow local-network access in the app.
-4. Open **Sample** on the MPC and move **MAIN VOLUME** once to initialise the bridge's observed level.
+![Overlapping block picker](docs/media/r34-rc1/overlap-picker.png)
 
-USB18 and MPC Mix are separate profiles: enabling USB18 disables the bridge. Changes apply after restarting the application. The iOS app is distributed by its author and is not included in Am MOD.
+## Built-in Synth and external instruments
 
-[![Watch the video](https://img.youtube.com/vi/jNHb4EHNuc0/hqdefault.jpg)](https://www.youtube.com/shorts/jNHb4EHNuc0)
+**AM Synth** includes two oscillators, Sub/Noise, filter/envelopes, LFO, Unison/Detune/Spread, Glide and velocity settings. On **Synth**, press **Shift+DATA**, choose AM Synth or an external instrument, then confirm with **DATA**. Arrange tracks and MIDI blocks can use independent instances and states.
 
-[Watch on YouTube](https://www.youtube.com/shorts/jNHb4EHNuc0)
+Play through Keys/16 Levels or MIDI. **B3 is Hold note**; **Shift+B3 switches external-instrument UI/parameters**. Record **Synth MIDI** or **Synth Audio**, or Freeze a completed MIDI part while retaining its source. Supported instrument assignments/states are saved with the project. [Synth controls](docs/RELEASE_NOTES-r34-rc1.md#synths-and-arrange-instruments)
 
-## Mixer and original effects
+## External plugins from SampleMods
 
-A–H and Master, Synth/input channels, routing, sends, meters and up to four effects per chain. Open the mixer with **Knob FX** and follow the labels for the selected channel and effect.
+Compatible **ARM64 VST2/CLAP effects and instruments** from **[SampleMods](https://samplemods.com/)** are supported: [Knob FX](https://samplemods.com/knob-fx/) and [Plugins](https://samplemods.com/plugin/). Copy complete MPC/ARM64 plugin folders with resources into **`SD:/VST2 Plugins/`**, restart and allow scanning. Effects appear in Mixer FX; instruments in Synth. **B3 Params/Skin** switches views in FX, **Shift+B3** in Synth.
 
-![Am MOD mixer](docs/media/r32e/mixer-r32e.png)
+**Hold Loop** in the external-plugin editor to reveal a labelled **4×4 action map**. Press a pad while holding Loop; **DATA** changes pages, **Shift+pad** chooses the previous option. Release Loop to return and end held commands. Continuous controls stay on **K1–K3/Shift**. Release Loop before playing notes from pads.
 
-**Dynamic EQ · Multiband Compressor · Space Verb · De-esser**
+Verified versions include Minicosm, Rodent Drive, Sinewz, Tape 90 and Cortex Filter; baseline instrument integration covers MoonBass and Melodee Sample Engines. Minicosm exposes 25 actions across two pages, including Hold/Tap/Phrase Looper. Mapping depends on plugin metadata/version. This does not promise the whole catalogue, future versions, desktop VST/VST3 or MIDI FX. Download plugins separately from their authors. [Plugin controls](docs/RELEASE_NOTES-r34-rc1.md#loop--pads-external-plugin-buttons)
 
-![Original Am MOD effects](docs/media/r32e/own-fx-r32e.png)
+## Monitor DSP and memory
 
-**Guitar:** AM Hush · Squeeze · Lift · Copper · Gravel · Wool · Tide · Orbit · Echo · Coil. Amp and cabinet processing are also available.
+Watch load with multiple synths/heavy FX. **Mod Settings → Diagnostics → Status bar / Developer Info** provides **CPU/AUD/RAM**, **DV/SV** voices, **Full render/Full late**, max wall/CPU render timing, **Threads** and **Synth load**. Overall CPU does not establish audio-thread headroom; external-plugin SV is not its internal polyphony.
 
-![Tide, Orbit, Echo and Coil](docs/media/r32e1/pedals-r32e1.png)
+If AUD approaches the buffer budget, Late increases or audio breaks up, reduce workload, compare FX with bypass or Freeze completed parts. Check the densest passage including FX tails. Monitoring aids diagnosis; all historical OOM/dropout causes are not declared resolved.
 
-**Radio:** Telephone / Walkie / Radio voices.
+## Mixer, effects and MPC Mix
 
-![Radio effect](docs/media/r32e1/radio-r32e1.png)
+A–H/Master, routing, sends, four FX slots, built-in effects and permitted Henry Skillz effects. Open the mixer with **Knob FX**.
 
-## Henry Skillz effects
+![Current Mixer painter, synthetic signal](docs/media/r34-rc1/mixer-overview.png)
 
-**A huge thank-you to [Henry Skillz](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins) for permission to include all 16 effects.** The author's DSP is unchanged; third-party credits are retained and private author sources are not published. [Third-party notices](NOTICE.md).
+**Special thanks to [orrpunk-art](https://github.com/orrpunk-art) for MPC Mix, the bridge and permission to include them. [MPC Mix app, AltStore and guide](https://github.com/orrpunk-art/altstore).** Select USB Stereo and enable MPC Mix in Mod Settings → Quick, then restart. USB18 and MPC Mix are separate, mutually exclusive profiles. Credits and the author's link remain in Settings → About. Thanks to [Henry Skillz](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins) for the effects and permission to bundle them.
 
-![16 Henry Skillz effects](docs/media/r32c/henry-skillz-fx.png)
+## Boot menus and installation
 
-## Arrange, Synth and sampling tools
+Installer 1.7.1 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/INSTALL-r34-rc1.ru.md)
 
-Build arrangements from MIDI patterns and WAV blocks, use independent Synth instruments, edit blocks in Piano Roll, and work with Loop, Continue and a Step/Linear tempo map. Pads, Synth and audio recording use the supported Arrange workflows; new recorded loop passes become audible after Stop and a new Play.
+## Verification, limits and plans
 
-The mod also retains Step Edit/Events tools, chords and scale layouts, Browser search/preview, pad EQ, resampling, input monitoring, USB SD Card Access and Screen Mirror.
+Two complete 179-unit builds are byte-identical. Twenty-one regression groups, both firmware UI runtimes, Windows/WSL installer checks and actual-package installations into four disposable menu layouts passed. These do not replace physical audio/timing/USB acceptance. [Evidence](docs/RELEASE_VERIFICATION-r34-rc1.json) · [Exact source manifest](docs/release/r34-rc1/source-manifest.json) · [Build guide](docs/BUILD-r34-rc1.md)
 
-![Arrange](docs/media/r32/arrange-r32.png)
+Audio is decoded entirely within a 256 MiB Arrange budget; streaming is unfinished. Firmware 1.4 runs the compatible 1.3 application, not a native 1.4 port. Physical firmware 1.4 USB channel names remain open.
 
-Gallery images come from earlier versions and production UI renderers with test data; they are not photographs of every r33a workflow.
+Future work: XPJ program/bank transfer retaining Arrange, streaming/memory, then MIDI/remap, Piano Roll, automation and Looper. These are plans, not r34 RC1 features.
 
-## Installation
-
-1. Back up your projects and card. Use the package matching **the OS already installed on the MPC**.
-2. Recommended: use the updated installer and a local r33a ZIP. Keep your bootloader and other mods; do not overwrite a bootloader's root autorun manually.
-3. For **OS 1.4**, supply your own local **1.3.0.12 firmware/application file** when requested. The installer checks and prepares the compatible application locally. Public ZIPs contain no Akai firmware or application.
-4. Safely eject the card and restart the MPC. Select **Am MOD r33a · FW 1.3** or **Am MOD r33a · FW 1.4** and verify the version in **Mod Settings → About**.
-
-[Full installation instructions](docs/INSTALL.md) · [USB audio and MPC Mix](docs/USB_GUIDE.md) · [User guide](docs/USER_GUIDE-r33a.md)
-
-## Fixes and current limits
-
-The release includes the Step Edit B3 confirmation fix, block/paste and Piano Roll window fixes, USB-network recovery for the MPC Mix bridge, and naming/input-routing corrections. The physical report also identified why the K1 footer was missing; the export screen is now recognised as its owner.
-
-Mixdown and both Stems modes remain the active export choices. **Sequence, MIDI song and MIDI sequence are at the bottom, disabled and marked “Available in future releases”.**
-
-Arrange and recording remain beta. Variable-tempo audio export, seamless playback of newly recorded passes, full native application-1.4 porting, project-store/8789 and remote Chop navigation are not included. USB18 channel-name improvements and the full physical regression matrix remain open. Keep a working previous version and separate project backups.
-
-[CHANGELOG](CHANGELOG.md) · [Release notes](docs/RELEASE_NOTES-r33a.md) · [Build](docs/BUILD.md) · [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
-
-Unofficial community project, not affiliated with Akai/inMusic. Thank you to orrpunk-art, Henry Skillz, Leusha, the SDK and bootloader authors, Virtual MPC Sample and everyone who tests Am MOD.
+The cover is an image_gen illustration. UI images are current-code renders with synthetic fixtures and substitute fonts, not device photos. [Gallery](docs/GALLERY-r34-rc1.md) · [Licences and credits](NOTICE.md)

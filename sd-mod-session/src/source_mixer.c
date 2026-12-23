@@ -92,7 +92,8 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
  float external_target=live?(float)source_monitor_external_audible():s->external_gate,external_before=s->external_gate;
  for(unsigned i=0;i<MIXER_SOURCES;++i){struct mixer_pcm_view v;if(!mixer_buses_view(s->fx,i,&v))return 0;
   float*current[2]={s->scratch,s->scratch+s->capacity},*old[2]={s->scratch+2*s->capacity,s->scratch+3*s->capacity};
-  int moved=s->old_output[i]!=s->output[i];
+  int route_changed=s->old_output[i]!=s->output[i];
+  int settled=s->position>=s->total,moved=route_changed&&!settled;
 #ifdef MPC_MULTI_INPUT_STAGE3
   if(recording){
    const float*l=NULL,*r=NULL;source_monitor_input(i,frames,&l,&r);
@@ -103,11 +104,27 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
    sample_record_audio_source(i,SAMPLE_RECORD_SOURCE_FX,old[0],old[1],1,1);
   }
 #endif
-  for(unsigned ch=0;ch<2;++ch)for(unsigned n=0;n<frames;++n){float wet=fminf(1.f,(float)(s->position+n+1)/s->total);
-   if(moved){current[ch][n]=v.channel[ch][n]*s->gain[i][ch]*wet;old[ch][n]=v.channel[ch][n]*s->previous[i][ch]*(1-wet);}
-   else current[ch][n]=v.channel[ch][n]*(s->previous[i][ch]+wet*(s->gain[i][ch]-s->previous[i][ch]));
-   current[ch][n]*=mixer_buses_source_gate(destination,i,s->output[i],n);if(moved)old[ch][n]*=mixer_buses_source_gate(destination,i,s->old_output[i],n);
-   if(i!=SOURCE_SYNTH){float blend=fminf(1.f,(float)(n+1)/s->total),gate=external_before+(external_target-external_before)*blend;current[ch][n]*=gate;if(moved)old[ch][n]*=gate;}
+  /* SOURCE-OPT1: FX and recorder taps above still advance. An inaudible
+   * source contributes nothing to either destination, including during moves. */
+  if(s->gain[i][0]==0&&s->gain[i][1]==0&&s->previous[i][0]==0&&s->previous[i][1]==0)continue;
+  float steady[2]={0};
+  if(settled)for(unsigned ch=0;ch<2;++ch)
+   steady[ch]=route_changed?s->gain[i][ch]:s->previous[i][ch]+(s->gain[i][ch]-s->previous[i][ch]);
+  for(unsigned n=0;n<frames;++n){
+   float wet=settled?1:fminf(1.f,(float)(s->position+n+1)/s->total);
+   float output_gate=mixer_buses_source_gate(destination,i,s->output[i],n);
+   float old_gate=moved?mixer_buses_source_gate(destination,i,s->old_output[i],n):0;
+   float external=1;
+   if(i!=SOURCE_SYNTH){
+    external=external_before==external_target?external_before:external_before+(external_target-external_before)*fminf(1.f,(float)(n+1)/s->total);
+   }
+   for(unsigned ch=0;ch<2;++ch){
+    if(settled)current[ch][n]=v.channel[ch][n]*steady[ch];
+    else if(moved){current[ch][n]=v.channel[ch][n]*s->gain[i][ch]*wet;old[ch][n]=v.channel[ch][n]*s->previous[i][ch]*(1-wet);}
+    else current[ch][n]=v.channel[ch][n]*(s->previous[i][ch]+wet*(s->gain[i][ch]-s->previous[i][ch]));
+    current[ch][n]*=output_gate;if(moved)old[ch][n]*=old_gate;
+    if(i!=SOURCE_SYNTH){current[ch][n]*=external;if(moved)old[ch][n]*=external;}
+   }
   }
   if(live&&mixer_buses_accumulate_destination(destination,s->output[i],current[0],current[1])!=MIXER_BUS_OK)return 0;
   if(live&&moved&&mixer_buses_accumulate_destination(destination,s->old_output[i],old[0],old[1])!=MIXER_BUS_OK)return 0;

@@ -40,6 +40,24 @@ int main()
     assert(!read_snapshot(2000,&hz,&pad));
     tone(program,14,44100,261.6256f,4096);analyse_pending(2100);
     assert(read_snapshot(2100,&hz,&pad)&&std::fabs(hz-261.6256f)<2);
+    /* Missing low/high notes: cover every semitone, not just A3/A4. */
+    for(unsigned rate: {44100u,48000u,96000u,192000u})for(int midi=21;midi<=95;++midi){
+        sample_live_tuner_target(program,(unsigned)(midi&1));
+        float expected=440.f*std::pow(2.f,(midi-69)/12.f);
+        tone(program,(unsigned)(midi&1),rate,expected,rate/8);
+        analyse_pending(2100);
+        assert(read_snapshot(2100,&hz,&pad));
+        if(std::fabs(1200*std::log2(hz/expected))>=35){
+            std::printf("rate=%u midi=%d expected=%f got=%f\n",rate,midi,expected,hz);assert(false);
+        }
+    }
+    sample_live_tuner_target(program,14);
+    float left[128],right[128];
+    for(unsigned at=0;at<8192;at+=128){
+        for(unsigned i=0;i<128;++i){left[i]=.4f*std::sin((at+i)*6.283185307179586*220/48000);right[i]=-left[i];}
+        sample_live_tuner_clock(128,48000);sample_live_tuner_push(program,14,left,right,128,48000);
+    }
+    analyse_pending(2100);assert(read_snapshot(2100,&hz,&pad)&&std::fabs(hz-220)<2);
     /* Playback clock advances even without a Pad sum: late analysis must not
      * resurrect an old note after the Sound has stopped. */
     tone(program,14,48000,330,4096);

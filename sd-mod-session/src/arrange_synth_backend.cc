@@ -65,7 +65,7 @@ bool ArrangeSynthBackend::on(void*p,const InstrumentTarget&t,const IndependentEv
  const int pitch=60+event.tune+s.bindings_[binding].transpose;
  if(event.muted||!event.velocity||event.slice||pitch<0||pitch>127)return true;
  unsigned index=0;while(index<voice_capacity&&s.voices_[index].state!=Free)++index;if(index==voice_capacity)return false;
- auto&v=s.voices_[index];v.generation=++s.generation_;v.binding=binding;v.state=Queued;v.off_queued=0;v.handle={};++s.live_;
+ auto&v=s.voices_[index];v.generation=++s.generation_;v.clip=e.note.clip;v.binding=binding;v.state=Queued;v.off_queued=0;v.handle={};++s.live_;
  if(!s.append(index,offset,1,unsigned(pitch),event.velocity)){s.forget(index);return false;}
  SamplerVoiceToken token;token.owner=reinterpret_cast<std::uintptr_t>(&s);token.voice=index+1;token.generation=v.generation;
  if(!collect(ctx,token)){for(unsigned i=0;i<s.used_;++i)if(s.commands_[i].voice==index&&s.commands_[i].generation==v.generation&&s.commands_[i].pending){s.commands_[i].pending=0;--s.pending_;}s.forget(index);return false;}
@@ -112,7 +112,10 @@ bool ArrangeSynthBackend::render(unsigned slot,float*l,float*r,unsigned frames) 
   if(c.on){
    if(!valid(binding)){fault_=true;forget(c.voice);continue;}
    am_synth_handle h{};
-   if(!am_synth_instance_owned_on(slot,c.pitch,c.velocity,&h)){fault_=true;forget(c.voice);continue;}
+   auto old=am_synth_arrange_clip_scope(v.clip);
+   int accepted=am_synth_instance_owned_on(slot,c.pitch,c.velocity,&h);
+   am_synth_arrange_clip_scope(old);
+   if(!accepted){fault_=true;forget(c.voice);continue;}
    v.handle=h;v.state=Sounding;
   }else if(am_synth_instance_owned_off(slot,v.handle)){forget(c.voice);}
   else{fault_=true;v.off_queued=0;}
