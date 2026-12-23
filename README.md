@@ -21,6 +21,8 @@ Download the installer and the ZIP matching your firmware, then select that loca
 
 ![Am MOD r34 RC1](docs/media/r34-rc1/r34-rc1-cover.png)
 
+**[Windows installation: EXE, local Akai 1.3 file, completion and backups](docs/INSTALL-r34-rc1.md)**
+
 ## Arrange and audio
 
 - Independent playback/export without using the user's Seq128 as a service sequence.
