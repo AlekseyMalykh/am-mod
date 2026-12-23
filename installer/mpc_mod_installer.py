@@ -41,13 +41,14 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
 from pathlib import Path, PurePosixPath
 
-__version__ = "1.7.1"
+__version__ = "1.7.2"
 LEGACY_APP_NAME = "MPC-Sample-1.3.0.12"
 LEGACY_APP_SHA256 = "b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508"
 REPO = "AlekseyMalykh/am-mod"
@@ -159,11 +160,13 @@ class _Ext4Reader:
         return self.contents(inode)
 
 
-def local_legacy_application(path: Path) -> bytes:
+def local_legacy_application(path: Path, log=None) -> bytes:
     """Accept extracted ELF, ext4, AZ0x update.img, or an updater via local 7-Zip."""
     path = Path(path)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1 << 30:
         raise InstallError("Choose a regular local firmware/application file (up to 1 GiB).")
+    announce = log or (lambda message: None)
+    announce("[1/5] Reading local Akai 1.3 file...")
     data = path.read_bytes()
     if data.startswith(b"MZ"):
         seven = shutil.which("7z") or shutil.which("7zz")
@@ -172,11 +175,13 @@ def local_legacy_application(path: Path) -> bytes:
                 if Path(location).is_file(): seven = location; break
         if not seven:
             raise InstallError("Extract update.img from your 1.3 updater with 7-Zip first, then select update.img. The updater is never executed.")
+        announce("[1/5] Extracting update.img with 7-Zip...")
         extracted = subprocess.run([seven, "x", "-so", str(path), "update.img"], capture_output=True)
         if extracted.returncode or not extracted.stdout.startswith(b"AZ0x"):
             raise InstallError("Cannot extract update.img; select an extracted update.img or MPC Sample application.")
         data = extracted.stdout
     if data.startswith(b"AZ0x"):
+        announce("[1/5] Unpacking and verifying application 1.3...")
         if len(data) < 0x190: raise InstallError("Truncated AZ0x firmware header.")
         entry = 0x150
         if data[entry:entry + 4] not in (b"PART", b"PARR"):
@@ -204,12 +209,36 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def file_sha256(path: Path) -> str:
+def file_sha256(path: Path, progress=None) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
+            if progress is not None:
+                progress(len(block))
     return h.hexdigest()
+
+
+class ByteProgress:
+    """Throttled byte counts: real IO progress, never a time estimate."""
+    def __init__(self, log, label: str, total: int):
+        self.log, self.label, self.total = log, label, total
+        self.done = 0
+        self.detail = ""
+        self.last = time.monotonic()
+        self.report(force=True)
+
+    def advance(self, count: int) -> None:
+        self.done += count
+        self.report()
+
+    def report(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if force or now - self.last >= 1:
+            self.last = now
+            percent = min(100, self.done * 100 // self.total) if self.total else 0
+            self.log(f"{self.label}: {percent}% — {self.done / (1 << 20):.1f} / "
+                     f"{self.total / (1 << 20):.1f} MiB {self.detail}")
 
 
 # --------------------------------------------------------------------------
@@ -732,12 +761,35 @@ def backup_card(root: Path, log=print) -> Path | None:
         return None
     d = backup_dir()
     if a.exists():
-        shutil.copytree(a, d / AUTORUN)
+        log(f"[2/5] Scanning autorun for backup: {d}")
+        files, total, last = [], 0, time.monotonic()
         for p in a.rglob("*"):
             if p.is_file():
-                q = d / AUTORUN / p.relative_to(a)
-                if file_sha256(p) != file_sha256(q):
-                    raise InstallError(f"Backup of {p} does not match; nothing was changed on the card.")
+                files.append(p)
+                total += p.stat().st_size
+            if time.monotonic() - last >= 1:
+                log(f"[2/5] Scanning backup: {len(files)} files, {total / (1 << 20):.1f} MiB")
+                last = time.monotonic()
+        copied = ByteProgress(log, "[2/5] Backup", total)
+
+        def copy_file(src, dst):
+            copied.detail = Path(src).name
+            with open(src, "rb") as source, open(dst, "wb") as target:
+                for block in iter(lambda: source.read(1 << 20), b""):
+                    target.write(block)
+                    copied.advance(len(block))
+            shutil.copystat(src, dst)
+            return dst
+
+        shutil.copytree(a, d / AUTORUN, copy_function=copy_file)
+        copied.report(force=True)
+        verified = ByteProgress(log, "[2/5] Checking backup", total * 2)
+        for p in files:
+            verified.detail = p.relative_to(a).as_posix()
+            q = d / AUTORUN / p.relative_to(a)
+            if file_sha256(p, verified.advance) != file_sha256(q, verified.advance):
+                raise InstallError(f"Backup of {p} does not match; nothing was changed on the card.")
+        verified.report(force=True)
     if v.exists():
         shutil.copy2(v, d / VERSION_FILE)
     log(f"Backed up the previous autorun/ to {d}")
@@ -880,6 +932,7 @@ def sampleboot_destination(pkg: Package) -> str:
 
 
 def install(pkg: Package, card: Card, log=print, dry_run: bool = False, legacy_app: Path | None = None) -> dict:
+    log(f"[1/5] Installation started: {pkg.revision} -> {card.root}")
     if pkg.legacy_app_sha256 and LEGACY_APP_NAME not in pkg.files:
         if legacy_app is None:
             mode = installation_mode(card.root)
@@ -888,7 +941,7 @@ def install(pkg: Package, card: Card, log=print, dry_run: bool = False, legacy_a
             if existing.is_file() and not existing.is_symlink(): legacy_app = existing
         if legacy_app is None:
             raise InstallError("OS 1.4 needs your local 1.3 application. Select firmware update.img / ext4 / MPC Sample, or use --legacy-app. No firmware is downloaded or flashed.")
-        data = local_legacy_application(legacy_app)
+        data = local_legacy_application(legacy_app, log)
         if sha256(data) != pkg.legacy_app_sha256: raise InstallError("Local Legacy application hash mismatch.")
         # A local installation copy only; the distributed ZIP stays firmware-free.
         pkg.files[LEGACY_APP_NAME] = data
@@ -946,6 +999,7 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
     if dry_run:
         log("Dry run: nothing written.")
         return {}
+    log("[2/5] Backing up before card changes...")
     backup = backup_card(root, log)
     a.mkdir(parents=True, exist_ok=True)
     # Remove files that are not part of the new package (they are in the backup).
@@ -956,9 +1010,10 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
                 os.chmod(p, 0o666)
                 p.unlink()
     # The launcher files go last so a half-finished copy is never started.
-    for n in pkg.ordered():
+    ordered = list(pkg.ordered())
+    for index, n in enumerate(ordered, 1):
+        log(f"[3/5] Writing {index}/{len(ordered)}: {n} ({len(pkg.files[n]) / (1 << 20):.1f} MiB)")
         _write(a / n, pkg.files[n])
-        log(f"  wrote {a.relative_to(root).as_posix()}/{n}")
     if app_mode:
         entry = APP_ENTRY
         if versioned_release(pkg):
@@ -989,11 +1044,15 @@ def _install(pkg: Package, card: Card, log=print, dry_run: bool = False) -> dict
         info["mode"] = mode
         info["app_dir"] = DSB_DIR if dsb_mode else sb_dir if sb_mode else APP_DIR
     _write(root / VERSION_FILE, (json.dumps(info, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    log("[4/5] Flushing card buffers; do not disconnect...")
     _sync(root)
     log("Verifying...")
+    verified = ByteProgress(log, "[5/5] Verifying installed files", sum(len(b) for b in pkg.files.values()))
     for n, b in pkg.files.items():
-        if file_sha256(a / n) != sha256(b):
+        verified.detail = n
+        if file_sha256(a / n, verified.advance) != sha256(b):
             raise InstallError(f"{a.relative_to(root).as_posix()}/{n} on the card does not match the package. Re-insert the card and try again.")
+    verified.report(force=True)
     log(f"Done: {pkg.revision} is on {root}. Eject the card safely before removing it.")
     return info
 
@@ -1112,6 +1171,29 @@ def tr(text: str, lang: str) -> str:
     return RU.get(text, text) if lang == "ru" else text
 
 
+def progress_text(text: str, lang: str) -> str:
+    if lang != "ru" or not text.startswith("["):
+        return text
+    translations = {
+        "Installation started": "Установка началась",
+        "Reading local Akai 1.3 file": "Чтение локального файла Akai 1.3",
+        "Extracting update.img with 7-Zip": "Извлечение update.img через 7-Zip",
+        "Unpacking and verifying application 1.3": "Распаковка и проверка приложения 1.3",
+        "Backing up before card changes": "Создание резервной копии; карта ещё не изменяется",
+        "Scanning autorun for backup": "Подготовка резервной копии autorun",
+        "Scanning backup": "Поиск файлов для резервной копии",
+        "Checking backup": "Проверка резервной копии",
+        "Backup": "Резервная копия",
+        "Writing": "Запись",
+        "Flushing card buffers; do not disconnect": "Сброс кэша карты; не отключайте",
+        "Verifying installed files": "Проверка записанных файлов",
+    }
+    for original, translated in translations.items():
+        if original in text:
+            return text.replace(original, translated, 1)
+    return text
+
+
 def default_language() -> str:
     import locale
     try:
@@ -1130,6 +1212,12 @@ def gui() -> None:
     win.minsize(800, 640)
     state = {"pkg": None, "cards": [], "release": None, "news": None, "lang": default_language()}
     labelled: list = []
+    operation_busy = False
+    operation_started = 0.0
+    operation_stage = ""
+    operation_controls: list = []
+    saved_control_states: list = []
+    status_text = tk.StringVar(value="Выберите пакет и карту, затем нажмите Установить / Choose package and card, then Install")
 
     def T(text: str) -> str:
         return tr(text, state["lang"])
@@ -1225,10 +1313,14 @@ def gui() -> None:
                         "Notes from a local ZIP are available after selecting it."))
 
     def append_log(msg: str) -> None:
+        nonlocal operation_stage
+        msg = progress_text(msg, state["lang"])
         out.configure(state="normal")
         out.insert("end", msg + "\n")
         out.see("end")
         out.configure(state="disabled")
+        if operation_busy and msg.startswith("["):
+            operation_stage = msg
 
     def log(msg: str) -> None:
         win.after(0, lambda: append_log(msg))
@@ -1256,36 +1348,67 @@ def gui() -> None:
     def pick() -> None:
         f = filedialog.askopenfilename(title=T("Mod package"), filetypes=[("Zip", "*.zip")])
         if f:
-            try:
-                set_pkg(Package.from_file(Path(f)))
-            except InstallError as e:
-                messagebox.showerror(T("Package"), str(e))
+            def read_package():
+                package = Package.from_file(Path(f))
+                win.after(0, lambda: set_pkg(package))
+            run(read_package, task="package")
 
-    operation_busy = False
-
-    def run(fn) -> None:
-        nonlocal operation_busy
+    def run(fn, task="working") -> None:
+        nonlocal operation_busy, operation_started, operation_stage
         if operation_busy:
             return
         operation_busy = True
+        operation_started = time.monotonic()
+        this_operation = operation_started
+        operation_stage = {"install": "Установка началась / Installation started",
+                           "package": "Чтение и проверка ZIP / Reading and checking ZIP",
+                           "remove": "Удаление модуля / Removing mod"}.get(task, "Выполняется операция / Working")
+        status_text.set(operation_stage)
+        append_log(operation_stage)
+        saved_control_states[:] = [(widget, str(widget["state"])) for widget in operation_controls]
+        for widget, _ in saved_control_states:
+            widget.configure(state="disabled")
+        activity.configure(mode="indeterminate", value=0)
+        activity.start(50)
 
-        def finished():
+        def tick():
+            if operation_busy and operation_started == this_operation:
+                elapsed = int(time.monotonic() - operation_started)
+                status_text.set(f"{operation_stage} — {elapsed // 60:02d}:{elapsed % 60:02d}")
+                win.after(250, tick)
+        tick()
+
+        def finished(error=None):
             nonlocal operation_busy
             operation_busy = False
+            activity.stop()
+            activity.configure(mode="determinate", value=100 if error is None and task == "install" else 0)
+            for widget, previous in saved_control_states:
+                widget.configure(state=previous)
+            if error is not None:
+                status_text.set("ОШИБКА / FAILED: " + error)
+            elif task == "install":
+                status_text.set("УСТАНОВКА ЗАВЕРШЕНА. Безопасно извлеките карту / INSTALLED. Safely eject the card.")
+                messagebox.showinfo("AM Mod", "Установка завершена и файлы проверены. Безопасно извлеките карту.\n\nInstallation complete; files verified. Safely eject the card.")
+            elif task == "package":
+                status_text.set("Пакет проверен. Нажмите Установить для начала / Package checked. Press Install to begin.")
+            else:
+                status_text.set("Операция завершена / Operation complete")
 
         def worker():
+            error = None
             try:
                 fn()
-            except (InstallError, OSError, ValueError) as e:
+            except Exception as e:
                 error = str(e)
                 log(f"ERROR: {error}")
                 win.after(0, lambda message=error: messagebox.showerror("AM Mod", message))
             finally:
-                win.after(0, finished)
+                win.after(0, lambda message=error: finished(message))
         threading.Thread(target=worker, daemon=True).start()
 
     def latest() -> None:
-        run(lambda: (lambda p: win.after(0, lambda: set_pkg(p)))(latest_release(log)))
+        run(lambda: (lambda p: win.after(0, lambda: set_pkg(p)))(latest_release(log)), task="package")
 
     def refresh_news() -> None:
         news_refresh.configure(state="disabled")
@@ -1366,13 +1489,13 @@ def gui() -> None:
             if p.legacy_app_sha256 and LEGACY_APP_NAME not in p.files and not (payload_dir(c.root, mode, module_dir) / LEGACY_APP_NAME).is_file():
                 legacy = filedialog.askopenfilename(title=("Локальная прошивка 1.3: update.img или приложение MPC Sample" if state["lang"] == "ru" else "Your local 1.3 firmware: update.img or MPC Sample application"))
                 if not legacy: return
-            run(lambda: install(p, c, log, legacy_app=Path(legacy) if legacy else None))
+            run(lambda: install(p, c, log, legacy_app=Path(legacy) if legacy else None), task="install")
 
     def do_remove() -> None:
         c = selected()
         question = f"Удалить мод с {c.root}?" if c and state["lang"] == "ru" else (f"Remove the mod from {c.root}?" if c else "")
         if c and messagebox.askyesno(T("Remove"), question):
-            run(lambda: remove(c, log))
+            run(lambda: remove(c, log), task="remove")
 
     def report_bug() -> None:
         dialog = tk.Toplevel(win)
@@ -1462,13 +1585,23 @@ def gui() -> None:
         ttk.Button(buttons, text=T("Close"), command=dialog.destroy).pack(side="left", padx=(6, 0))
 
     L(ttk.Button(links, command=report_bug), "Report a bug...").pack(side="left")
-    L(ttk.Button(bar, command=pick), "Open .zip...").pack(side="left")
-    L(ttk.Button(bar, command=latest), "Latest release").pack(side="left", padx=(6, 0))
-    L(ttk.Button(frm, command=refresh), "Refresh").grid(row=1, column=2, sticky="e", pady=(10, 0))
+    open_button = L(ttk.Button(bar, command=pick), "Open .zip...")
+    open_button.pack(side="left")
+    latest_button = L(ttk.Button(bar, command=latest), "Latest release")
+    latest_button.pack(side="left", padx=(6, 0))
+    refresh_button = L(ttk.Button(frm, command=refresh), "Refresh")
+    refresh_button.grid(row=1, column=2, sticky="e", pady=(10, 0))
     btns = ttk.Frame(frm)
     btns.grid(row=4, column=0, columnspan=3, sticky="e")
-    L(ttk.Button(btns, command=do_remove), "Remove mod").pack(side="left")
-    L(ttk.Button(btns, command=do_install), "Install").pack(side="left", padx=(6, 0))
+    remove_button = L(ttk.Button(btns, command=do_remove), "Remove mod")
+    remove_button.pack(side="left")
+    install_button = L(ttk.Button(btns, command=do_install), "Install")
+    install_button.pack(side="left", padx=(6, 0))
+    activity = ttk.Progressbar(frm, mode="indeterminate")
+    activity.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(8, 2))
+    ttk.Label(frm, textvariable=status_text, wraplength=900).grid(row=6, column=0, columnspan=3, sticky="ew")
+    operation_controls.extend([open_button, latest_button, refresh_button, install_button, remove_button,
+                               combo, lang_combo, news_download])
 
     def change_language(_event=None) -> None:
         state["lang"] = "ru" if lang_var.get() == "Русский" else "en"

@@ -4,7 +4,7 @@ Mezclador, efectos, sintetizadores, grabación y Arrange para Akai MPC Sample. I
 
 [English](README.md) · [Русский](README.ru.md) · Español
 
-**[Instalador Windows 1.7.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/MPC-Sample-Mod-Installer.exe)** · **[ZIP para firmware 1.3.0.12](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** · **[ZIP para firmware 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)** · [Todos los archivos](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc1)
+**[Instalador Windows 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)** · **[ZIP para firmware 1.3.0.12](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** · **[ZIP para firmware 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)** · [Todos los archivos](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc1)
 
 Es una versión candidata: las pruebas de software pasaron; la aceptación física completa está pendiente. Para firmware 1.4 se necesita la aplicación local Akai 1.3 del propietario. No se distribuye firmware ni contenido de Akai.
 

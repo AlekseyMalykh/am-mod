@@ -6,7 +6,7 @@ Mixer, effects, synths, recording and an independent Arrange timeline for **Akai
 
 ## Download
 
-**[Windows installer 1.7.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/MPC-Sample-Mod-Installer.exe)** · **[Release and all downloads](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc1)**
+**[Windows installer 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)** · **[Release and all downloads](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc1)**
 
 | Your MPC firmware | Universal ZIP for the installer | Optional SampleBoot-only ZIP |
 |---|---|---|
@@ -64,7 +64,7 @@ A–H/Master, routing, sends, four FX slots, built-in effects and permitted Henr
 
 ## Boot menus and installation
 
-Installer 1.7.1 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/INSTALL-r34-rc1.ru.md)
+Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/INSTALL-r34-rc1.ru.md)
 
 ## Verification, limits and plans
 
@@ -75,3 +75,6 @@ Audio is decoded entirely within a 256 MiB Arrange budget; streaming is unfinish
 Future work: XPJ program/bank transfer retaining Arrange, streaming/memory, then MIDI/remap, Piano Roll, automation and Looper. These are plans, not r34 RC1 features.
 
 The cover is an image_gen illustration. UI images are current-code renders with synthetic fixtures and substitute fonts, not device photos. [Gallery](docs/GALLERY-r34-rc1.md) · [Licences and credits](NOTICE.md)
+
+
+**Installer 1.7.2:** immediate started/current-stage 1–5 status, backup/verification byte progress, current written file, elapsed time and activity indicator. Mutating controls are disabled while busy; successful installation ends with an explicit completion dialog. ZIP checking is asynchronous and does not itself install the mod.

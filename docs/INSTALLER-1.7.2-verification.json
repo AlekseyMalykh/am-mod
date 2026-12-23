@@ -1,0 +1,26 @@
+{
+  "version": "1.7.2",
+  "passed": true,
+  "windows_tests": 54,
+  "windows_skipped": 3,
+  "linux_tests": 54,
+  "linux_skipped": 2,
+  "tk_gui_test_passed": true,
+  "tk_heartbeat_during_backup": 785,
+  "progress_observations": 66,
+  "controls_disabled_during_io": true,
+  "controls_restored": true,
+  "completion_dialog": true,
+  "completion_bar_full": true,
+  "temporary_card_only": true,
+  "physical_sd_written": false,
+  "source_sha256": "282c661b70ef4d91653139f8babda3c129cd009ce7115c249b7fd1fbd3a63926",
+  "exe_sha256": "445c003686a7ab1e5596c634fbc774d3858c28c0d35d264bd67ff5b03683980d",
+  "actual_package_installations_passed": 10,
+  "installation_layouts": [
+    "direct",
+    "sampleboot",
+    "dsb-boot",
+    "boot-thingy-app"
+  ]
+}

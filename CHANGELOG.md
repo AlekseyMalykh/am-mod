@@ -1,5 +1,9 @@
 # Changelog
 
+## Installer 1.7.2 — visible installation progress
+
+Immediate operation status, stage and elapsed time, chunk-level backup/verification counters, pre-write file status, asynchronous ZIP checking, disabled controls while busy and explicit success/failure. Backup integrity and launcher-last writes retained. 54 tests on Windows/Linux and Tk integration on synthetic cards; 10 real-package install cases passed. Mod payloads unchanged.
+
 ## r34 RC1 — 2026-12-23
 
 Consolidated ArrangeAudio5 release candidate for firmware1.3.0.12 and1.4.0.8 Legacy: independent Arrange/export, pad/Synth/batch Freeze, audio editing, overlap picker/crossfades, WAV consolidation, sample and empty-pad export; AM Synth and compatible SampleMods ARM64 VST2/CLAP instruments/effects, Loop+pad plugin actions, DSP monitoring. Installer1.7.1 supports plain autorun, SampleBoot, D.S.B and mpc-boot-thingy. Two clean179-unit builds are byte-identical; software checks passed; physical acceptance remains pending. Firmware-free downloads and direct links on the homepages. [English](docs/RELEASE_NOTES-r34-rc1.md) · [Русский](docs/RELEASE_NOTES-r34-rc1.ru.md).

@@ -103,6 +103,38 @@ class InstallerTest(unittest.TestCase):
     def card_obj(self):
         return m.Card(self.card, "TEST", "exFAT", 64_000_000_000)
 
+    def test_backup_reports_before_copy_and_during_large_file_io(self):
+        import itertools
+        source = self.card / "autorun/nested/large.bin"
+        source.parent.mkdir(parents=True)
+        content = b"progress-test" * 300000
+        source.write_bytes(content)
+        original_copytree = m.shutil.copytree
+        entered = []
+
+        def observe_copy(*args, **kwargs):
+            if not entered:
+                self.assertTrue(any("Backup: 0%" in line for line in self.log))
+                entered.append(True)
+            return original_copytree(*args, **kwargs)
+
+        with patch.object(m.time, "monotonic", side_effect=itertools.count(0, 1.1)), \
+             patch.object(m.shutil, "copytree", side_effect=observe_copy):
+            backup = m.backup_card(self.card, self.log.append)
+        self.assertEqual((backup / "autorun/nested/large.bin").read_bytes(), content)
+        self.assertEqual(source.read_bytes(), content)
+        copy_lines = [line for line in self.log if "Backup:" in line]
+        self.assertTrue(any("0%" not in line and "100%" not in line for line in copy_lines))
+        self.assertTrue(any("Backup: 100%" in line for line in copy_lines))
+        self.assertTrue(any("Checking backup: 100%" in line for line in self.log))
+
+    def test_progress_translation_keeps_real_counts_and_filename(self):
+        message = "[3/5] Writing 7/101: phone-input.so (36.8 MiB)"
+        translated = m.progress_text(message, "ru")
+        self.assertIn("Запись 7/101: phone-input.so (36.8 MiB)", translated)
+        self.assertEqual(m.progress_text(message, "en"), message)
+        self.assertEqual(m.progress_text("Done: r34", "ru"), "Done: r34")
+
     def test_package_validation(self):
         p = m.Package(make_package(), "mpc-sample-r99.zip")
         self.assertEqual(p.revision, "r99-test")

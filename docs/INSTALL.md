@@ -1,6 +1,6 @@
 # Install Am MOD r34 RC1 on Windows
 
-The Windows installer is **[MPC-Sample-Mod-Installer.exe 1.7.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/MPC-Sample-Mod-Installer.exe)**. Download it and the universal ZIP matching your installed MPC firmware: **[1.3.0.12](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** or **[1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)**. Leave the ZIP compressed and select it locally; automatic latest skips this pre-release.
+The Windows installer is **[MPC-Sample-Mod-Installer.exe 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)**. Download it and the universal ZIP matching your installed MPC firmware: **[1.3.0.12](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** or **[1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)**. Leave the ZIP compressed and select it locally; automatic latest skips this pre-release.
 
 ## Steps
 
@@ -12,7 +12,7 @@ The Windows installer is **[MPC-Sample-Mod-Installer.exe 1.7.1](https://github.c
 
 ## File names and boot menus
 
-The file picker lists update.img as an example; installer 1.7.1 also accepts the official Windows 1.3 EXE through local 7-Zip. There is no need to rename update.img or copy it to the card root. The installer extracts the native **MPC-Sample-1.3.0.12**, without an extension, into the module. This is different from the update.img container; do not add .img or .exe to the extracted app.
+The file picker lists update.img as an example; installer 1.7.2 also accepts the official Windows 1.3 EXE through local 7-Zip. There is no need to rename update.img or copy it to the card root. The installer extracts the native **MPC-Sample-1.3.0.12**, without an extension, into the module. This is different from the update.img container; do not add .img or .exe to the extracted app.
 
 Use the universal ZIP through the installer for plain autorun, SampleBoot, D.S.B Boot or mpc-boot-thingy. The installer preserves the detected menu and other modules. Destinations: autorun/; autorun/mods/AM-Mod-r34-rc1_1.x/; autorun/os/AM-Mod/; autorun/apps/am-mod/autorun/ respectively. The optional sampleboot ZIP is only for SampleBoot. Do not manually overwrite another menu's root autorun.
 
@@ -27,3 +27,6 @@ By default installer backups are in **C:/Users/<user>/AM-Mod-Backups/<timestamp>
 If the log names r33a, the selected package is the older release, not r34. Without the final Done line completion is not established. An old-SampleBoot compatibility notice alone does not establish the black-screen cause. Do not change ROOT_FILES or delete projects/menus based only on that notice. Retain the full installer log, MPC OS and loader version, module selection, module Logs/ directory and SampleBoot last-boot.log if present. The cause of the reported black screen is not established by this guide.
 
 [Подробно по-русски](INSTALL-r34-rc1.ru.md) · [Release](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc1)
+
+
+**Installer 1.7.2:** immediate started/current-stage 1–5 status, backup/verification byte progress, current written file, elapsed time and activity indicator. Mutating controls are disabled while busy; successful installation ends with an explicit completion dialog. ZIP checking is asynchronous and does not itself install the mod.
