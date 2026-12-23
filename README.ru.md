@@ -13,7 +13,7 @@
 | **1.3.0.12** | **[Скачать для 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** | [SampleBoot 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/sampleboot-r34-rc1_1.3.zip) |
 | **1.4.0.8 Legacy** | **[Скачать для 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)** | [SampleBoot 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/sampleboot-r34-rc1_1.4.zip) |
 
-[Python-установщик](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/mpc_mod_installer.py) · [Полный комплект, около 103 MiB](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/r34-rc1-release-kit.zip) · [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/SHA256SUMS)
+[Python-установщик](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/mpc_mod_installer.py) · [Полный комплект, около 103 MiB](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/r34-rc1-release-kit.zip) · [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/SHA256SUMS)
 
 Скачайте установщик и ZIP именно под вашу ОС; в установщике выберите локальный ZIP. Автоматический `latest` пока выбирает стабильный выпуск и не выбирает этот RC. Для ОС 1.4 нужен собственный локальный файл Akai 1.3.0.12: установщик проверит его. В загрузках нет приложения Akai, прошивки, заводских звуков или коллекции сторонних плагинов.
 

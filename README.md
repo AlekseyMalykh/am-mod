@@ -13,7 +13,7 @@ Mixer, effects, synths, recording and an independent Arrange timeline for **Akai
 | **1.3.0.12** | **[Download for 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.3.zip)** | [SampleBoot 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/sampleboot-r34-rc1_1.3.zip) |
 | **1.4.0.8 Legacy** | **[Download for 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/am-mod-r34-rc1_1.4.zip)** | [SampleBoot 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/sampleboot-r34-rc1_1.4.zip) |
 
-[Python installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/mpc_mod_installer.py) · [Complete kit, about 103 MiB](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/r34-rc1-release-kit.zip) · [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/SHA256SUMS)
+[Python installer](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/mpc_mod_installer.py) · [Complete kit, about 103 MiB](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/r34-rc1-release-kit.zip) · [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc1/SHA256SUMS)
 
 Download the installer and the ZIP matching your firmware, then select that local ZIP. Automatic `latest` selects the stable release and skips this RC. Firmware 1.4 requires your own verified local Akai 1.3.0.12 application, supplied through the installer. No Akai application/firmware, factory content or external plugin collection is distributed.
 
