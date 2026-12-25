@@ -1,7 +1,7 @@
 """Install actual RC packages into disposable synthetic cards only."""
 from pathlib import Path
 import json,tempfile,os,hashlib,sys
-R=Path(__file__).resolve().parents[1];O=R/'out/r34-rc2';P=O/'packages';sys.path.insert(0,str(R/'installer'));import mpc_mod_installer as m
+R=Path(__file__).resolve().parents[1];O=R/'out/r34-rc2';P=O/'packages-final';sys.path.insert(0,str(R/'installer'));import mpc_mod_installer as m
 proof=json.loads((P/'verification.json').read_text());assert proof['passed'];records=[]
 app=Path('C:/Users/Алексей/Desktop/akai mpc sample/extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample')
 for record in proof['packages']:

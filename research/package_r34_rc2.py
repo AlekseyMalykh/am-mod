@@ -72,5 +72,5 @@ with zipfile.ZipFile(P/'r34-rc2-release-kit.zip','w',zipfile.ZIP_DEFLATED) as z:
  for p in sorted(P.iterdir()):
   if p.is_file() and p.name!='r34-rc2-release-kit.zip':z.write(p,p.name)
 (P/'release-kit.sha256').write_text(sha((P/'r34-rc2-release-kit.zip').read_bytes())+'  r34-rc2-release-kit.zip\n')
-s=(R/'research/smoke_r34_packages.py').read_text().replace("O=R/'out/r34-rc1'","O=R/'out/r34-rc2'");(R/'research/smoke_r34_rc2.py').write_text(s)
+s=(R/'research/smoke_r34_packages.py').read_text().replace("O=R/'out/r34-rc1'","O=R/'out/r34-rc2'").replace("P=O/'packages'","P=O/'packages-final'");(R/'research/smoke_r34_rc2.py').write_text(s)
 print('RC2 packages, source, licences, proofs and kit ready')
