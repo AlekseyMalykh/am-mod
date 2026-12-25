@@ -124,26 +124,26 @@ int draw(void*u,void*instance,void*skin,const float*values,unsigned count){
   SkinPainter painter;painter.rect=rect;painter.image=picture;
   painter.text=[](void*,const char*t,float x,float y,float w,float h,float font,uint32_t colour,bool center){ui().labels.push_back(Label{t,(int)x,(int)y,(int)w,(int)h,(unsigned)std::max(7.f,font),colour,center});};
   painter.user=p;painter.value_text=[](void*u,unsigned index,float value,char*out,unsigned cap){return static_cast<Instance*>(u)->value_text(index,value,out,cap);};
-  s->draw(ui().page,values,count,painter,0,16,320,178);
+  s->draw(ui().page,values,count,painter,0,16,320,174);
   unsigned current,total;page_info(p,s,current,total);
   char header[128];std::snprintf(header,sizeof header,"%s | %s | %u/%u",p->descriptor().name.c_str(),s->page_name(ui().page),current,total);
   ui().labels.push_back(Label{header,4,0,312,15,10,0xffdddddd,true});
   unsigned indices[3];knob_bindings(p,s,c.shift,indices);
   for(unsigned k=0;k<3;++k)if(indices[k]<count){unsigned i=indices[k];char value[64]{};
    value_text(p,s,i,values[i],value,sizeof value);
-   ui().labels.push_back(Label{p->descriptor().parameters[i].name,(int)k*106+2,195,104,10,9,0xffaaaaaa,true});
-   ui().labels.push_back(Label{value,(int)k*106+2,206,104,12,11,0xffdddddd,true});}
+   ui().labels.push_back(Label{p->descriptor().parameters[i].name,(int)k*106+2,192,104,10,9,0xffaaaaaa,true});
+   ui().labels.push_back(Label{value,(int)k*106+2,203,104,12,11,0xffdddddd,true});}
  }else {
   sample_screen_frame_t f{};f.pixels=ui().pixels;f.width=f.stride=320;f.height=218;f.area=SAMPLE_SCREEN_PAGE;f.redraw_all=1;f.time_ms=(uint32_t)c.now;f.colour=0xffc247;
   for(auto&pot:f.pots)pot=-1;f.shift=c.shift!=0;
   p->screen_draw(f);for(auto&pixel:ui().pixels)pixel|=0xff000000u;
   unsigned current,total;page_info(p,s,current,total);char header[96];std::snprintf(header,sizeof header,"%s | %u/%u",p->descriptor().name.c_str(),current,total);
   ui().labels.push_back(Label{header,4,0,312,15,10,0xffdddddd,true});
-  std::fill(ui().pixels+195*320,std::end(ui().pixels),0xff202020u);
+  std::fill(ui().pixels+191*320,std::end(ui().pixels),0xff202020u);
   unsigned indices[3];knob_bindings(p,s,c.shift,indices);
   for(unsigned k=0;k<3;++k)if(indices[k]<count){unsigned i=indices[k];char value[64]{};value_text(p,s,i,values[i],value,sizeof value);
-   ui().labels.push_back(Label{p->descriptor().parameters[i].name,(int)k*106+2,195,104,10,9,0xffaaaaaa,true});
-   ui().labels.push_back(Label{value,(int)k*106+2,206,104,12,11,0xffdddddd,true});}
+   ui().labels.push_back(Label{p->descriptor().parameters[i].name,(int)k*106+2,192,104,10,9,0xffaaaaaa,true});
+   ui().labels.push_back(Label{value,(int)k*106+2,203,104,12,11,0xffdddddd,true});}
  }
  if(!ui().error.empty())return 0;
  if(!image_draw(c.painter->user,ui().pixels,320,218,22)){ui().error=image_error();if(ui().error.empty())ui().error="Image renderer unavailable";return 0;}

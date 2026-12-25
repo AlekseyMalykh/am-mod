@@ -447,7 +447,7 @@ static void knob_cell(const struct resample_painter*p,unsigned column,const char
     text(p,label,x+4,200,alternate?w-22:w-8,12,strlen(label)>14?9:strlen(label)>11?10:12,focused?AMBER:GREY,1);
     if(alternate)SHIFT_BADGE_COLOURED(p->rect,p->user,(int)column*106+94,200,
                                        alternate==2?0xffff4747u:WHITE);
-    text(p,value,x+4,214,w-8,19,16,ink,1);
+    text(p,value,x+4,211,w-8,19,16,ink,1);
 }
 static void knob_scale(const struct resample_painter*p,unsigned column,double value,int bipolar)
 {
@@ -470,7 +470,7 @@ static void hs_knob_cell(const struct resample_painter*p,unsigned column,const c
     rect(p,x+2,198,w-4,1,0xff47474bu);
     text(p,label,x+34,200,w-38-(alternate?10:0),12,strlen(label)>11?9:10,0xffc7c9ceu,0);
     if(alternate)SHIFT_BADGE_COLOURED(p->rect,p->user,x+94,200,WHITE);
-    text(p,value,x+34,215,w-38,17,strlen(value)>9?10:13,WHITE,0);
+    text(p,value,x+34,212,w-38,17,strlen(value)>9?10:13,WHITE,0);
     if(!*label)return;
     position=fmaxf(0,fminf(1,position));
     for(int i=0;i<34;++i){float a=2.3561945f+(float)i*4.712389f/33;
@@ -1690,7 +1690,7 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
         rect(p,x+2,198,w-4,40,s->synth_keys_setup?0xff153e48u:0xff202020u);rect(p,x+2,198,w-4,1,s->synth_shift&&ids>=0?0xffff4747u:LINE);
         text(p,id>=0&&nn[0]?nn:"",x+4,200,ids>=0?w-22:w-8,12,strlen(nn)>14?9:strlen(nn)>11?10:12,GREY,1);
         if(ids>=0)SHIFT_BADGE_COLOURED(p->rect,p->user,x+94,200,s->synth_shift?0xffff4747u:WHITE);
-        text(p,id>=0?vv:"-",x+4,214,w-8,19,16,id>=0?AMBER:GREY,1);
+        text(p,id>=0?vv:"-",x+4,211,w-8,19,16,id>=0?AMBER:GREY,1);
         rect(p,x+8,236,w-16,2,0xff383838u);
         int fw=(int)(synth_frac(s,id)*(float)(w-16));if(fw>0&&id>=0)rect(p,x+8,236,fw,2,AMBER);
     }

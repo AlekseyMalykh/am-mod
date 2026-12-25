@@ -7,6 +7,7 @@
  * Every edit goes through the stock undoable Song step commands. */
 void song_ui_init(uintptr_t base);
 int song_ui_install(void);      /* SongScreen vtable slots; constructor time only */
+void song_ui_memory_stop(void); /* UI: stop retained Arrange and finish capture normally. */
 void song_ui_tick(void);        /* UI Timer */
 void song_ui_freeze_paint(void*graphics); /* Global display overlay, UI owner. */
 void song_ui_prepare_editor(void); /* UI: restore editor selection without changing Song playback. */

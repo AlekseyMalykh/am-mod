@@ -26,7 +26,30 @@ unsigned sample_record_ui_record_tap(void){return shared_tap;}
 int sample_record_ui_record_tap_set(unsigned tap){if(rear_busy||tap>2)return 0;shared_tap=tap;return 1;}
 int rear_native_monitor(void){return (int)external_monitor;}
 int rear_native_monitor_set(unsigned mode){if(mode>2)return 0;external_monitor=mode;return 1;}
+static unsigned navigation_live_slot;
+unsigned workflow_synth_live_slot(void){return navigation_live_slot;}
+uint64_t am_synth_track_slot_id(unsigned slot){return slot?1000u+slot:0;}
+static void synth_knob_navigation(void){
+ for(unsigned external=0;external<2;++external)for(unsigned slot=0;slot<2;++slot){
+  navigation_live_slot=slot?3u:0u;mixer_defaults(&accepted);++revision;++epoch;
+  if(external){accepted.external_instrument_count=1;accepted.external_instrument[0].id=slot?1003:0;accepted.external_instrument[0].state=91;}
+  struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
+  assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+  pad(c,8,1);pad(c,8,0);button(c,MIXER_B2);assert(view(c).synth_page);
+  unsigned unchanged=submissions;button(c,MIXER_KNOB);
+  assert(mixer_control_active(c)&&!view(c).synth_page&&!view(c).source_page&&view(c).page==MIXER_OVERVIEW);
+  assert(!mixer_control_exit_requested(c)&&submissions==unchanged);
+  pad(c,8,1);pad(c,8,0);button(c,MIXER_B2);assert(view(c).synth_page);
+  uint64_t ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_KNOB);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+  assert(mixer_control_active(c)&&!view(c).synth_page&&view(c).source_page==1&&view(c).source_tab==1&&view(c).page==MIXER_KNOB_FX);
+  assert(!view(c).fx_parameters&&!view(c).fx_catalog&&submissions==unchanged);
+  assert(accepted.external_instrument_count==external&&(!external||accepted.external_instrument[0].state==91));
+  mixer_control_destroy(c);
+ }navigation_live_slot=0;
+ puts("PASS Synth Knob FX -> full Mixer; Shift+Knob FX -> Synth channel FX, paired edges, builtin/external and input/Arrange bindings retained");
+}
 int main(void){
+ synth_knob_navigation();
  for(unsigned input=0;input<3;++input){rear_source=(unsigned[]){0,1,5}[input];unsigned original=rear_source;
   assert(!mixer_input_row_apply(5,0,1,127)&&input_mode==2&&sample_synth_selected&&rear_source==original);
   assert(!mixer_input_row_apply(5,0,0,0)&&input_mode==2&&rear_source==original);

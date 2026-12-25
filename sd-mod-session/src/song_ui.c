@@ -954,6 +954,7 @@ static void arrange_global_stop(void){
  arrange_restart_at=arrange_restart_own=0;
  if(arrange_play_state)arrange_transport_stop(1);
 }
+void song_ui_memory_stop(void){arrange_switch_kind=0;arrange_global_stop();}
 static void arrange_global_tick(void){
  if(arrange_switch_kind){
   if(arrange_switch_epoch!=pt_epoch()||now_ms()>arrange_switch_deadline){arrange_switch_kind=0;report("TRANSPORT_SWITCH cancelled: epoch/timeout");}

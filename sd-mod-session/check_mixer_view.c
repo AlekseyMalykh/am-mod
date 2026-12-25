@@ -31,6 +31,8 @@ static void r(void*u,int x,int y,int w,int h,uint32_t c){(void)u;
 static unsigned comp_status;
 static unsigned seq_badges,seq_badge_probe;
 static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){(void)u;
+    if(y>=198&&size==16&&h==19)assert(y==211&&y+h<=231);
+    if(y>=198&&h==17)assert(y<=212&&y+h<=231);
     midi_badge+=!strcmp(s,"REC: MIDI");audio_badge+=!strcmp(s,"REC: Audio");use_midi+=!strcmp(s,"Use MIDI");use_audio+=!strcmp(s,"Use Audio");
     if(!strcmp(s,"SM")){assert(x==294&&y==5&&w==24&&c==0xffff4747u);++seq_badges;}
     else if(seq_badge_probe&&y==5&&x>=213)assert(x+w<=294);

@@ -841,6 +841,22 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     }
 #endif
     if(!c->naming&&c->view.synth_page){
+        if(action==MIXER_KNOB){
+            /* Leave the instrument without changing its binding or audio owner.
+             * Shift opens the same Synth channel chain as its Mixer source tile. */
+            synth_release_all(c);c->view.synth_page=c->view.synth_plugin_browser=0;
+            c->view.synth_keys_setup=c->view.synth_pick=c->synth_browser_from_source=0;
+            clear_fx_page(c);c->held_tracks=0;c->view.master=0;c->view.cursor=0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+            c->view.source_page=c->shift?1u:0u;c->view.source_tab=c->shift?1u:0u;
+#else
+            c->view.source_page=0;
+#endif
+            c->view.selected=c->shift?0u:1u<<c->view.primary;
+            c->view.page=c->shift?MIXER_KNOB_FX:MIXER_OVERVIEW;c->temporary=c->shift?2u:0u;
+            if(c->shift){c->view.fx_slot=0;open_fx(c);}
+            pickup(c);return 1;
+        }
         if(action==MIXER_SELECT&&c->shift){c->synth_browser_from_source=0;c->view.synth_plugin_browser^=1u;c->view.synth_plugin_index=0;return 1;}
         if(c->view.synth_plugin_browser){
             if(action==MIXER_B1){

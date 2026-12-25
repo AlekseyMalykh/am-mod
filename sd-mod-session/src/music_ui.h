@@ -30,6 +30,8 @@ int music_ui_waveform_tint(uint32_t *rgb);
 /* UI thread only; actual event containers, including automation/muted events. */
 unsigned music_ui_sequence_presence(unsigned bank);
 int music_ui_sequence_selected(void);
+void music_ui_memory_tick(void); /* UI timer: early pressure Stop, no process termination. */
+int music_ui_memory_gate(unsigned code,unsigned down); /* numeric atomics only, paired input gate */
 void music_ui_transport_tick(void); /* UI: invalidate only the shared transport strip. */
 int music_ui_install(void (*sample_paint)(void*,void*),void (*project_paint)(void*,void*),void (*tab_paint)(void*,void*));
 void music_ui_tab(void *button,void *graphics);

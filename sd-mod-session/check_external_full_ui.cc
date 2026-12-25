@@ -19,7 +19,8 @@ static void blit(void*,const void*image,const float*){assert(image&&*static_cast
 static void rectangle(void*,int,int,int,int,uint32_t){}
 static unsigned button_headers;
 static std::vector<std::string> drawn_text;
-static void text(void*,const char*value,int,int,int,int,unsigned,uint32_t,int){drawn_text.emplace_back(value);if(std::strstr(value,"Release LOOP"))++button_headers;}
+static unsigned footer_readouts;
+static void text(void*,const char*value,int,int y,int,int h,unsigned size,uint32_t,int){if(y>=220&&h==12&&size==11){assert(y==225&&y+h<=237);++footer_readouts;}drawn_text.emplace_back(value);if(std::strstr(value,"Release LOOP"))++button_headers;}
 extern "C" int external_full_ui_probe(void*library,const char*card,const char*sysroot,const char*probe){
  std::setbuf(stdout,nullptr);
  auto start=reinterpret_cast<bool(*)(const am_external::CatalogOptions&)>(dlsym(library,"_ZN11am_external13start_catalogERKNS_14CatalogOptionsE"));assert(start);
@@ -97,5 +98,5 @@ extern "C" int external_full_ui_probe(void*library,const char*card,const char*sy
   }
   std::puts("PASS production main Synth DATA: all builtin pages with visible counters, all external parameters and Shift bank, visible current/total, push leaves page unchanged");
  }
- std::puts("PASS complete production library, native bootstrap/Image/PNG, Mixer buses, controller, painter and Skin/Params buttons");return 0;
+ std::puts("PASS complete production library, native bootstrap/Image/PNG, Mixer buses, controller, painter and Skin/Params buttons");assert(footer_readouts>0);return 0;
 }

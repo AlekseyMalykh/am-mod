@@ -2,6 +2,9 @@
 #include "ui_choice_arrows.h"
 #include "shift_badge.h"
 #include "music_ui.h"
+#include "memory_guard.h"
+#pragma weak song_ui_memory_stop
+extern void phone_native_transport_stop(void) __attribute__((weak));
 #include "repeat_toolbar.h"
 #include "repeat_native_rate.h"
 extern int song_ui_arrange_pads_monitoring(void) __attribute__((weak));
@@ -724,6 +727,7 @@ static unsigned transport_hold_source;
 static uint64_t transport_hold_epoch,transport_edit_serial;
 extern uint64_t pt_epoch(void) __attribute__((weak));
 static void developer_status_paint(void*);
+static void memory_guard_paint(void*);
 static void transport_paint_inner(void*p,void*g){
     /* AC50Display owns every LCD screen. Paint after its children, so native
      * and custom screens share exactly one persistent source indication. */
@@ -793,7 +797,7 @@ void music_ui_transport_tick(void){
 static void transport_paint(void*p,void*g){
  transport_paint_inner(p,g);
  if(FIELD(p,0,uintptr_t)==base+0x6e17160&&FIELD(p,0x28,int)==320&&FIELD(p,0x2c,int)==240){
-  developer_status_paint(g);if(song_ui_freeze_paint)song_ui_freeze_paint(g);
+  developer_status_paint(g);if(song_ui_freeze_paint)song_ui_freeze_paint(g);memory_guard_paint(g);
  }
 }
 static int clip_map_has_events(void *header,unsigned *budget){
@@ -1339,6 +1343,8 @@ static unsigned developer_drum_valid,developer_drum_current,developer_drum_peak;
 static struct am_dev_info developer_metrics;
 static uint64_t developer_sample_at,developer_threads_at;
 static struct am_dev_threads developer_threads;
+#include "memory_guard_ui.inc"
+
 static void developer_tick(void){
  static uint64_t previous;if(key_page!=5)developer_open=0;if(!developer_open&&!music_status_overlay())return;
  struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);uint64_t now=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;

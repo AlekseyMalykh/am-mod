@@ -1661,6 +1661,7 @@ static void tick(void *unused)
     mixer_runtime_ui_tick();
 #endif
     native_count_tick();
+    music_ui_memory_tick();
     unsigned action_batch=process_events();
     if(!action_batch)atomic_fetch_sub(&ui_dispatching,1);
 #ifdef MPC_MIXER_LIVE
@@ -3112,6 +3113,7 @@ static void buttons(void *event)
      * before it drains this press; reserve the matching B Up in the FIFO. */
     static unsigned repeat_requested,repeat_pairs,repeat_dropped,sample_repeat_pair;
     unsigned nr_code=FIELD(event,8,unsigned char),nr_down=FIELD(event,9,unsigned char)!=0;
+    if(music_ui_memory_gate(nr_code,nr_down))return;
 #ifdef MPC_MULTI_INPUT_STAGE3
     static unsigned recorder_repeat_pair;
     if(am_sample_record_repeat_gate(&recorder_repeat_pair,nr_code,nr_down,
@@ -3693,6 +3695,7 @@ static unsigned process_events(void)
     step_confirm_tick();
     while (budget-- && phone_events_pop(&e)) {
         ++processed;
+        if((e.kind==PHONE_BUTTON||e.kind==PHONE_MIXER_BUTTON)&&music_ui_memory_gate(FIELD(e.native,8,unsigned char),FIELD(e.native,9,unsigned char)!=0))continue;
         if(e.kind==PHONE_REPEAT_STATE){note_native_repaint_sample();continue;}
         if(e.kind==PHONE_REPEAT_BUTTON){repeat_buttons_ui_at(e.native,1,e.down);continue;}
         if((e.kind==PHONE_BUTTON||e.kind==PHONE_MIXER_BUTTON)&&repeat_buttons_ui(e.native))continue;
