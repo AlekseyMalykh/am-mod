@@ -31,7 +31,7 @@ int main(int argc,char**argv){
  F(mode,0x48,void*)=gate;F(mode,0x50,void*)=props;F(mode,0x58,void*)=things;F(mode,0x68,void*)=input;
  F(things,0x140,void*)=(void*)0x4560;F(input,0xd8,void*)=fake_engine;
  F(props,0x88,int)=1;F(props,0x228,int)=3;atomic_store(&context,0x30001);
- chords_open();chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);
+ chords_open();chords_set(CHORD_LATCH,1);chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);
  input_pad(mode,0,.8f);assert(chord_count==3&&pitch(0)==0&&pitch(1)==4&&pitch(2)==7);
  for(unsigned i=0;i<3;++i)assert(F(&chord_played[i],0x10,float)==.8f);
  input_pad(mode,0,.6f);assert(chord_count==3);
@@ -48,12 +48,12 @@ int main(int argc,char**argv){
  input_pad(mode,0,.6f);assert(chord_count==13); /* Native Poly input survives exit. */
  input_pad(mode,0,0);
  expected_source=12;F(props,0x158,unsigned)=12;atomic_store(&context,0x40c01);
- chords_open();chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);input_pad(mode,0,.9f);assert(chord_count==16);
+ chords_open();chords_set(CHORD_LATCH,1);chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);input_pad(mode,0,.9f);assert(chord_count==16);
  input_pad(mode,0,0);assert(chord_off_count==16);
  atomic_store(&context,0x50c00);input_pad(mode,0,.9f);assert(chord_count==16); /* Mono does not play a wrong note. */
  chords_close();
  atomic_store(&context,0x60c01);input_pad(mode,2,.6f);unsigned before=chord_count,off_before=chord_off_count;
- chords_open();chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);input_pad(mode,2,.4f);assert(chord_count==before);
+ chords_open();chords_set(CHORD_LATCH,1);chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);input_pad(mode,2,.4f);assert(chord_count==before);
  input_pad(mode,2,0);assert(chord_off_count==off_before+1); /* Pre-entry key still releases native Poly. */
  input_pad(mode,0,.5f);assert(chord_count==before+3);input_pad(mode,0,0);chords_close();
  /* Real physical MIDI -> PadControls -> distinct virtual down/up slots.
@@ -67,7 +67,7 @@ int main(int argc,char**argv){
  uintptr_t*slot=(uintptr_t*)(base+0x6d8dc48),patched=*slot;assert(patched==(uintptr_t)input_release);
  assert(!mprotect((void*)((uintptr_t)slot&~(uintptr_t)4095),4096,PROT_READ|PROT_WRITE));
  *slot=base+0x1545920;chord_count=chord_off_count=release_count=0;atomic_store(&context,0x70c01);
- chords_open();chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);physical(global_controls,physical_input,0,0x99,100);
+ chords_open();chords_set(CHORD_LATCH,1);chords_set(CHORD_ARP,ARP_OFF);chords_context(0,0,0,0,1);physical(global_controls,physical_input,0,0x99,100);
  assert(chord_count==3);physical(global_controls,physical_input,0,0x89,0);
  struct chord_config c;chords_get(&c);assert(c.held_roots==1&&!chord_off_count); /* r24a release is empty. */
  physical(global_controls,physical_input,0,0x99,100);assert(chord_count==3); /* Retrigger blocked. */

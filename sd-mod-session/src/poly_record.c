@@ -116,7 +116,7 @@ static void chord_record_off(void *engine,void *track,unsigned note,unsigned cho
     }
 }
 static int chord_pad(void*mode,int pad,float velocity,uint64_t snapshot){
-    int enabled=chords_active();
+    int enabled=chords_active()&&chords_scope()==0;
     if(!enabled&&!chord_keys.voices.held)return 0;
     if(chord_keys.mode!=mode||chord_keys.context!=snapshot){
         memset(&chord_keys.voices,0,sizeof(chord_keys.voices));

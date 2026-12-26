@@ -730,6 +730,9 @@ static void*audition_program(void){return volume_service?FIELD(volume_service,0x
 int workflow_tick(void){
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
  workflow_synth_record_tick();
+#ifdef MPC_CHORDS
+ workflow_synth_chords_tick();
+#endif
 #endif
 #ifdef MPC_PAD_MIDI_VM_PROBE
  pad_midi_vm_probe_tick();

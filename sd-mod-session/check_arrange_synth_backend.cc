@@ -30,6 +30,11 @@ static bool collect(void*p,const SamplerVoiceToken&t){*static_cast<SamplerVoiceT
 static SamplerVoiceToken launch(ArrangeSynthBackend&s,unsigned offset,std::uint64_t id=77){SamplerVoiceToken t;auto b=s.backend();auto dest=target();dest.synth_track=id;realtime=true;assert(b.on(&s,dest,event(),1,offset,collect,&t));realtime=false;return t;}
 static double render(ArrangeSynthBackend&s,unsigned frames=128,unsigned silent=0,unsigned slot=1){float l[128]={0},r[128]={0};assert(frames<=128);realtime=true;assert(s.render(slot,l,r,frames));realtime=false;double energy=0;for(unsigned i=0;i<frames;++i){assert(std::isfinite(l[i])&&std::isfinite(r[i]));if(i<silent)assert(l[i]==0&&r[i]==0);energy+=std::fabs(l[i])+std::fabs(r[i]);}return energy;}
 static void setup(ArrangeSynthBackend&s){check_synth_reset(1);check_synth_trace_reset();binding_valid=true;auto b=binding();assert(s.configure(1,&b,1,valid,nullptr));}
+static bool resolve_new(void*,std::uint64_t epoch,std::uint64_t id,ArrangeSynthBinding&out){if(epoch!=1||id!=77)return false;out=binding();return true;}
+static void check_new_route(void){
+ ArrangeSynthBackend s;check_synth_reset(1);check_synth_trace_reset();binding_valid=true;auto empty=binding();assert(s.configure(1,&empty,0,valid,nullptr));s.resolver(resolve_new,nullptr);assert(!s.bound(1));assert(s.begin(1,128));auto a=launch(s,37);assert(s.bound(1)&&render(s,128,37)>0&&check_synth_ons()==1);assert(s.begin(1,128));assert(s.backend().kill(&s,a,0)!=SamplerOffResult::Retired);render(s);assert(s.backend().drained(&s));
+ puts("PASS first Loop Synth route: new shared binding admitted without restart, actual PCM at frame37, exact owned Stop, no real-time allocation");
+}
 static void check_direct(void){
  ArrangeSynthBackend s;setup(s);assert(!s.begin(1,128,48000)&&!s.begin(2,128));assert(s.begin(1,128));auto a=launch(s,96);assert(check_synth_ons()==0);assert(render(s,128,96)>0);assert(check_synth_on_frame(0)==96&&check_synth_on_note(0)==67&&check_synth_sounding(1,0)==1);
  auto ops=s.backend();assert(s.begin(1,128));check_synth_trace_begin(128);assert(ops.off(&s,a,37)==SamplerOffResult::Releasing);assert(!ops.drained(&s));render(s);assert(check_synth_off_frame(0)==165&&ops.drained(&s));
@@ -81,4 +86,4 @@ static void check_session(void){
  }
  puts("PASS independent Session -> actual Synth PCM: analytic Linear onset/gate times, 37/128 buffers, six repeat starts, full Loop after Continue, exact14700/29400-frame entries, Stop acknowledgement after render; no allocations/frees on music/render owner");
 }
-int main(){check_direct();check_session();}
+int main(){check_new_route();check_direct();check_session();}

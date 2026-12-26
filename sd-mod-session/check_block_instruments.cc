@@ -56,7 +56,13 @@ int main(){const auto l=library();migration_versions(l);Arrangement old;Id bass,
     {Id clone=0;assert(s.copy_instrument(s.instruments[0].id,"FX copy",l,clone)==Result::ok);assert(s.instruments.back().mute&&s.instruments.back().fx.stage[0].parameter[0]==.75f);assert(s.erase_instrument(clone,l)==Result::ok);}
     auto encoded=block_instruments_encode(s,l);assert(encoded.compare(0,5,"AAI3 ")==0);InstrumentArrangement back;assert(block_instruments_decode(encoded,l,back)==Result::ok&&block_instruments_encode(back,l)==encoded);assert(back.instruments[0].fx.stage[0].parameter[31]==.375f&&back.instruments[0].fx.stage[1].eq.band[0].q==.7);
     auto output=back;for(std::size_t n=0;n<encoded.size();++n)assert(block_instruments_decode(encoded.substr(0,n),l,output)!=Result::ok&&block_instruments_encode(output,l)==encoded);
-    auto corrupt=encoded;corrupt[40]=corrupt[40]=='0'?'1':'0';assert(block_instruments_decode(corrupt,l,output)==Result::invalid);assert(block_instruments_decode("AAI4 future\n",l,output)==Result::unsupported);
+    auto corrupt=encoded;corrupt[40]=corrupt[40]=='0'?'1':'0';assert(block_instruments_decode(corrupt,l,output)==Result::invalid);assert(block_instruments_decode("AAI5 future\n",l,output)==Result::unsupported);
+    {auto shared=s;shared.instruments[0].follow_input=true;auto wire=block_instruments_encode(shared,l);assert(wire.compare(0,5,"AAI4 ")==0);InstrumentArrangement loaded;
+     assert(block_instruments_decode(wire,l,loaded)==Result::ok&&loaded.instruments[0].follow_input&&!loaded.instruments[1].follow_input&&block_instruments_encode(loaded,l)==wire);
+     for(std::size_t n=0;n<wire.size();++n)assert(block_instruments_decode(wire.substr(0,n),l,loaded)!=Result::ok&&block_instruments_encode(loaded,l)==wire);
+     shared.instruments[1].follow_input=true;assert(shared.validate(l)==Result::invalid);shared.instruments[1].follow_input=false;
+     Id duplicate=0;assert(shared.copy_instrument(shared.instruments[0].id,"Legacy copy",l,duplicate)==Result::ok&&!shared.instruments.back().follow_input);
+    }
     auto invalid=s;invalid.blocks.at(a).synth=123456;assert(invalid.validate(l)==Result::stale);invalid=s;invalid.instruments.push_back(invalid.instruments[0]);assert(invalid.validate(l)==Result::invalid);
     /* An unreferenced instance may be removed; a used or record-source instance may not. */
     Id spare=0;assert(s.copy_instrument(bass_id,"Unused",l,spare)==Result::ok&&s.erase_instrument(spare,l)==Result::ok);assert(s.erase_instrument(lead_id,l)==Result::invalid);

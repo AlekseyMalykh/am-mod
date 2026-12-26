@@ -199,3 +199,14 @@ int am_arrange_timeline_advance(
     *out=v;
     return 1;
 }
+
+/* Audio owner; fixed immutable map handoff, preserving tick/lap and PCM frame. */
+int am_arrange_timeline_retime(struct am_arrange_timeline_transport*s,const struct am_arrange_timeline_plan*p){
+ if(!s||!p||!s->running||s->fault||s->plan.epoch!=p->epoch||s->plan.rate!=p->rate||s->plan.from!=p->from||s->plan.to!=p->to||s->plan.looping!=p->looping)return 0;
+ struct am_arrange_timeline_transport peek=*s,next;struct am_arrange_timeline_span at;
+ if(!am_arrange_timeline_advance(&peek,p->epoch,p->rate,1,&at)||!am_arrange_timeline_start(&next,p,p->from))return 0;
+ long double seconds=0;if(!am_arrange_prepared_seconds(&p->tempo,at.tick,&seconds))return 0;
+ next.frames=s->frames;next.origin=(long double)at.lap*(next.to_seconds-next.from_seconds)+seconds-next.from_seconds-(long double)next.frames/p->rate;
+ if(!isfinite(next.origin))return 0;
+ *s=next;return 1;
+}

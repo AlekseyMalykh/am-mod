@@ -35,7 +35,7 @@ int main(void){
  assert(chords_transition(&voices,&c,4,0,out)==3&&out[0]==7&&out[1]==11&&out[2]==14);
  assert(!voices.held);for(unsigned i=0;i<241;++i)assert(!voices.references[i]);
  assert(!chords_transition(&voices,&c,4,0,out));
- chords_open();chords_context(0,0,0,0,1);
+ chords_open();chords_get(&c);assert(!c.latch);chords_set(CHORD_LATCH,1);chords_context(0,0,0,0,1);
  chords_parameter(13,1);chords_parameter(12,1);chords_get(&c);assert(c.types==3);
  chords_parameter(13,0);chords_parameter(12,0);chords_get(&c);assert(c.types==3);
  chords_parameter(8,1);chords_parameter(8,1);chords_get(&c);assert(c.extensions==1);

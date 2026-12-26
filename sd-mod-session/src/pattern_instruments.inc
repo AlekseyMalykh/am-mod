@@ -14,6 +14,13 @@ void set_source_instrument(State&s,Id row,const TrackInstrument&sound,Id request
         s.routing.sources[row]=i->id;t->instrument=i->sound;
     }else {if(requested)throw std::runtime_error("Invalid Pads instrument reference");s.routing.sources[row]=0;t->instrument=sound;}
 }
+Id set_input_source(State&s,Id row,const TrackInstrument&sound){
+ Id id=0;for(const auto&i:s.routing.instruments)if(i.follow_input){id=i.id;break;}
+ if(!id)s.routing.sources[row]=0;
+ set_source_instrument(s,row,sound,id);id=source_synth(s,row);auto*i=find_synth(s,id);
+ if(!i)throw std::runtime_error("Current Synth changed: retry");
+ i->follow_input=true;i->name="Mixer Synth";return id;
+}
 void settle_instruments(State&s){
     std::set<Id>rows,clips;
     for(auto&t:s.song.tracks){rows.insert(t.id);if(!s.routing.sources.count(t.id)){

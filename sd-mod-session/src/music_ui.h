@@ -22,7 +22,8 @@ int music_ui_repeat_pick(unsigned division);
 int music_ui_shift_active(void);
 int music_ui_repeat_active(void);
 int music_ui_repeat_held(void);
-void music_ui_repeat_host_requested(unsigned down); /* Physical Sample NR; no native modal. */
+void music_ui_repeat_host_requested(unsigned down);
+void music_ui_repeat_host_cancel(void); /* Physical Sample NR; no native modal. */
 int music_ui_repeat_host_owned(void);
 void music_ui_repeat_toolbar_paint(void *graphics);
 int music_ui_filter_spectrum_visible(void *sample);

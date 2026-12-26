@@ -20,6 +20,7 @@ template<class F>Result change(InstrumentArrangement&s,const Library&l,F f){
 Result InstrumentArrangement::validate(const Library&l)const{
     auto r=layout.validate(l);if(r!=Result::ok)return r;
     if(!next_instrument||instruments.size()>8)return Result::limit;
+    unsigned shared=0;for(const auto&i:instruments)shared+=i.follow_input;if(shared>1)return Result::invalid;
     std::set<Id>ids,rows;
     for(const auto&t:layout.tracks)rows.insert(t.id);
     for(const auto&i:instruments){
@@ -80,7 +81,7 @@ void reclaim_unused_instruments(InstrumentArrangement&s){
     s.instruments.erase(std::remove_if(s.instruments.begin(),s.instruments.end(),[&](const SynthInstrument&i){return !instrument_referenced(s,i.id);}),s.instruments.end());
 }
 Result InstrumentArrangement::create_instrument(const SynthInstrument&value,const Library&l,Id&out){Id created=0;auto r=change(*this,l,[&](InstrumentArrangement&s){if(s.instruments.size()>=8)reclaim_unused_instruments(s);if(s.instruments.size()>=8||s.next_instrument==UINT64_MAX)return Result::limit;auto i=value;i.id=created=s.next_instrument++;s.instruments.push_back(i);return Result::ok;});if(r==Result::ok)out=created;return r;}
-Result InstrumentArrangement::copy_instrument(Id id,const std::string&name,const Library&l,Id&out){auto i=instrument(*this,id);if(!i)return Result::stale;auto copy=*i;copy.name=name;return create_instrument(copy,l,out);}
+Result InstrumentArrangement::copy_instrument(Id id,const std::string&name,const Library&l,Id&out){auto i=instrument(*this,id);if(!i)return Result::stale;auto copy=*i;copy.follow_input=false;copy.name=name;return create_instrument(copy,l,out);}
 Result InstrumentArrangement::erase_instrument(Id id,const Library&l){return change(*this,l,[&](InstrumentArrangement&s){for(const auto&b:s.blocks)if(b.second.synth==id)return Result::invalid;for(const auto&r:s.sources)if(r.second==id)return Result::invalid;auto i=std::find_if(s.instruments.begin(),s.instruments.end(),[&](const SynthInstrument&i){return i.id==id;});if(i==s.instruments.end())return Result::stale;s.instruments.erase(i);return Result::ok;});}
 Result prepare_block_instruments(const InstrumentArrangement&s,const Library&l,std::uint64_t epoch,PreparedArrangement&out){
     auto r=s.validate(l);if(r!=Result::ok)return r;if(!epoch)return Result::invalid;

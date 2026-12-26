@@ -21,6 +21,9 @@ struct chord_voices {
     signed char notes[8][CHORD_NOTES];
 };
 void chords_open(void);
+unsigned chords_scope(void);
+void chords_scope_set(unsigned);
+uint64_t chords_session(void);
 void chords_close(void);
 int chords_active(void);
 void chords_context(int root,int tonic,int scale,int semi,int valid);
@@ -44,7 +47,7 @@ uint64_t chords_generation(void);
  * Returns how many pitches to sound this step (1, or n for ARP_CHORD) in
  * out[], and advances *step. *seed drives ARP_RANDOM (xorshift). */
 int chords_arp_step(int pattern,int range,const int *notes,int n,unsigned *step,unsigned *seed,int out[CHORD_NOTES*2]);
-/* Selecting a pattern is silent until NOTE REPEAT is held. */
+/* Selecting a pattern is silent until NOTE REPEAT is toggled on. */
 static inline int chords_arp_pattern(const struct chord_config*c){return c->repeat?(c->arp==ARP_OFF?ARP_CHORD:c->arp):ARP_OFF;}
 static inline int chords_arp_rate(const struct chord_config*c){return c->repeat?c->repeat_rate:c->arp_rate;}
 #endif

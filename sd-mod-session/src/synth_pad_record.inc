@@ -25,7 +25,7 @@ static unsigned synth_record_carrier=128;
 static uint64_t synth_record_serial,synth_record_ids[16];
 static struct am_synth_handle synth_arrange_handles[16];
 static unsigned synth_arrange_keys,synth_arrange_slots[16],synth_visual_slot;
-unsigned workflow_synth_live_slot(void){return synth_record_enabled?synth_visual_slot:0;}
+unsigned workflow_synth_live_slot(void){(void)synth_visual_slot;return 0;}
 extern unsigned song_ui_arrange_synth_slot(void) __attribute__((weak));
 #pragma weak am_synth_instance_preview_on
 #pragma weak am_synth_instance_owned_off
@@ -336,3 +336,7 @@ static void synth_repeat_poll(void){
  if(!repeat_timer_created){FN(0xff1a00,void(*)(void*))(&repeat_timer);repeat_vtable[0]=repeat_vtable[1]=(uintptr_t)synth_repeat_noop;repeat_vtable[2]=(uintptr_t)synth_repeat_callback;repeat_timer.vtable=repeat_vtable;repeat_timer_created=1;}
  if(!repeat_timer_running){FN(0xff9370,void(*)(void*,int))(&repeat_timer,4);repeat_timer_running=1;}
 }
+
+#ifdef MPC_CHORDS
+#include "synth_chords.inc"
+#endif

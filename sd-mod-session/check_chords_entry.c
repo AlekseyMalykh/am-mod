@@ -5,7 +5,11 @@
 #include "src/chords_ui.h"
 #include <assert.h>
 static int sample_visible=1,render_dialog,render_busy,level_on=1,level_type=1;
-static unsigned repaints;
+static unsigned repaints,synth_visible,synth_keys;
+int workflow_synth_chords_available(void){return (int)synth_visible;}
+void am_synth_keys_set(int on){synth_keys=(unsigned)(on!=0);}
+uint64_t am_synth_pad_info(unsigned pad,unsigned*out){assert(pad==0);if(out)*out=60;return 0;}
+void am_synth_keys_get_cfg(unsigned*a,unsigned*b,unsigned*c,unsigned*d,unsigned*e,unsigned*f){if(a)*a=synth_keys;if(b)*b=0;if(c)*c=1;if(d)*d=0;if(e)*e=0;if(f)*f=0;}
 int music_ui_chords_available(void){return sample_visible;}
 int music_ui_knob_fx_active(void){return 0;}
 int music_ui_shift_active(void){return 0;}
@@ -16,6 +20,8 @@ int poly_record_arp_notes(int*n,int m,float*v){(void)n;(void)m;(void)v;return 0;
 int poly_record_arp_emit(int p,int on,float v){(void)p;(void)on;(void)v;return 0;}
 void voice_guard_lock(void){}
 int music_ui_repeat_rate(void){return -1;}
+void music_ui_repeat_host_cancel(void){}
+void note_native_button_requested(unsigned code,unsigned down){assert(code==0x0b&&!down);}
 unsigned phone_native_button_light(unsigned c){(void)c;return 1;}
 void voice_guard_unlock(void){}
 int resample_ui_tick(int blocked){(void)blocked;return 1;} /* Ready for Shift+pad11. */
@@ -45,6 +51,7 @@ int main(void){
  sample_visible=0;blocked();sample_visible=1;
  chords_ui_poll(1);assert(!chords_ui_button_owns(0x4b)); /* Naming or Steps. */
  level_on=0;blocked();level_on=1;level_type=8;blocked();level_type=1;opens();
+ sample_visible=0;synth_visible=1;level_on=0;opens();assert(chords_scope()==1&&synth_keys);struct chord_config config;chords_get(&config);assert(!config.latch);assert(chords_ui_enable(1));assert(chords_active()&&chords_scope()==1);chords_close();
  assert(repaints);
  puts("PASS r24 entry regression: real Sample observer active + Resample entry ready allow Chords; browser/Copy/Batch/Mono/render/Steps/naming remain blocked");
  return 0;

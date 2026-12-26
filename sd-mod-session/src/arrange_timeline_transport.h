@@ -47,6 +47,8 @@ int am_arrange_timeline_seek(
     int64_t at
 );
 
+int am_arrange_timeline_retime(struct am_arrange_timeline_transport*,const struct am_arrange_timeline_plan*);
+
 void am_arrange_timeline_stop(
     struct am_arrange_timeline_transport *
 );

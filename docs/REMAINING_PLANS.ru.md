@@ -1,3 +1,7 @@
+> Актуальный план после RC3: сначала проверка на MPC общего синта Sample/Arrange, темпа, Loop Record, Synth Chords и Freeze. Реализованные VST, 1.4 Legacy, Freeze и независимый транспорт не относятся к будущим функциям. Старые статусы ниже сохранены как история.
+>
+> Следующие задачи: **сохранение/загрузка программ MPC и банков**; затем **автоматизация выбранных параметров Arrange** с записью движений K, точками и кривыми для микшера, синтов и эффектов. Далее MIDI Learn/маршрутизация, импорт/экспорт многодорожечного MIDI, чтение длинного аудио с SD, секции аранжировки и отдельный pad looper. PC/iPhone Remote требует общего состояния параметров/пресетов и восстановления соединения. Другие форматы плагинов, USB charging и LUFS остаются исследовательскими задачами. Прежний план множества независимых новых синтов заменён общим текущим синтом из микшера и Freeze.
+
 > r32e1: all ten Guitar pedals and Radio are implemented; supported Arrange recording/Count-in/Loop use its own timeline. Seamless playback of new passes, export, the remaining Arrange UI and 1.4 port are next. [Current release limits](RELEASE_NOTES-r32e1.md). Older status entries below are historical.
 
 > Актуальная опубликованная база: **r32e**, 11 декабря 2026, на основе предрелизной r32e14 (коммит `1306245`). r32e11 — предрелизная сборка. [Текущий статус](ARRANGE_PLAN_STATUS.ru.txt), [полный план](ARRANGE_SYNTH_ACTION_PLAN.ru.txt). Готовы шесть из десяти Guitar FX; запись/count-in/export ещё используют прежний backend. Нижний текст — историческая сводка.

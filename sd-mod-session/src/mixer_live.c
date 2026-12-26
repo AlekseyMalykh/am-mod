@@ -28,6 +28,7 @@ extern int am_arrange_playback_audio(unsigned,unsigned,arrange_audio_emit,void*)
 #include "synth_mixer.h"
 #include "pattern_tools.h"
 #pragma weak pt_arr_synth_channels
+#pragma weak pt_arr_input_synth
 #pragma weak pt_arr_set_synth_channel
 #endif
 #pragma weak am_synth_tracks_render_at
@@ -87,6 +88,18 @@ struct mixer_live {
     _Atomic(struct live_update*) pending,retired;
 };
 static _Thread_local struct mixer_live*live_scope;
+#ifdef MPC_MULTI_INPUT_STAGE2
+static _Thread_local struct mixer_live*shared_synth_scope;
+int am_shared_synth_audio(uint64_t id,const float*l,const float*r,unsigned n){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ if(!shared_synth_scope||!am_synth_track_follows_input(id))return 0;
+ return source_mixer_shared_add(shared_synth_scope->source,l,r,n)?1:-1;
+#else
+ (void)id;(void)l;(void)r;(void)n;return 0;
+#endif
+}
+#endif
+
 /* Lab/device diagnostic counters (relaxed, audio-safe). */
 static _Atomic uint64_t diag_program_calls,diag_program_scoped,diag_program_matched,
     diag_program_other_thread,diag_program_other_object,diag_engine_blocks,diag_engine_matched;
@@ -192,6 +205,17 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
     if(!mixer_buses_synth_solo(destination,solo,previous,position,total))return 0;
 #endif
+    /* Merge all common Synth MIDI with the live keyboard before ONE Source
+     * FX chain and Mixer gain/output. Legacy instruments retain their channels. */
+    source_mixer_shared_begin(s->source,frames);shared_synth_scope=s;
+#ifdef MPC_ARRANGE_PCM_TRIAL
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+    if(!am_synth_mixer_render_gated(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination,synth_solo_gate,destination)){shared_synth_scope=NULL;return 0;}
+#else
+    if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
+#endif
+#endif
+    shared_synth_scope=NULL;
     uint64_t source_start=offline_kit_vptr?0:am_dsp_begin();
 
     s->source_rendered=(unsigned)source_mixer_render(
@@ -201,13 +225,6 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
 
     if(!s->source_rendered&&!offline_kit_vptr)
         am_dsp_stage_failure(AM_DSP_SOURCE);
-#ifdef MPC_ARRANGE_PCM_TRIAL
-#ifdef MPC_SYNTH_CHANNELS_TRIAL
-    if(!am_synth_mixer_render_gated(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination,synth_solo_gate,destination))return 0;
-#else
-    if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
-#endif
-#endif
     return (int)s->source_rendered;
 }
 #endif
@@ -217,6 +234,8 @@ static int synth_refresh(struct mixer_live*s,int reset){
  struct am_synth_channel channels[AM_SYNTH_CHANNELS];uint64_t epoch=0;
  int count=pt_arr_synth_channels?pt_arr_synth_channels(channels,AM_SYNTH_CHANNELS,&epoch):0;
  if(count<0)return 0;
+ struct pt_track_instrument common;
+ if(pt_arr_input_synth&&pt_arr_input_synth(&common)){int used=0;for(int n=0;n<count;++n)if(channels[n].id!=common.id)channels[used++]=channels[n];count=used;}
  return am_synth_mixer_update(s->synth,channels,(unsigned)count,epoch?epoch:s->epoch,reset);
 }
 #endif

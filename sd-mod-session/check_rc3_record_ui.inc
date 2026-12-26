@@ -57,9 +57,26 @@ static void check_empty_loop_current(void){
  sample_record_arrange_close();arrange_loop=arrange_loop_explicit=arrange_play_looping=0;arrange_record_loop_to=0;
  puts("PASS empty prepared Loop Pads/Synth recording, retained arm after Stop, repeated Seq Rec without disarm; independent transport, no native Seq128");
 }
+static void check_live_tempo_ui(void){
+ sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();arrange_tempo_visible=0;uint64_t block;assert(pt_arr_new_pattern(0,0,0,3840,&block));
+ arrange_tempo_forward_until=0;own_record_test=1;independent_status=2;arrange_own=1;arrange_play_state=2;tempo_hold();arrange_tempo_draft[0].bpm=137;arrange_tempo_dirty=1;unsigned refresh=own_record_refreshes;uint64_t receipt=pt_serial();press_record(B3,0);double bpm=0;assert(pt_serial()==receipt+1&&own_record_refreshes==refresh+1&&pt_arr_tempo_at(0,&bpm)&&bpm==137&&arrange_own&&arrange_play_state==2);
+ arrange_tempo_forward_until=0;tempo_hold_raw();assert(!arrange_tempo_open&&!arrange_tempo_visible);
+ own_record_test=0;independent_status=0;arrange_own=arrange_play_state=0;
+ puts("PASS live Tempo UI: Apply while independent playback retains running state, publishes new Store receipt once, repeat hold hides lane");
+}
+static void check_shared_store(void){
+ sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);
+ struct pt_track_instrument legacy={0},current={0},a={0},b={0},pads={0};legacy.synth=1;legacy.parameters[1]=80;current.synth=current.follow_input=1;current.parameters[1]=100;snprintf(pads.program,sizeof pads.program,"program");pads.pad=36;
+ uint64_t old,row1,row2,pad;assert(pt_arr_add_instrument_track("Legacy",&legacy,&old));assert(pt_arr_add_instrument_track("Shared 1",&current,&row1));assert(pt_arr_add_instrument_track("Shared 2",&current,&row2));assert(pt_arr_add_instrument_track("Pads",&pads,&pad));
+ assert(pt_arr_instrument(row1,&a)&&pt_arr_instrument(row2,&b)&&a.id==b.id&&a.follow_input&&b.follow_input);assert(pt_arr_input_synth(&current)&&current.id==a.id);assert(pt_arr_instrument(old,&legacy)&&legacy.id!=a.id&&!legacy.follow_input&&legacy.parameters[1]==80);assert(pt_arr_instrument(pad,&pads)&&!pads.synth&&!pads.follow_input&&pads.pad==36);
+ struct step_event note={.type=3};note.data[32]=15;note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);int64_t gate=240;memcpy(note.data+24,&gate,8);struct pt_arrangement info;uint64_t clip1,clip2;
+ assert(pt_arr_info(&info)&&pt_arr_record_synth_setup(row1,0,3840,&note,1,"program",15,&current,pt_epoch(),info.revision,&clip1));assert(pt_arr_info(&info)&&pt_arr_record_synth_setup(row2,0,3840,&note,1,"program",15,&current,pt_epoch(),info.revision,&clip2));assert(pt_arr_clip_instrument(clip1,&a)&&pt_arr_clip_instrument(clip2,&b)&&a.id==b.id&&a.follow_input&&b.follow_input);
+ assert(pt_arr_instrument(pad,&pads)&&!pads.synth&&pads.pad==36);assert(pt_arr_instrument(old,&legacy)&&legacy.parameters[1]==80&&!legacy.follow_input);
+ puts("PASS common Synth Store: two recorded rows share one Mixer instrument; Pads mapping and legacy preset preserved");
+}
 int main(int argc,char**argv){
  assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();
  stub(0x19a2d20,record_insert);stub(0x102d5e0,preview_colour);stub(0x102e000,preview_rect);stub(0x1082810,preview_make_font);stub(0x10817b0,preview_label);
  mixer_defaults(&record_mix);record_count_in_set(0);record_count_in_arrange_set(0);
- check_tempo_ui();check_empty_loop_current();return 0;
+ check_tempo_ui();check_empty_loop_current();check_live_tempo_ui();check_shared_store();return 0;
 }

@@ -25,6 +25,8 @@ int poly_record_arp_notes(int*n,int m,float*v){(void)n;(void)m;(void)v;return 0;
 int poly_record_arp_emit(int p,int on,float v){(void)p;(void)on;(void)v;return 0;}
 void voice_guard_lock(void){}
 int music_ui_repeat_rate(void){return -1;}
+void music_ui_repeat_host_cancel(void){}
+void note_native_button_requested(unsigned code,unsigned down){assert(code==0x0b&&!down);}
 unsigned phone_native_button_light(unsigned c){(void)c;return 1;}
 void voice_guard_unlock(void){}
 int music_ui_chords_available(void){return 1;}
@@ -63,6 +65,7 @@ int main(int argc,char**argv){
  chords_roots(1,0);
  assert(chords_ui_button_owns(0x0b)&&button(0x0b,1)&&button(0x0b,0)&&chords_active());
  assert(chords_ui_button_owns(0x09)&&button(0x09,1)&&button(0x09,0)&&chords_active());
+ assert(button(0x0b,1)&&button(0x0b,0)); /* second press releases toolbar */
  assert(button(0x0c,1)&&!chords_active()&&button(0x0c,0)); /* Back never traps a held key. */
  chords_roots(0,-1);chords_ui_tick(1);
  assert(button(0x4b,1)&&button(0x4b,0));chords_ui_tick(0);assert(!chords_active());
@@ -74,7 +77,7 @@ int main(int argc,char**argv){
  /* B1-B3 change rate even with roots held, instead of Back/Reset/Latch. */
  chords_roots(1,0);int latch=c.latch,inversion=c.inversion;
  for(unsigned shifted=0;shifted<2;++shifted){
-  static const int rates[2][3]={{0,1,3},{2,4,5}};
+  static const int rates[2][3]={{1,3,5},{2,4,6}};
   if(shifted)assert(button(0x31,1));
   for(unsigned i=0;i<3;++i){unsigned code=0x0c+i;chords_ui_button_input(code,1);assert(chords_active());
    assert(button(code,1)&&button(code,0));
@@ -84,12 +87,13 @@ int main(int argc,char**argv){
   }
   if(shifted)assert(button(0x31,0));
  }
- assert(button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_arp_pattern(&c)==ARP_OFF);
- assert(button(0x0b,1));chords_get(&c);assert(c.repeat&&c.repeat_rate==5);assert(button(0x0b,0));
- assert(button(0x0b,1));e[8]=0x12;e[9]=43;assert(chords_ui_control(e));
+ assert(button(0x0b,0));chords_get(&c);assert(c.repeat&&chords_arp_pattern(&c)==ARP_CHORD);
+ assert(button(0x0b,1)&&button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_arp_pattern(&c)==ARP_OFF);
+ assert(button(0x0b,1));chords_get(&c);assert(c.repeat&&c.repeat_rate==6);assert(button(0x0b,0));
+ e[8]=0x12;e[9]=43;assert(chords_ui_control(e));
  chords_get(&c);assert(c.repeat_rate==2&&chords_arp_rate(&c)==2); // 1/8T via K3
  assert(chords_ui_reset_knob(2,0));chords_get(&c);assert(c.repeat_rate==3);
- assert(button(0x0b,0));
+ assert(button(0x0b,1)&&button(0x0b,0)); /* close latched Repeat */
  assert(button(0x31,1));e[8]=0x11;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,0));
  e[8]=0x12;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,1)==ARP_CHORD);
  assert(chords_ui_reset_knob(1,1)&&!music_performance(0,0));assert(chords_ui_reset_knob(2,1)&&music_performance(0,1)==ARP_UP);

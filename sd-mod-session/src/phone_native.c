@@ -2711,22 +2711,22 @@ static int queue_native(void *native,unsigned kind)
 #endif
 #ifdef MPC_CHORDS
     if(!naming&&kind==PHONE_BUTTON)chords_ui_button_input(FIELD(native,8,unsigned char),FIELD(native,9,unsigned char)!=0);
-    if(!naming&&!(e.pad&24u)&&
+    if(!naming&&(chords_scope()==1||!(e.pad&24u))&&
        ((kind==PHONE_CONTROLLER&&chords_ui_owns(FIELD(native,8,unsigned char)))||
         (kind==PHONE_BUTTON&&chords_ui_button_owns(FIELD(native,8,unsigned char)))))e.pad=32u;
 #endif
 #ifdef MPC_COMPRESSOR
-    if(!naming&&compressor_ui_owns(kind,FIELD(native,8,unsigned char))){e.pad=64u;e.workflow_ticket=compressor_ui_ticket();}
+    if(!naming&&e.pad!=32u&&compressor_ui_owns(kind,FIELD(native,8,unsigned char))){e.pad=64u;e.workflow_ticket=compressor_ui_ticket();}
 #endif
 #ifdef MPC_REAR_ROUTING
-    if(!naming&&rear_ui_owns(kind,FIELD(native,8,unsigned char))){
+    if(!naming&&e.pad!=32u&&rear_ui_owns(kind,FIELD(native,8,unsigned char))){
         e.pad=128u;
         if(kind==PHONE_CONTROLLER)e.down=music_ui_shift_active();
     }
 #endif
 #ifdef MPC_SONG_UI
     int song_shift=atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31]);
-    if(!naming&&song_ui_owns(kind,FIELD(native,8,unsigned char),song_shift,kind!=PHONE_BUTTON||FIELD(native,9,unsigned char)!=0)){
+    if(!naming&&e.pad!=32u&&song_ui_owns(kind,FIELD(native,8,unsigned char),song_shift,kind!=PHONE_BUTTON||FIELD(native,9,unsigned char)!=0)){
         e.pad=256u;
         e.down=song_shift;
         e.workflow_ticket=song_ui_ticket();
@@ -2766,6 +2766,10 @@ static void close_background_knob_fx(void *event,unsigned owned){
 static unsigned char controller_template[16];static _Atomic int controller_template_ready;
 static void controller(void *event)
 {
+#ifdef MPC_CHORDS
+    if(chords_active()&&chords_scope()==1&&chords_ui_owns(FIELD(event,8,unsigned char))&&!atomic_load(&naming_active)){queue_native(event,PHONE_CONTROLLER);return;}
+#endif
+
     if(FIELD(event,8,unsigned char)==0x13&&am_mpc_mix_volume)am_mpc_mix_volume(FIELD(event,9,unsigned char));
 #ifdef MPC_POWER_BUTTON
     if(power_control_question_active()){forward_controller(event);return;}
@@ -3105,6 +3109,18 @@ static void synth_keys_toggle_on_screen(void){
     (void)synth_keys_on_screen();am_synth_keys_set(!am_synth_keys_get());synth_keys_button_refresh();
 }
 extern void am_synth_pad(unsigned,int) __attribute__((weak));
+int workflow_synth_chords_available(void){
+#ifdef MPC_MIXER_LIVE
+ if(mixer_synth_open(NULL,NULL))return 1;
+#endif
+ return sample_synth_surface()&&sample_synth_input();
+}
+static int synth_repeat_surface(void){
+#ifdef MPC_MIXER_LIVE
+ if(mixer_synth_open(NULL,NULL))return 1;
+#endif
+ return synth_keys_on_screen();
+}
 static unsigned char button_template[16];static _Atomic int button_template_ready;
 static _Atomic unsigned synth_levels_pair;
 static void buttons(void *event)
@@ -3114,6 +3130,19 @@ static void buttons(void *event)
     static unsigned repeat_requested,repeat_pairs,repeat_dropped,sample_repeat_pair;
     unsigned nr_code=FIELD(event,8,unsigned char),nr_down=FIELD(event,9,unsigned char)!=0;
     if(music_ui_memory_gate(nr_code,nr_down))return;
+    if(nr_down&&(nr_code==6||nr_code==7))music_ui_repeat_host_cancel();
+#ifdef MPC_CHORDS
+    static unsigned char synth_chord_buttons[112];
+    if(nr_code<112){unsigned char*pair=&synth_chord_buttons[nr_code];int key=nr_code==0x4b||nr_code==0x0b||(nr_code>=0x0c&&nr_code<=0x0e)||nr_code==0x6f||nr_code==0x31;
+     if(*pair||(nr_down&&key&&chords_scope()==1&&chords_ui_button_owns(nr_code)&&!atomic_load(&naming_active))){
+      struct phone_event e={.kind=PHONE_BUTTON,.pad=32u};memcpy(e.native,event,16);
+      if(nr_down){if(!*pair){if(phone_events_push_pair(&e,1))*pair=1;else{*pair=2;queue_failed();}}}
+      else{if(*pair==1&&!phone_events_push_pair(&e,0))queue_failed();*pair=0;}return;
+     }
+    }
+    if(chords_scope()==1)chords_ui_button_input(nr_code,(int)nr_down);
+#endif
+
 #ifdef MPC_MULTI_INPUT_STAGE3
     static unsigned recorder_repeat_pair;
     if(am_sample_record_repeat_gate(&recorder_repeat_pair,nr_code,nr_down,
@@ -3121,14 +3150,15 @@ static void buttons(void *event)
        !atomic_load(&sample_performance_keys)&&!atomic_load(&naming_active))){
         // Keep the recorder on screen, but publish the same host Repeat gate
         // consumed by the Sample/synth arpeggiator and division toolbar.
-        repeat_requested=nr_down;music_ui_repeat_host_requested(nr_down);
+        music_ui_repeat_host_requested(nr_down);repeat_requested=(unsigned)music_ui_repeat_host_owned();
         struct phone_event e={.kind=PHONE_REPEAT_STATE,.down=nr_down};
         memcpy(e.native,event,16);if(!phone_events_push(&e))queue_failed();
         return;
     }
 #endif
     if(nr_code==0x0b)repeat_requested=nr_down;
-    if(nr_code==0x0b&&(sample_repeat_pair||(nr_down&&atomic_load(&sample_performance_keys)&&!atomic_load(&naming_active)
+    else repeat_requested=(unsigned)(music_ui_repeat_host_owned()||atomic_load(&native_buttons_down[0x0b]));
+    if(nr_code==0x0b&&(sample_repeat_pair||music_ui_repeat_host_owned()||(nr_down&&(atomic_load(&sample_performance_keys)||synth_repeat_surface())&&!atomic_load(&naming_active)
 #ifdef MPC_CHORDS
         &&!chords_active()
 #endif
@@ -3137,7 +3167,7 @@ static void buttons(void *event)
         if(nr_down){
             if(!sample_repeat_pair){if(phone_events_push_pair(&e,1))sample_repeat_pair=1;else{sample_repeat_pair=2;queue_failed();}}
         }else{if(sample_repeat_pair==1&&!phone_events_push_pair(&e,0))queue_failed();sample_repeat_pair=0;}
-        music_ui_repeat_host_requested(nr_down);note_native_button_requested(0x0b,nr_down);
+        music_ui_repeat_host_requested(nr_down);repeat_requested=(unsigned)music_ui_repeat_host_owned();note_native_button_requested(0x0b,repeat_requested);
         return; /* Keep native Note Repeat out of our Sample note/voice owner. */
     }
     int nr_column=am_repeat_button_column(nr_code);
@@ -3150,7 +3180,11 @@ static void buttons(void *event)
             }
             return;
         }
-        if(nr_down&&repeat_requested&&!atomic_load(&naming_active)){
+        if(nr_down&&repeat_requested&&!atomic_load(&naming_active)
+#ifdef MPC_CHORDS
+           &&!chords_active()
+#endif
+          ){
             struct phone_event e={.kind=PHONE_REPEAT_BUTTON,.down=atomic_load(&native_shift_requested)};memcpy(e.native,event,16);
             if(phone_events_push_pair(&e,1))repeat_pairs|=bit;else{repeat_dropped|=bit;queue_failed();}
             return;
@@ -3430,6 +3464,17 @@ static void pad_event(void *event)
         return;
     }
 #endif
+#ifdef MPC_CHORDS
+    {static unsigned char pairs[16];unsigned char*pair=&pairs[pad];
+     if(*pair||(down&&chords_active()&&chords_scope()==1&&!atomic_load(&naming_active))){
+      struct phone_event e={.kind=PHONE_SYNTH_CHORD_PAD,.pad=pad,.down=down!=0,.up=(FIELD(msg,2,unsigned char)&127u)?(FIELD(msg,2,unsigned char)&127u):100u,.generation=chords_session()};
+      memcpy(e.native,event,16);
+      if(down){if(!*pair){if(phone_events_push_pair(&e,1))*pair=1;else{*pair=2;queue_failed();}}}
+      else if(up){if(*pair==1&&!phone_events_push_pair(&e,0))queue_failed();*pair=0;}
+      return;
+     }
+    }
+#endif
 #ifdef MPC_MIXER_LIVE
     if (mixer_pad_pairs[pad] && mixer_queue_pad(event,pad,down,up)) return;
     if(down&&pad==11&&atomic_load(&native_shift_requested)&&(atomic_load(&mixer_route)&MIXER_OPEN)&&mixer_queue_pad(event,pad,down,up))return;
@@ -3696,6 +3741,9 @@ static unsigned process_events(void)
     while (budget-- && phone_events_pop(&e)) {
         ++processed;
         if((e.kind==PHONE_BUTTON||e.kind==PHONE_MIXER_BUTTON)&&music_ui_memory_gate(FIELD(e.native,8,unsigned char),FIELD(e.native,9,unsigned char)!=0))continue;
+#ifdef MPC_CHORDS
+        if(e.kind==PHONE_SYNTH_CHORD_PAD){workflow_synth_chords_pad(e.pad,e.down,e.up,e.generation);note_native_repaint_sample();continue;}
+#endif
         if(e.kind==PHONE_REPEAT_STATE){note_native_repaint_sample();continue;}
         if(e.kind==PHONE_REPEAT_BUTTON){repeat_buttons_ui_at(e.native,1,e.down);continue;}
         if((e.kind==PHONE_BUTTON||e.kind==PHONE_MIXER_BUTTON)&&repeat_buttons_ui(e.native))continue;
@@ -4394,9 +4442,9 @@ static void send_step_lights(void)
     {uint64_t since=atomic_load(&seq_resample_dialog_since);if(since&&(now_ms()-since>45000||atomic_load(&native_buttons_down[0x0c])||!music_ui_sequence_visible())){atomic_store(&seq_resample_dialog_since,0);since=0;}
      if(!native_workflow&&since)native_workflow=5;}
     /* Stock Sample Record target screen: all 16 pads yellow (333300), the chosen pad pulses green. */
-    if(!native_workflow&&RESAMPLE_DIALOG_IDLE&&!step_native_active()&&!(music_ui_sequence_visible_weak&&music_ui_sequence_visible_weak())){unsigned yellow=0;for(unsigned i=0;i<16;++i)if(((unsigned)atomic_load(&original_lights[i])&0xffffffu)==0x333300u)++yellow;
+    if(!compressor_pads&&!native_workflow&&RESAMPLE_DIALOG_IDLE&&!step_native_active()&&!(music_ui_sequence_visible_weak&&music_ui_sequence_visible_weak())){unsigned yellow=0;for(unsigned i=0;i<16;++i)if(((unsigned)atomic_load(&original_lights[i])&0xffffffu)==0x333300u)++yellow;
         if(yellow>=15){native_workflow=6;if(workflow_want_occupancy_w)workflow_want_occupancy_w();}}
-    if(!native_workflow&&!note_native_sample_visible()&&RESAMPLE_DIALOG_IDLE&&!step_native_active()&&!(music_ui_sequence_visible_weak&&music_ui_sequence_visible_weak())){
+    if(!compressor_pads&&!native_workflow&&!note_native_sample_visible()&&RESAMPLE_DIALOG_IDLE&&!step_native_active()&&!(music_ui_sequence_visible_weak&&music_ui_sequence_visible_weak())){
         unsigned occ=0,chosen=0,bad=0;
         for(unsigned i=0;i<16;++i){unsigned c=(unsigned)atomic_load(&original_lights[i])&0xffffffu;
             unsigned r=(c>>16)&255,g=(c>>8)&255,b=c&255;

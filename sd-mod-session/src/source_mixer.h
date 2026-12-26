@@ -14,6 +14,8 @@ void source_mixer_update_destroy(struct source_mixer_update*);
 void source_mixer_update_flush(struct source_mixer_update*);
 int source_mixer_ready_audio(const struct source_mixer*);
 enum mixer_bus_result source_mixer_publish(struct source_mixer*,struct source_mixer_update*);
+void source_mixer_shared_begin(struct source_mixer*,unsigned frames);
+int source_mixer_shared_add(struct source_mixer*,const float*,const float*,unsigned frames);
 int source_mixer_render(struct source_mixer*,struct mixer_buses*destination,unsigned frames,int live);
 void source_mixer_collect(struct source_mixer*);
 uint64_t source_mixer_applied_revision(const struct source_mixer*);

@@ -16,7 +16,7 @@ struct source_mixer_update {
 };
 struct source_mixer {
  struct mixer_buses*fx;
- unsigned capacity,split,position,total,rate;
+ unsigned capacity,split,position,total,rate,shared_frames,shared_added;
  float gain[MIXER_SOURCES][2],previous[MIXER_SOURCES][2];
  float capture_gain[MIXER_SOURCES][2],previous_capture[MIXER_SOURCES][2];
  float external_gate;
@@ -49,7 +49,7 @@ struct source_mixer*source_mixer_prepare(const struct mixer_project*p,double rat
  struct source_mixer*s=calloc(1,sizeof(*s));if(!s){if(error)*error=MIXER_BUS_RESOURCE;return NULL;}
  atomic_init(&s->pending,NULL);atomic_init(&s->retired,NULL);atomic_init(&s->applied,0);
  s->capacity=capacity;s->rate=(unsigned)rate;s->external_gate=1;s->total=(unsigned)(rate*.005);if(!s->total)s->total=1;
- s->scratch=calloc((size_t)capacity*4,sizeof(float));if(!s->scratch){if(error)*error=MIXER_BUS_RESOURCE;source_mixer_destroy(s);return NULL;}
+ s->scratch=calloc((size_t)capacity*6,sizeof(float));if(!s->scratch){if(error)*error=MIXER_BUS_RESOURCE;source_mixer_destroy(s);return NULL;}
  struct mixer_project rack;rack_project(p,&rack);s->fx=mixer_buses_prepare(&rack,0,rate,capacity,backend,error);
  if(!s->fx){source_mixer_destroy(s);return NULL;}
  struct source_mixer_update initial={0};configuration(p,&initial);s->split=initial.split;
@@ -79,6 +79,13 @@ static int adopt(struct source_mixer*s){
  if(result==MIXER_BUS_OK){u->fx=NULL;memcpy(s->previous,s->gain,sizeof s->gain);memcpy(s->gain,u->gain,sizeof s->gain);memcpy(s->previous_capture,s->capture_gain,sizeof s->capture_gain);memcpy(s->capture_gain,u->capture_gain,sizeof s->capture_gain);memcpy(s->old_output,s->output,sizeof s->output);memcpy(s->output,u->output,sizeof s->output);s->split=u->split;s->position=0;s->target=u->revision;}
  atomic_store_explicit(&s->retired,u,memory_order_release);return result==MIXER_BUS_OK;
 }
+void source_mixer_shared_begin(struct source_mixer*s,unsigned frames){if(!s)return;s->shared_added=0;s->shared_frames=frames<=s->capacity?frames:0;if(s->shared_frames)memset(s->scratch+4*s->capacity,0,2*s->capacity*sizeof(float));}
+int source_mixer_shared_add(struct source_mixer*s,const float*l,const float*r,unsigned frames){
+ if(!s||!l||!r||!frames||frames!=s->shared_frames)return 0;
+ float*a=s->scratch+4*s->capacity,*b=a+s->capacity;
+ for(unsigned n=0;n<frames;++n)if(!isfinite(l[n])||!isfinite(r[n])||!isfinite(a[n]+l[n])||!isfinite(b[n]+r[n]))return 0;
+ for(unsigned n=0;n<frames;++n){a[n]+=l[n];b[n]+=r[n];}s->shared_added=1;return 1;
+}
 int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,unsigned frames,int live){
  if(!s||!destination||!frames||frames>s->capacity||!adopt(s)||mixer_buses_begin(s->fx,frames)!=MIXER_BUS_OK)return 0;
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -87,6 +94,7 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
 #endif
  for(unsigned i=0;i<MIXER_SOURCES;++i){const float*l=NULL,*r=NULL;int active=i==SOURCE_SYNTH||(s->split?i>=SOURCE_REAR_L:i==SOURCE_REAR_STEREO)||(s->position<s->total&&(s->previous[i][0]!=0||s->previous[i][1]!=0));
   if(live&&active&&source_monitor_input(i,frames,&l,&r)&&mixer_buses_accumulate(s->fx,i,l,r,2,0)!=MIXER_BUS_OK)return 0;
+  if(i==SOURCE_SYNTH&&s->shared_added&&s->shared_frames==frames&&mixer_buses_accumulate(s->fx,i,s->scratch+4*s->capacity,s->scratch+5*s->capacity,2,0)!=MIXER_BUS_OK)return 0;
  }
  if(mixer_buses_finish(s->fx,NULL,0)!=MIXER_BUS_OK)return 0;
  float external_target=live?(float)source_monitor_external_audible():s->external_gate,external_before=s->external_gate;
@@ -98,7 +106,7 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
   if(recording){
    const float*l=NULL,*r=NULL;source_monitor_input(i,frames,&l,&r);
    for(unsigned ch=0;ch<2;++ch)for(unsigned n=0;n<frames;++n){float wet=fminf(1.f,(float)(s->position+n+1)/s->total),gain=s->previous_capture[i][ch]+wet*(s->capture_gain[i][ch]-s->previous_capture[i][ch]);
-    current[ch][n]=(ch?(r?r[n]:0):(l?l[n]:0))*gain;old[ch][n]=v.channel[ch][n]*gain;
+    current[ch][n]=((ch?(r?r[n]:0):(l?l[n]:0))+(i==SOURCE_SYNTH&&s->shared_added?s->scratch[(4+ch)*s->capacity+n]:0))*gain;old[ch][n]=v.channel[ch][n]*gain;
    }
    sample_record_audio_source(i,SAMPLE_RECORD_DRY,current[0],current[1],1,1);
    sample_record_audio_source(i,SAMPLE_RECORD_SOURCE_FX,old[0],old[1],1,1);
@@ -126,8 +134,8 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
     if(i!=SOURCE_SYNTH){current[ch][n]*=external;if(moved)old[ch][n]*=external;}
    }
   }
-  if(live&&mixer_buses_accumulate_destination(destination,s->output[i],current[0],current[1])!=MIXER_BUS_OK)return 0;
-  if(live&&moved&&mixer_buses_accumulate_destination(destination,s->old_output[i],old[0],old[1])!=MIXER_BUS_OK)return 0;
+  if((live||(i==SOURCE_SYNTH&&s->shared_added))&&mixer_buses_accumulate_destination(destination,s->output[i],current[0],current[1])!=MIXER_BUS_OK)return 0;
+  if((live||(i==SOURCE_SYNTH&&s->shared_added))&&moved&&mixer_buses_accumulate_destination(destination,s->old_output[i],old[0],old[1])!=MIXER_BUS_OK)return 0;
  }
  s->external_gate=external_before+(external_target-external_before)*fminf(1.f,(float)frames/s->total);
  if(s->position<s->total){s->position+=frames;if(s->position>s->total)s->position=s->total;}

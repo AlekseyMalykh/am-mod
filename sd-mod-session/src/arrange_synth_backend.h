@@ -35,6 +35,9 @@ public:
  static constexpr unsigned voice_capacity=256,command_capacity=512;
  using Validate=bool(*)(void*,std::uint64_t,const ArrangeSynthBinding&);
  bool configure(std::uint64_t,const ArrangeSynthBinding*,unsigned,Validate,void*,am_midi_choice_get=nullptr) noexcept;
+ using Resolve=bool(*)(void*,std::uint64_t,std::uint64_t,ArrangeSynthBinding&);
+ void resolver(Resolve f,void*p)noexcept{resolve_=f;resolve_context_=p;}
+ bool bound(unsigned slot)const noexcept{for(unsigned i=0;i<count_;++i)if(bindings_[i].slot==slot)return true;return false;}
  bool supports(const IndependentEventPlan&,bool mixed=false)const noexcept;
  // Existing Synth DSP runs at 44100 Hz; reject a mismatched source clock.
  bool begin(std::uint64_t,unsigned frames,unsigned rate=44100) noexcept;
@@ -60,6 +63,7 @@ private:
  std::array<ArrangeSynthBinding,8> bindings_{};
  std::array<Voice,voice_capacity> voices_{};
  std::array<Command,command_capacity> commands_{};
+ Resolve resolve_=nullptr;void*resolve_context_=nullptr;
  Validate validate_=nullptr;
  void*context_=nullptr;
  am_midi_choice_get get_=nullptr;

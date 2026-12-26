@@ -100,7 +100,7 @@ static unsigned owned_buttons[112];
 static unsigned log_count;
 static _Atomic unsigned repeat_held,repeat_visible,dead_repeat;
 static _Atomic unsigned sample_before_repeat;
-static _Atomic unsigned repeat_host,repeat_explicit;
+static _Atomic unsigned repeat_explicit;
 static unsigned repeat_button_owned;
 static void *repeat_root;
 static _Atomic unsigned seq_active,global_shift;
@@ -181,8 +181,7 @@ void music_ui_init(uintptr_t b) { base=b;
 void music_ui_requested(unsigned code,unsigned down)
 { if(code==0x0b)atomic_store(&repeat_held,!!down);if(code==0x31)atomic_store(&global_shift,!!down); }
 int music_ui_repeat_held(void){return atomic_load(&repeat_held)!=0;}
-void music_ui_repeat_host_requested(unsigned down){atomic_store(&repeat_host,down!=0);music_ui_requested(0x0b,down);}
-int music_ui_repeat_host_owned(void){return atomic_load(&repeat_host)!=0;}
+#include "repeat_latch.inc"
 int music_ui_repeat_active(void){return atomic_load(&repeat_held)!=0||atomic_load(&repeat_visible)!=0;}
 int music_ui_sequence_visible(void){return atomic_load(&seq_active);}
 int music_ui_active(void) { return atomic_load(&active) || atomic_load(&held_count) || atomic_load(&seq_active)
@@ -797,7 +796,13 @@ void music_ui_transport_tick(void){
 static void transport_paint(void*p,void*g){
  transport_paint_inner(p,g);
  if(FIELD(p,0,uintptr_t)==base+0x6e17160&&FIELD(p,0x28,int)==320&&FIELD(p,0x2c,int)==240){
-  developer_status_paint(g);if(song_ui_freeze_paint)song_ui_freeze_paint(g);memory_guard_paint(g);
+  developer_status_paint(g);
+#ifdef MPC_CHORDS
+  if(chords_scope()==1&&chords_active())chords_ui_paint(p,g);
+#endif
+  if(music_ui_repeat_host_owned())music_ui_repeat_toolbar_paint(g);
+  if(song_ui_freeze_paint)song_ui_freeze_paint(g);
+  memory_guard_paint(g);
  }
 }
 static int clip_map_has_events(void *header,unsigned *budget){

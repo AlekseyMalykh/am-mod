@@ -12,6 +12,7 @@ struct InstrumentMix {unsigned output=0;int level=0,pan=0;InstrumentMix()=defaul
 struct SynthInstrument {
     Id id=0;std::string name;TrackInstrument sound;InstrumentMix mix;
     unsigned mute=0,solo=0,fx_bypass=0;fx_chain_config fx{};
+    bool follow_input=false; /* One current Mixer Synth for newly recorded MIDI. */
 };
 struct BlockInstrument {
     Id synth=0; /* Instrument identity, never a row ID or DSP slot. */

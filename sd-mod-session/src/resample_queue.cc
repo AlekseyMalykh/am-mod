@@ -1,16 +1,35 @@
 #include "resample_queue.h"
 #include <mutex>
 #include <new>
+#include <atomic>
 #define F(p,o,T) (*reinterpret_cast<T*>(reinterpret_cast<char*>(p)+(o)))
 struct resample_queue {
     uintptr_t base;void *context,*user;int(*tick)(void*);
-    std::mutex mutex;uint64_t generation=0;bool pending=false,failed=false,stopping=false;
+    std::mutex mutex;uint64_t generation=0;std::atomic<bool>pending{false},failed{false};std::atomic<unsigned>actions{0};bool stopping=false;
 };
 struct QueueAction {uintptr_t invoke,manage;void *reference,*job;uintptr_t reserved;};
+struct QueueJob {resample_queue*q;void*reference;uintptr_t base;std::atomic<unsigned>refs{1};std::atomic<bool>ran{false};};
+static int manage_job(int mode,void*source,void*destination)noexcept{
+ if(mode!=0&&mode!=1)return mode==2?1:0;
+ auto*job=F(source,8,QueueJob*);
+ if(mode==0)job->refs.fetch_add(1,std::memory_order_relaxed);
+ int result=reinterpret_cast<int(*)(int,void*,void*)>(job->base+0x1517b30)(mode,source,destination);
+ if(mode==1&&job->refs.fetch_sub(1,std::memory_order_acq_rel)==1){
+  auto*q=job->q;
+  if(!job->ran.load(std::memory_order_acquire)){
+   __atomic_fetch_sub(reinterpret_cast<unsigned*>(static_cast<char*>(job->reference)+8),1,__ATOMIC_RELEASE);
+   q->failed.store(true,std::memory_order_release);q->pending.store(false,std::memory_order_release);
+  }
+  q->actions.fetch_sub(1,std::memory_order_release); // Last access to q.
+  delete job;
+ }
+ return result;
+}
+
 static_assert(sizeof(QueueAction)==40,"Pinned native Copy closure");
 static bool post(resample_queue*);
 static void run(void*payload)noexcept{
-    void*reference=F(payload,0,void*);auto*q=F(payload,8,resample_queue*);
+    void*reference=F(payload,0,void*);auto*job=F(payload,8,QueueJob*);auto*q=job->q;job->ran.store(true,std::memory_order_release);
     uint64_t generation;bool stopping;
     {std::lock_guard<std::mutex> lock(q->mutex);generation=q->generation;stopping=q->stopping;}
     int more=0;try{if(!stopping)more=q->tick(q->user);}catch(...){more=-1;}
@@ -43,7 +62,9 @@ static bool post(resample_queue*q){
        (__atomic_load_n(reinterpret_cast<uintptr_t*>(static_cast<char*>(slots)+write*0xc0+0xb0),__ATOMIC_ACQUIRE)&3)){
         reinterpret_cast<void(*)(void*)>(q->base+0xf40e90)(mutex);return false;
     }
-    QueueAction action{reinterpret_cast<uintptr_t>(run),q->base+0x1517b30,reference,q,0};
+    auto*job=new(std::nothrow)QueueJob;if(!job){reinterpret_cast<void(*)(void*)>(q->base+0xf40e90)(mutex);return false;}
+    job->q=q;job->reference=reference;job->base=q->base;q->actions.fetch_add(1,std::memory_order_relaxed);
+    QueueAction action{reinterpret_cast<uintptr_t>(run),reinterpret_cast<uintptr_t>(manage_job),reference,job,0};
     __atomic_fetch_add(reinterpret_cast<unsigned*>(static_cast<char*>(reference)+8),1,__ATOMIC_ACQUIRE);
     int accepted=0;
     try{
@@ -51,8 +72,10 @@ static bool post(resample_queue*q){
         (static_cast<char*>(owner)+0x1d8,&action,reinterpret_cast<uintptr_t>(reference)&~uintptr_t(3))&255;
     }catch(...){accepted=0;}
     reinterpret_cast<void(*)(void*)>(q->base+0xf40e90)(mutex);
-    reinterpret_cast<int(*)(int,void*,void*)>(action.manage)(1,&action.reference,nullptr);
-    if(!accepted)__atomic_fetch_sub(reinterpret_cast<unsigned*>(static_cast<char*>(reference)+8),1,__ATOMIC_RELEASE);
+    /* Native post swaps the source header to its empty functor after copying.
+     * Release our explicit local reference independently of that header. */
+    manage_job(1,&action.reference,nullptr);
+
     return accepted;
 }
 extern "C" resample_queue *resample_queue_create(uintptr_t base,void*context,int(*tick)(void*),void*user){
@@ -72,10 +95,10 @@ extern "C" void resample_queue_stop(resample_queue*q){
 }
 extern "C" int resample_queue_status(resample_queue*q){
     if(!q)return -1;
-    std::lock_guard<std::mutex> lock(q->mutex);return q->pending?1:q->stopping?-2:q->failed?-1:0;
+    std::lock_guard<std::mutex> lock(q->mutex);return q->actions.load(std::memory_order_acquire)||q->pending.load(std::memory_order_acquire)?1:q->stopping?-2:q->failed?-1:0;
 }
 extern "C" int resample_queue_destroy(resample_queue*q){
     if(!q)return 1;
-    {std::lock_guard<std::mutex> lock(q->mutex);if(q->pending)return 0;}
+    {std::lock_guard<std::mutex> lock(q->mutex);if(q->pending||q->actions.load(std::memory_order_acquire))return 0;}
     delete q;return 1;
 }

@@ -163,6 +163,7 @@ static int external_parameter_set(struct fx_stage*stage,unsigned index,float val
 }
 extern unsigned workflow_synth_live_slot(void) __attribute__((weak));
 extern uint64_t am_synth_track_slot_id(unsigned) __attribute__((weak));
+extern int am_synth_track_follows_input(uint64_t) __attribute__((weak));
 static unsigned external_synth_slot(void){unsigned s=workflow_synth_live_slot?workflow_synth_live_slot():0;return s<9?s:0;}
 static uint64_t external_synth_id(unsigned slot){return slot?(am_synth_track_slot_id?am_synth_track_slot_id(slot):0):0;}
 static uint64_t external_synth_ref(const struct mixer_control*c){
@@ -1892,9 +1893,9 @@ int mixer_control_exit_requested(struct mixer_control*c)
 void mixer_control_tick(struct mixer_control*c)
 {
     if(!c||c->submitted)return;
-    if(am_external_instrument_select)for(unsigned slot=0;slot<9;++slot){uint64_t id=external_synth_id(slot),ref=0;
-        if(!slot||id)for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==id){ref=c->desired.external_instrument[i].state;break;}
-        if(ref&&am_external_stage_feedback){struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=ref;
+    if(am_external_instrument_select)for(unsigned slot=0;slot<9;++slot){uint64_t id=external_synth_id(slot),ref=0;uint64_t selected_id=slot&&am_synth_track_follows_input&&am_synth_track_follows_input(id)?0:id;
+        if(!slot||id)for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==selected_id){ref=c->desired.external_instrument[i].state;break;}
+        if(ref&&selected_id==id&&am_external_stage_feedback){struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=ref;
             if(am_external_stage_feedback(&stage)){for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==id)c->desired.external_instrument[i].state=stage.external_state;ref=stage.external_state;changed(c);}}
         if(!am_external_instrument_select(slot,id,ref))c->message="Instrument preparation failed";
     }

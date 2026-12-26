@@ -63,7 +63,8 @@ struct Runtime {
  unsigned count=0;
  std::uint64_t epoch=0;
  am_arrange_tempo_segment segments[128]{};
- am_arrange_timeline_plan timeline{};
+ am_arrange_timeline_plan timeline{},control_timeline{};
+ am_arrange_tempo_segment control_segments[128]{};
  std::atomic<unsigned> state{0}; // 0 idle, 1 requested, 2 playing, 3 draining, 4 preparing (UI only)
  bool configured=false,render_ready=false,failed=false;
  pthread_t owner{};
@@ -89,6 +90,7 @@ void count_click(void*user,unsigned offset,unsigned accent){
  void*m=nullptr;std::memcpy(&m,(char*)c.block->engine+0x748,sizeof m);if(!m)return;
  am_arrange_metronome_count_click(image,m,offset,accent,c.per_bar);
 }
+bool resolve_binding(void*,std::uint64_t epoch,std::uint64_t id,ArrangeSynthBinding&b){am_track_synth_route route{};if(!am_synth_track_identity(epoch,id,&route))return false;b.id=id;b.revision=route.serial;b.slot=route.slot;b.transpose=0;return true;}
 bool validate(void*,std::uint64_t epoch,const ArrangeSynthBinding&b){
  am_track_synth_route r{};
  return am_synth_track_identity(epoch,b.id,&r)&&r.serial==b.revision&&r.slot==b.slot;
@@ -168,6 +170,7 @@ static int playback_start(int64_t from,int64_t to,int64_t at,unsigned loop,doubl
   r->count=n;r->epoch=p->timeline().epoch;r->timeline=p->timeline();
   std::copy(p->timeline().tempo.segments,p->timeline().tempo.segments+p->timeline().tempo.count,r->segments);
   r->timeline.tempo.segments=r->segments;
+  r->control_timeline=r->timeline;std::copy(r->segments,r->segments+r->timeline.tempo.count,r->control_segments);r->control_timeline.tempo.segments=r->control_segments;
   r->wait_capture=capture;r->audition=preview!=nullptr;
   if(!am_arrange_prepared_seconds(&r->timeline.tempo,r->timeline.from,&r->capture_begin)||!am_arrange_prepared_seconds(&r->timeline.tempo,r->timeline.to,&r->capture_end))return -1;
   am_arrange_tempo_point tempo[128];unsigned count=0;
@@ -207,17 +210,23 @@ extern "C" int am_arrange_playback_refresh(void){
   auto*r=runtime.load(std::memory_order_acquire);if(!r||r->state.load()!=2||r->stopping.load())return -3;
   PlaybackSessionSnapshot snap;if(!r->session.read(snap)||snap.receipt!=r->content_receipt)return -3;
   std::unique_ptr<ArrangePlaybackPlan> next;
-  long double bpm=0;if(!am_arrange_prepared_bpm(&r->timeline.tempo,r->timeline.from,&bpm)||
-   !prepare_current_arrange_playback(r->timeline.from,r->timeline.to,r->start_at,44100,r->timeline.looping,(double)bpm,next))return -1;
-  if(next->timeline().from!=r->timeline.from||next->timeline().to!=r->timeline.to)return -1;
+  long double bpm=0;if(!am_arrange_prepared_bpm(&r->control_timeline.tempo,r->control_timeline.from,&bpm)||
+   !prepare_current_arrange_playback(r->control_timeline.from,r->control_timeline.to,r->start_at,44100,r->control_timeline.looping,(double)bpm,next))return -1;
+  if(next->timeline().from!=r->control_timeline.from||next->timeline().to!=r->control_timeline.to)return -1;
   for(const auto&t:next->events().targets)if(!t.synth_track&&(!r->uses_pads||t.program_key!=r->pad_key))return -1;
+  ArrangeSynthBinding candidate[8]{};unsigned bindings=0;
+  for(const auto&t:next->events().targets)if(t.synth_track){unsigned n=0;for(;n<bindings&&candidate[n].id!=t.synth_track;++n){}if(n==bindings){if(bindings==8||!resolve_binding(nullptr,r->epoch,t.synth_track,candidate[bindings]))return -1;++bindings;}}
   ArrangeSynthBackend preflight;
-  if(!preflight.configure(r->epoch,r->bindings,r->count,validate,nullptr,image?reinterpret_cast<am_midi_choice_get>(image+0x27e4230):nullptr)||!preflight.supports(next->events(),true))return -1;
+  if(!preflight.configure(r->epoch,candidate,bindings,validate,nullptr,image?reinterpret_cast<am_midi_choice_get>(image+0x27e4230):nullptr)||!preflight.supports(next->events(),true))return -1;
   arrange_audio_window windows[ARRANGE_AUDIO_WINDOWS]{};uint64_t receipt=0;
   int count=pt_arr_audio_windows_all(0,0,windows,ARRANGE_AUDIO_WINDOWS,&receipt);
   if(count!=(int)r->wav_count||receipt!=next->receipt()||std::memcmp(windows,r->windows,r->wav_count*sizeof windows[0]))return -1;
   auto revision=next->receipt();if(pt_serial()!=revision||pt_epoch()!=r->epoch)return -3;
+  am_arrange_tempo_segment segments[128];auto timeline=next->timeline();std::copy(timeline.tempo.segments,timeline.tempo.segments+timeline.tempo.count,segments);
+  am_arrange_tempo_point points[128];unsigned points_count=0;if(!pt_arr_tempo_points(points,128,&points_count))return -1;
   if(!r->session.replace(next))return -3;
+  r->control_timeline=timeline;std::copy(segments,segments+timeline.tempo.count,r->control_segments);r->control_timeline.tempo.segments=r->control_segments;
+  if(points_count&&!am_arrange_tempo_publish(points,points_count,0))return -1;
   r->content_receipt=revision;return 1;
  }catch(...){return -1;}
 }
@@ -314,8 +323,14 @@ extern "C" void am_arrange_music_owner_before(const am_arrange_music_block*b){
   auto get=image?reinterpret_cast<am_midi_choice_get>(image+0x27e4230):nullptr;
   r->configured=r->synth.configure(r->epoch,r->bindings,r->count,validate,nullptr,get)&&r->pads.configure(r->epoch,r->pad_key,get);
   if(r->uses_pads)r->preview_ready=am_arrange_timeline_start(&r->preview,&r->timeline,r->start_at);
+  r->synth.resolver(resolve_binding,nullptr);
   r->pad_processed=true;
   if(!r->configured||(r->uses_pads&&!r->preview_ready))r->failed=true;
+ }
+ if(r->configured&&r->session.prepare_tempo(r->epoch,44100,b->frames)){
+  const auto*timeline=r->session.audio_timeline();
+  if(!timeline||(r->preview_ready&&!am_arrange_timeline_retime(&r->preview,timeline)))r->failed=true;
+  else{r->timeline=*timeline;std::copy(timeline->tempo.segments,timeline->tempo.segments+timeline->tempo.count,r->segments);r->timeline.tempo.segments=r->segments;am_arrange_prepared_seconds(&r->timeline.tempo,r->timeline.from,&r->capture_begin);am_arrange_prepared_seconds(&r->timeline.tempo,r->timeline.to,&r->capture_end);}
  }
  if((r->wav_count&&!r->audio_consumed)||((r->uses_pads||r->wav_count)&&am_synth_archive_loading&&am_synth_archive_loading())||(r->has_expected&&r->expected!=b->frame)||b->rate!=44100||pt_epoch()!=r->epoch||!r->synth.healthy()||!r->pads.healthy()||(r->uses_pads&&!r->pad_processed))r->failed=true;
  r->audio_ready=false;r->audio_consumed=false;
@@ -359,8 +374,7 @@ extern "C" void am_arrange_playback_program(std::uintptr_t base,void*program,uns
 extern "C" int am_arrange_synth_render(unsigned slot,float*l,float*right,unsigned frames){
  auto*r=audio_runtime;
  if(!r||!r->configured)return 0;
- bool bound=false;for(unsigned i=0;i<r->count;++i)bound|=r->bindings[i].slot==slot;
- if(!bound)return 0;
+ if(!r->synth.bound(slot))return 0;
  am_synth_instance_arrange_gate(slot,[](void*p,uint64_t clip)->int{return combined_audible(p,clip);},r);
  if(!r->render_ready||!r->synth.render(slot,l,right,frames)){
   std::memset(l,0,frames*sizeof(float));std::memset(right,0,frames*sizeof(float));r->failed=true;

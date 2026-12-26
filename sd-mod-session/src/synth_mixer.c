@@ -100,8 +100,10 @@ static int process(struct render*r,struct entry*a,struct entry*b,const float*l,c
   if(!r->emit(r->user,b->output,out_l,out_r,n))return 0;}
  return 1;
 }
+extern int am_shared_synth_audio(uint64_t,const float*,const float*,unsigned) __attribute__((weak));
 static int input(void*user,uint64_t epoch,uint64_t id,const float*l,const float*right,unsigned frames){
  struct render*r=user;if(epoch!=r->epoch||frames!=r->frames)return 1;
+ if(am_shared_synth_audio){int shared=am_shared_synth_audio(id,l,right,frames);if(shared)return shared>0;}
  struct bank*a=r->s->active,*b=r->s->old;struct entry*x=a&&a->epoch==epoch?find(a,id):NULL,*y=b&&b->epoch==epoch?find(b,id):NULL;
  /* A newly published voice can arrive while a previous bank is fading.
   * Its prepared processor is safe to use now; do not discard its first buffer

@@ -34,9 +34,10 @@ std::uint64_t ArrangePlaybackSession::replace(std::unique_ptr<ArrangePlaybackPla
  for(auto&s:slots_){auto state=s.state.load(std::memory_order_acquire);if(state==Active)old=&s;else if(state==Free&&!next)next=&s;}
  if(!old||!next)return 0;
  const auto&a=old->plan->timeline();const auto&b=p->timeline();
- if(a.epoch!=b.epoch||a.rate!=b.rate||a.from!=b.from||a.looping!=b.looping||a.tempo.count!=b.tempo.count)return 0;
- for(unsigned i=0;i<a.tempo.count;++i){const auto&x=a.tempo.segments[i];const auto&y=b.tempo.segments[i];
-  if(x.tick!=y.tick||x.seconds!=y.seconds||x.bpm!=y.bpm||x.slope!=y.slope)return 0;
+ if(a.epoch!=b.epoch||a.rate!=b.rate||a.from!=b.from||a.looping!=b.looping)return 0;
+ bool tempo_changed=a.tempo.count!=b.tempo.count;
+ for(unsigned i=0;!tempo_changed&&i<a.tempo.count;++i){const auto&x=a.tempo.segments[i];const auto&y=b.tempo.segments[i];
+  if(x.tick!=y.tick||x.seconds!=y.seconds||x.bpm!=y.bpm||x.slope!=y.slope)tempo_changed=true;
  }
  try{
   next->voices.resize(old->voices.size());next->pending.resize(old->pending.size());next->sampler.resize(old->sampler.size());
@@ -58,9 +59,17 @@ std::uint64_t ArrangePlaybackSession::replace(std::unique_ptr<ArrangePlaybackPla
     }
    }
   }
+  if(tempo_changed){if(a.to!=b.to||before.events.size()!=after.events.size())return 0;for(auto i:next->mapping)if(i==SIZE_MAX)return 0;}
+  next->tempo_only=tempo_changed;
   next->previous_receipt=old->plan->receipt();next->ticket=++submitted_;next->replacement=true;next->plan=std::move(p);
   next->state.store(Queued,std::memory_order_release);queued_.store(next,std::memory_order_release);return next->ticket;
  }catch(...){return 0;}
+}
+bool ArrangePlaybackSession::prepare_tempo(std::uint64_t epoch,unsigned rate,unsigned frames) noexcept {
+ Slot*next=queued_.load(std::memory_order_acquire);if(!next||!next->replacement||!next->tempo_only||!active_||!frames||frames>8192||epoch!=executor_.epoch||rate!=executor_.rate||music_.fault||stop_request_.load(std::memory_order_acquire)>music_.stopped||active_->plan->receipt()!=next->previous_receipt)return false;
+ ArrangeExecutorStorage storage;storage.voices=next->voices.data();storage.voice_capacity=next->voices.size();storage.pending=next->pending.data();storage.pending_capacity=next->pending.size();storage.sampler=next->sampler.data();storage.sampler_capacity=next->sampler.size();
+ if(!arrange_executor_replace(executor_,next->plan->timeline(),next->plan->events(),storage,next->mapping.data(),next->mapping.size()))return false;
+ active_->state.store(Retired,std::memory_order_release);active_=next;active_->state.store(Active,std::memory_order_release);music_.ticket=next->ticket;music_.accepted=1;music_.receipt=next->plan->receipt();queued_.store(nullptr,std::memory_order_release);publish();return true;
 }
 std::uint64_t ArrangePlaybackSession::stop() noexcept {
  if(submitted_==UINT64_MAX)return 0;
@@ -122,6 +131,12 @@ bool ArrangePlaybackSession::process(std::uint64_t epoch,unsigned rate,unsigned 
   next=nullptr;
  }
  if(!active_&&stop>music_.stopped)music_.stopped=stop;
+ // Tempo changes are admitted before the Program preview, never halfway
+ // through a buffer whose Pads/WAV/metronome already used the old map.
+ if(next&&next->replacement&&next->tempo_only&&!cancel){
+  if(!active_||music_.fault){music_.ticket=next->ticket;music_.accepted=0;queued_.store(nullptr,std::memory_order_release);next->state.store(Retired,std::memory_order_release);}
+  next=nullptr;
+ }
  if(next&&next->replacement&&!cancel){
   bool valid=active_&&admitted&&epoch==executor_.epoch&&rate==executor_.rate&&frames&&frames<=8192&&
       !music_.fault&&stop<=music_.stopped&&active_->plan->receipt()==next->previous_receipt;

@@ -841,7 +841,7 @@ static int arrange_create_track(unsigned kind){
  if(arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase)){say("Finish recording before adding tracks");return 0;}
 #endif
  const char*names[]={"Pads MIDI","Synth","Audio"};char name[32];snprintf(name,sizeof name,"%s %u",names[kind],a.tracks+1);
- struct pt_track_instrument instrument={0};if(kind==1){instrument.synth=1;for(unsigned i=0;i<36;++i)instrument.parameters[i]=(unsigned char)(am_synth_instance_param_get?am_synth_instance_param_get(0,i):0);}
+ struct pt_track_instrument instrument={0};if(kind==1){instrument.synth=1;instrument.follow_input=1;for(unsigned i=0;i<36;++i)instrument.parameters[i]=(unsigned char)(am_synth_instance_param_get?am_synth_instance_param_get(0,i):0);}
  uint64_t id=0;int ok=pt_arr_add_instrument_track(name,kind==1?&instrument:NULL,&id);
  if(ok){arrange_row=(int)a.tracks;arrange_selected=0;
 #ifdef MPC_MULTI_INPUT_STAGE4

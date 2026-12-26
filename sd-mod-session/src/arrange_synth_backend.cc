@@ -60,6 +60,11 @@ bool ArrangeSynthBackend::on(void*p,const InstrumentTarget&t,const IndependentEv
  auto&s=*static_cast<ArrangeSynthBackend*>(p);
  if(s.fault_||!s.building_||offset>=s.frames_||s.generation_==UINT64_MAX)return false;
  unsigned binding=0;while(binding<s.count_&&s.bindings_[binding].id!=t.synth_track)++binding;
+ if(binding==s.count_&&s.resolve_&&s.count_<s.bindings_.size()){
+  ArrangeSynthBinding next;if(!s.resolve_(s.resolve_context_,s.epoch_,t.synth_track,next)||next.id!=t.synth_track)return false;
+  for(unsigned i=0;i<s.count_;++i)if(s.bindings_[i].slot==next.slot)return false;
+  s.bindings_[s.count_++]=next;
+ }
  if(binding==s.count_||!s.valid(binding))return false;
  am_midi_event event{};if(!am_midi_event_copy(&e.note.native,s.get_,AM_MIDI_EVENT_NOTE_ON,&event))return false;
  const int pitch=60+event.tune+s.bindings_[binding].transpose;

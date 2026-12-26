@@ -4,6 +4,17 @@
 #include <limits>
 
 namespace am_pattern {
+namespace {
+bool retime_frame(const am_arrange_timeline_transport&before,const am_arrange_timeline_transport&after,std::uint64_t old,std::uint64_t&out){
+ long double elapsed=before.origin+(long double)old/before.plan.rate,length=before.to_seconds-before.from_seconds;
+ long double lap=before.plan.looping?std::floor(elapsed/length):0,seconds=before.from_seconds+elapsed-lap*length,tick=0,mapped=0;
+ if(!am_arrange_prepared_tick(&before.plan.tempo,seconds,&tick)||!am_arrange_prepared_seconds(&after.plan.tempo,tick,&mapped))return false;
+ long double frame=std::ceil((lap*(after.to_seconds-after.from_seconds)+mapped-after.from_seconds-after.origin)*after.plan.rate-1e-7L);
+ if(!std::isfinite(frame)||frame>=0x1p64L)return false;
+ out=frame<(long double)after.frames?after.frames:(std::uint64_t)frame;return true;
+}
+}
+
 
 bool arrange_executor_replace(ArrangeExecutor&e,const am_arrange_timeline_plan&timeline,
  const IndependentEventPlan&events,const ArrangeExecutorStorage&storage,const std::size_t*mapping,std::size_t count){
@@ -29,11 +40,11 @@ bool arrange_executor_replace(ArrangeExecutor&e,const am_arrange_timeline_plan&t
  }
  std::size_t voices=0,pending=0;
  for(std::size_t i=0;i<e.scheduler.count;++i){auto v=e.scheduler.storage[i];
-  if(mapping[v.event_index]!=SIZE_MAX){v.event_index=mapping[v.event_index];storage.voices[voices++]=v;}
+  if(mapping[v.event_index]!=SIZE_MAX){if(!retime_frame(e.timeline,next,v.off_frame,v.off_frame))return false;v.event_index=mapping[v.event_index];storage.voices[voices++]=v;}
  }
  for(std::size_t i=0;i<e.scheduler.pending_count;++i){auto v=e.scheduler.pending[i];
   if(v.event_index>=count)return false;
-  if(mapping[v.event_index]!=SIZE_MAX){v.event_index=mapping[v.event_index];storage.pending[pending++]=v;}
+  if(mapping[v.event_index]!=SIZE_MAX){if(!retime_frame(e.timeline,next,v.frame,v.frame)||!retime_frame(e.timeline,next,v.off_frame,v.off_frame))return false;v.event_index=mapping[v.event_index];storage.pending[pending++]=v;}
  }
  std::copy(e.sampler.storage,e.sampler.storage+e.sampler.count,storage.sampler);
  e.scheduler.storage=storage.voices;e.scheduler.capacity=storage.voice_capacity;e.scheduler.count=voices;

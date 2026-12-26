@@ -1,6 +1,10 @@
 /* Included by pattern_tools.cc: control-owner snapshot, private worker DSP,
  * one Store commit. No live slot, native Sequence or Song is edited. */
 #include "synth.h"
+#include "mixer_model.h"
+#include "source_channel.h"
+extern "C" int sample_record_mix_snapshot(mixer_project*,int*) __attribute__((weak));
+#pragma weak am_synth_instance_param_get
 #include "pad_freeze_native.h"
 #include <chrono>
 #include "synth_tracks.h"
@@ -199,7 +203,15 @@ extern "C" int pt_freeze_begin(const uint64_t*ids,unsigned count,double bpm,cons
   for(const auto&other:s->song.clips)if(other.id!=c->id&&!other.muted&&other.audio_asset.empty()&&s->routing.blocks.at(other.id).synth==binding.synth&&other.start<c->start+c->length&&c->start<other.start+other.length)throw std::runtime_error("Shared synth overlaps: render together first");
   std::copy(i->sound.parameters.begin(),i->sound.parameters.end(),p.parameters);if(!i->fx_bypass)p.fx=i->fx;
   unsigned slot=0;if(!am_synth_track_slot||!am_synth_track_slot(binding.synth,j->epoch,&slot))throw std::runtime_error("Freeze instrument is not prepared");
-  if(am_external_offline_capture){int result=am_external_offline_capture(slot,binding.synth,&p.external);if(!result)throw std::runtime_error("Instrument busy: retry Freeze");}
+  uint64_t owner=binding.synth;
+  if(i->follow_input){
+   if(!am_synth_instance_param_get)throw std::runtime_error("Current Synth unavailable");
+   for(unsigned n=0;n<AM_SYNTH_PARAMS;++n)p.parameters[n]=(unsigned char)am_synth_instance_param_get(0,n);
+   mixer_project mix;int pending=0;if(!sample_record_mix_snapshot||!sample_record_mix_snapshot(&mix,&pending)||pending)throw std::runtime_error("Wait for Mixer Synth settings");
+   p.fx={};if(!mix.source[SOURCE_SYNTH].fx_bypass)p.fx=mix.source[SOURCE_SYNTH].fx;
+   slot=0;owner=0;
+  }
+  if(am_external_offline_capture){int result=am_external_offline_capture(slot,owner,&p.external);if(!result)throw std::runtime_error("Instrument busy: retry Freeze");}
   if(p.fx.count&&fx_native_application_formats){if(!fx_native_application_formats(image,&p.native))throw std::runtime_error("Freeze FX formats unavailable");p.native.bpm=bpm;p.native.numerator=p.native.denominator=4;}
   }else{
    if(!rear_pad_freeze_submit)throw std::runtime_error("Native Sequence Resample Freeze unavailable");

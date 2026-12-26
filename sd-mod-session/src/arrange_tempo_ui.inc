@@ -25,7 +25,12 @@ static void arrange_tempo_tick(void){
  repaint(screen);
 }
 static unsigned arrange_tempo_editable(void){
- if(arrange_play_state||(arrange_transport_state()&5u)){say("Stop playback and recording to edit tempo");return 0;}
+ unsigned recording=arrange_transport_state()&4u;
+#ifdef MPC_MULTI_INPUT_STAGE4
+ recording|=arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase);
+#endif
+ if(recording){say("Finish recording before changing tempo");return 0;}
+ if(arrange_play_state&&(!arrange_own||arrange_play_state!=2)){say("Wait for Arrange playback before changing tempo");return 0;}
  if(pt_epoch()!=arrange_tempo_epoch||pt_serial()!=arrange_tempo_receipt){arrange_tempo_cancel=1;say("Project changed: tempo edit cancelled");return 0;}
  return 1;
 }
@@ -45,6 +50,9 @@ static void arrange_tempo_reset(void){arrange_tempo_close_hold=0;arrange_tempo_h
 static int arrange_tempo_apply(void){
  if(arrange_tempo_dirty){
   if(!arrange_tempo_editable()||!pt_arr_tempo_set(arrange_tempo_draft,arrange_tempo_count,arrange_tempo_epoch,arrange_tempo_receipt)){say("Tempo not applied: project changed or busy");repaint(screen);return 1;}
+#ifdef MPC_MULTI_INPUT_STAGE4
+  if(arrange_own&&arrange_play_state==2){arrange_record_content_epoch=pt_epoch();arrange_record_content_receipt=pt_serial();arrange_live_update();}
+#endif
   say("Arrange tempo saved / one Undo");
  }
  arrange_tempo_reset();repaint(screen);return 1;

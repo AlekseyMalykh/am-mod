@@ -51,8 +51,11 @@ int song_ui_arrange_midi_monitoring(void){return atomic_load(&arrangement_active
 #pragma weak am_synth_track_slot
 unsigned song_ui_arrange_synth_slot(void){
  if(!atomic_load(&arrangement_active)||!sample_record_ui_arranging()||!am_synth_track_slot)return 0;
- struct pt_arr_track track;uint64_t id=atomic_load(&arrange_midi_phase)?(arrange_midi_source_track?arrange_midi_source_track:arrange_midi_track):arrange_arm_owned&&arrange_arm_midi?arrange_arm_midi:pt_arr_track_at((unsigned)arrange_row,&track)?track.id:0;unsigned slot=0;
- struct pt_track_instrument value;if(atomic_load(&arrange_midi_phase))value=arrange_midi_instrument;else if(!id||!pt_arr_instrument(id,&value))return 0;if(!value.synth||!value.id)return 0;
+ /* Browsing or preparing Arrange never selects a different live instrument.
+  * Legacy block edits retain their archived playback owner only during a take. */
+ if(!atomic_load(&arrange_midi_phase)||arrange_midi_instrument.follow_input)return 0;
+ unsigned slot=0;struct pt_track_instrument value=arrange_midi_instrument;
+ if(!value.synth||!value.id)return 0;
  if(step_native_arrange_synth_prepare&&!step_native_arrange_synth_prepare())return AM_SYNTH_INSTANCES;
  return am_synth_track_slot(value.id,pt_epoch(),&slot)?slot:AM_SYNTH_INSTANCES;
 }
@@ -126,9 +129,13 @@ static int arrange_midi_start(int64_t from){
  }
  /* A new block owns its sound. Only editing an existing MIDI block needs
   * compatibility with that block's instrument; the row is universal. */
+ if(!arrange_midi_pads&&!editing_target){
+  struct pt_track_instrument shared;if(pt_arr_input_synth(&shared))arrange_midi_instrument=shared;
+  arrange_midi_instrument.follow_input=1;
+ }
  int unsuitable=0;
  if(arrange_midi_track){
-  if(!arrange_midi_pads&&have_instrument&&instrument.synth){arrange_midi_instrument=instrument;arrange_midi_source_track=arrange_midi_track;}
+  if(!arrange_midi_pads&&editing_target&&have_instrument&&instrument.synth){arrange_midi_instrument=instrument;arrange_midi_source_track=arrange_midi_track;}
   if(editing_target){
    if(!have_instrument)unsuitable=1;
    else if(arrange_midi_pads)unsuitable=instrument.synth||instrument.program[0];
@@ -178,11 +185,12 @@ static int arrange_midi_start(int64_t from){
   arrange_loop_commits=arrange_loop_limit=0;arrange_loop_ms=0;arrange_loop_half_ms=duration/2;
  }
  arrange_midi_external=0;
- if(!arrange_midi_pads&&!arrange_midi_instrument.id){
+ if(!arrange_midi_pads&&!arrange_midi_instrument.id&&!arrange_midi_instrument.follow_input){
   unsigned slot=song_ui_arrange_synth_slot();
   if(slot>=AM_SYNTH_INSTANCES||(sample_record_instrument_snapshot&&!sample_record_instrument_snapshot(slot,&arrange_midi_external))){say("Played instrument unavailable; retry");return 0;}
   if(am_synth_instance_param_get)for(unsigned i=0;i<36;++i)arrange_midi_instrument.parameters[i]=(unsigned char)am_synth_instance_param_get(slot,i);
  }
+ if(!arrange_midi_pads&&arrange_midi_instrument.follow_input&&am_synth_instance_param_get)for(unsigned i=0;i<36;++i)arrange_midi_instrument.parameters[i]=(unsigned char)am_synth_instance_param_get(0,i);
  am_arrange_midi_begin(&arrange_midi,from,pt_epoch());arrange_midi.active=0;
  arrange_midi.grid=sample_record_ui_midi_grid();arrange_midi_early_keys=arrange_midi_buffer_count=arrange_midi_early_gates=0;arrange_midi_punch=!joint&&arrange_play_state==2;arrange_midi_audio=joint;arrange_midi_pending=0;
  arrange_midi_punch_count=arrange_midi_punch_ticks=0;arrange_midi_punch_until=0;

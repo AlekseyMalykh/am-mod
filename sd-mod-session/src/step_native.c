@@ -1945,7 +1945,7 @@ int step_native_arrange_synth_prepare(void){
    if(!pass)break;}
   if(carrier==128)return 0;
   reserved[carrier/64]|=UINT64_C(1)<<(carrier%64);
-  values[i].id=instruments[i].id;values[i].carrier=carrier;values[i].output=instruments[i].output;values[i].level=instruments[i].level;values[i].pan=instruments[i].pan;memcpy(values[i].parameters,instruments[i].parameters,36);
+  values[i].follow_input=instruments[i].follow_input;values[i].id=instruments[i].id;values[i].carrier=carrier;values[i].output=instruments[i].output;values[i].level=instruments[i].level;values[i].pan=instruments[i].pan;memcpy(values[i].parameters,instruments[i].parameters,36);
  }
  if(pt_epoch()!=epoch||pt_serial()!=receipt||!am_synth_tracks_publish(key,epoch,generation,values,(unsigned)count))return 0;
  track_synth_receipt=receipt;track_synth_mix_receipt=pt_arr_mix_serial();track_synth_epoch=epoch;track_synth_generation=generation;track_synth_program=program;return 1;

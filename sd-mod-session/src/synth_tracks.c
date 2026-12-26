@@ -8,7 +8,7 @@ extern uint64_t pt_epoch(void) __attribute__((weak));
 extern uint64_t am_synth_archive_generation(void) __attribute__((weak));
 extern int am_synth_archive_loading(void) __attribute__((weak));
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-struct route { _Atomic uint64_t id,serial;_Atomic unsigned carrier,output;_Atomic float gain_left,gain_right; };
+struct route { _Atomic uint64_t id,serial;_Atomic unsigned carrier,output,follow_input;_Atomic float gain_left,gain_right; };
 #if ATOMIC_LLONG_LOCK_FREE!=2 || ATOMIC_INT_LOCK_FREE!=2 || ATOMIC_CHAR_LOCK_FREE!=2
 #error Synth track publication requires lock-free atomics
 #endif
@@ -90,12 +90,13 @@ int am_synth_tracks_publish(const char*key,uint64_t epoch,uint64_t generation,co
   if(replaced){(void)am_synth_instance_clear(slot+1);atomic_store(&r->serial,next_serial);next_serial+=2;}
   for(unsigned p=0;p<AM_SYNTH_PARAMS;++p)(void)am_synth_instance_param_set(slot+1,p,values[i].parameters[p]);
   float gain=values[i].level<=-600?0.f:powf(10.f,values[i].level/200.f),angle=(values[i].pan/50.f+1.f)*.7853981634f;atomic_store(&r->gain_left,gain*cosf(angle)*1.4142135624f);atomic_store(&r->gain_right,gain*sinf(angle)*1.4142135624f);
-  atomic_store(&r->carrier,values[i].carrier);atomic_store(&r->output,values[i].output);atomic_store(&r->id,values[i].id);
+  atomic_store(&r->follow_input,values[i].follow_input!=0);atomic_store(&r->carrier,values[i].carrier);atomic_store(&r->output,values[i].output);atomic_store(&r->id,values[i].id);
  }
  unsigned end=0;for(unsigned i=0;i<128;++i){unsigned char c=end?0:(unsigned char)key[i];end|=!c;atomic_store(program_key+i,c);}
  atomic_store(&project_epoch,epoch);atomic_store(&project_generation,generation);
  atomic_fetch_add_explicit(&version,1,memory_order_release);return 1;
 }
+int am_synth_track_follows_input(uint64_t id){if(!id||!current())return 0;for(unsigned i=0;i<AM_TRACK_SYNTHS;++i)if(atomic_load(&routes[i].id)==id)return atomic_load(&routes[i].follow_input)!=0;return 0;}
 int am_synth_track_binding(uint64_t id,uint64_t epoch,unsigned*out){
  if(!id||!epoch||!out||atomic_load(&project_epoch)!=epoch||!current())return 0;
  for(unsigned i=0;i<AM_TRACK_SYNTHS;++i)if(atomic_load(&routes[i].id)==id){*out=atomic_load(&routes[i].carrier);return 1;}
@@ -135,6 +136,7 @@ static int render_at(unsigned frames,int offline,am_synth_track_emit emit,am_syn
  int ok=1;
  if(current())for(unsigned i=0;i<AM_TRACK_SYNTHS;++i){uint64_t before=atomic_load_explicit(&version,memory_order_acquire);if(before&1)break;
   uint64_t id=atomic_load(&routes[i].id);unsigned output=atomic_load(&routes[i].output);float gl=atomic_load(&routes[i].gain_left),gr=atomic_load(&routes[i].gain_right);if(!id)continue;
+  if(atomic_load(&routes[i].follow_input))for(unsigned p=0;p<AM_SYNTH_PARAMS;++p)(void)am_synth_instance_param_set(i+1,p,am_synth_instance_param_get(0,p));
   memset(left,0,frames*sizeof(float));memset(right,0,frames*sizeof(float));uint64_t dsp_start=offline?0:am_dsp_begin();
   if(offline)am_synth_instance_render_offline(i+1,left,right,frames);
   else if(!am_arrange_synth_render||!am_arrange_synth_render(i+1,left,right,frames))am_synth_instance_render(i+1,left,right,frames);
@@ -152,6 +154,7 @@ int am_synth_tracks_render_channels(unsigned n,int o,am_synth_channel_emit e,voi
 int am_synth_tracks_render_at(unsigned n,int o,am_synth_track_emit e,void*p){return render_at(n,o,e,NULL,p);}
 int am_synth_tracks_render(unsigned n,am_synth_track_emit e,void*p){return am_synth_tracks_render_at(n,0,e,p);}
 #else
+int am_synth_track_follows_input(uint64_t id){(void)id;return 0;}
 void am_synth_tracks_live_slot(unsigned s){(void)s;}
 int am_synth_slot_sleeping(unsigned s){(void)s;return 0;}
 void am_synth_slot_quiet(unsigned s,unsigned f,int q){(void)s;(void)f;(void)q;}

@@ -9,19 +9,24 @@ static pthread_mutex_t mutex=PTHREAD_MUTEX_INITIALIZER;
 static struct chord_config state;
 /* Physical ownership survives close/reopen until the matching key-up. */
 static unsigned owned_params;
-static _Atomic unsigned active;
+static _Atomic unsigned active,scope;
+static _Atomic uint64_t session;
+extern void workflow_synth_chords_cancel(void) __attribute__((weak));
+unsigned chords_scope(void){return atomic_load(&scope);}
+uint64_t chords_session(void){return atomic_load(&session);}
+void chords_scope_set(unsigned value){value=value!=0;if(value!=chords_scope()){chords_close();atomic_store(&scope,value);}}
 extern void workflow_performance_cancel(unsigned) __attribute__((weak));
 static _Atomic uint64_t generation;
 static const unsigned masks[8]={0xab5,0x5ad,0x6ad,0x5ab,0xad5,0x6b5,0x56b,0xfff};
 static int clamp(int x,int lo,int hi){return x<lo?lo:x>hi?hi:x;}
 static void changed(void){atomic_fetch_add(&generation,1);}
-void chords_open(void){pthread_mutex_lock(&mutex);state.enabled=1;state.latch=1;state.types=16;
+void chords_open(void){pthread_mutex_lock(&mutex);state.enabled=1;state.latch=0;state.types=16;
  /* Retain the selected pattern; NOTE REPEAT is the performance gate. */
  if(!state.arp_range)state.arp_range=1;
  state.repeat=0;
  state.extensions=state.held_params=state.held_roots=0;state.octave=state.inversion=0;state.last_root=0;
- atomic_store(&active,1);changed();pthread_mutex_unlock(&mutex);}
-void chords_close(void){pthread_mutex_lock(&mutex);if(state.enabled){state.enabled=0;state.repeat=0;if(workflow_performance_cancel)workflow_performance_cancel(0);music_set_performance(0,2,0);atomic_store(&active,0);changed();}pthread_mutex_unlock(&mutex);}
+ atomic_fetch_add(&session,1);atomic_store(&active,1);changed();pthread_mutex_unlock(&mutex);}
+void chords_close(void){pthread_mutex_lock(&mutex);if(state.enabled){state.enabled=0;state.repeat=0;if(workflow_performance_cancel)workflow_performance_cancel(chords_scope());if(chords_scope()&&workflow_synth_chords_cancel)workflow_synth_chords_cancel();music_set_performance(chords_scope(),2,0);atomic_fetch_add(&session,1);atomic_store(&active,0);changed();}pthread_mutex_unlock(&mutex);}
 int chords_active(void){return atomic_load(&active)!=0;}
 uint64_t chords_generation(void){return atomic_load(&generation);}
 void chords_get(struct chord_config*out){pthread_mutex_lock(&mutex);*out=state;pthread_mutex_unlock(&mutex);}
@@ -35,7 +40,7 @@ void chords_context(int root,int tonic,int scale,int semi,int valid){
 void chords_set(int field,int value){pthread_mutex_lock(&mutex);
  if(field==CHORD_OCTAVE)state.octave=clamp(value,-2,2);
  else if(field==CHORD_INVERSION)state.inversion=clamp(value,-3,3);
- else if(field==CHORD_ARP){state.arp=clamp(value,0,ARP_PATTERNS-1);music_set_performance(0,0,state.arp!=0);if(state.arp)music_set_performance(0,1,state.arp);}
+ else if(field==CHORD_ARP){state.arp=clamp(value,0,ARP_PATTERNS-1);music_set_performance(chords_scope(),0,state.arp!=0);if(state.arp)music_set_performance(chords_scope(),1,state.arp);}
  else if(field==CHORD_ARP_RATE)state.arp_rate=clamp(value,0,ARP_RATES-1);
  else if(field==CHORD_ARP_RANGE)state.arp_range=clamp(value,1,2);
  else if(field==CHORD_REPEAT)state.repeat=!!value;

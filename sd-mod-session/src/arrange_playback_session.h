@@ -38,6 +38,9 @@ public:
  bool process(std::uint64_t epoch,unsigned rate,unsigned frames,bool admitted,
    SamplerMultiBackend,void*,am_arrange_timeline_span&) noexcept;
  bool quiescent() const noexcept;
+ // Music owner, before Program dispatch: tempo-only mapping has no cancellations.
+ bool prepare_tempo(std::uint64_t epoch,unsigned rate,unsigned frames) noexcept;
+ const am_arrange_timeline_plan* audio_timeline()const noexcept{return active_?&active_->plan->timeline():nullptr;}
 private:
  enum : unsigned {Free,Queued,Active,Retired};
  struct Slot {
@@ -48,7 +51,7 @@ private:
   std::vector<SamplerOwnedVoice> sampler;
   std::uint64_t ticket=0;
   std::uint64_t previous_receipt=0;
-  bool replacement=false;
+  bool replacement=false,tempo_only=false;
   std::vector<std::size_t> mapping;
  } slots_[3];
  static_assert(ATOMIC_INT_LOCK_FREE==2&&ATOMIC_LLONG_LOCK_FREE==2,"lock-free snapshot required");

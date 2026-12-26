@@ -125,14 +125,15 @@ int pt_arr_track_move(uint64_t,unsigned);
 /* Push every row mix to the Arrange audio player (control owner). */
 void pt_arr_mix_sync(void);
 uint64_t pt_arr_mix_serial(void); /* Separate from edit/record receipt. */
-struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];uint64_t id;};
+struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];uint64_t id;unsigned follow_input;};
 int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
-struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];};
+struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];unsigned follow_input;};
 /* Only instruments referenced by blocks or row sources are prepared for DSP. */
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
 /* Read-only preflight: stale unreferenced definitions can be reclaimed on
  * the eventual take commit, in its existing Undo transaction. 1/0/-1. */
 int pt_arr_synth_room(void);
+int pt_arr_input_synth(struct pt_track_instrument*);
 /* Lock-free render gate: every MIDI placement of this instrument is muted. */
 int pt_arr_synth_muted(uint64_t instrument,uint64_t epoch);
 /* Control owner: protect external state used by current song or Undo/Redo.

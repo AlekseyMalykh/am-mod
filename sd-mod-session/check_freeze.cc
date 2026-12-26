@@ -19,8 +19,8 @@ extern "C" int rear_freeze_resources_begin(const char*const*paths,const uint64_t
 extern "C" int rear_freeze_resources_poll(void){return resources;}
 extern "C" int rear_freeze_resources_finish(int commit){resources=commit?3:-1;return 1;}
 extern "C" const char*rear_freeze_resources_error(void){return "fixture rollback";}
-static uint64_t freeze_note(int64_t start,uint64_t row=0){
- pt_track_instrument synth{};synth.synth=1;synth.parameters[1]=100;synth.parameters[4]=100;synth.parameters[6]=100;synth.parameters[21]=127;
+static uint64_t freeze_note(int64_t start,uint64_t row=0,bool common=false){
+ pt_track_instrument synth{};synth.synth=1;synth.follow_input=common;synth.parameters[1]=100;synth.parameters[4]=100;synth.parameters[6]=100;synth.parameters[21]=127;
  step_event e{};e.type=3;e.data[32]=127;e.data[34]=100;float velocity=.5f;std::memcpy(e.data,&velocity,4);int64_t duration=240;std::memcpy(e.data+24,&duration,8);
  pt_arrangement a;assert(pt_arr_info(&a));uint64_t id=0;
  assert(pt_arr_record_synth_setup(row,start,960,&e,1,"program",127,&synth,pt_epoch(),a.revision,&id));return id;
