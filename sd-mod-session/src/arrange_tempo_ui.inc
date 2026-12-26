@@ -1,12 +1,18 @@
 /* UI owner. Hold Tempo reveals a persistent draft; B3 applies one Undo transaction.
  * Merely viewing the curve never initializes or changes an old project. */
+static unsigned arrange_tempo_close_hold;
 static unsigned arrange_tempo_held,arrange_tempo_open,arrange_tempo_dirty,arrange_tempo_cancel,arrange_tempo_pick;
 static uint64_t arrange_tempo_since,arrange_tempo_epoch,arrange_tempo_receipt,arrange_tempo_forward_until;
 static unsigned arrange_tempo_visible,arrange_tempo_field; /* 0 points, 1 K1, 2 K2, 3 K3 */
 static unsigned arrange_tempo_count,arrange_tempo_actions,arrange_tempo_action;
 static struct am_arrange_tempo_point arrange_tempo_draft[128];
 static void arrange_tempo_tick(void){
- if(!arrange_tempo_held||arrange_tempo_open||now_ms()-arrange_tempo_since<350)return;
+ if(arrange_tempo_close_hold==2||!arrange_tempo_held||now_ms()-arrange_tempo_since<350)return;
+ if(arrange_tempo_close_hold==3){arrange_tempo_close_hold=2;arrange_tempo_open=arrange_tempo_visible=0;repaint(screen);return;}
+ if(arrange_tempo_open){
+  if(arrange_tempo_close_hold){arrange_tempo_close_hold=2;arrange_tempo_open=arrange_tempo_visible=0;arrange_tempo_dirty=arrange_tempo_cancel=arrange_tempo_actions=arrange_tempo_action=0;repaint(screen);}
+  return;
+ }
  if(arrange_editing){arrange_tempo_held=0;say("Finish block editing before Tempo");return;}
  arrange_tempo_epoch=pt_epoch();arrange_tempo_receipt=pt_serial();arrange_tempo_count=0;
  if(!pt_arr_tempo_points(arrange_tempo_draft,128,&arrange_tempo_count)){arrange_tempo_held=0;return;}
@@ -26,6 +32,8 @@ static unsigned arrange_tempo_editable(void){
 static void arrange_tempo_release(void){
  if(!arrange_tempo_held)return;
  arrange_tempo_tick();arrange_tempo_held=0;
+ unsigned close=arrange_tempo_close_hold;arrange_tempo_close_hold=0;
+ if(close&&close!=3){repaint(screen);return;}
  if(!arrange_tempo_open){
   if(phone_native_inject_button){arrange_tempo_forward_until=now_ms()+400;phone_native_inject_button(0x35,1);phone_native_inject_button(0x35,0);}
   return;
@@ -33,7 +41,7 @@ static void arrange_tempo_release(void){
  /* Releasing the physical key leaves the editor open. */
  repaint(screen);
 }
-static void arrange_tempo_reset(void){arrange_tempo_held=arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=arrange_tempo_actions=arrange_tempo_action=0;}
+static void arrange_tempo_reset(void){arrange_tempo_close_hold=0;arrange_tempo_held=arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=arrange_tempo_actions=arrange_tempo_action=0;}
 static int arrange_tempo_apply(void){
  if(arrange_tempo_dirty){
   if(!arrange_tempo_editable()||!pt_arr_tempo_set(arrange_tempo_draft,arrange_tempo_count,arrange_tempo_epoch,arrange_tempo_receipt)){say("Tempo not applied: project changed or busy");repaint(screen);return 1;}
@@ -45,8 +53,8 @@ static int arrange_tempo_button(unsigned code,int shifted){
 
  if(code==0x35){
   if(now_ms()<arrange_tempo_forward_until){arrange_forwarded|=64u;return 0;}
-  if(arrange_tempo_open){arrange_tempo_held=1;return 1;}
-  if(!arrange_tempo_held){arrange_tempo_held=1;arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=0;arrange_tempo_since=now_ms();}
+  if(arrange_tempo_open){if(!arrange_tempo_held){arrange_tempo_held=arrange_tempo_close_hold=1;arrange_tempo_since=now_ms();}return 1;}
+  if(!arrange_tempo_held){arrange_tempo_close_hold=arrange_tempo_visible?3u:0u;arrange_tempo_held=1;arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=0;arrange_tempo_since=now_ms();}
   return 1;
  }
  if(!arrange_tempo_open)return -1;

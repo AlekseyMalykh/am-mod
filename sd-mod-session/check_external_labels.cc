@@ -15,6 +15,19 @@ int main(int argc,char**argv){
    if(i==8)assert(!std::strcmp(label,"Open"));
   }
  }
+ if(p->descriptor().name=="Braids"){
+  char text[64];assert(p->value_text(1,.5f,text,sizeof text)&&!std::strcmp(text,"50 %"));
+  auto changed=p->parameter_values();changed[0]=.34f;float silence[32]{};am_external::Transport transport;
+  assert(p->process(silence,16,nullptr,0,transport,changed.data(),changed.size()));
+  assert(p->value_text(0,changed[0],text,sizeof text)&&text[0]&&!std::strchr(text,'%')&&std::strcmp(text,"..."));
+  std::printf("PASS Braids off-grid Algorithm 0.34 -> %s; declared 0..1 percent units -> 50 %%\n",text);
+ }
+ if(p->descriptor().name=="MONO2K"){
+  auto changed=p->parameter_values();changed[0]=.34f;float silence[32]{};am_external::Transport transport;
+  assert(p->process(silence,16,nullptr,0,transport,changed.data(),changed.size()));char choice[128]{};
+  assert(p->value_text(0,changed[0],choice,sizeof choice)&&choice[0]&&!std::strchr(choice,'%'));
+  std::printf("PASS MONO2K Machine off-grid host value 0.34 -> %s\n",choice);
+ }
  // Formatting a draft never changes the live parameter or fires a switch.
  auto before=p->parameter_values();char label[64]{};assert(p->value_text(0,before[0]<.5f?.9f:.1f,label,sizeof label));
  assert(p->parameter_values()==before);std::puts("PASS VST names/current displays/units and draft formatting without parameter writes");

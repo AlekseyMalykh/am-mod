@@ -148,6 +148,9 @@ static void begin_fault_take(void){
 int record_count_in_arrange_set(unsigned);
 static int test_count_in_set(unsigned v){int a=record_count_in_set(v),b=record_count_in_arrange_set(v);return a&&b;}
 #define record_count_in_set(v) test_count_in_set(v)
+#ifdef AM_RC3_RECORD_UI
+#include "check_rc3_record_ui.inc"
+#else
 #include "check_joint_record.inc"
 #include "check_recorder_track_delete.inc"
 #include "check_pads_record.inc"
@@ -365,3 +368,5 @@ int AM_RECORD_UI_MAIN(int argc,char**argv){
  puts("PASS independent Stop input owner with recorder closed, paired release, own UI frame repaint/clock while native stopped; MIDI Stop beats block editor and saves before stopping transport");
  check_own_record();check_own_audio_loop();check_parallel_tracks();check_roll_record_live();check_arrange_workspace();assert(step_count>0);puts("PASS Arrange Record production Song/UI -> real WAV -> audio clip: minimize/expand preserves capture, real group meters/growing clip over existing structure, no Store writes while recording, Follow/Stop ownership; Record opens same window, Seq Rec arms, Shift+Play prepares Seq128, recording waits for ready, PPQ plus cursor placement, frame-derived tick length, Seq Rec ends take while playback continues; Stop saves and stops transport, restoring Song, Shift+B1 closes; native model/transport/assignment boundary fixtures");return 0;
 }
+
+#endif /* AM_RC3_RECORD_UI */

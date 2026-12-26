@@ -189,7 +189,7 @@ void Skin::draw(unsigned index,const float*values,unsigned count,const SkinPaint
    char text[256]{};const char*label=w.text.c_str();
    if(w.value&&w.parameter>=0){auto replacement=p_->replacements.find((unsigned)w.parameter);
     if(replacement!=p_->replacements.end()&&!replacement->second.empty())label=replacement->second[(unsigned)std::lround(v*(replacement->second.size()-1))].c_str();
-    else {if(!paint.value_text||!paint.value_text(paint.user,(unsigned)w.parameter,v,text,sizeof(text)))std::snprintf(text,sizeof(text),"%.0f%%",v*100);label=text;}}
+    else {if(!paint.value_text||!paint.value_text(paint.user,(unsigned)w.parameter,v,text,sizeof(text)))std::snprintf(text,sizeof(text),"%.3f",v);label=text;}}
    paint.text(paint.user,label,dx,dy,dw,dh,w.font*scale,w.colour,w.center);
   }else if(paint.rect){
    if(w.kind==Widget::Focus){paint.rect(paint.user,dx,dy,dw,1,w.colour);paint.rect(paint.user,dx,dy+dh-1,dw,1,w.colour);paint.rect(paint.user,dx,dy,1,dh,w.colour);paint.rect(paint.user,dx+dw-1,dy,1,dh,w.colour);}

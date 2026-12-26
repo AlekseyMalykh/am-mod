@@ -100,7 +100,13 @@ static int arrange_midi_start(int64_t from){
   if(!pt_arr_info(&a)||a.read_only||!workflow_pads_record_prepare||!workflow_pads_record_prepare(arrange_midi_binding.program_key,sizeof arrange_midi_binding.program_key,arrange_midi_pad_notes)){say("Pads program unavailable");return 0;}
  }else if(!pt_arr_info(&a)||a.read_only||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0||
     !am_synth_archive_snapshot||!am_synth_archive_snapshot(&arrange_midi_binding,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN){say("Synth MIDI binding unavailable");return 0;}
- unsigned range_loop=arrange_midi_mode==3&&(arrange_loop_explicit||arrange_range||playing_loop);
+ /* Loop on an empty prepared row uses the visible Loop bounds. A selected
+  * MIDI block on that same row keeps its own implicit block loop. Selection
+  * on another row cannot make this free destination look occupied. */
+ struct pt_arr_clip loop_selected;struct pt_arr_track loop_row;
+ uint64_t loop_track=arrange_arm_owned&&arrange_arm_midi?arrange_arm_midi:pt_arr_track_at((unsigned)arrange_row,&loop_row)?loop_row.id:0;
+ unsigned selected_loop=arrange_selected&&pt_arr_clip_by_id(arrange_selected,&loop_selected)&&!loop_selected.audio&&loop_selected.track==loop_track;
+ unsigned range_loop=arrange_midi_mode==3&&(arrange_loop_explicit||arrange_range||playing_loop||((arrange_loop||arrange_play_looping)&&!selected_loop));
  if(range_loop){if(playing_loop){arrange_loop_from=arrange_play_from;arrange_loop_to=arrange_play_to;}else arrange_loop_bounds(&arrange_loop_from,&arrange_loop_to);from=arrange_loop_from;if(from<0||arrange_loop_to<=from||arrange_loop_to>a.length){say("Loop range is outside the song");return 0;}}
  else if(arrange_midi_mode==3){struct pt_arr_clip selected;if(arrange_selected&&pt_arr_clip_by_id(arrange_selected,&selected))from=selected.start;}
  if(from<0)from=arrange_midi_clock();

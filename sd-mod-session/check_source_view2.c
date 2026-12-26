@@ -11,6 +11,7 @@ static unsigned fixture_input_mode;
 unsigned rear_setting(unsigned ch,unsigned field){return field==REAR_MODE?fixture_input_mode:legacy_view_rear_setting(ch,field);}
 static unsigned mix_labels,choice_probe,choice_left,choice_right;
 static char source_b2[32];
+static unsigned external_keys_probe,external_keys_title,external_keys_am;
 static unsigned keys_probe,keys_hide,keys_show,keys_transpose,keys_wave;
 static uint64_t keys_body_hash;
 static void key_hash(uint64_t v){keys_body_hash=(keys_body_hash^v)*UINT64_C(1099511628211); }
@@ -23,6 +24,7 @@ static void hash_geometry(int x,int y,int w,int h,uint32_t colour){hash_number((
 static unsigned input_spectrum,source_layout_probe,left_rail,right_meter,pan_knob,output_knob;
 static void source_rect(void*u,int x,int y,int w,int h,uint32_t colour){if(keys_probe&&y>=32&&y<198){key_hash(1);key_hash(x);key_hash(y);key_hash(w);key_hash(h);key_hash(colour);}if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==122){if(x==160)++choice_left;if(x==298)++choice_right;}if(compare_strip&&x<80&&y>=36&&y<198){hash_number(1);hash_geometry(x,y,w,h,colour);}if(colour==0xff386477u)++input_spectrum;if(source_layout_probe){if(x==20&&y==106&&w==5&&h==86)++left_rail;if(x==111&&w==156&&h==12)++right_meter;}r(u,x,y,w,h,colour);}
 static void source_text(void*u,const char*text,int x,int y,int w,int h,unsigned size,uint32_t ink,int centre){
+ if(external_keys_probe){external_keys_title+=!strcmp(text,"16 Levels / Key setup");external_keys_am+=strstr(text,"Tone:")!=NULL||strstr(text,"Loop+pad")!=NULL||!strcmp(text,"1 Tone")||!strcmp(text,"Filter + LFO");}
  if(x==106&&y==3)snprintf(source_b2,sizeof source_b2,"%s",text);
  if(!strcmp(text,"L+R Mix"))++mix_labels;
  if(keys_probe&&y>=32&&y<198){key_hash(2);key_hash(x);key_hash(y);key_hash(w);key_hash(h);key_hash(ink);key_hash(size);for(const char*q=text;*q;++q)key_hash((unsigned char)*q);}
@@ -34,6 +36,11 @@ static void source_text(void*u,const char*text,int x,int y,int w,int h,unsigned 
 int main(int argc,char**argv){
  assert(argc==2);struct mixer_project model;mixer_defaults(&model);struct mixer_view_state s={.project=&model,.primary=0,.source_page=1,.rate=48000,.fx_editing=1};
  const struct resample_painter painter={NULL,source_rect,source_text};
+ s.source_page=0;s.synth_page=1;s.synth_keys=1;s.synth_keys_setup=1;s.synth_external=91;external_keys_probe=1;
+ paint_trace(argv[1],"external-key-layout",&s,&painter);
+ assert(external_keys_title==1&&!external_keys_am);external_keys_probe=0;
+ s.synth_page=s.synth_keys=s.synth_keys_setup=0;s.synth_external=0;s.source_page=1;
+
  paint_trace(argv[1],"synth-b2-open",&s,&painter);assert(!strcmp(source_b2,"Open"));
  s.shifted=1;paint_trace(argv[1],"synth-b2-instrument",&s,&painter);assert(!strcmp(source_b2,"Instrument"));
  s.source_page=2;paint_trace(argv[1],"rear-b2-route-shift",&s,&painter);assert(!strcmp(source_b2,"Route"));

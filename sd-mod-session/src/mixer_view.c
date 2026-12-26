@@ -718,7 +718,7 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
     if(stage->kind==FX_STAGE_EXTERNAL&&am_external_ui_draw&&am_external_ui_draw(stage->external_state,p,s->now_ms,s->shifted))return;
     const struct fx_catalog_entry*e=fx_catalog_find(stage->kind==FX_STAGE_EQ?0:stage->native_id);
     const char*label[3]={"","",""};
-    char value[3][20]={{0}},status[64];
+    char value[3][64]={{0}},status[64];
     unsigned alternate[3]={0};
     int illustrated_drawn=0;
     const struct mixer_fx_monitor*illustrated_signal=NULL;
@@ -816,8 +816,10 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
             int index=fx_catalog_parameter_index(e,position+(layer?3:0));
             if(index<0)continue;
             label[knob]=fx_catalog_parameter_label(e,(unsigned)index);
-            if(stage->kind==FX_STAGE_EXTERNAL&&am_external_ui_value_text&&
-               am_external_ui_value_text(stage->external_state,(unsigned)index,value[knob],sizeof value[knob])){}
+            if(stage->kind==FX_STAGE_EXTERNAL){
+                if(!am_external_ui_value_text||!am_external_ui_value_text(stage->external_state,(unsigned)index,value[knob],sizeof value[knob]))
+                    snprintf(value[knob],sizeof value[knob],"...");
+            }
             else if(stage->kind==FX_STAGE_SIDECHAIN){
                 float v=fx_sidechain_value((unsigned)index,stage->parameter[index]);
                 const char*formats[]={"","%.1f dB","%.1f:1","%.1f ms","%.0f ms","%.0f%%"};
@@ -1628,8 +1630,8 @@ static int external_instrument_view(const struct mixer_view_state*s,const struct
         text(p,e?e->name:"Missing instrument",6,32,308,23,16,AMBER,1);
         unsigned indices[3],count=am_external_parameter_count?am_external_parameter_count(id):0;
         for(unsigned k=0;k<3;++k)indices[k]=s->parameter_page*6+(s->synth_shift?3:0)+k;
-        for(unsigned k=0;k<3;++k){unsigned index=indices[k];if(index>=count)continue;char value[24];
-            if(!am_external_ui_value_text||!am_external_ui_value_text(s->synth_external,index,value,sizeof value))snprintf(value,sizeof(value),"%.1f %%",100.f*am_external_stage_value(s->synth_external,index));
+        for(unsigned k=0;k<3;++k){unsigned index=indices[k];if(index>=count)continue;char value[64];
+            if(!am_external_ui_value_text||!am_external_ui_value_text(s->synth_external,index,value,sizeof value))snprintf(value,sizeof(value),"...");
             int x=(int)k*106;rect(p,x+2,87,102,92,PANEL);
             text(p,am_external_parameter_name(id,index),x+5,91,96,34,11,GREY,1);text(p,value,x+5,136,96,28,16,AMBER,1);}
         char page[24];snprintf(page,sizeof page,"%u/%u",s->parameter_page+1,(count+5)/6?(count+5)/6:1);text(p,page,238,59,70,18,12,AMBER,1);
@@ -1655,6 +1657,15 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
     unsigned live_slot=workflow_synth_live_slot?workflow_synth_live_slot():0;
     struct am_synth_state live;int playing=live_slot?(am_synth_instance_peek&&am_synth_instance_peek(live_slot,&live)):(am_synth_peek&&am_synth_peek(&live));if(!playing)memset(&live,0,sizeof live);
     struct am_synth_scope scope;const struct am_synth_scope*signal=plugin_graphics_on()&&playing&&am_synth_scope_read&&am_synth_scope_read(live_slot,&scope)?&scope:NULL;
+    if(s->synth_external&&s->synth_keys_setup){
+        /* Shared keyboard layout is not an AM Synth parameter page. */
+        uint32_t id=am_external_snapshot_id?am_external_snapshot_id(s->synth_external):0;
+        const struct fx_catalog_entry*entry=am_external_catalog_find?am_external_catalog_find(id):NULL;
+        text(p,entry?entry->name:"Instrument",8,32,304,22,16,AMBER,1);
+        text(p,"16 Levels / Key setup",8,57,304,20,13,WHITE,1);
+        synth_art_keys(p,8,82,304,84,&live,playing,1);
+        text(p,"B2: return to instrument",8,175,304,16,11,GREY,1);
+    }else{
     /* top left: the open module, expanded (graphs, pads); top right: thumbnails in pad order (Loop + pad opens one) */
     static const char*const mods[5]={"Tone","Envelope","Keys","Filter + LFO","Voices"};
     static const char*const pages[MIXER_SYNTH_PAGES]={"Oscillators","Mix","Amp","Filter","16 Levels","Filter","LFO","Voices","Controller"};
@@ -1681,6 +1692,7 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
     text(p,"DATA: pages / Shift+DATA: synth",8,164,240,12,10,GREY,0);
     {char number[24];snprintf(number,sizeof number,"%u/%u",page+1,MIXER_SYNTH_PAGES);text(p,number,256,162,56,16,12,AMBER,1);}
     text(p,s->message&&*s->message?s->message:am_synth_record_mode_get&&am_synth_record_mode_get()?"Record Audio / Shift+B2: MIDI":"Record MIDI / Shift+B2: Audio",8,178,304,12,10,s->message&&*s->message?AMBER:GREY,0);
+    }
     /* bottom: one row of K panels as everywhere; Shift shows the hidden parameter of each knob */
     for(unsigned k=0;k<3;++k){
         int x=(int)k*106,w=k==2?108:106;

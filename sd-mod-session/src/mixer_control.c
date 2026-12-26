@@ -369,7 +369,7 @@ static void synth_goto_module(struct mixer_control*c,unsigned module){
 static void synth_keyboard_toggle(struct mixer_control*c){
     synth_release_all(c);c->view.synth_keys^=1;
     if(am_synth_keys_set)am_synth_keys_set(c->view.synth_keys);
-    c->view.synth_keys_setup=c->view.synth_keys;
+    c->view.synth_keys_setup=0;
 }
 static void synth_control(struct mixer_control*c,unsigned cc,unsigned value){
     if(c->view.synth_plugin_browser){if(cc==0x64){int d=value>64?(int)value-128:value==64?0:(int)value;int n=(int)c->view.synth_plugin_index+d;unsigned last=am_external_instrument_count?am_external_instrument_count():0;c->view.synth_plugin_index=n<0?0:(unsigned)n>last?last:(unsigned)n;}return;}
@@ -628,7 +628,7 @@ static void source_instrument(struct mixer_control*c,int keys){
     c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;
     if(am_synth_keys_get_cfg){unsigned l,r,sc,o,t;am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);c->view.synth_layout=l%4;c->view.synth_root=r;c->view.synth_scale=sc;c->view.synth_octave=o;c->view.synth_transpose=t;}
     if(keys)synth_keyboard_toggle(c);
-    else c->view.synth_keys_setup=c->view.synth_keys;
+    else c->view.synth_keys_setup=0;
 }
 static void source_mode(struct mixer_control*c,unsigned split){
     if(rear_native_busy&&rear_native_busy()){c->message="Stop Rear recording to change mode";return;}
@@ -786,7 +786,15 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         }
     }
     if((action==MIXER_LEVELS||action==MIXER_LOOP)&&!(c->active&&(c->view.synth_page||(action==MIXER_LEVELS&&c->view.source_page==1))&&!c->naming)){if(action==MIXER_LOOP)c->view.synth_pick=0;return 0;} /* stock Loop outside the synth instrument editor */
-    if(action==MIXER_LOOP){c->view.synth_pick=down!=0;return 1;}
+    if(action==MIXER_LOOP){
+        /* Key setup belongs to every instrument, AM modules only to AM Synth. */
+        if(c->view.synth_page&&external_synth_ref(c)){
+            c->view.synth_pick=0;
+            if(down)c->message="Loop buttons: return from Key setup first";
+            return 1;
+        }
+        c->view.synth_pick=down!=0;return 1;
+    }
     if(action==MIXER_SHIFT){
         if(c->shift!=(down!=0))pickup(c);
         c->shift=down!=0;
@@ -830,7 +838,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
             c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;
             if(am_synth_keys_get_cfg){unsigned l,r,sc,o,t;am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);c->view.synth_layout=l%4;c->view.synth_root=r;c->view.synth_scale=sc;c->view.synth_octave=o;c->view.synth_transpose=t;}
             if(action==MIXER_LEVELS)synth_keyboard_toggle(c);
-            else c->view.synth_keys_setup=c->view.synth_keys;
+            else c->view.synth_keys_setup=0;
         }else if(action==MIXER_B2&&page!=1){
             unsigned mode=source_id(page)==SOURCE_REAR_STEREO?REAR_DUAL:REAR_STEREO;
             if(!rear_set_setting(0,REAR_MODE,mode))c->message="Stop Rear recording to change mode";
@@ -901,7 +909,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
             else{c->synth_hold_note=(uint8_t)want;c->synth_hold=1;if(!synth_pitch_down(c,want))am_synth_note(want,100,1);}
         }
         else if(action==MIXER_B2)c->view.synth_keys_setup^=1u;
-        else if(action==MIXER_BANK_NEXT||action==MIXER_BANK_PREVIOUS){
+        else if((action==MIXER_BANK_NEXT||action==MIXER_BANK_PREVIOUS)&&!external_ref){
             int m=(int)mixer_view_synth_module(c->view.synth_cursor)+(action==MIXER_BANK_NEXT?1:-1);
             if(m>=0&&m<5)synth_goto_module(c,(unsigned)m);}
         else if(action==MIXER_LEVELS)synth_keyboard_toggle(c);
@@ -1229,7 +1237,7 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
     if(c->view.source_page)c->view.source_page=0;
 #endif
 #endif
-    if(c->view.synth_page&&!c->naming&&c->view.synth_pick){int pg=mixer_view_synth_pad_page(pad);if(pg>=0)synth_goto_module(c,(unsigned)pg);return 1;}
+    if(c->view.synth_page&&!c->naming&&c->view.synth_pick){if(!external_synth_ref(c)){int pg=mixer_view_synth_pad_page(pad);if(pg>=0)synth_goto_module(c,(unsigned)pg);}return 1;}
     if(c->view.synth_page&&!c->naming&&pad==13&&!c->view.synth_keys){c->owned_pads&=~bit;return 1;} /* unused pad: stay in the synth */
     if(c->view.synth_page&&!c->naming&&pad!=12&&!c->view.synth_keys){synth_release_all(c);c->view.synth_page=0;} /* pads navigate to other entities */
     if(c->view.synth_page&&!c->naming){if(c->view.synth_keys&&am_synth_note){unsigned n=synth_key_note(c,pad);c->synth_pad_note[pad]=(uint8_t)n;c->synth_last=(uint8_t)n;
@@ -1243,7 +1251,7 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
         if(workflow_synth_pad(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)){c->synth_trial_notes|=bit;return 1;}
 #endif
         am_synth_note(n,100,1);c->synth_notes|=bit;}return 1;}
-    if(pad==12&&!c->naming&&!c->view.fx_delete&&(c->view.page==MIXER_OVERVIEW||c->view.page==MIXER_KNOB_FX)&&am_synth_note){c->view.synth_page=1;c->view.synth_cursor=0;c->view.master=2;c->view.selected=0;c->held_tracks=0;{unsigned l,r,sc,o,t;if(am_synth_keys_get_cfg){am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);c->view.synth_layout=l%4;c->view.synth_root=r;c->view.synth_scale=sc;c->view.synth_octave=o;c->view.synth_transpose=t;}} /* Record's K knobs may have changed them */c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;c->view.synth_keys_setup=c->view.synth_keys;if(am_synth_keys_cfg)am_synth_keys_cfg(c->view.synth_layout,c->view.synth_root,c->view.synth_scale,c->view.synth_octave,c->view.synth_transpose,c->view.synth_cols);c->owned_pads&=~bit;return 1;}
+    if(pad==12&&!c->naming&&!c->view.fx_delete&&(c->view.page==MIXER_OVERVIEW||c->view.page==MIXER_KNOB_FX)&&am_synth_note){c->view.synth_page=1;c->view.synth_cursor=0;c->view.master=2;c->view.selected=0;c->held_tracks=0;{unsigned l,r,sc,o,t;if(am_synth_keys_get_cfg){am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);c->view.synth_layout=l%4;c->view.synth_root=r;c->view.synth_scale=sc;c->view.synth_octave=o;c->view.synth_transpose=t;}} /* Record's K knobs may have changed them */c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;c->view.synth_keys_setup=0;if(am_synth_keys_cfg)am_synth_keys_cfg(c->view.synth_layout,c->view.synth_root,c->view.synth_scale,c->view.synth_octave,c->view.synth_transpose,c->view.synth_cols);c->owned_pads&=~bit;return 1;}
     if(c->naming){c->name.shift=c->shift;phone_pad(&c->name,pad+1,1,name_time());return 1;}
     int fx_pad=pad>=8&&pad<8+MIXER_FX_SLOTS;
     if(pad==14&&!c->view.fx_delete&&

@@ -1,0 +1,65 @@
+/* Real Recorder/Arrange state machine; physical producer/monitor is checked separately. */
+static unsigned pads_program_valid=1;
+int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]){
+ snprintf(key,capacity,"program");for(unsigned i=0;i<128;++i)notes[i]=-1;
+ notes[0]=36;notes[17]=42;notes[127]=75;return (int)pads_program_valid;
+}
+int workflow_pads_record_valid(void){return (int)pads_program_valid;}
+static void select_pads_source(unsigned enabled){
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ press_record(0x6f,0); /* First source row: direct Record source selector. */
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ if(!enabled)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);
+ press_record(B2,0);assert(sample_record_ui_pads_requested()==(int)enabled);
+ /* The full Settings path remains available, with the same selected value. */
+ press_record(B2,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<3;++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);if(!enabled)sample_record_ui_control(0x64,1,0);press_record(0x6f,0);
+ press_record(B2,0);assert(sample_record_ui_pads_requested()==(int)enabled);
+}
+static void select_midi_mode(unsigned mode){
+ sample_record_ui_minimize(0);press_record(B2,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<10;++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<mode;++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);press_record(B2,0);if(sample_record_ui_midi_mode()!=mode)fprintf(stderr,"MODE_FIXTURE wanted=%u actual=%u global=%u requested=%d audio=%d arranging=%d notice=%s\n",mode,sample_record_ui_midi_mode(),synth_mode,sample_record_ui_midi_requested(),sample_record_ui_audio_requested(),sample_record_ui_arranging(),sample_record_ui_notice());assert(sample_record_ui_midi_mode()==mode&&!sample_record_ui_armed());
+}
+static void select_loop_once(unsigned once){
+ sample_record_ui_minimize(0);press_record(B2,0);
+ for(unsigned i=0;i<20;++i)sample_record_ui_control(0x64,127,0);
+ for(unsigned i=0;i<(synth_mode?9u:12u);++i)sample_record_ui_control(0x64,1,0);
+ press_record(0x6f,0);sample_record_ui_control(0x64,once?1:127,0);press_record(0x6f,0);press_record(B2,0);
+ assert(sample_record_ui_loop_once()==once);
+}
+#include "check_tempo_ui.inc"
+#include "check_own_record.inc"
+static void check_empty_loop_current(void){
+ for(unsigned pads=0;pads<2;++pads){
+  sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();
+  arrange_loop=arrange_loop_explicit=arrange_play_looping=0;arrange_selected=arrange_multi_count=0;arrange_track_focus=1;
+  uint64_t row;assert(pt_arr_add_track("Empty prepared",&row));arrange_row=0;
+  arrange_track_record_tick();assert(arrange_track_record_set(row,pads?1:2)&&arrange_arm_midi==row);select_midi_mode(0);select_loop_once(0);assert(record_count_in_set(0));
+  arrange_loop=1;arrange_loop_explicit=0;arrange_selected=0;arrange_play_forward_until=0;
+  int64_t from,to;arrange_loop_bounds(&from,&to);assert(to>from);own_record_test=1;
+  press_record(0x50,0);press_record(0x52,0);
+  assert(atomic_load(&arrange_midi_phase)==1&&arrange_midi_mode==3&&arrange_midi_track==row&&arrange_loop_created&&arrange_own);
+  independent_status=2;own_record_tick=from;arrange_play_tick();arrange_midi_tick();assert(atomic_load(&arrange_midi_phase)==2);
+  struct step_event note={.type=3};note.data[32]=(unsigned char)(pads?36:15);note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);
+  own_record_tick=from+120;assert(song_ui_arrange_midi_input(0,&note));own_record_tick=from+360;assert(song_ui_arrange_midi_input(0,NULL));
+  own_record_tick=from+480;press_record(0x50,0);assert(!atomic_load(&arrange_midi_phase)&&arrange_arm_midi==row);
+  struct pt_arr_clip clip;assert(pt_arr_clip_by_id(arrange_selected,&clip)&&clip.track==row&&clip.start==from&&clip.length==to-from);
+  press_record(0x50,0);assert(atomic_load(&arrange_midi_phase)>=1&&arrange_arm_midi==row);press_record(0x50,0);
+  arrange_play_stop(0);tr=2;own_record_test=0;
+ }
+ sample_record_arrange_close();arrange_loop=arrange_loop_explicit=arrange_play_looping=0;arrange_record_loop_to=0;
+ puts("PASS empty prepared Loop Pads/Synth recording, retained arm after Stop, repeated Seq Rec without disarm; independent transport, no native Seq128");
+}
+int main(int argc,char**argv){
+ assert(argc==3);take_directory=argv[2];assert(!sequential_main(2,argv));screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);pt_reset();
+ stub(0x19a2d20,record_insert);stub(0x102d5e0,preview_colour);stub(0x102e000,preview_rect);stub(0x1082810,preview_make_font);stub(0x10817b0,preview_label);
+ mixer_defaults(&record_mix);record_count_in_set(0);record_count_in_arrange_set(0);
+ check_tempo_ui();check_empty_loop_current();return 0;
+}

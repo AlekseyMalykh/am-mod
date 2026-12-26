@@ -36,7 +36,19 @@ static void synth_knob_navigation(void){
   struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
   assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
   pad(c,8,1);pad(c,8,0);button(c,MIXER_B2);assert(view(c).synth_page);
-  unsigned unchanged=submissions;button(c,MIXER_KNOB);
+  unsigned unchanged=submissions;
+  button(c,MIXER_LEVELS);assert(view(c).synth_keys&&!view(c).synth_keys_setup&&view(c).synth_page);
+  unsigned page=view(c).synth_cursor;
+  button(c,MIXER_B2);assert(view(c).synth_keys_setup&&view(c).synth_keys);
+  if(external){
+   uint64_t t=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_LOOP,1,t));
+   assert(!view(c).synth_pick);pad(c,12,1);pad(c,12,0);
+   assert(mixer_control_button(c,MIXER_LOOP,0,t));assert(view(c).synth_cursor==page&&view(c).synth_keys_setup);
+   button(c,MIXER_BANK_NEXT);assert(view(c).synth_cursor==page);
+  }
+  button(c,MIXER_B2);assert(!view(c).synth_keys_setup&&view(c).synth_keys);
+  button(c,MIXER_LEVELS);assert(!view(c).synth_keys&&!view(c).synth_keys_setup);
+  assert(submissions==unchanged);button(c,MIXER_KNOB);
   assert(mixer_control_active(c)&&!view(c).synth_page&&!view(c).source_page&&view(c).page==MIXER_OVERVIEW);
   assert(!mixer_control_exit_requested(c)&&submissions==unchanged);
   pad(c,8,1);pad(c,8,0);button(c,MIXER_B2);assert(view(c).synth_page);

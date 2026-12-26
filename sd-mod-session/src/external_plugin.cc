@@ -12,6 +12,9 @@
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <fstream>
+#include <map>
+#include "third_party/nlohmann/json.hpp"
 namespace am_external {
 namespace {
 constexpr unsigned max_parameters=4096,max_midi=256;
@@ -28,13 +31,13 @@ struct Instance::Impl {
  int64_t steady_time=0;
  const sample_screen_t*screen=nullptr;const melodee_screen_t*legacy_screen=nullptr;
  std::atomic<unsigned>redraw{1};
- std::unique_ptr<std::atomic<float>[]>feedback;
+ std::unique_ptr<std::atomic<float>[]>feedback,applied;
  unsigned dialect=CLAP_NOTE_DIALECT_MIDI;
  std::atomic<unsigned>requests{0};
  std::string directory;
  VstTimeInfo time{};
  std::vector<float> input,output,last;
- std::vector<unsigned char>switches;
+ std::vector<unsigned char>switches,module_percent;
  std::vector<clap_event_param_value_t> values;
  std::vector<const clap_event_header_t*> events;
  clap_event_midi_t midi[max_midi]{};clap_event_note_t notes[max_midi]{};
@@ -129,6 +132,25 @@ struct Instance::Impl {
   vst->dispatcher(vst,effSetSampleRate,0,0,nullptr,(float)rate);vst->dispatcher(vst,effSetBlockSize,0,capacity,nullptr,0);
   vst->dispatcher(vst,effMainsChanged,0,1,nullptr,0);activated=true;vst->dispatcher(vst,effStartProcess,0,0,nullptr,0);
  }
+ /* Optional module metadata supplies explicit units for wrapped engines.
+  * Bind by unique parameter label, never by order: module UI pages and the
+  * VST parameter array can have different orders (Braids FM/filter/envelopes). */
+ void init_module_units(){
+  module_percent.assign(desc.parameters.size(),0);
+  try{
+   std::ifstream file(directory+"/module/module.json",std::ios::binary|std::ios::ate);
+   if(!file)return;auto length=file.tellg();if(length<=0||length>1048576)return;file.seekg(0);
+   auto data=nlohmann::json::parse(file);if(data.value("name",std::string())!=desc.name)return;
+   const auto&levels=data.at("capabilities").at("ui_hierarchy").at("levels");if(!levels.is_object()||levels.size()>256)return;
+   std::map<std::string,std::pair<unsigned,bool>>labels;unsigned total=0;
+   for(const auto&level:levels.items())for(const auto&param:level.value().value("params",nlohmann::json::array())){
+    if(++total>max_parameters)return;auto name=param.value("label",std::string());if(name.empty()||name.size()>256)continue;
+    bool percent=param.value("type",std::string())=="float"&&param.value("unit",std::string())=="%"&&param.value("min",-1.)==0.&&param.value("max",-1.)==1.;
+    auto&entry=labels[name];++entry.first;entry.second=percent;
+   }
+   for(unsigned i=0;i<desc.parameters.size();++i){auto it=labels.find(desc.parameters[i].name);if(it!=labels.end()&&it->second.first==1&&it->second.second)module_percent[i]=1;}
+  }catch(...){/* Malformed optional metadata cannot prevent plugin loading. */}
+ }
  void init_clap(const char*plugin_id){
   entry=static_cast<const clap_plugin_entry_t*>(dlsym(library,"clap_entry"));
   need(entry&&clap_version_is_compatible(entry->clap_version)&&entry->init&&entry->deinit&&entry->get_factory,"Invalid CLAP entry");
@@ -184,11 +206,13 @@ std::unique_ptr<Instance>Instance::open(const char*path,Format format,const char
    * and those callbacks. effClose/destroy still release each DSP instance. */
   p->library=dlopen(path,RTLD_NOW|RTLD_LOCAL|RTLD_NODELETE);need(p->library,dlerror()?"Plugin dependencies unavailable":"Plugin library unavailable");
   if(format==Format::Vst2)p->init_vst(id);else p->init_clap(id);
+  if(format==Format::Vst2)p->init_module_units();
   p->input.resize(frames*2);p->output.resize(frames*2);p->last.resize(p->desc.parameters.size());
   p->values.resize(p->desc.parameters.size());p->events.resize(p->desc.parameters.size()+max_midi);
   p->feedback.reset(new std::atomic<float>[p->desc.parameters.size()]);
+  p->applied.reset(new std::atomic<float>[p->desc.parameters.size()]);
   for(unsigned i=0;i<p->desc.parameters.size();++i)p->feedback[i].store(std::numeric_limits<float>::quiet_NaN());
-  for(unsigned i=0;i<p->last.size();++i){auto&v=p->desc.parameters[i];p->last[i]=(float)(v.maximum==v.minimum?0:normalized((v.initial-v.minimum)/(v.maximum-v.minimum)));}
+  for(unsigned i=0;i<p->last.size();++i){auto&v=p->desc.parameters[i];p->last[i]=(float)(v.maximum==v.minimum?0:normalized((v.initial-v.minimum)/(v.maximum-v.minimum)));p->applied[i].store(p->last[i]);}
   error.clear();return std::unique_ptr<Instance>(new Instance(std::move(p)));
  }catch(const std::exception&e){error=e.what();return nullptr;}catch(...){error="Plugin creation failed";return nullptr;}
 }
@@ -202,7 +226,7 @@ bool Instance::process(float*pcm,unsigned frames,const Midi*midi,unsigned count,
   float*in[2]={s.input.data(),s.input.data()+s.capacity},*out[2]={s.output.data(),s.output.data()+s.capacity};
   if(s.vst){
    out[0]=in[0];out[1]=in[1]; // inMusic MPC contract: in-place planar float32
-   for(unsigned i=0;i<n;++i)if(parameters[i]!=s.last[i]){s.vst->setParameter(s.vst,(int)i,parameters[i]);s.last[i]=parameters[i];}
+   for(unsigned i=0;i<n;++i)if(parameters[i]!=s.last[i]){s.vst->setParameter(s.vst,(int)i,parameters[i]);s.last[i]=parameters[i];s.applied[i].store(parameters[i],std::memory_order_release);}
    s.time.samplePos=(double)t.sample;s.time.sampleRate=s.rate;s.time.ppqPos=t.beat;s.time.tempo=t.bpm;s.time.timeSigNumerator=t.numerator;s.time.timeSigDenominator=t.denominator;
    s.time.flags=kVstPpqPosValid|kVstTempoValid|kVstTimeSigValid|(t.playing?kVstTransportPlaying:0);
    s.vst_events.numEvents=(int)count;
@@ -241,7 +265,7 @@ std::vector<unsigned char>Instance::save_state(){
 bool Instance::load_state(const unsigned char*data,std::size_t size){
  auto&s=*p_;if(size>max_state||(!data&&size))return false;
  try{
-  if(s.vst){if(!(s.vst->flags&effFlagsProgramChunks))return !size;s.vst->dispatcher(s.vst,effSetChunk,0,(VstIntPtr)size,const_cast<unsigned char*>(data),0);for(unsigned i=0;i<s.last.size();++i)s.last[i]=(float)normalized(s.vst->getParameter(s.vst,(int)i));return true;}
+  if(s.vst){if(!(s.vst->flags&effFlagsProgramChunks))return !size;s.vst->dispatcher(s.vst,effSetChunk,0,(VstIntPtr)size,const_cast<unsigned char*>(data),0);for(unsigned i=0;i<s.last.size();++i){s.last[i]=(float)normalized(s.vst->getParameter(s.vst,(int)i));s.applied[i].store(s.last[i],std::memory_order_release);}return true;}
   if(!s.state||!s.state->load)return !size;
   struct Reader{const unsigned char*data;std::size_t size,at;};Reader r{data,size,0};
   clap_istream_t stream{};stream.ctx=&r;stream.read=[](const clap_istream_t*stream,void*out,uint64_t n)->int64_t{auto&r=*static_cast<Reader*>(stream->ctx);n=std::min<uint64_t>(n,r.size-r.at);if(n)std::memcpy(out,r.data+r.at,(std::size_t)n);r.at+=(std::size_t)n;return (int64_t)n;};
@@ -259,6 +283,7 @@ bool Instance::value_text(unsigned i,float v,char*out,unsigned capacity)const{
  out[0]=0;
  auto&p=p_->desc.parameters[i];double value=p.minimum+normalized(v)*(p.maximum-p.minimum);
  if(p_->vst){
+  if(i<p_->module_percent.size()&&p_->module_percent[i]){std::snprintf(out,capacity,"%.0f %%",normalized(v)*100);return true;}
   /* Minicosm 1.2.1 normalized transfer curves, verified against its real ARM
    * dispatcher. Draft formatting must not temporarily write a live parameter. */
   if(p_->desc.id=="vst2:47634d63"){
@@ -273,7 +298,11 @@ bool Instance::value_text(unsigned i,float v,char*out,unsigned capacity)const{
   }
   // VST2 formats its current value only. Never set a live parameter just to
   // obtain a label: that would also fire trigger parameters such as Tap.
-  if(std::fabs(p_->vst->getParameter(p_->vst,(int)i)-v)<1e-6f){
+  // getParameter may return a quantized choice (e.g. 1/3) after the host
+  // sent 0.34. Its display still belongs to that applied host request.
+  const bool applied=std::fabs(p_->applied[i].load(std::memory_order_acquire)-v)<1e-6f;
+  const bool current=std::fabs(p_->vst->getParameter(p_->vst,(int)i)-v)<1e-6f;
+  if(applied||current){
    char display[256]{},unit[256]{};
    p_->vst->dispatcher(p_->vst,effGetParamDisplay,(int)i,0,display,0);
    p_->vst->dispatcher(p_->vst,effGetParamLabel,(int)i,0,unit,0);display[255]=unit[255]=0;
@@ -285,7 +314,11 @@ bool Instance::value_text(unsigned i,float v,char*out,unsigned capacity)const{
     std::snprintf(out,capacity,"%s%s%s",display,bare?" ":"",bare?unit:"");return true;
    }
   }
-  std::snprintf(out,capacity,"%.0f%%",normalized(v)*100);return true;
+  // Do not guess percent units for presets, enums or physical quantities.
+  // Pending drafts have no VST2 value-to-text API; wait for audio adoption.
+  if(applied||current)std::snprintf(out,capacity,"%.3f",normalized(v));
+  else std::snprintf(out,capacity,"...");
+  return true;
  }
  if(p.stepped)value=std::round(value);
  if(p_->params&&p_->params->value_to_text&&p_->params->value_to_text(p_->clap,p.id,value,out,capacity)){out[capacity-1]=0;return true;}
