@@ -1,5 +1,9 @@
 # Changelog
 
+## r34c — 2026-12-27
+
+External VST2 and CLAP parameter readouts remain visible during knob edits and while processors are idle or busy. Author-provided labels and units return after audio adoption; pending values use numeric feedback. Sample Screen SDK and r34b features retained. [English](docs/RELEASE_NOTES-r34c.md) · [Русский](docs/RELEASE_NOTES-r34c.ru.md).
+
 ## r34b — 2026-12-27
 
 Live Chords and arpeggiator, saved Sample slices in Arrange, explicit 16 Levels Tune → Chop entry, Host OPT2, program import and device workflow improvements. Two byte-identical builds, 22 regression groups, both firmware UIs and ten synthetic-card installations passed. Physical acceptance remains pending. [English](docs/RELEASE_NOTES-r34b.md) · [Русский](docs/RELEASE_NOTES-r34b.ru.md).

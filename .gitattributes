@@ -11,3 +11,4 @@
 # Preserve exact frozen library inputs for the published SHA-256 manifest.
 sd-mod-session/src/** -text
 docs/release/r34-rc1/generated/** -text
+docs/release/r34c/build-plan.json -text
