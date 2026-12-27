@@ -39,6 +39,7 @@ const char*am_external_parameter_name(uint32_t,unsigned) AM_EXTERNAL_WEAK;
 unsigned am_external_parameter_count(uint32_t) AM_EXTERNAL_WEAK;
 int am_external_catalog_stage(unsigned,double,struct fx_stage*) AM_EXTERNAL_WEAK;
 float am_external_stage_value(uint64_t,unsigned) AM_EXTERNAL_WEAK;
+int am_external_snapshot_value_text(uint64_t,unsigned,char*,unsigned) AM_EXTERNAL_WEAK;
 int am_external_stage_set(struct fx_stage*,unsigned,float) AM_EXTERNAL_WEAK;
 int am_external_stage_reset(struct fx_stage*,unsigned) AM_EXTERNAL_WEAK;
 int am_external_stage_clone(struct fx_stage*) AM_EXTERNAL_WEAK;

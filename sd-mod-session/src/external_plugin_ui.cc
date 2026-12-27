@@ -162,9 +162,11 @@ extern "C" int am_external_ui_page_info(uint64_t key,unsigned*current,unsigned*t
 extern "C" int am_external_ui_value_text(uint64_t key,unsigned index,char*out,unsigned capacity){
  if(!out||!capacity)return 0;
  struct Format{unsigned index,capacity;char*out;}f{index,capacity,out};
- return am_external_fx_with_ui(key,&f,[](void*u,void*instance,void*skin,const float*values,unsigned count)->int{
+ if(am_external_fx_with_ui(key,&f,[](void*u,void*instance,void*skin,const float*values,unsigned count)->int{
   auto&f=*static_cast<Format*>(u);return f.index<count&&value_text(static_cast<Instance*>(instance),static_cast<Skin*>(skin),f.index,values[f.index],f.out,f.capacity);
- });
+ }))return 1;
+ // A stopped, busy or bypassed processor still has the requested snapshot.
+ return am_external_snapshot_value_text&&am_external_snapshot_value_text(key,index,out,capacity);
 }
 extern "C" unsigned am_external_ui_button_count(uint64_t key){
  unsigned count=0;am_external_fx_with_ui(key,&count,[](void*u,void*p,void*s,const float*,unsigned)->int{*static_cast<unsigned*>(u)=(unsigned)button_bindings(static_cast<Instance*>(p),static_cast<Skin*>(s)).size();return 1;});return count;

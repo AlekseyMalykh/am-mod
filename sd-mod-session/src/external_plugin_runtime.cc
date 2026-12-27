@@ -222,6 +222,10 @@ extern "C" uint32_t am_external_snapshot_id(uint64_t key){auto*s=resolve(key);re
 extern "C" int am_external_snapshot_same_base(uint64_t a,uint64_t b){auto*x=resolve(a);auto*y=resolve(b);return x&&y&&x->base->key==y->base->key;}
 extern "C" const void*am_external_snapshot_resolve(uint64_t key){return resolve(key);}
 extern "C" float am_external_stage_value(uint64_t key,unsigned i){auto*s=resolve(key);return s&&i<s->values.size()?s->values[i]:0;}
+extern "C" int am_external_snapshot_value_text(uint64_t key,unsigned i,char*out,unsigned capacity){
+ auto*s=resolve(key);if(!s||i>=s->values.size())return 0;
+ return parameter_numeric_text(s->base->descriptor.parameters[i],s->values[i],out,capacity);
+}
 extern "C" float am_external_parameter_default(uint64_t key,unsigned i){auto*s=resolve(key);return s&&i<s->values.size()?initial(s->base->descriptor.parameters[i]):0;}
 extern "C" int am_external_stage_set(fx_stage*stage,unsigned i,float value){
  if(!stage||stage->kind!=FX_STAGE_EXTERNAL||!std::isfinite(value)||value<0||value>1)return 0;

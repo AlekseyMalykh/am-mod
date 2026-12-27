@@ -27,7 +27,7 @@ extern "C" int external_full_ui_probe(void*library,const char*card,const char*sy
  BIND(am_external_error);BIND(am_external_tick);BIND(am_external_scan_status);BIND(am_external_catalog_count);BIND(am_external_catalog_at);BIND(am_external_catalog_stage);BIND(am_external_ui_error);BIND(am_external_fx_with_ui);
  BIND(mixer_defaults);BIND(mixer_view_paint);BIND(mixer_control_create);BIND(mixer_control_confirm);BIND(mixer_control_open);BIND(mixer_control_set_fx_editing);BIND(mixer_control_button);BIND(mixer_control_ticket);BIND(mixer_control_view);BIND(mixer_control_cc);BIND(mixer_control_tick);BIND(mixer_control_destroy);
  BIND(mixer_buses_prepare);BIND(mixer_buses_destroy);BIND(mixer_buses_begin);BIND(mixer_buses_finish);BIND(mixer_buses_collect);BIND(mixer_buses_update_prepare_delta);BIND(mixer_buses_publish);
- BIND(am_external_ui_button_count);
+ BIND(am_external_ui_button_count);BIND(am_external_ui_value_text);BIND(am_external_stage_set);
  auto values=reinterpret_cast<std::vector<float>(*)(const void*)>(dlsym(library,"_ZNK11am_external8Instance16parameter_valuesEv"));assert(values);
  am_external::CatalogOptions options;options.card_root=card;options.cache_root=std::getenv("AM_TEST_CATALOG_CACHE")?std::getenv("AM_TEST_CATALOG_CACHE"):"/tmp/am-external-full-ui";options.probe={"qemu-aarch64","-L",sysroot,probe};options.timeout_ms=15000;assert(start(options));
  for(unsigned n=0;n<10000&&am_external_scan_status()==1;++n){am_external_tick();std::this_thread::sleep_for(std::chrono::milliseconds(5));}if(am_external_scan_status()!=2)std::fprintf(stderr,"FULL_UI SCAN %d %s\n",am_external_scan_status(),am_external_error());assert(am_external_scan_status()==2);
@@ -48,6 +48,9 @@ extern "C" int external_full_ui_probe(void*library,const char*card,const char*sy
  }
  for(unsigned i=0;i<am_external_catalog_count();++i){
   const auto*entry=am_external_catalog_at(i);std::printf("FULL_UI OPEN %s\n",entry->name);mixer_project project{};mixer_defaults(&project);project.track[0].fx.count=1;assert(am_external_catalog_stage(i,44100,&project.track[0].fx.stage[0]));
+  auto pending=project.track[0].fx.stage[0];assert(am_external_stage_set(&pending,0,.37f));char pending_label[64]{};
+  assert(am_external_ui_value_text(pending.external_state,0,pending_label,sizeof pending_label)&&*pending_label&&std::strcmp(pending_label,"..."));
+  std::printf("PASS %s parameter visible before processor: %s\n",entry->name,pending_label);
   mixer_bus_result error;auto*buses=mixer_buses_prepare(&project,0,44100,256,nullptr,&error);assert(buses);
   mixer_project submitted{};mixer_control_ops ops{&submitted,[](void*u,const mixer_project*p,uint64_t old,uint64_t*revision){*static_cast<mixer_project*>(u)=*p;*revision=old+1;return 1;}};
   auto*c=mixer_control_create(&ops,44100);assert(c&&mixer_control_confirm(c,&project,1,10)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
@@ -60,7 +63,9 @@ extern "C" int external_full_ui_probe(void*library,const char*card,const char*sy
   assert(button_view.plugin_buttons==(buttons!=0));
   if(buttons){unsigned headers=button_headers,images=blits;mixer_view_paint(&button_view,&painter);assert(button_headers==headers+1&&blits>images);}
   assert(mixer_control_button(c,MIXER_LOOP,0,mixer_control_ticket(c))&&paint());
-  assert(mixer_control_cc(c,0x10,23,mixer_control_ticket(c)));assert(paint());mixer_control_tick(c);
+  assert(mixer_control_cc(c,0x10,23,mixer_control_ticket(c)));drawn_text.clear();assert(paint());
+  for(const auto&t:drawn_text)assert(t!="...");
+  mixer_control_tick(c);
   fx_chain_config previous[9]{};previous[0]=project.track[0].fx;auto*update=mixer_buses_update_prepare_delta(&submitted,0,44100,2,nullptr,previous,&error);assert(update&&mixer_buses_publish(buses,update)==MIXER_BUS_OK);
   for(unsigned block=0;block<4;++block){assert(mixer_buses_begin(buses,256)==MIXER_BUS_OK);assert(mixer_buses_finish(buses,nullptr,10)==MIXER_BUS_OK);mixer_buses_collect(buses);}
   if(std::strstr(entry->name,"Minicosm")){

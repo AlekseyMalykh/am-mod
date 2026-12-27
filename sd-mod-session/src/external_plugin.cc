@@ -280,6 +280,12 @@ bool Instance::button_parameter(unsigned index)const noexcept{
  if(index>=p_->desc.parameters.size()||p_->desc.parameters[index].readonly)return false;
  const auto&p=p_->desc.parameters[index];return p_->vst?index<p_->switches.size()&&p_->switches[index]:p.stepped&&p.maximum-p.minimum==1;
 }
+bool parameter_numeric_text(const Parameter&p,float v,char*out,unsigned capacity) noexcept {
+ if(!out||!capacity||!std::isfinite(v))return false;
+ double value=p.minimum+normalized(v)*(p.maximum-p.minimum);
+ if(p.stepped)value=std::round(value);
+ std::snprintf(out,capacity,p.stepped?"%.0f":"%.3f",value);return true;
+}
 bool Instance::value_text(unsigned i,float v,char*out,unsigned capacity)const{
  if(!out||!capacity||i>=p_->desc.parameters.size()||!std::isfinite(v))return false;
  out[0]=0;
@@ -316,15 +322,15 @@ bool Instance::value_text(unsigned i,float v,char*out,unsigned capacity)const{
     std::snprintf(out,capacity,"%s%s%s",display,bare?" ":"",bare?unit:"");return true;
    }
   }
-  // Do not guess percent units for presets, enums or physical quantities.
-  // Pending drafts have no VST2 value-to-text API; wait for audio adoption.
-  if(applied||current)std::snprintf(out,capacity,"%.3f",normalized(v));
-  else std::snprintf(out,capacity,"...");
-  return true;
+  // An unapplied VST2 value has no portable author text. Show its numeric
+  // position immediately; an applied value uses the plugin's label above.
+  // Formatting does not send parameter or trigger commands to the DSP.
+  if(i<p_->switches.size()&&p_->switches[i]){std::snprintf(out,capacity,normalized(v)>=.5?"On":"Off");return true;}
+  return parameter_numeric_text(p,v,out,capacity);
  }
  if(p.stepped)value=std::round(value);
  if(p_->params&&p_->params->value_to_text&&p_->params->value_to_text(p_->clap,p.id,value,out,capacity)){out[capacity-1]=0;return true;}
- std::snprintf(out,capacity,p.stepped?"%.0f":"%.3f",value);return true;
+ return parameter_numeric_text(p,v,out,capacity);
 }
 unsigned Instance::service_control(){
  auto&s=*p_;unsigned requested=s.requests.exchange(0);

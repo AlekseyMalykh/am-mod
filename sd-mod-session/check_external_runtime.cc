@@ -71,6 +71,9 @@ int main(int argc,char**argv){
  assert(!am_external_snapshot_same_base(copied.external_state,stage.external_state));
  assert(am_external_stage_value(copied.external_state,49)==am_external_stage_value(stage.external_state,49));
  assert(std::fabs(fx_catalog_parameter_value(&stage,32)-.87f)<1e-6&&std::fabs(fx_catalog_parameter_value(&stage,49)-.77f)<1e-6);
+ // The requested parameter remains visible before an FX processor is created.
+ char waiting_label[64]{};assert(am_external_ui_value_text(stage.external_state,49,waiting_label,sizeof waiting_label)&&!std::strcmp(waiting_label,"0.770"));
+ assert(!am_external_ui_value_text(stage.external_state,50,waiting_label,sizeof waiting_label));
  assert(!am_external_stage_set(&stage,50,.5f)&&!am_external_stage_set(&stage,0,NAN));
  mixer_project project{};mixer_defaults(&project);project.track[0].fx.count=1;project.track[0].fx.stage[0]=stage;
  assert(am_external_instrument_count()==1);auto instrument=am_external_instrument_state(0);assert(instrument);

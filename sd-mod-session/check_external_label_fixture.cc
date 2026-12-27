@@ -14,6 +14,7 @@ static VstIntPtr dispatch(AEffect*p,VstInt32 op,VstInt32 index,VstIntPtr,void*ou
  case effGetEffectName:std::strcpy(static_cast<char*>(out),"Label Fixture");return 1;
  case effGetVendorString:std::strcpy(static_cast<char*>(out),"AM Test");return 1;
  case effGetParamName:std::strcpy(static_cast<char*>(out),(const char*[]){"Preset","Freq","Raw","Switch"}[index]);return 1;
+ case effGetParameterProperties:if(index==3&&out){auto*properties=static_cast<VstParameterProperties*>(out);*properties={};properties->flags=kVstParameterIsSwitch;return 1;}return 0;
  case effGetParamLabel:std::strcpy(static_cast<char*>(out),index==1?"kHz":"");return 1;
  case effGetParamDisplay:
   if(index==0)std::strcpy(static_cast<char*>(out),(const char*[]){"Soft","Bright","Glass","Bass"}[(unsigned)std::lround(get(p,0)*3)]);

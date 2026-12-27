@@ -20,6 +20,8 @@ struct Descriptor {
  unsigned inputs=0,outputs=0,latency=0;
  std::vector<Parameter> parameters;
 };
+/* Read-only numeric representation when a plugin has not formatted the requested value. */
+bool parameter_numeric_text(const Parameter&,float normalized,char*,unsigned) noexcept;
 struct Midi {unsigned offset=0;unsigned char data[3]{};};
 struct Transport {
  double bpm=120,beat=0;std::int64_t sample=0;

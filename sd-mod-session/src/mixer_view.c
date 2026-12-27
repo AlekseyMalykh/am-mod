@@ -818,7 +818,7 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
             label[knob]=fx_catalog_parameter_label(e,(unsigned)index);
             if(stage->kind==FX_STAGE_EXTERNAL){
                 if(!am_external_ui_value_text||!am_external_ui_value_text(stage->external_state,(unsigned)index,value[knob],sizeof value[knob]))
-                    snprintf(value[knob],sizeof value[knob],"...");
+                    snprintf(value[knob],sizeof value[knob],"-");
             }
             else if(stage->kind==FX_STAGE_SIDECHAIN){
                 float v=fx_sidechain_value((unsigned)index,stage->parameter[index]);
@@ -1631,7 +1631,7 @@ static int external_instrument_view(const struct mixer_view_state*s,const struct
         unsigned indices[3],count=am_external_parameter_count?am_external_parameter_count(id):0;
         for(unsigned k=0;k<3;++k)indices[k]=s->parameter_page*6+(s->synth_shift?3:0)+k;
         for(unsigned k=0;k<3;++k){unsigned index=indices[k];if(index>=count)continue;char value[64];
-            if(!am_external_ui_value_text||!am_external_ui_value_text(s->synth_external,index,value,sizeof value))snprintf(value,sizeof(value),"...");
+            if(!am_external_ui_value_text||!am_external_ui_value_text(s->synth_external,index,value,sizeof value))snprintf(value,sizeof(value),"-");
             int x=(int)k*106;rect(p,x+2,87,102,92,PANEL);
             text(p,am_external_parameter_name(id,index),x+5,91,96,34,11,GREY,1);text(p,value,x+5,136,96,28,16,AMBER,1);}
         char page[24];snprintf(page,sizeof page,"%u/%u",s->parameter_page+1,(count+5)/6?(count+5)/6:1);text(p,page,238,59,70,18,12,AMBER,1);
