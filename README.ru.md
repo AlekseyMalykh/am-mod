@@ -31,7 +31,7 @@
 - Сохранение аудиоблока отдельным сэмплом Internal/SD и назначение на свободный пэд.
 - Freeze MIDI пэдов/Synth и пакетный Freeze; исходный MIDI сохраняется, WAV переносятся в ProjectData при Save/Save As.
 
-![Выбор перекрывающихся блоков](docs/media/r34-rc3/overlap-picker.png)
+![Выбор перекрывающихся блоков](docs/media/r34-rc1/overlap-picker.png)
 
 ## Synth: встроенный и внешние инструменты
 
@@ -57,7 +57,7 @@
 
 A–H/Master, маршрутизация, sends, четыре слота FX, встроенные эффекты и разрешённые эффекты Henry Skillz. **Knob FX** открывает микшер.
 
-![Текущий микшер, тестовый сигнал](docs/media/r34-rc3/mixer-overview.png)
+![Текущий микшер, тестовый сигнал](docs/media/r34-rc1/mixer-overview.png)
 
 **Особая благодарность [orrpunk-art](https://github.com/orrpunk-art) за MPC Mix, мост и разрешение включить их в Am MOD. [Приложение MPC Mix, AltStore и инструкция](https://github.com/orrpunk-art/altstore).** Включите USB Stereo и MPC Mix в Mod Settings → Quick, затем перезапустите MPC. USB18 и MPC Mix — отдельные взаимоисключающие профили. Авторство и ссылка сохранены в Settings → About. Спасибо [Henry Skillz](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins) за эффекты и разрешение на их включение.
 

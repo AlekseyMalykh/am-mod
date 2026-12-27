@@ -31,7 +31,7 @@ Download the installer and the ZIP matching your firmware, then select that loca
 - Save a block as an Internal/SD sample or assign it to an empty pad.
 - Pad/Synth and batch Freeze retains the source MIDI; new audio is copied into ProjectData on Save/Save As.
 
-![Overlapping block picker](docs/media/r34-rc3/overlap-picker.png)
+![Overlapping block picker](docs/media/r34-rc1/overlap-picker.png)
 
 ## Built-in Synth and external instruments
 
@@ -57,7 +57,7 @@ If AUD approaches the buffer budget, Late increases or audio breaks up, reduce w
 
 AвЂ“H/Master, routing, sends, four FX slots, built-in effects and permitted Henry Skillz effects. Open the mixer with **Knob FX**.
 
-![Current Mixer painter, synthetic signal](docs/media/r34-rc3/mixer-overview.png)
+![Current Mixer painter, synthetic signal](docs/media/r34-rc1/mixer-overview.png)
 
 **Special thanks to [orrpunk-art](https://github.com/orrpunk-art) for MPC Mix, the bridge and permission to include them. [MPC Mix app, AltStore and guide](https://github.com/orrpunk-art/altstore).** Select USB Stereo and enable MPC Mix in Mod Settings в†’ Quick, then restart. USB18 and MPC Mix are separate, mutually exclusive profiles. Credits and the author's link remain in Settings в†’ About. Thanks to [Henry Skillz](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins) for the effects and permission to bundle them.
 
