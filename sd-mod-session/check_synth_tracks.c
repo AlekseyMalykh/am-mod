@@ -26,6 +26,12 @@ static void check_input_synth(void){
  for(unsigned p=0;p<36;++p)am_synth_param_set(p,c.parameters[p]);
  am_synth_tracks_clear();assert(am_synth_tracks_publish("program",10,7,&c,1));unsigned slot;assert(am_synth_track_slot(c.id,10,&slot)&&am_synth_track_follows_input(c.id));struct am_synth_handle h;assert(am_synth_instance_owned_on(slot,60,100,&h));block();assert(energy[7]>1);
  am_synth_param_set(0,2);am_synth_param_set(1,72);block();assert(am_synth_instance_param_get(slot,0)==2&&am_synth_instance_param_get(slot,1)==72&&energy[7]>0);
+ for(unsigned i=0;i<3;++i)block();
+ assert(am_synth_instance_param_set(slot,1,10));block();assert(am_synth_instance_param_get(slot,1)==72);
+ unsigned char cc[3]={(unsigned char)(0xb0|am_synth_param_get(7)),71,91};unsigned activity=am_synth_instance_activity(0);
+ am_synth_midi(cc,3);float ml[256]={0},mr[256]={0};am_synth_render_add(ml,mr,256);
+ assert(am_synth_instance_activity(0)!=activity);block();assert(am_synth_instance_param_get(slot,1)==91);
+ puts("PASS followed Synth parameters: stable cache, independent target edit restored, MIDI CC wakes and reaches Arrange on next callback");
  assert(am_synth_instance_owned_off(slot,h));c.follow_input=0;assert(am_synth_tracks_publish("program",10,7,&c,1));am_synth_param_set(1,60);block();assert(!am_synth_track_follows_input(c.id)&&am_synth_instance_param_get(slot,1)==110);am_synth_tracks_clear();
  puts("PASS common Synth: Mixer parameter changes reach held Arrange voice on next buffer; exact release ownership retained; legacy independent preset unaffected");
 }

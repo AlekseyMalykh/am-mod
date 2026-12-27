@@ -134,6 +134,12 @@ int main(int argc,char**argv){
  unsigned peak_snapshot=0;assert(sample_playing_voice_stats(&count_snapshot,&peak_snapshot)&&count_snapshot==127&&peak_snapshot==128);
  for(unsigned i=0;i<128;++i)set_rendering(i,0);
  sample_playing_render(program);assert(sample_playing_voice_stats(&count_snapshot,&peak_snapshot)&&!count_snapshot&&!peak_snapshot);
+ set_rendering(0,1);sample_playing_render(program);
+ for(unsigned repeat=0;repeat<100;++repeat)sample_playing_render(program);
+ set_rendering(0,0);set_rendering(1,1);sample_playing_render(program);
+ assert(!sample_playing_active(program,0)&&sample_playing_active(program,1));
+ assert(sample_playing_voice_stats(&count_snapshot,&peak_snapshot)&&count_snapshot==1&&peak_snapshot==1);
+ set_rendering(1,0);sample_playing_render(program);assert(sample_playing_voice_stats(&count_snapshot,&peak_snapshot)&&!count_snapshot&&!peak_snapshot);
  set_rendering(0,1);sample_playing_render(program);set_rendering(0,0);sample_playing_render(program);
  assert(sample_playing_voice_stats(&count_snapshot,&peak_snapshot)&&!count_snapshot&&peak_snapshot==1);
  assert(sample_playing_voice_stats(&count_snapshot,&peak_snapshot)&&!count_snapshot&&!peak_snapshot);

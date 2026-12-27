@@ -940,9 +940,22 @@ static void text_at(void *g,const char *s,int x,int y,int w,int h,float height,i
     FN(0x1070d60,void(*)(uint64_t*))(&font);
     FN(0xf0a290,void(*)(uint64_t*))(&string);
 }
+#ifndef MPC_PATTERN_TOOLS_TRIAL
+int song_ui_performance_history(int direction){(void)direction;return 0;}
+#endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "arrangement_ui.inc"
 #include "arrange_browser_target.inc"
+int song_ui_performance_history(int direction){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ if((direction!=-1&&direction!=1)||!atomic_load(&arrangement_active)||!sample_record_ui_arranging()||arrange_epoch!=pt_epoch())return 0;
+ if(arrange_midi_mode==3&&atomic_load(&arrange_midi_phase)){if(direction<0)arrange_loop_undo();else say("Finish the loop take before Redo");return 1;}
+ if(atomic_load(&arrange_midi_phase)||arrange_record_take||arrange_midi_audio){say("Finish recording before Undo / Redo");return 1;}
+ pt_expect_epoch(arrange_epoch);arrange_result(pt_history(direction));return 1;
+#else
+ (void)direction;return 0;
+#endif
+}
 /* UI owns handoff. No transport may start until the other owner acknowledged
  * Stop and the native clock agrees; keep the physical press/release local. */
 static int arrange_external_valid(void){return atomic_load(&arrangement_active)&&arrange_epoch==pt_epoch();}

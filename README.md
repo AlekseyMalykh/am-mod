@@ -1,4 +1,4 @@
-# Am MOD r34 RC3
+# Am MOD r34b
 
 Mixer, effects, synths, recording and an independent Arrange timeline for **Akai MPC Sample**. Starts from SD and runs the application in RAM without flashing the MPC. Separate packages for **1.3.0.12** and **1.4.0.8 Legacy**.
 
@@ -6,18 +6,18 @@ Mixer, effects, synths, recording and an independent Arrange timeline for **Akai
 
 ## Download
 
-**[Windows installer 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)** В· **[Release and all downloads](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34-rc3)**
+**[Windows installer 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)** В· **[Release and all downloads](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34b)**
 
 | Your MPC firmware | Universal ZIP for the installer | Optional SampleBoot-only ZIP |
 |---|---|---|
-| **1.3.0.12** | **[Download for 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc3/am-mod-r34-rc3_1.3.zip)** | [SampleBoot 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc3/sampleboot-r34-rc3_1.3.zip) |
-| **1.4.0.8 Legacy** | **[Download for 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc3/am-mod-r34-rc3_1.4.zip)** | [SampleBoot 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc3/sampleboot-r34-rc3_1.4.zip) |
+| **1.3.0.12** | **[Download for 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34b/am-mod-r34b_1.3.zip)** | [SampleBoot 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34b/sampleboot-r34b_1.3.zip) |
+| **1.4.0.8 Legacy** | **[Download for 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34b/am-mod-r34b_1.4.zip)** | [SampleBoot 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34b/sampleboot-r34b_1.4.zip) |
 
-[Python installer](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/mpc_mod_installer.py) В· [Complete kit, about 103 MiB](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc3/r34-rc3-release-kit.zip) В· [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34-rc3/SHA256SUMS)
+[Python installer](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/mpc_mod_installer.py) В· [Complete kit, with all packages](https://github.com/AlekseyMalykh/am-mod/releases/download/r34b/r34b-release-kit.zip) В· [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34b/SHA256SUMS)
 
-Download the installer and the ZIP matching your firmware, then select that local ZIP. Automatic `latest` selects the stable release and skips this RC. Firmware 1.4 requires your own verified local Akai 1.3.0.12 application, supplied through the installer. No Akai application/firmware, factory content or external plugin collection is distributed.
+Download the installer and the ZIP matching your firmware, then select that local ZIP. Firmware 1.4 requires your own verified local Akai 1.3.0.12 application, supplied through the installer. No Akai application/firmware, factory content or external plugin collection is distributed.
 
-**RC3 is a pre-release.** Software checks passed; complete physical acceptance, five cold boots and sustained-load testing remain pending. Keep the working module and project backups. [Release notes](docs/RELEASE_NOTES-r34-rc3.md) В· [Р СѓСЃСЃРєРёР№](docs/RELEASE_NOTES-r34-rc3.ru.md) В· [Hardware checklist](docs/HARDWARE_ACCEPTANCE-r34-rc3.ru.md)
+**r34b.** Software checks passed. Physical boot, sustained load, full device import and DAW recording tests remain pending. [Release notes](docs/RELEASE_NOTES-r34b.md) · [Русский](docs/RELEASE_NOTES-r34b.ru.md)
 
 
 **[Windows installation: EXE, local Akai 1.3 file, completion and backups](docs/INSTALL-r34-rc3.md)**
@@ -63,15 +63,15 @@ AвЂ“H/Master, routing, sends, four FX slots, built-in effects and permitted 
 
 ## Boot menus and installation
 
-Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/INSTALL-r34-rc3.ru.md)
+Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/INSTALL-r34b.ru.md)
 
 ## Verification, limits and plans
 
-Two complete 179-unit builds are byte-identical. Twenty-one regression groups, both firmware UI runtimes, Windows/WSL installer checks and actual-package installations into four disposable menu layouts passed. These do not replace physical audio/timing/USB acceptance. [Evidence](docs/RELEASE_VERIFICATION-r34-rc3.json) В· [Exact source manifest](docs/release/r34-rc3/source-manifest.json) В· [Build guide](docs/BUILD-r34-rc3.md)
+Two byte-identical 179-unit builds, 22 regression groups, full UI on FW 1.3 and 1.4 and ten synthetic-card installations passed. [Evidence](docs/RELEASE_VERIFICATION-r34b.json) · [Build guide](docs/BUILD-r34b.md).
 
 Audio is decoded entirely within a 256 MiB Arrange budget; streaming is unfinished. Firmware 1.4 runs the compatible 1.3 application, not a native 1.4 port. Physical firmware 1.4 USB channel names remain open.
 
-Future work: XPJ program/bank transfer retaining Arrange, streaming/memory, then MIDI/remap, Piano Roll, automation and Looper. These are plans, not r34 RC3 features.
+Future work: streaming/memory, full on-device XPJ import validation, MIDI/remap, Piano Roll, automation and Looper.
 
 The cover is an image_gen illustration. UI images are current-code renders with synthetic fixtures and substitute fonts, not device photos. [Gallery](docs/GALLERY-r34-rc3.md) В· [Licences and credits](NOTICE.md)
 

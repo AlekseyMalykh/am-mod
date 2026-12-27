@@ -23,6 +23,7 @@ static void changed(void){atomic_fetch_add(&generation,1);}
 void chords_open(void){pthread_mutex_lock(&mutex);state.enabled=1;state.latch=0;state.types=16;
  /* Retain the selected pattern; NOTE REPEAT is the performance gate. */
  if(!state.arp_range)state.arp_range=1;
+ if(!state.arp_gate)state.arp_gate=50;
  state.repeat=0;
  state.extensions=state.held_params=state.held_roots=0;state.octave=state.inversion=0;state.last_root=0;
  atomic_fetch_add(&session,1);atomic_store(&active,1);changed();pthread_mutex_unlock(&mutex);}
@@ -43,6 +44,7 @@ void chords_set(int field,int value){pthread_mutex_lock(&mutex);
  else if(field==CHORD_ARP){state.arp=clamp(value,0,ARP_PATTERNS-1);music_set_performance(chords_scope(),0,state.arp!=0);if(state.arp)music_set_performance(chords_scope(),1,state.arp);}
  else if(field==CHORD_ARP_RATE)state.arp_rate=clamp(value,0,ARP_RATES-1);
  else if(field==CHORD_ARP_RANGE)state.arp_range=clamp(value,1,2);
+ else if(field==CHORD_ARP_GATE)state.arp_gate=clamp(value,5,95);
  else if(field==CHORD_REPEAT)state.repeat=!!value;
  else if(field==CHORD_REPEAT_RATE)state.repeat_rate=clamp(value,0,ARP_RATES-1);
  else if(field==CHORD_LATCH){state.latch=!!value;}
@@ -117,6 +119,26 @@ int chords_transition(struct chord_voices*v,const struct chord_config*c,unsigned
   v->count[root]=0;
  }
  return count;
+}
+int chords_revoice(struct chord_voices*v,const struct chord_config*c,int*off,int*on,int*noff,int*non,unsigned capacity){
+ if(!v||!c||!off||!on||!noff||!non||!capacity)return 0;
+ struct chord_voices next={0};int notes[CHORD_NOTES];
+ for(unsigned root=0;root<8;++root)if(v->held&(1u<<root)){
+  if(!chords_make(c,root,notes))return 0;
+  chords_transition(&next,c,root,1,notes);
+ }
+ unsigned total=0,a=0,b=0;
+ for(unsigned i=0;i<241;++i){
+  total+=next.references[i]!=0;
+  a+=v->references[i]&&!next.references[i];b+=!v->references[i]&&next.references[i];
+ }
+ if(total>capacity||a>capacity||b>capacity)return 0;
+ *noff=*non=0;
+ for(unsigned i=0;i<241;++i){
+  if(v->references[i]&&!next.references[i])off[(*noff)++]=(int)i-120;
+  if(!v->references[i]&&next.references[i])on[(*non)++]=(int)i-120;
+ }
+ *v=next;return 1;
 }
 int chords_light(unsigned pad,uint64_t*out){
  if(pad>=16||!chords_active())return 0;

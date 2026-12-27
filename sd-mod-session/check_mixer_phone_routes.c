@@ -1,5 +1,6 @@
 #define PHONE_RGB_TEST 1
 #define MPC_MIXER_LIVE 1
+#define MPC_MIXER_ARRANGE_STOP_TEST 1
 #include "src/phone_native.c"
 #include "src/fx_catalog.h"
 #include <assert.h>
@@ -95,7 +96,9 @@ void note_native_button_requested(unsigned c,unsigned d) { (void)c; (void)d; }
 static unsigned fixture_repeat_held,fixture_repeat_rate=240;
 void music_ui_requested(unsigned c,unsigned d){if(c==0x0b)fixture_repeat_held=d;}
 int music_ui_repeat_held(void){return fixture_repeat_held!=0;}
+int music_ui_memory_gate(unsigned code,unsigned down){(void)code;(void)down;return 0;}
 static unsigned fixture_repeat_host;
+void music_ui_repeat_host_cancel(void){fixture_repeat_host=fixture_repeat_held=0;}
 void music_ui_repeat_host_requested(unsigned down){fixture_repeat_host=down;fixture_repeat_held=down;}
 int music_ui_repeat_host_owned(void){return fixture_repeat_host!=0;}
 int music_ui_repeat_button(unsigned code,int down){
@@ -109,10 +112,36 @@ int music_ui_repeat_button_at(unsigned code,int down,int held,unsigned shift){
 }
 unsigned music_ui_repeat_ticks(void){return fixture_repeat_rate;}
 int music_ui_repeat_pick(unsigned index){static const unsigned ticks[]={960,480,320,240,160,120};assert(index<6);fixture_repeat_rate=ticks[index];return 1;}
+static unsigned fixture_chords,fixture_chord_calls;
+int chords_active(void){return fixture_chords!=0;}
+unsigned chords_scope(void){return 1;}
+int chords_ui_enable(int enabled){fixture_chords=enabled!=0;++fixture_chord_calls;return 1;}
 void am_synth_note(unsigned note,unsigned velocity,int down){(void)note;(void)velocity;(void)down;}
 static unsigned fixture_sound_held;
 void step_native_requested(unsigned c,unsigned d) { if(c==0x0c)fixture_sound_held=d; }
 
+static unsigned arrange_test_running, arrange_test_owned, arrange_test_stops, arrange_test_releases;
+static unsigned arrange_test_layout_owned;
+int song_ui_owns(unsigned kind,unsigned code,int shift,int down){
+    (void)shift;
+    assert(kind==PHONE_BUTTON);
+    if(code==0x28||code==0x4b)return (int)arrange_test_layout_owned;
+    assert(code==0x51);
+    return down ? (int)arrange_test_running : (int)arrange_test_owned;
+}
+uint64_t song_ui_ticket(void){return 73;}
+int song_ui_button_ticket(void *event,int shift,uint64_t ticket){
+    (void)shift;
+    assert(ticket==73&&FIELD(event,8,unsigned char)==0x51);
+    if(FIELD(event,9,unsigned char)){
+        assert(arrange_test_running&&!arrange_test_owned);
+        arrange_test_running=0;arrange_test_owned=1;++arrange_test_stops;
+    }else{
+        assert(arrange_test_owned);
+        arrange_test_owned=0;++arrange_test_releases;
+    }
+    return 1;
+}
 static unsigned stock_down[112],stock_up[112],stock_pad[2],stock_cc;
 static unsigned bank_led[128];
 static void receive_bank_light(void *sender,unsigned value,unsigned code)
@@ -698,11 +727,44 @@ int main(void)
     puts("PASS actual Sample NR receiver owns Down/Up, never enters native modal/repeater; alias B2 selects 1/8");
 
     puts("PASS production Repeat dispatch helper: B1-B3 override Mixer actions, Shift divisions and B Up after NR release stay paired");
+    session.control=mixer_control_create(&ops,44100);
+    assert(session.control&&mixer_control_confirm(session.control,&project,1,99)&&mixer_control_open(session.control,1,0));
+    mixer_control_pad(session.control,12,1,mixer_control_ticket(session.control));mixer_control_pad(session.control,12,0,mixer_control_ticket(session.control));
+    atomic_store(&mixer_project_invalidated,0);atomic_store(&mixer_input_fault,0);atomic_store(&native_shift_requested,0);atomic_store(&native_buttons_down[0x31],0);mixer_publish_route();
+    arrange_test_layout_owned=1;
+    assert(!workflow_synth_chords_available());
+    unsigned initial_chord_calls=fixture_chord_calls;
+    button(0x4b,1);button(0x4b,0);drain();
+    assert(!fixture_chords&&fixture_chord_calls==initial_chord_calls);
+    button(0x28,1);button(0x28,0);drain();
+    struct mixer_view_state chord_view;mixer_control_view(session.control,0,&chord_view);assert(chord_view.synth_page&&chord_view.synth_keys&&workflow_synth_chords_available());
+    unsigned stop_down=stock_down[0x51],stop_up=stock_up[0x51];
+    arrange_test_running=1;
+    button(0x51,1);drain();
+    assert(!arrange_test_running&&arrange_test_stops==1&&arrange_test_owned);
+    button(0x51,0);drain();
+    assert(arrange_test_releases==1&&!arrange_test_owned);
+    assert(stock_down[0x51]==stop_down&&stock_up[0x51]==stop_up);
+    button(0x51,1);button(0x51,0);drain();
+    assert(stock_down[0x51]==stop_down+1&&stock_up[0x51]==stop_up+1);
+    puts("PASS Mixer physical Stop reaches Arrange on both edges; stock Stop stays paired without Arrange");
+    unsigned chop_down=stock_down[0x4b],chop_up=stock_up[0x4b],chord_calls=fixture_chord_calls;
+    button(0x4b,1);drain();
+    assert(!mixer_ui_blocked());mixer_tick_ui();
+    button(0x4b,0);drain();mixer_tick_ui();mixer_control_view(session.control,0,&chord_view);
+    assert(fixture_chords&&fixture_chord_calls==chord_calls+1&&chord_view.synth_page&&chord_view.synth_keys&&mixer_control_active(session.control));
+    button(0x4b,1);button(0x4b,0);drain();mixer_control_view(session.control,0,&chord_view);
+    assert(!fixture_chords&&fixture_chord_calls==chord_calls+2&&chord_view.synth_page&&chord_view.synth_keys);
+    assert(stock_down[0x4b]==chop_down&&stock_up[0x4b]==chop_up);
+    arrange_test_layout_owned=0;
+    mixer_control_destroy(session.control);session.control=NULL;
+    puts("PASS Mixer 16 Levels then Chop through real producer/FIFO: opens/closes Chords before availability poll, stays in Synth, neither edge reaches stock");
     struct mixer_control*reset_control=mixer_control_create(&ops,44100);
     assert(reset_control&&mixer_control_confirm(reset_control,&project,1,99)&&mixer_control_open(reset_control,1,0));
     uint64_t reset_ticket=mixer_control_ticket(reset_control);
     mixer_control_pad(reset_control,12,1,reset_ticket);mixer_control_pad(reset_control,12,0,reset_ticket);
     mixer_control_button(reset_control,MIXER_LEVELS,1,reset_ticket);mixer_control_button(reset_control,MIXER_LEVELS,0,reset_ticket);
+    mixer_control_button(reset_control,MIXER_B2,1,reset_ticket);mixer_control_button(reset_control,MIXER_B2,0,reset_ticket);
     assert(mixer_control_cc(reset_control,0x10,127,reset_ticket));
     struct mixer_view_state reset_view;mixer_control_view(reset_control,0,&reset_view);
     assert(reset_view.synth_keys_setup&&reset_view.synth_transpose!=24);

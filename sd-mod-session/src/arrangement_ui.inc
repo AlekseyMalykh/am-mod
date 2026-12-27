@@ -16,7 +16,6 @@ extern int note_native_tick(void) __attribute__((weak));
 #ifdef MPC_CHORDS
 #include "chords.h"
 #include "chords_ui.h"
-#pragma weak chords_ui_enable
 #pragma weak chords_ui_paint
 #endif
 extern void workflow_performance_cancel(unsigned) __attribute__((weak));
@@ -31,8 +30,7 @@ static void arrange_source_picker_apply(void){
  if(phone_native_levels_changed)phone_native_levels_changed();
  sample_record_ui_performance_show();sample_record_ui_performance_refresh();
 #ifdef MPC_CHORDS
- if(arrange_source_mode==8){music_set_performance(0,2,0);chords_close();}
- else if(music_performance(0,2)&&chords_ui_enable)chords_ui_enable(1);
+ chords_close();
 #endif
  say("Source selected / Shift + 16 Levels or Chop: choose again");repaint(screen);
 }
@@ -1104,9 +1102,6 @@ static int arrange_button_impl(unsigned code,int shifted){
     #ifdef MPC_MULTI_INPUT_STAGE4
     if(atomic_load(&arrange_source_picking)){
      if(code==B1||code==0x51){atomic_store(&arrange_source_picking,0);if(code==B1){repaint(screen);return 1;}}
-#ifdef MPC_CHORDS
-     else if(code==B2&&arrange_source_mode==1){music_set_performance(0,2,!music_performance(0,2));repaint(screen);return 1;}
-#endif
      else if(code==B3||code==0x6f){arrange_source_picker_apply();return 1;}
      else if(code==0x23)return 0;
      else return 1;
@@ -1191,6 +1186,12 @@ static int arrange_button_impl(unsigned code,int shifted){
         if(sample_record_ui_arranging())sample_record_ui_minimize(1);
 #endif
         say("Loop bounds: K1 Start / K3 End / B3 Apply");arrange_loop_follow();repaint(screen);return 1;
+    }
+    /* Inside the open roll, Sample Rec means cursor Write. Seq Rec keeps
+     * the Arrange recorder below and first clears cursor Write ownership. */
+    if(atomic_load(&arrangement_editor)&&step_pattern_button){
+        if(code==0x49){step_pattern_button(code,1,shifted);repaint(screen);return 1;}
+        if(code==0x50)step_pattern_button(code,1,shifted);
     }
 #ifdef MPC_MULTI_INPUT_STAGE4
     /* Workspace Sample Rec only prepares rows; Shift opens settings without
@@ -1483,6 +1484,7 @@ static int arrange_button(unsigned code,int shifted){
 #ifdef MPC_MULTI_INPUT_STAGE4
 extern int rear_ui_pad_keys_active(void) __attribute__((weak));
 extern int rear_ui_pad_keys_control(unsigned,unsigned,unsigned) __attribute__((weak));
+extern int rear_ui_keys_control(unsigned,unsigned,unsigned) __attribute__((weak));
 extern void rear_ui_pad_keys_paint(const struct resample_painter*,unsigned) __attribute__((weak));
 static int arrange_sample_keys(void){return sample_record_ui_arranging()?(atomic_load(&arrange_performance_input)&&sample_record_ui_pad_keys_mode()):rear_ui_pad_keys_active&&rear_ui_pad_keys_active();}
 #endif
@@ -1505,7 +1507,15 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
 
     if(arrange_tempo_control(cc,value,shifted))return 1;
     arrange_tick();if(!atomic_load(&arrangement_active))return 1;
-    if(arrange_repeat_visible())return 1;
+    if(arrange_repeat_visible()){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        /* Repeat owns the division toolbar; the visible Synth keyboard
+         * still owns K1-K3 (including Shift Arp / Pattern). */
+        if(cc>=0x10&&cc<=0x12&&sample_record_ui_keys_mode()&&
+           rear_ui_keys_control&&rear_ui_keys_control(cc,value,(unsigned)shifted))repaint(screen);
+#endif
+        return 1;
+    }
     if(arrange_nr_multi&&cc!=DATA_ENCODER&&cc!=0x14)return 1;
     if(arrange_loop_edit){struct pt_arrangement a;if(!pt_arr_info(&a))return 1;
         int delta=value>64?(int)value-128:value==64?0:(int)value;
@@ -1524,7 +1534,6 @@ static int arrange_control(unsigned cc,unsigned value,int shifted){
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(sample_record_ui_arranging()&&!sample_record_ui_minimized()){sample_record_ui_control(cc,value,(unsigned)shifted);repaint(screen);return 1;}
     if(!arrange_track_focus&&!arrange_menu&&!arrange_editing&&arrange_sample_keys()&&rear_ui_pad_keys_control&&rear_ui_pad_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
-    extern int rear_ui_keys_control(unsigned,unsigned,unsigned) __attribute__((weak));
     if(sample_record_ui_arranging()&&!arrange_track_focus&&!arrange_menu&&!arrange_editing&&sample_record_ui_keys_mode()&&rear_ui_keys_control&&rear_ui_keys_control(cc,value,(unsigned)shifted)){repaint(screen);return 1;}
 #endif
     struct pt_arrangement a;if(!pt_arr_info(&a))return 1;
@@ -1702,7 +1711,7 @@ static void arrange_paint(void*g){
     if(arrange_menu==21){arrange_overlap_paint(g);return;}
 #ifdef MPC_MULTI_INPUT_STAGE4
     if(atomic_load(&arrange_source_picking)){
-     colour(g,0xff000000);rect(g,0,0,320,240);colour(g,0xffffffff);text(g,"Back",0,4,106,25,13);text(g,arrange_source_mode==1?(music_performance(0,2)?"Chords On":"Chords Off"):"Choose source",107,4,106,25,13);text(g,"Apply",214,4,106,25,13);
+     colour(g,0xff000000);rect(g,0,0,320,240);colour(g,0xffffffff);text(g,"Back",0,4,106,25,13);text(g,"Choose source",107,4,106,25,13);text(g,"Apply",214,4,106,25,13);
      char label[96],name[48]={0};struct pt_track_instrument instrument;
      if(step_native_arrange_instrument)step_native_arrange_instrument(arrange_source_pad,&instrument,name,sizeof name);
      snprintf(label,sizeof label,"%c%02u  %.46s",'A'+arrange_source_pad/16,arrange_source_pad%16+1,name);

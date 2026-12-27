@@ -48,14 +48,19 @@ static void check_empty_loop_current(void){
   assert(atomic_load(&arrange_midi_phase)==1&&arrange_midi_mode==3&&arrange_midi_track==row&&arrange_loop_created&&arrange_own);
   independent_status=2;own_record_tick=from;arrange_play_tick();arrange_midi_tick();assert(atomic_load(&arrange_midi_phase)==2);
   struct step_event note={.type=3};note.data[32]=(unsigned char)(pads?36:15);note.data[34]=100;float velocity=.7f;memcpy(note.data,&velocity,4);
-  own_record_tick=from+120;assert(song_ui_arrange_midi_input(0,&note));own_record_tick=from+360;assert(song_ui_arrange_midi_input(0,NULL));
+  own_record_tick=from+120;
+  for(unsigned key=0;key<3;++key){static const unsigned pad_notes[]={36,42,75};note.data[32]=(unsigned char)(pads?pad_notes[key]:15);int tune=pads?0:key==1?4:key==2?7:0;FN(0x27e4400,void(*)(void*,int,int,int))(note.data+4,0,0,tune);assert(song_ui_arrange_midi_input(key,&note));}
+  own_record_tick=from+360;for(unsigned key=0;key<3;++key)assert(song_ui_arrange_midi_input(key,NULL));
   own_record_tick=from+480;press_record(0x50,0);assert(!atomic_load(&arrange_midi_phase)&&arrange_arm_midi==row);
   struct pt_arr_clip clip;assert(pt_arr_clip_by_id(arrange_selected,&clip)&&clip.track==row&&clip.start==from&&clip.length==to-from);
-  press_record(0x50,0);assert(atomic_load(&arrange_midi_phase)>=1&&arrange_arm_midi==row);press_record(0x50,0);
+  uint64_t saved_clip=clip.id;struct pr_note written[8];int index=pt_pattern_index(clip.pattern);assert(index>=0&&pt_notes((unsigned)index,written,8,NULL)==3);
+  assert(song_ui_performance_history(-1)&&!pt_arr_clip_by_id(saved_clip,&clip)&&arrange_arm_midi==row);
+  assert(song_ui_performance_history(1)&&pt_arr_clip_by_id(saved_clip,&clip));index=pt_pattern_index(clip.pattern);assert(index>=0&&pt_notes((unsigned)index,written,8,NULL)==3);
+  arrange_selected=saved_clip;press_record(0x50,0);assert(atomic_load(&arrange_midi_phase)>=1&&arrange_arm_midi==row);press_record(0x50,0);
   arrange_play_stop(0);tr=2;own_record_test=0;
  }
  sample_record_arrange_close();arrange_loop=arrange_loop_explicit=arrange_play_looping=0;arrange_record_loop_to=0;
- puts("PASS empty prepared Loop Pads/Synth recording, retained arm after Stop, repeated Seq Rec without disarm; independent transport, no native Seq128");
+ puts("PASS recorded three-tone chord: one Undo removes all notes, Redo restores all, arm retained; empty prepared Loop Pads/Synth repeats without disarm; independent transport, no native Seq128");
 }
 static void check_live_tempo_ui(void){
  sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();arrange_tempo_visible=0;uint64_t block;assert(pt_arr_new_pattern(0,0,0,3840,&block));

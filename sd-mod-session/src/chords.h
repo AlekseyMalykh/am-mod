@@ -3,8 +3,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #define CHORD_NOTES 8
-enum { CHORD_OCTAVE,CHORD_INVERSION,CHORD_LATCH,CHORD_ARP,CHORD_ARP_RATE,CHORD_ARP_RANGE,CHORD_REPEAT,CHORD_REPEAT_RATE };
-/* K3 pattern, Shift+K3 rate, Shift+K1 range (1 or 2 octaves). */
+#define CHORD_POOL_NOTES 16
+enum { CHORD_OCTAVE,CHORD_INVERSION,CHORD_LATCH,CHORD_ARP,CHORD_ARP_RATE,CHORD_ARP_RANGE,CHORD_REPEAT,CHORD_REPEAT_RATE,CHORD_ARP_GATE };
+/* K3 pattern, Shift+K3 Gate (5..95%), Shift+K1 range (1 or 2 octaves). */
 enum { ARP_OFF,ARP_UP,ARP_DOWN,ARP_UP_DOWN,ARP_UP_DOWN_ENDS,ARP_RANDOM,ARP_AS_PLAYED,ARP_CHORD,ARP_PATTERNS };
 #define ARP_RATES 7
 extern const char *const chords_arp_names[ARP_PATTERNS];
@@ -12,6 +13,7 @@ extern const char *const chords_arp_rate_names[ARP_RATES];
 extern const unsigned chords_arp_rate_ticks[ARP_RATES]; /* at 960 ticks per quarter */
 struct chord_config {
     int enabled,valid,root,tonic,scale,semi,octave,inversion,latch,last_root,arp,arp_rate,arp_range;
+    int arp_gate; /* Percent of one arp step; zero-initialized configs use 50%. */
     int repeat,repeat_rate; /* Note Repeat gates the selected pattern; Off repeats the chord. */
     unsigned types,extensions,held_params,held_roots;
 };
@@ -41,6 +43,10 @@ int chords_degree_name(const struct chord_config*,unsigned root,char*,size_t);
  * count and one recorded NoteOn; changing quality never retunes a held key. */
 int chords_transition(struct chord_voices*,const struct chord_config*,unsigned root,
                       int down,int out[CHORD_NOTES]);
+/* Replace all held voicings atomically; retain shared pitches and root ownership.
+ * On invalid range/capacity, leave the old ledger and output counts unchanged. */
+int chords_revoice(struct chord_voices*,const struct chord_config*,int *off,int *on,int *noff,int *non,unsigned capacity);
+static inline int chords_gate_percent(const struct chord_config*c){return c->arp_gate>=5&&c->arp_gate<=95?c->arp_gate:50;}
 int chords_light(unsigned pad,uint64_t *out);
 uint64_t chords_generation(void);
 /* Arpeggiator step: notes[] are the held notes in press order (count n).

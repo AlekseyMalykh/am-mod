@@ -10,6 +10,9 @@ int mixer_input_action(unsigned code, enum mixer_action *mapped)
     case 0x2b:action=MIXER_MUTE;break;
     case 0x28:action=MIXER_LEVELS;break;
     case 0x4a:action=MIXER_LOOP;break;
+    case 0x4b:action=MIXER_CHORDS;break;
+    case 0x51:action=MIXER_STOP;break;
+    case 0x49:action=MIXER_SAMPLE_RECORD;break;
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
     case 0x50:action=MIXER_RECORD;break;
 #endif

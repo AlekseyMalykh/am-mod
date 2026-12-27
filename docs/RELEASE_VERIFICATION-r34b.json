@@ -1,0 +1,48 @@
+{
+  "revision": "r34b",
+  "build_verified": true,
+  "byte_identical_rebuild": true,
+  "build": {
+    "passed": true,
+    "revision": "r34b",
+    "fresh_translation_units": 179,
+    "library_sha256": "6f5e0f88b0af1107a1fbd2817ccd8630299a4469c88f5f29efc8c13ec5405395",
+    "splash_sha256": {
+      "1.3": "c775e431710fed8d89ec2750741dfc413d21ee3c9e1ccd184ea78dc34fd27c59",
+      "1.4": "9979200052698a50b50fbba8e215a357e63ca2f908191d0485c9e97d8e42940d"
+    },
+    "build_plan_sha256": "b2ee9c57d7383b64fa63953534fbdaccb31c3cf280bf423ad9803a36d2da9b4e",
+    "compiler": "aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+  },
+  "full_ui_firmware": [
+    "1.3",
+    "1.4"
+  ],
+  "source_test_reports_sha256": {
+    "host-opt2/verification.json": "624db96bf894c68c2885fdb4e3ea0a419ac32ac5cf5c8c8be505a807f1f38d73",
+    "sample-playing/verification.json": "42749b7a03d4be925e9b700b7f2b6a8db142b59bf32d78358e73b6f0a2e92a43",
+    "usb-native/verification.json": "85ec93823e2351ca0b8d9e2a844e86c5e27fba681306365ea679167a0889504f",
+    "arrange-audio-player/verification.json": "b8fe3226e998a4513e951120bd3848a914d70b190ffc92a8a732dedf8ee936d2",
+    "mixer-buses/verification.json": "87009e606cdabc48b163fd8ee62961fbf1ef7c0e2f2dd1d16905ccfc04c44b52",
+    "mixer-sources/verification.json": "c12f53e1349b03d460dc55a463a3718369ad8e362320cfa40563636bbbe5fcd0",
+    "synth-mixer/verification.json": "0f57b330853bd8054e4b3ddddf70226b28de88e2278428cc892949a459c2168a",
+    "arrange-transport/verification.json": "1d1a9468b9aaf0de01cce9cf3725b3446763952177cb0ffe3c3b6504f168923b",
+    "rc3-performance/verification.json": "c733c09322ebc2503b97a7ab08d777c2cfc6eb0c92a25dac956158fa04535410",
+    "rc3-record-ui/verification.json": "f34aeb104846ae5c5f02e6a389f85215bf28e3e048bd48b6218543d5fc951fd0",
+    "core4-opt1/verification.json": "af3a920998914f414f486f5325b80eb230ca0ac0b5d3b9bfd52f74196551faf9",
+    "synth-tracks/verification.json": "98857f32c75a92a7aff93a52f2813e7bf76c7e6c266f04a9ece98f68b79a6022",
+    "arrange-synth-backend/verification.json": "64328acebf916a9bdfc798b729e4cd7afb944dcf8c6f1372b70945b66d63ef8f",
+    "chords/verification.json": "c72d4e562aa4e723c2bf851d39a3bd600b9080fa8f17f9e20c46e8e94b529475",
+    "mixer-fx-policy/verification.json": "9d44b6e4799b3f35835ee1275b825eca7ca2f8a32a755b8b70c535a7de77da0d",
+    "program-json-probe/verification.json": "8803559f92e63cd18848b566135855928fae13b0ce3eb52759ff5ca589acabdf",
+    "program-documents/verification.json": "73fee994a83ad827467d7d68984fd38fff3158649bb192194b84c4470b4c60eb",
+    "program-import-ui/verification.json": "c2a41cd517aa62d12cab72ccefa0ffea139deac7b2256b3a8aaf4082900b3d62",
+    "program-import-dev6/manifest-verification.json": "b84d2553dce95b56361d5e6f6b4bba2d70ebf42c15df0d19dd5374ed154e6b8b",
+    "pgm-import/native-pad-import-eq-check.json": "a1e4c21ad05926d02e6c62028f0ccb2269af5aca2e4d77d723f74b16d6e9725a",
+    "arrange-midi-take/verification.json": "c7f99147119254389793ba59eabf20d1ea190a8f3e040bed54bc7d90f1dfb7f3",
+    "synth-archive/verification.json": "87eb17f79968d074a1aebc65b3a97f1fd693171568e033f3db403aea6480a7e5"
+  },
+  "physical_boot_tested": false,
+  "physical_core4_comparison": false,
+  "full_device_import_tested": false
+}

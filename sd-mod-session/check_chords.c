@@ -50,5 +50,16 @@ int main(void){
  chords_open();assert(chords_parameter(12,1));chords_close();chords_open();chords_close();
  assert(chords_parameter(12,0)); /* Key-up remains owned across reopen. */
  assert(!chords_parameter(12,0)&&!chords_parameter(13,1));
+ /* Retune every held root together, preserving shared tones and key-ups. */
+ c=(struct chord_config){.valid=1,.root=0,.tonic=0,.scale=0,.types=1};memset(&voices,0,sizeof voices);
+ assert(chords_transition(&voices,&c,0,1,out)==3&&chords_transition(&voices,&c,4,1,out)==2);
+ int off[CHORD_POOL_NOTES],on[CHORD_POOL_NOTES],a=0,b=0;c.types=2;
+ assert(chords_revoice(&voices,&c,off,on,&a,&b,16)&&a==2&&b==2&&off[0]==4&&off[1]==11&&on[0]==3&&on[1]==10);
+ assert(voices.references[127]==2);struct chord_voices saved=voices;a=b=99;
+ assert(!chords_revoice(&voices,&c,off,on,&a,&b,2)&&!memcmp(&voices,&saved,sizeof voices)&&a==99&&b==99);
+ assert(chords_transition(&voices,&c,0,0,out)==2&&out[0]==0&&out[1]==3);
+ assert(chords_transition(&voices,&c,4,0,out)==3&&out[0]==7&&out[1]==10&&out[2]==14);
+ chords_get(&c);assert(chords_gate_percent(&c)==50);chords_set(CHORD_ARP_GATE,0);chords_get(&c);assert(c.arp_gate==5);chords_set(CHORD_ARP_GATE,127);chords_get(&c);assert(c.arp_gate==95);chords_set(CHORD_ARP_GATE,50);
+ puts("PASS atomic live revoice: shared tones retained, updated releases, capacity rejection leaves ledger unchanged, Gate bounds");
  puts("PASS chords, extensions, inversions, scale roots, tuning alignment, shared ownership, release snapshots and palette");return 0;
 }

@@ -5,6 +5,13 @@
 #include "fader_curve.h"
 extern unsigned music_mixer_fader_curve(void) __attribute__((weak));
 extern unsigned music_levels_k1_octave(void) __attribute__((weak));
+extern int chords_ui_enable(int) __attribute__((weak));
+extern int chords_active(void) __attribute__((weak));
+extern int sample_record_ui_mixer_record(int) __attribute__((weak));
+extern const char*sample_record_ui_notice(void) __attribute__((weak));
+extern int workflow_synth_input_midi(void) __attribute__((weak));
+extern int workflow_synth_record_target(unsigned*) __attribute__((weak));
+extern int sample_record_ui_mixer_capturing(void) __attribute__((weak));
 extern unsigned music_performance(unsigned,unsigned) __attribute__((weak));
 extern int music_set_performance(unsigned,unsigned,unsigned) __attribute__((weak));
 static unsigned fader_curve(void){return music_mixer_fader_curve?music_mixer_fader_curve():0;}
@@ -96,6 +103,7 @@ struct mixer_control {
     uint64_t plugin_pad_ref[16];unsigned plugin_pad_parameter[16];
     struct fx_stage fx_clipboard;
     char fx_select_error[128];
+    char synth_record_message[80];
     const char*message;
 };
 static unsigned history_index(const struct mixer_control*c,unsigned pos)
@@ -752,24 +760,51 @@ static void request_fx_delete(struct mixer_control*c,int whole_effect){
 }
 int mixer_control_button(struct mixer_control*c,enum mixer_action action,int down,uint64_t ticket)
 {
-    if(!c||(unsigned)action>MIXER_RECORD)return 0;
+    if(!c||(unsigned)action>MIXER_SAMPLE_RECORD)return 0;
     unsigned bit=1u<<action;
+    if(action==MIXER_CHORDS){
+        /* Own both Chop edges here even before Chords' next availability poll.
+         * Otherwise the first press can reach stock Sample and leave the Synth. */
+        if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
+        if(!down||!c->active||!c->view.synth_page||c->naming||c->shift||!chords_ui_enable)return 0;
+        if(ticket!=c->ticket)return 1;
+        if(!c->view.synth_keys)return 0; /* Chop cannot activate the 16 Levels keyboard. */
+        int opening=!(chords_active&&chords_active());
+        synth_release_all(c);
+        if(chords_ui_enable(opening)){if(opening)c->view.synth_keys=1;c->message="";}
+        else c->message="Chords unavailable";
+        c->owned_buttons|=bit;return 1;
+    }
+    if(action==MIXER_STOP){
+        if(down&&sample_record_ui_mixer_record)sample_record_ui_mixer_record(1);
+        return 0; /* The same Stop still stops the native transport. */
+    }
+    if(action==MIXER_SAMPLE_RECORD){
+        if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
+        if(down&&c->active&&c->view.synth_page&&!c->naming&&sample_record_ui_mixer_record){
+            if(ticket!=c->ticket)return 1;
+            synth_release_all(c);sample_record_ui_mixer_record(0);
+            c->message=sample_record_ui_notice?sample_record_ui_notice():"Synth audio -> Seq";
+            c->owned_buttons|=bit;return 1;
+        }
+        return 0;
+    }
     if(action==MIXER_RECORD){
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
     if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
-        if(down&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming&&am_synth_record_mode_get&&am_synth_record_mode_get()){
-            c->message="Audio: press Sample Record";c->owned_buttons|=bit;return 1;
+        if(down&&c->active&&c->view.synth_page&&!c->naming&&sample_record_ui_mixer_capturing&&sample_record_ui_mixer_capturing()){
+            c->message="Finish Synth audio before MIDI recording";c->owned_buttons|=bit;return 1;
         }
-        if(down&&c->shift&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming){
-            if(am_synth_record_mode_get&&am_synth_record_mode_get()){c->message="Audio: use Sample Record";c->owned_buttons|=bit;return 1;}
-            synth_release_all(c);int state=workflow_synth_record_toggle();
-            c->message=state>0?"MIDI notes: ready":state==0?"MIDI trial off":state==-2?"Synth data read-only":state==-3?"Synth binding unavailable":"No free Synth note slot";
-            c->owned_buttons|=bit;return 1;
+        if(down&&c->active&&c->view.synth_page&&!c->naming&&am_synth_record_mode_get&&am_synth_record_mode_get()){
+            if(!am_synth_record_mode_set||!am_synth_record_mode_set(0)){c->message="MIDI mode unavailable";c->owned_buttons|=bit;return 1;}
         }
-        if(down&&c->active&&c->view.synth_page&&c->view.synth_keys&&!c->naming&&am_synth_record_mode_get&&!am_synth_record_mode_get()&&workflow_synth_record_ensure){
+        if(down&&c->active&&c->view.synth_page&&!c->naming&&am_synth_record_mode_get&&!am_synth_record_mode_get()&&workflow_synth_record_ensure){
             int state=workflow_synth_record_ensure();
             if(state<=0){c->message=state==-1?"MIDI: No free Synth note slot":"MIDI binding unavailable";c->owned_buttons|=bit;return 1;}
-            c->message="MIDI notes: Seq Rec + Play";
+            unsigned carrier;
+            if(workflow_synth_record_target&&workflow_synth_record_target(&carrier)){
+                snprintf(c->synth_record_message,sizeof c->synth_record_message,"MIDI %c%02u: Seq > Piano Roll",'A'+carrier/16,carrier%16+1);c->message=c->synth_record_message;
+            }else c->message="MIDI notes: Seq Rec + Play";
         }
 #endif
         return 0;
@@ -1244,8 +1279,9 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
     if(c->view.synth_page&&!c->naming){if(c->view.synth_keys&&am_synth_note){unsigned n=synth_key_note(c,pad);c->synth_pad_note[pad]=(uint8_t)n;c->synth_last=(uint8_t)n;
         if(c->synth_hold&&c->synth_hold_note==n){c->synth_notes|=bit;return 1;}
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-        if(music_performance&&(music_performance(1,0)||music_performance(1,2))){
-         unsigned audio=am_synth_record_mode_get&&am_synth_record_mode_get()!=0;
+        unsigned audio=workflow_synth_input_midi?!workflow_synth_input_midi():(am_synth_record_mode_get&&am_synth_record_mode_get()!=0);
+        if(audio||(music_performance&&(music_performance(1,0)||music_performance(1,2)))){
+
          int accepted=audio?(workflow_synth_audio_pad_queue&&workflow_synth_audio_pad_queue(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)):(workflow_synth_pad_queue&&workflow_synth_pad_queue(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1));
          if(accepted){c->synth_performance_notes|=bit;if(audio)c->synth_performance_audio|=bit;return 1;}
         }

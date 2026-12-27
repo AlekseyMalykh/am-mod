@@ -45,8 +45,31 @@ int main(int argc,char**argv){
  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);audio(128,l,r);wait_for(SAMPLE_RECORD_READY);assert(sample_record_frames()==100&&sample_record_start_tick()==123);
  auto a=read(sample_record_file(0)),b=read(sample_record_file(1));validate(a,100);validate(b,100);assert(std::fabs(pcm(a,0,0)-.25f)<2e-7f&&std::fabs(pcm(a,99,1)+.5f)<2e-7f&&std::fabs(pcm(b,99,0)-.125f)<2e-7f);std::string removed=sample_record_file(0);sample_record_release(0);assert(access(removed.c_str(),F_OK));
  puts("PASS synchronized 24-bit stereo WAV groups, three sources -> two pads, shared-pad sum, exact limit, channels and cleanup");
- c.to_seq=1;c.sequence=0x1234;c.threshold=.1f;c.limit=50;c.row[2].enabled=0;assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);audio(128,l,r,0);assert(sample_record_frames()==0&&sample_record_state()==SAMPLE_RECORD_WAITING);audio(128,l,r,1,-1);assert(sample_record_frames()==0);for(unsigned n=0;n<40;++n)l[n]=r[n]=0;audio(128,l,r,1,456);wait_for(SAMPLE_RECORD_READY);assert(sample_record_frames()==50&&sample_record_start_tick()==456);a=read(sample_record_file(0));b=read(sample_record_file(1));validate(a,50);validate(b,50);assert(std::fabs(pcm(a,0,0)-.125f)<2e-7f&&std::fabs(pcm(b,0,0)-.125f)<2e-7f);sample_record_release(0);
- puts("PASS To Seq waits for playback, one threshold start shared by all files, silence trimmed identically, saved start tick");
+ /* Button + To Seq preserves the complete attack from the first valid Play block. */
+ c.to_seq=1;c.sequence=0x1234;c.threshold=0;c.limit=50;c.row[2].enabled=0;
+ assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);
+ audio(128,l,r,0);assert(sample_record_frames()==0&&sample_record_state()==SAMPLE_RECORD_WAITING);
+ audio(128,l,r,1,-1);assert(sample_record_frames()==0);
+ for(unsigned n=0;n<40;++n)l[n]=r[n]=0;
+ audio(128,l,r,1,456);wait_for(SAMPLE_RECORD_READY);
+ assert(sample_record_frames()==50&&sample_record_start_tick()==456);
+ a=read(sample_record_file(0));b=read(sample_record_file(1));validate(a,50);validate(b,50);
+ assert(pcm(a,0,0)==0&&pcm(b,39,0)==0&&std::fabs(pcm(a,40,0)-.125f)<2e-7f&&std::fabs(pcm(b,40,0)-.125f)<2e-7f);
+ sample_record_release(0);
+ puts("PASS Button To Seq waits for playback and a valid tick, retains leading silence and attack in every file");
+ /* Auto + To Seq has a signal trigger even while stopped or without a native tick. */
+ c.threshold=.1f;c.limit=150;
+ for(int64_t tick:{(int64_t)-1,(int64_t)456}){
+  assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);
+  audio(32,l,r,0,tick);assert(sample_record_frames()==0&&sample_record_state()==SAMPLE_RECORD_WAITING);
+  audio(128,l,r,0,tick);assert(sample_record_frames()==88&&sample_record_state()==SAMPLE_RECORD_RUNNING);
+  audio(128,l,r,0,tick);wait_for(SAMPLE_RECORD_READY);
+  assert(sample_record_frames()==150&&sample_record_start_tick()==(tick<0?0:tick));
+  a=read(sample_record_file(0));b=read(sample_record_file(1));validate(a,150);validate(b,150);
+  assert(std::fabs(pcm(a,0,0)-.125f)<2e-7f&&std::fabs(pcm(b,0,0)-.125f)<2e-7f);
+  sample_record_release(0);
+ }
+ puts("PASS Auto To Seq waits for signal while stopped, continues across blocks, trims every file identically, uses current tick or zero");
  c.to_seq=0;c.threshold=0;c.limit=64;c.tap=SAMPLE_RECORD_TRACK_FX;c.row[0]={1,0,1,0};c.row[1]={1,2,1,0};c.row[2]={1,3,1,1};assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_track(1,l,r);sample_record_audio_track(1,l,r);sample_record_audio_source(0,SAMPLE_RECORD_SOURCE_FX,l,r,10,10);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_READY);a=read(sample_record_file(0));b=read(sample_record_file(1));assert(a==b&&std::fabs(pcm(a,63,0)-.125f)<2e-7f);sample_record_release(0);
  puts("PASS Track FX shared-track deduplication per pad, same track to multiple pads, source taps excluded");
  c.tap=SAMPLE_RECORD_DRY;c.row[1].enabled=c.row[2].enabled=0;assert(sample_record_begin(argv[1],&c));wait_for(SAMPLE_RECORD_WAITING);realtime=true;assert(sample_record_audio_begin(128,48000));sample_record_audio_source(0,SAMPLE_RECORD_SOURCE_FX,l,r,10,10);sample_record_audio_source(0,SAMPLE_RECORD_DRY,l,r,.5f,.25f);sample_record_audio_commit(1,1,1);realtime=false;wait_for(SAMPLE_RECORD_READY);a=read(sample_record_file(0));assert(std::fabs(pcm(a,63,0)-.0625f)<2e-7f);sample_record_release(0);

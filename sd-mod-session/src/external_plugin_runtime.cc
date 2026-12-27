@@ -64,6 +64,7 @@ struct Handle {
  ButtonEvent buttons[64]{};std::atomic<unsigned>button_head{0},button_tail{0};
  std::vector<float>button_values,button_baseline,block_values;
  std::vector<unsigned char>button_override,button_held;unsigned held_buttons=0;
+ const Snapshot*values_snapshot=nullptr;std::atomic<unsigned>values_serial{0};unsigned values_seen=0;
  const Snapshot*snapshot=nullptr;std::unique_ptr<Instance>instance;std::unique_ptr<Skin>skin;
  std::atomic<const Snapshot*>ui_snapshot{nullptr};fx_backend backend{};
  std::atomic<int>fault{0};double rate=44100;uint64_t frame=0,block=0,offset=0;bool have_block=false;
@@ -71,6 +72,7 @@ struct Handle {
  std::atomic<uint64_t>rendered{0},capture_after{0};
  std::atomic<const Snapshot*>processed_snapshot{nullptr};
  uint64_t instrument_id=0,note_tokens[128]{};int bend=8192,mod=0;
+ std::atomic<bool> input_instrument{false};
  float dry[512]{};std::string skin_error;
 };
 struct Global {
@@ -85,6 +87,15 @@ Global&global(){static auto*g=new Global;return *g;}
 // Caller holds live_mutex. Prepared/applied instances take priority; a draft
 // parameter vector can use the same DSP base without crossing clone identities.
 Handle*ui_handle_locked(const Snapshot*desired){
+ // The Mixer edits Input Synth. A matching Arrange copy may have been
+ // created later, but its private DSP state is not the keyboard's state.
+ if(desired->base->descriptor.instrument){
+  for(auto it=global().live.rbegin();it!=global().live.rend();++it){
+   auto*h=*it;
+   auto*applied=h->ui_snapshot.load(std::memory_order_acquire);
+   if(h->input_instrument.load(std::memory_order_acquire)&&h->instance&&applied==desired)return h;
+  }
+ }
  for(unsigned pass=0;pass<2;++pass)for(auto it=global().live.rbegin();it!=global().live.rend();++it){
   auto*h=*it;auto*applied=h->ui_snapshot.load(std::memory_order_acquire);
   if(!applied||!h->instance)continue;
@@ -97,6 +108,8 @@ Handle*ui_handle_locked(const Snapshot*desired){
 const float*audio_values(Handle*h){
  const auto&values=h->snapshot->values;
  unsigned tail=h->button_tail.load(std::memory_order_relaxed),head=h->button_head.load(std::memory_order_acquire);
+ unsigned serial=h->values_serial.load(std::memory_order_acquire);
+ if(h->values_snapshot==h->snapshot&&h->values_seen==serial&&tail==head)return h->block_values.data();
  for(unsigned i=0;i<values.size();++i){
   if(h->button_baseline[i]!=values[i]){if(tail==head)h->button_override[i]=0;h->button_baseline[i]=values[i];}
   h->block_values[i]=h->button_override[i]?h->button_values[i]:values[i];
@@ -106,6 +119,7 @@ const float*audio_values(Handle*h){
   h->button_override[i]=(unsigned char)e.kind;h->block_values[i]=h->button_values[i];
   h->button_tail.store(tail+1,std::memory_order_release);
  }
+ h->values_snapshot=h->snapshot;h->values_seen=serial;
  return h->block_values.data();
 }
 struct InstrumentSlot {
@@ -245,8 +259,12 @@ extern "C" void am_external_request_capture(uint64_t key){
 }
 extern "C" int am_external_stage_feedback(fx_stage*stage){
  if(!stage||stage->kind!=FX_STAGE_EXTERNAL)return 0;
- try{std::unique_lock<std::mutex>live(global().live_mutex,std::try_to_lock);if(!live.owns_lock())return 0;
-  for(auto it=global().live.rbegin();it!=global().live.rend();++it){auto*h=*it;auto*s=h->ui_snapshot.load(std::memory_order_acquire);if(!s||s->key!=stage->external_state||!h->instance)continue;
+ try{auto*desired=resolve(stage->external_state);
+  std::unique_lock<std::mutex>live(global().live_mutex,std::try_to_lock);if(!live.owns_lock())return 0;
+  Handle*preferred=nullptr;
+  if(desired&&desired->base->descriptor.instrument)preferred=ui_handle_locked(desired);
+  if(preferred&&preferred->ui_snapshot.load(std::memory_order_acquire)!=desired)preferred=nullptr;
+  for(auto it=global().live.rbegin();it!=global().live.rend();++it){auto*h=*it;if(preferred&&h!=preferred)continue;auto*s=h->ui_snapshot.load(std::memory_order_acquire);if(!s||s->key!=stage->external_state||!h->instance)continue;
    auto values=s->values;bool changed=h->instance->parameter_feedback(values.data(),(unsigned)values.size());auto base=s->base;
    bool capture_ready=h->capture.load(std::memory_order_acquire)&&h->rendered.load(std::memory_order_acquire)>=h->capture_after.load(std::memory_order_acquire)&&h->processed_snapshot.load(std::memory_order_acquire)==s;
    if(capture_ready||h->instance->control_pending()){
@@ -301,6 +319,7 @@ extern "C" void am_external_fx_cancel_buttons(void*handle){
  auto*h=static_cast<Handle*>(handle);if(!h)return;
  h->button_tail.store(h->button_head.load(std::memory_order_acquire),std::memory_order_release);
  for(unsigned i=0;i<h->button_override.size();++i)if(h->button_override[i]==2)h->button_values[i]=0;
+ h->values_serial.fetch_add(1,std::memory_order_release);
 }
 extern "C" void am_external_fx_process(void*handle,float*pcm,size_t frames){
  auto*h=static_cast<Handle*>(handle);if(!h||!pcm||!h->instance||h->fault.load(std::memory_order_relaxed))return;
@@ -344,7 +363,11 @@ extern "C" int am_external_instrument_select(unsigned slot,uint64_t id,uint64_t 
   s.control->ui_snapshot.store(next,std::memory_order_release);s.target=key;return 1;
  }
  auto*handle=key?static_cast<Handle*>(am_external_fx_create(key,44100,nullptr)):nullptr;
- if(key&&!handle)return 0;if(handle)handle->instrument_id=id;
+ if(key&&!handle)return 0;
+ if(handle){
+  handle->instrument_id=id;
+  handle->input_instrument.store(slot==0,std::memory_order_release);
+ }
  s.control=handle;s.id=id;s.target=key;s.selected.store(key?1:0,std::memory_order_release);
  auto*previous=s.pending.exchange(handle?handle:builtin,std::memory_order_acq_rel);
  if(previous&&previous!=builtin)am_external_fx_destroy(previous);return 1;

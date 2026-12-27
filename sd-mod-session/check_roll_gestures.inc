@@ -144,7 +144,7 @@ static void check_roll_gestures(int external){
  pr_cursor(&roll,1234,pr_row_index(&roll,0));int64_t at=roll.cursor_tick,gate=pr_grid_ticks(roll.grid);
  assert(at==1234&&at+gate<roll.length);
  unsigned led=99;assert(!atomic_load(&roll_write_armed));
- gesture_tap(BUTTON_RECORD,0,external);assert(atomic_load(&roll_write_armed)&&step_native_record_light(&led)&&led==2);
+ gesture_tap(BUTTON_SAMPLE_RECORD,0,external);assert(atomic_load(&roll_write_armed)&&step_native_button_light(BUTTON_SAMPLE_RECORD,&led)&&led==2);
  unsigned auditions=audition_starts;gesture_pad(0,0,external);assert(roll.count==original_count+1&&roll.cursor_tick==at);
  unsigned found=0;for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].selected){
   const struct step_event*e=&roll.notes[i].event;assert(e->time==at&&FIELD(e,0x28,int64_t)==gate&&roll.notes[i].sound==0);
@@ -190,7 +190,7 @@ static void check_roll_gestures(int external){
  assert(FIELD(roll.plan.added,0x28,int64_t)==gate+1&&roll_delta_time==0&&roll_delta_row==0);
  gesture_tap(0x0c,0,external);assert(!roll_editing&&roll.layer==PR_CHOP);
  gesture_tap(0x0c,0,external);assert(roll.layer==PR_PADS&&atomic_load(&roll_write_armed));
- gesture_tap(BUTTON_RECORD,0,external);assert(!atomic_load(&roll_write_armed)&&step_native_record_light(&led)&&led==0);
+ gesture_tap(BUTTON_SAMPLE_RECORD,0,external);assert(!atomic_load(&roll_write_armed)&&step_native_button_light(BUTTON_SAMPLE_RECORD,&led)&&led==0);
  pr_cursor(&roll,0,pr_row_index(&roll,0));gesture_edge(0x6f,1,0,external);
  assert(roll_control(0x64,8,0)&&roll_control(0x14,127,0));gesture_edge(0x6f,0,0,external);
  assert(!roll_data_held&&!roll.range&&pr_selected(&roll)>=2);

@@ -5,12 +5,14 @@
 #include "src/chords_ui.h"
 #include <assert.h>
 static int sample_visible=1,render_dialog,render_busy,level_on=1,level_type=1;
-static unsigned repaints,synth_visible,synth_keys;
-int workflow_synth_chords_available(void){return (int)synth_visible;}
+static unsigned repaints,synth_visible,synth_keys,arrange_monitor,arrange_layout;
+int song_ui_arrange_pads_monitoring(void){return arrange_monitor!=0;}
+unsigned sample_record_ui_pad_layout_mode(void){return arrange_layout;}
+int workflow_synth_chords_available(void){return synth_visible&&synth_keys;}
 void am_synth_keys_set(int on){synth_keys=(unsigned)(on!=0);}
 uint64_t am_synth_pad_info(unsigned pad,unsigned*out){assert(pad==0);if(out)*out=60;return 0;}
 void am_synth_keys_get_cfg(unsigned*a,unsigned*b,unsigned*c,unsigned*d,unsigned*e,unsigned*f){if(a)*a=synth_keys;if(b)*b=0;if(c)*c=1;if(d)*d=0;if(e)*e=0;if(f)*f=0;}
-int music_ui_chords_available(void){return sample_visible;}
+int music_ui_chords_available(void){return arrange_monitor?arrange_layout==1:sample_visible;}
 int music_ui_knob_fx_active(void){return 0;}
 int music_ui_shift_active(void){return 0;}
 /* Arpeggiator/playback seams: no sequence playback or held arp notes here. */
@@ -51,7 +53,17 @@ int main(void){
  sample_visible=0;blocked();sample_visible=1;
  chords_ui_poll(1);assert(!chords_ui_button_owns(0x4b)); /* Naming or Steps. */
  level_on=0;blocked();level_on=1;level_type=8;blocked();level_type=1;opens();
- sample_visible=0;synth_visible=1;level_on=0;opens();assert(chords_scope()==1&&synth_keys);struct chord_config config;chords_get(&config);assert(!config.latch);assert(chords_ui_enable(1));assert(chords_active()&&chords_scope()==1);chords_close();
+ /* Arrange Pads: a background native Tune layer alone does not grant Chords. */
+ arrange_monitor=1;arrange_layout=0;blocked();
+ arrange_layout=1;opens();chords_ui_poll(0);arrange_layout=0;
+ assert(!chords_ui_button_owns(0x4b)&&!press(0x4b,1)&&!press(0x4b,0)&&!chords_active());
+ arrange_layout=8;blocked();arrange_layout=1;opens();arrange_monitor=0;
+ puts("PASS Arrange Pads: Chop outside active Tune remains free for native slices, including stale availability");
+ sample_visible=0;synth_visible=1;level_on=0;blocked();
+ synth_keys=1;opens();
+ /* Chop immediately after exiting 16 Levels must not use cached readiness. */
+ chords_ui_poll(0);synth_keys=0;assert(!chords_ui_button_owns(0x4b)&&!press(0x4b,1)&&!press(0x4b,0)&&!chords_active());
+ synth_keys=1;opens();assert(chords_scope()==1&&synth_keys);struct chord_config config;chords_get(&config);assert(!config.latch);assert(chords_ui_enable(1));assert(chords_active()&&chords_scope()==1);chords_close();
  assert(repaints);
  puts("PASS r24 entry regression: real Sample observer active + Resample entry ready allow Chords; browser/Copy/Batch/Mono/render/Steps/naming remain blocked");
  return 0;

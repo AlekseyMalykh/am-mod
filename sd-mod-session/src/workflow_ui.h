@@ -32,6 +32,7 @@ void workflow_piano_input_stop(void);
 int workflow_arrange_reconcile(void*program,const void*events,unsigned count);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
 int workflow_synth_record_toggle(void); /* legacy explicit arm; stable automatic empty carrier */
+int workflow_synth_record_target(unsigned *pad); /* UI: actual carrier for visible MIDI location. */
 int workflow_synth_record_ensure(void); /* MIDI mode: validate binding before native Seq Rec. */
 int workflow_pads_mapping(char *key,unsigned capacity,int notes[128]); /* Read-only current Program map, UI owner. */
 int workflow_pads_record_prepare(char *key,unsigned capacity,int notes[128]);
@@ -46,6 +47,7 @@ int workflow_synth_record_error(void); /* atomic status; no native access on pro
 uint64_t workflow_synth_record_fault_serial(void); /* sticky evidence of dropped input; UI observer */
 int workflow_synth_pad(unsigned key,unsigned pitch,unsigned velocity,int down);
 void workflow_synth_chords_pad(unsigned,unsigned,unsigned,uint64_t);
+int workflow_synth_input_midi(void); /* Same context policy for keys, Chords and arp. */
 void workflow_synth_chords_cancel(void);
 void workflow_synth_chords_tick(void);
 int workflow_synth_chords_error(void);

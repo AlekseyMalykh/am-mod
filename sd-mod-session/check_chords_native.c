@@ -100,6 +100,12 @@ int main(int argc,char**argv){
  unsigned before_forget=chord_off_count;poly_record_arp_gate(0,-1);
  assert(!poly_record_arp_notes(held,16,NULL)&&chord_off_count==before_forget);
  assert(!poly_record_arp_emit(0,0,1.f));chords_close();
+ chord_count=chord_off_count=release_count=0;atomic_store(&context,0x80c01);
+ chords_open();chords_context(0,0,0,0,1);chords_set(CHORD_ARP,ARP_OFF);input_pad(mode,0,.8f);assert(chord_count==3);
+ assert(chords_parameter(13,1));poly_record_chords_refresh();assert(chord_count==4&&chord_off_count==1&&pitch(3)==3);
+ assert(chords_parameter(13,0));poly_record_chords_refresh();assert(chord_count==5&&chord_off_count==2&&pitch(4)==4);
+ input_pad(mode,0,0);assert(chord_off_count==5);chords_close();
+ puts("PASS live native Sample revoice: held quality Down/Up changes actual native payloads and balances pitch-specific recorder releases");
  puts("PASS held chord -> Note Repeat arp -> held chord, balanced route transitions and retrigger after close without key-up");
  puts("PASS physical MIDI NoteOff and NoteOn-zero, repeated strikes, Back while held and normal Poly; old empty release reproduces stuck root and blocked retrigger");
  puts("PASS actual native Chords NoteOn payloads and pitch-specific recorder NoteOffs; overlapping roots, seven-note extensions, held exit, duplicate edges and ordinary Poly regression");

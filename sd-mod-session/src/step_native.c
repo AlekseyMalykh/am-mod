@@ -498,13 +498,14 @@ int step_native_sound_layout(void)
 {uint64_t t=atomic_load(&ticket);return !!(t&T_VISIBLE)&&!(t&(T_STEPS|T_MENU|T_PIANO));}
 int step_native_record_light(unsigned *value)
 {
-    if (atomic_load(&piano_active)) {*value=(atomic_load(&roll_write_armed)||atomic_load(&clock_recording))?2u:0u;return 1;}
+    if (atomic_load(&piano_active)) {*value=atomic_load(&clock_recording)?2u:0u;return 1;}
     if (!(atomic_load(&ticket)&T_STEPS)) return 0;
     *value=atomic_load(&write_armed) ? 1u : 0u;return 1;
 }
 int step_native_button_light(unsigned code,unsigned *value)
 {
     if (code==BUTTON_RECORD) return step_native_record_light(value);
+    if (code==BUTTON_SAMPLE_RECORD&&atomic_load(&piano_active)){*value=atomic_load(&roll_write_armed)?2u:0u;return 1;}
     if (code==BUTTON_SAMPLE_RECORD && (atomic_load(&ticket)&T_STEPS)) {
         *value=atomic_load(&toggle_armed)?1u:0u;return 1;
     }
@@ -1481,7 +1482,9 @@ static int add_event(const struct step_event *e)
 extern int am_arrange_render(const char*,const int*,int,struct step_event*,unsigned,unsigned*,int64_t*);
 extern const char*pt_error(void);
 static struct step_event render_added[8192],render_removed[8192];
+#if defined(MPC_MULTI_INPUT_STAGE5)&&defined(MPC_ARRANGE_PCM_TRIAL)
 static float render_added_mix[8192][2];
+#endif
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
 static struct step_event independent_events[8192];
 #endif

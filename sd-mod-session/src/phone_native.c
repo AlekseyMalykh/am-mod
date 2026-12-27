@@ -38,7 +38,7 @@ static _Atomic unsigned consumed_rear;
 #ifdef MPC_LOOP_FEEDBACK
 #include "sample_playing.h"
 #endif
-#ifdef MPC_SONG_UI
+#if defined(MPC_SONG_UI) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
 #include "song_ui.h"
 #endif
 #ifdef MPC_COMPRESSOR
@@ -83,13 +83,8 @@ extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
 extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-static int sample_synth_keyboard_midi(void){
-#ifdef MPC_MULTI_INPUT_STAGE3
-    /* Sample captures source-0 audio even when Arrange/Seq prefers MIDI. */
-    if(sample_record_ui_active()&&!sample_record_ui_arranging())return 0;
-#endif
-    return am_synth_record_mode_get&&!am_synth_record_mode_get();
-}
+extern int workflow_synth_input_midi(void);
+static int sample_synth_keyboard_midi(void){return workflow_synth_input_midi();}
 #endif
 static int sample_synth_input(void){
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -128,7 +123,7 @@ static int sample_synth_input(void){
 #include "pad_eq.h"
 #endif
 #include "music_lighting.h"
-#ifdef MPC_CHORDS
+#if defined(MPC_CHORDS) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
 #include "chords.h"
 #include "chords_ui.h"
 #include "takeover_native.h"
@@ -466,6 +461,9 @@ static void forward_buttons(void*event){
  if(guard)voice_guard_unlock();
 #endif
 }
+#ifdef MPC_CHORDS
+#include "chords_history.inc"
+#endif
 #ifdef MPC_RESAMPLE_TRIAL
 static void resample_sequence_tick(void){
     if(resample_ui_take_sequence())atomic_store(&resample_sequence_pending,1);
@@ -571,8 +569,11 @@ static int mixer_ui_blocked(void)
 #ifdef MPC_COMPRESSOR
         || compressor_ui_active()
 #endif
-#ifdef MPC_CHORDS
-        || chords_active()
+#if defined(MPC_CHORDS) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
+        /* Synth Chords is a child of this Mixer, not an external modal.
+         * Closing its owner here also invalidates the next Chords poll. */
+        || (chords_active() && !(chords_scope()==1 &&
+            mixer_control_synth_state(mixer_session_control(mixer_ui_session),NULL,NULL)))
 #endif
 #ifdef MPC_POWER_BUTTON
         || power_control_busy()
@@ -1046,6 +1047,9 @@ static void mixer_tick_ui(void)
     shown_presence[1] = after.present[1];
     if (!mixer_control_active(control) || before.revision != after.revision || before.pending != after.pending || presence_changed)
         note_native_repaint_sample();
+    else if (after.synth_page && after.synth_external && mixer_control_plugin_editor(control) &&
+             am_external_ui_author_mode && am_external_ui_author_mode(after.synth_external))
+        note_native_repaint_sample_region(0,0,320,240); /* Author screens may animate below the meters. */
     else
         note_native_repaint_sample_region(0,0,320,198); /* header Master meter + Track cells */
 }
@@ -1130,6 +1134,15 @@ static int native_show_screen(int id)
     return 1;
 }
 int phone_native_show_song(void){return native_show_screen(0x20ac);}
+#if defined(MPC_SONG_UI) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
+static int mixer_arrange_stop(struct phone_event *e)
+{
+    if (e->native[8] != 0x51) return 0;
+    int shift = e->down ? e->up != 0 : atomic_load(&native_shift_requested) != 0;
+    if (!song_ui_owns(PHONE_BUTTON, 0x51, shift, e->down)) return 0;
+    return song_ui_button_ticket(e->native, shift, song_ui_ticket());
+}
+#endif
 static void mixer_button_ui(struct phone_event *e, struct mixer_control *control, int suppress)
 {
     unsigned code = e->native[8];
@@ -1138,6 +1151,10 @@ static void mixer_button_ui(struct phone_event *e, struct mixer_control *control
         forward_buttons(e->native);
         return;
     }
+#if defined(MPC_SONG_UI) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
+    /* Release the Song-owned edge even if the Mixer closed after Stop down. */
+    if (!e->down && mixer_arrange_stop(e)) return;
+#endif
     int mode = code == 6 || code == 7;
     if (!control || e->generation != mixer_binding) {
         if (mode && e->down) {
@@ -1148,8 +1165,13 @@ static void mixer_button_ui(struct phone_event *e, struct mixer_control *control
     }
     if (e->down && mode) mixer_entry_cancel(&mixer_entry);
     int was_open = mixer_control_active(control);
-    if (!mixer_input_button(control,code,e->down,mixer_control_ticket(control)) && e->down &&
-        (!suppress || mode)) {
+    int consumed = mixer_input_button(control,code,e->down,mixer_control_ticket(control));
+#if defined(MPC_SONG_UI) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
+    /* Mixer Stop also finishes its capture. Give Arrange the transport edge
+     * before falling back to the stock sequencer. */
+    if (!consumed && e->down && mixer_arrange_stop(e)) return;
+#endif
+    if (!consumed && e->down && !e->pad && (!suppress || mode)) {
         mixer_native_buttons[code] = 1;
         forward_buttons(e->native);
     }
@@ -1952,6 +1974,11 @@ static void music_sample_paint(void *p,void *g)
         view.fx_illustrated=music_fx_view();
         view.sequence_muted=(unsigned)!!seqmute_badge_active();
         mixer_view_paint(&view,&painter);
+#ifdef MPC_CHORDS
+        /* Mixer is the last full-screen Sample overlay. Paint its Synth
+         * Chords here, after the mixer, so the editor cannot cover it. */
+        if(view.synth_page&&chords_scope()==1)chords_ui_paint(p,g);
+#endif
     }
     if (atomic_load(&tuner_win) && note_native_sample_visible()) {
         const struct resample_painter tuner_painter = {g,mixer_paint_rect,mixer_paint_text};
@@ -3103,6 +3130,14 @@ static int synth_keys_light(unsigned pad,uint64_t*out){
     if(pad>=16||!synth_keys_on_screen()||!am_synth_pad_info)return 0;
     *out=am_synth_pad_info(pad,0);return 1;
 }
+#include "performance_pad_light.inc"
+static int synth_record_button_light(unsigned code,unsigned*out){
+#if defined(MPC_MULTI_INPUT_STAGE3)
+ if(code==0x49&&sample_record_ui_mixer_capturing()){*out=2;return 1;}
+#endif
+ (void)code;(void)out;return 0;
+}
+
 static void synth_keys_button_refresh(void);
 static void synth_keys_toggle_on_screen(void){
     /* Entry cleanup precedes the explicit press, never the first LED refresh. */
@@ -3111,9 +3146,10 @@ static void synth_keys_toggle_on_screen(void){
 extern void am_synth_pad(unsigned,int) __attribute__((weak));
 int workflow_synth_chords_available(void){
 #ifdef MPC_MIXER_LIVE
- if(mixer_synth_open(NULL,NULL))return 1;
+ unsigned keys=0;
+ if(mixer_synth_open(&keys,NULL))return keys!=0;
 #endif
- return sample_synth_surface()&&sample_synth_input();
+ return sample_synth_surface()&&sample_synth_input()&&am_synth_keys_get&&am_synth_keys_get();
 }
 static int synth_repeat_surface(void){
 #ifdef MPC_MIXER_LIVE
@@ -3134,8 +3170,11 @@ static void buttons(void *event)
 #ifdef MPC_CHORDS
     static unsigned char synth_chord_buttons[112];
     if(nr_code<112){unsigned char*pair=&synth_chord_buttons[nr_code];int key=nr_code==0x4b||nr_code==0x0b||(nr_code>=0x0c&&nr_code<=0x0e)||nr_code==0x6f||nr_code==0x31;
+#ifdef MPC_MIXER_LIVE
+     if(nr_code==0x4b&&!chords_active()&&mixer_capture_route()&&mixer_synth_open(NULL,NULL))key=0;
+#endif
      if(*pair||(nr_down&&key&&chords_scope()==1&&chords_ui_button_owns(nr_code)&&!atomic_load(&naming_active))){
-      struct phone_event e={.kind=PHONE_BUTTON,.pad=32u};memcpy(e.native,event,16);
+      struct phone_event e={.kind=PHONE_BUTTON,.pad=32u,.when_ms=now_ms()};memcpy(e.native,event,16);
       if(nr_down){if(!*pair){if(phone_events_push_pair(&e,1))*pair=1;else{*pair=2;queue_failed();}}}
       else{if(*pair==1&&!phone_events_push_pair(&e,0))queue_failed();*pair=0;}return;
      }
@@ -3236,7 +3275,22 @@ static void buttons(void *event)
         if(!native_down)atomic_store(&synth_levels_pair,0);
         return;
     }
-#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)
+#ifdef MPC_MIXER_LIVE
+    if (native_code==0x28 || native_code==0x4b) {
+        uint64_t *held=&mixer_button_pairs[native_code];
+        uint64_t ticket=mixer_capture_route();
+        unsigned shift=atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31]);
+        if (*held || (native_down && ticket && !atomic_load(&native_buttons_down[native_code]) &&
+                      mixer_synth_open(NULL,NULL) && (native_code==0x28 || !shift))) {
+            /* The Synth owns this gesture before a retained Arrange layout can claim it. */
+            struct phone_event e={.kind=PHONE_MIXER_BUTTON,.pad=1,.generation=ticket,
+                                  .down=native_down,.up=shift};
+            memcpy(e.native,event,16);
+            if (mixer_queue_pair(&e,held)) return;
+        }
+    }
+#endif
+#if (defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_SONG_UI)) || defined(MPC_MIXER_ARRANGE_STOP_TEST)
     if((native_code==0x28||native_code==0x4b)&&song_ui_owns(PHONE_BUTTON,native_code,0,0)){
         queue_native(event,PHONE_BUTTON);return;
     }
@@ -3464,7 +3518,7 @@ static void pad_event(void *event)
         return;
     }
 #endif
-#ifdef MPC_CHORDS
+#if defined(MPC_CHORDS) && defined(MPC_PAD_MIDI_RECORDING_TRIAL)
     {static unsigned char pairs[16];unsigned char*pair=&pairs[pad];
      if(*pair||(down&&chords_active()&&chords_scope()==1&&!atomic_load(&naming_active))){
       struct phone_event e={.kind=PHONE_SYNTH_CHORD_PAD,.pad=pad,.down=down!=0,.up=(FIELD(msg,2,unsigned char)&127u)?(FIELD(msg,2,unsigned char)&127u):100u,.generation=chords_session()};
@@ -3741,7 +3795,7 @@ static unsigned process_events(void)
     while (budget-- && phone_events_pop(&e)) {
         ++processed;
         if((e.kind==PHONE_BUTTON||e.kind==PHONE_MIXER_BUTTON)&&music_ui_memory_gate(FIELD(e.native,8,unsigned char),FIELD(e.native,9,unsigned char)!=0))continue;
-#ifdef MPC_CHORDS
+#if defined(MPC_CHORDS) && defined(MPC_PAD_MIDI_RECORDING_TRIAL)
         if(e.kind==PHONE_SYNTH_CHORD_PAD){workflow_synth_chords_pad(e.pad,e.down,e.up,e.generation);note_native_repaint_sample();continue;}
 #endif
         if(e.kind==PHONE_REPEAT_STATE){note_native_repaint_sample();continue;}
@@ -3872,7 +3926,7 @@ static unsigned process_events(void)
 #endif
 #ifdef MPC_CHORDS
             if(e.pad&32u){
-                if(!chords_ui_button(e.native)){
+                if(!chords_ui_button_at(e.native,e.when_ms)){
                     unsigned code=FIELD(e.native,8,unsigned char),down=FIELD(e.native,9,unsigned char)!=0;
                     note_native_button_requested(code,down);music_ui_requested(code,down);step_native_requested(code,down);
                     buttons_ui(e.native,e.step_ticket);
@@ -4360,14 +4414,11 @@ static void rgb(void *s,uint32_t colour,unsigned pad)
         uint64_t replacement;
         if (
 #ifdef MPC_MIXER_LIVE
-            synth_keys_light(pad,&replacement) ||
+            performance_pad_light(pad,&replacement) ||
             mixer_light(pad,&replacement) ||
 #endif
             workflow_light(pad,&replacement)
             ||(atomic_load(&pad_colour_native_workflow)&&pad_colour_light(pad,&replacement))
-#ifdef MPC_CHORDS
-            || chords_light(pad,&replacement)
-#endif
             || step_native_light(pad,&replacement)
 #ifdef MPC_SEQUENCE_COLOURS
             || sequence_light(pad,&replacement)
@@ -4583,7 +4634,7 @@ static void send_step_lights(void)
 #ifdef MPC_SONG_UI
             (song_ui_name_light&&song_ui_name_light(i,&light)) ||
 #endif
-            synth_keys_light(i,&light) ||
+            performance_pad_light(i,&light) ||
 
 #ifdef MPC_REAR_ROUTING
             rear_ui_light(i,&light) ||
@@ -4601,9 +4652,6 @@ static void send_step_lights(void)
             ||(atomic_load(&pad_colour_native_workflow)&&pad_colour_light(i,&light))
 #ifdef MPC_MIXER_LIVE
             || mixer_light(i,&light)
-#endif
-#ifdef MPC_CHORDS
-            || chords_light(i,&light)
 #endif
             || step_native_light(i,&light)
 #ifdef MPC_SEQUENCE_COLOURS
@@ -4703,7 +4751,7 @@ static void button_light(void *s,unsigned value,unsigned code)
     if (code<128) {
         if(code==0x2b)observe_mute_indicator(value);
         atomic_store(&button_sender,(uintptr_t)s);atomic_store(&native_button_lights[code],value);
-        unsigned replacement;if((song_ui_button_light&&song_ui_button_light(code,&replacement))||
+        unsigned replacement;if(synth_record_button_light(code,&replacement)||(song_ui_button_light&&song_ui_button_light(code,&replacement))||
 #ifdef MPC_CHORDS
             chords_ui_button_light(code,&replacement)||
 #endif
@@ -4725,7 +4773,7 @@ static void send_record_light(void)
     uintptr_t s=atomic_load(&button_sender);unsigned value;
     if (!s) return;
     for(unsigned i=0;i<6;++i) {
-        if ((song_ui_button_light&&song_ui_button_light(codes[i],&value))||
+        if (synth_record_button_light(codes[i],&value)||(song_ui_button_light&&song_ui_button_light(codes[i],&value))||
 #ifdef MPC_CHORDS
             chords_ui_button_light(codes[i],&value)||
 #endif

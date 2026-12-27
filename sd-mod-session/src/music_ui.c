@@ -8,6 +8,7 @@ extern void phone_native_transport_stop(void) __attribute__((weak));
 #include "repeat_toolbar.h"
 #include "repeat_native_rate.h"
 extern int song_ui_arrange_pads_monitoring(void) __attribute__((weak));
+extern unsigned sample_record_ui_pad_layout_mode(void) __attribute__((weak));
 #ifdef MPC_MIDI_TOOLS
 #include "midi_ui.h"
 #endif
@@ -180,9 +181,9 @@ void music_ui_init(uintptr_t b) { base=b;
 }
 void music_ui_requested(unsigned code,unsigned down)
 { if(code==0x0b)atomic_store(&repeat_held,!!down);if(code==0x31)atomic_store(&global_shift,!!down); }
-int music_ui_repeat_held(void){return atomic_load(&repeat_held)!=0;}
 #include "repeat_latch.inc"
-int music_ui_repeat_active(void){return atomic_load(&repeat_held)!=0||atomic_load(&repeat_visible)!=0;}
+int music_ui_repeat_held(void){return atomic_load(&repeat_held)!=0||music_ui_repeat_host_owned();}
+int music_ui_repeat_active(void){return music_ui_repeat_held()||atomic_load(&repeat_visible)!=0;}
 int music_ui_sequence_visible(void){return atomic_load(&seq_active);}
 int music_ui_active(void) { return atomic_load(&active) || atomic_load(&held_count) || atomic_load(&seq_active)
 #ifdef MPC_MIDI_TOOLS
@@ -302,7 +303,11 @@ int music_ui_filter_spectrum_visible(void*p){
 #endif
 }
 #pragma weak song_ui_arrange_pads_monitoring
-int music_ui_chords_available(void){return ((visible(sample)&&!visible(project))||(song_ui_arrange_pads_monitoring&&song_ui_arrange_pads_monitoring()&&music_performance(0,2)))&&!music_ui_repeat_active()&&!key_page;}
+int music_ui_chords_available(void){
+ int arrange=song_ui_arrange_pads_monitoring&&song_ui_arrange_pads_monitoring();
+ int available=arrange?sample_record_ui_pad_layout_mode&&sample_record_ui_pad_layout_mode()==1:visible(sample)&&!visible(project);
+ return available&&!music_ui_repeat_active()&&!key_page;
+}
 static void sample_lights_tick(int sample_visible,int project_visible);
 int music_ui_sample_performance_available(void){
     int held=music_ui_repeat_held();

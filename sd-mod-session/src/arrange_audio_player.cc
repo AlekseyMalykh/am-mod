@@ -213,8 +213,9 @@ static int render_graph(const Graph*g,RenderScratch&scratch,double tick,double s
   }
  }
  if(g){result=1;if(!scratch.private_mix)mix_snapshot(scratch);uint64_t touched[mix_slots];float target_l[mix_slots],target_r[mix_slots];unsigned touched_count=0;
-  std::memset(row_norm,0,sizeof row_norm);
-  std::memset(row_count,0,sizeof row_count);
+  /* Only the current callback can read these columns. The arrays have
+   * maximum-buffer stride, so clearing one flat prefix would leave stale rows. */
+  for(unsigned row=0;row<32;++row){std::memset(row_norm[row],0,frames*sizeof(float));std::memset(row_count[row],0,frames*sizeof(unsigned char));}
   for(const auto&c:g->clips){if(!c.audio||c.group>=32)continue;
    if(plan&&!scratch.private_mix&&am_arrange_playback_clip_audible&&!am_arrange_playback_clip_audible(c.window.clip))continue;
    for(unsigned i=0;i<frames;++i){if(plan&&i>=span->frames)break;double t=plan?exact_ticks[i]:tick+i*step;if(!plan&&g->looping)t=std::fmod(t,double(g->length));

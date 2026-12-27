@@ -6,7 +6,7 @@ O=R/'build/chords';O.mkdir(exist_ok=True)
 stock=Path(os.environ['MPC_STOCK_APP'])
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
-sources=['src/chords.c','src/chords.h','src/chords_ui.c','src/chords_ui.h',
+sources=['src/repeat_gesture.h','src/chords.c','src/chords.h','src/chords_ui.c','src/chords_ui.h',
  'src/poly_record.c','src/poly_record.h','src/phone_native.c','src/music_ui.c',
  'src/music_ui.h','src/note_native.c','src/note_native.h','src/music_settings.c',
  'src/music_settings.h','check_chords.c','check_chords_arp.c','check_chords_native.c',
@@ -23,7 +23,7 @@ for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libub
  for case,inputs in cases:
   target=O/(name+'-'+case)
   subprocess.run(['aarch64-linux-gnu-gcc','-O1','-g','-std=c11','-Wall','-Wextra','-Werror',
-   '-mbranch-protection=standard','-DMPC_RESAMPLE_TRIAL=1','-ffunction-sections','-fdata-sections',
+   '-mbranch-protection=standard','-DMPC_RESAMPLE_TRIAL=1','-DMPC_CHORDS_UI_TEST=1','-ffunction-sections','-fdata-sections',
    '-Wl,--gc-sections',*flags,*inputs,'-pthread','-ldl','-lm','-o',str(target)],cwd=R,check=True)
   command=['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808',str(target)]
   if case not in ('model','entry','arp'):command.append(str(stock))

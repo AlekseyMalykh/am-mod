@@ -38,7 +38,10 @@ void poly_record_release_event(void *engine,void *track,unsigned source,unsigned
         --releasing;}
 }
 #ifdef MPC_CHORDS
-static _Thread_local struct {void *mode;uint64_t context;struct chord_voices voices;} chord_keys;
+/* Shared with the UI revoice pass; native input and refresh take this lock
+ * before arp_mutex. Normal non-chord keys retain their thread-local ledger. */
+static pthread_mutex_t chord_mutex=PTHREAD_MUTEX_INITIALIZER;
+static struct {void *mode;uint64_t context;struct chord_voices voices;} chord_keys;
 /* Arpeggiator handoff. Guarded by arp_mutex; native pointers are only used
  * while the same generation is current (cleared when Chords closes). */
 static pthread_mutex_t arp_mutex=PTHREAD_MUTEX_INITIALIZER;
@@ -115,7 +118,7 @@ static void chord_record_off(void *engine,void *track,unsigned note,unsigned cho
             ((void(*)(void*,int,int,unsigned))(image+0x20e4da0))(recorder,1,destination,CHOICE_MARK|(choice<<8)|(unsigned)midi);
     }
 }
-static int chord_pad(void*mode,int pad,float velocity,uint64_t snapshot){
+static int chord_pad_impl(void*mode,int pad,float velocity,uint64_t snapshot){
     int enabled=chords_active()&&chords_scope()==0;
     if(!enabled&&!chord_keys.voices.held)return 0;
     if(chord_keys.mode!=mode||chord_keys.context!=snapshot){
@@ -152,6 +155,26 @@ static int chord_pad(void*mode,int pad,float velocity,uint64_t snapshot){
     }
     chords_roots(chord_keys.voices.held,velocity>0?pad:-1);
     return 1;
+}
+static int chord_pad(void*mode,int pad,float velocity,uint64_t snapshot){
+ pthread_mutex_lock(&chord_mutex);int result=chord_pad_impl(mode,pad,velocity,snapshot);pthread_mutex_unlock(&chord_mutex);return result;
+}
+void poly_record_chords_refresh(void){
+ if(!image||!chords_active()||chords_scope()!=0)return;
+ struct chord_config c;chords_get(&c);
+ pthread_mutex_lock(&chord_mutex);pthread_mutex_lock(&arp_mutex);
+ if(chord_keys.voices.held&&chord_keys.context==atomic_load_explicit(&context,memory_order_acquire)&&arp.engine&&arp.track&&arp.count){
+  struct chord_voices next=chord_keys.voices;int off[CHORD_POOL_NOTES],on[CHORD_POOL_NOTES],a=0,b=0;
+  if(chords_revoice(&next,&c,off,on,&a,&b,CHORD_POOL_NOTES)){
+   for(int i=0;i<a;++i){
+    arp_send(off[i],0,1);
+    for(int k=0;k<arp.count;++k)if(arp.notes[k]==off[i]){memmove(arp.notes+k,arp.notes+k+1,(size_t)(--arp.count-k)*sizeof(int));break;}
+   }
+   chord_keys.voices=next;
+   for(int i=0;i<b;++i){arp.notes[arp.count++]=on[i];if(!arp.repeating)arp_send(on[i],1,arp.velocity);}
+  }
+ }
+ pthread_mutex_unlock(&arp_mutex);pthread_mutex_unlock(&chord_mutex);
 }
 #endif
 void poly_record_context(void *things){
@@ -222,7 +245,9 @@ static void input_release(void *mode,int pad){
     if(am_midi_native_key_release){void *things=F(mode,0x58,void*);am_midi_native_key_release(mode,(unsigned)pad,things?F(things,0x140,void*):NULL);}
     int held=pad>=0&&pad<16&&keys.mode==mode&&(keys.held&(1u<<pad));
 #ifdef MPC_CHORDS
+    pthread_mutex_lock(&chord_mutex);
     held|=pad>=0&&pad<8&&chord_keys.mode==mode&&(chord_keys.voices.held&(1u<<pad));
+    pthread_mutex_unlock(&chord_mutex);
 #endif
     if(held)input_pad(mode,pad,0.f);
     else ((void(*)(void*,int))(image+0x1545920))(mode,pad);

@@ -23,7 +23,7 @@ static struct sample_record_config started;
 static unsigned starts,overwrite,occupied,native_busy,cancelled,done,notes,source=1,keys,waiting,pending,unready,generation=1;
 static unsigned bank_probe,bank_used[8];
 static unsigned choice_probe,choice_left,choice_right;
-static unsigned blue,replace_text,meters,solo_text,to_seq_text,recording_text;
+static unsigned blue,replace_text,meters,solo_text,to_seq_text,recording_text,source_markers;
 static unsigned keyboard_controls,keyboard_paints;
 int rear_ui_keys_control(unsigned cc,unsigned v,unsigned s){(void)v;(void)s;if(cc<0x10||cc>0x12)return 0;++keyboard_controls;return 1;}
 int rear_ui_keys_reset(unsigned column,unsigned shift){(void)shift;return column<3;}
@@ -56,8 +56,8 @@ uint32_t music_led_correct(uint32_t rgb){return rgb;}
 uint32_t music_user_rgb(unsigned raw){(void)raw;return 0xff0000;}
 int music_pad_colour(unsigned pad){(void)pad;return 0;}
 int music_pad_lighting_mode(void){return 0;}
-static void r(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==68){if(x==161)++choice_left;if(x==299)++choice_right;}(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);if(h==3&&colour==0xff1fd8a0u)++meters;if(colour==0xff00c8ffu)++blue;if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,colour);}
-static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);repeat_labels+=!strcmp(s,"1/8")||!strcmp(s,"1/16")||!strcmp(s,"1/32");replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strcmp(s,"To Seq");recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
+static void r(void*u,int x,int y,int w,int h,uint32_t colour){if(choice_probe&&colour==0xffffc247u&&w==1&&h==1&&y==68){if(x==161)++choice_left;if(x==299)++choice_right;}(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);if(x==13&&w==6&&h==6&&colour==0xff1fd8a0u)++source_markers;if(h==3&&colour==0xff1fd8a0u)++meters;if(colour==0xff00c8ffu)++blue;if(trace)fprintf(trace,"R %d %d %d %d %08x\n",x,y,w,h,colour);}
+static void t(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t colour,int centre){(void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240);repeat_labels+=!strcmp(s,"1/8")||!strcmp(s,"1/16")||!strcmp(s,"1/32");replace_text+=strstr(s,"Replace")!=NULL;to_seq_text+=!strncmp(s,"To Seq",6);recording_text+=!strcmp(s,"Recording");solo_text+=!strcmp(s,"Solo");if(trace)fprintf(trace,"T %d %d %d %d %u %08x %d %s\n",x,y,w,h,size,colour,centre,s);}
 static void button(unsigned code){assert(sample_record_ui_button(code,1));assert(sample_record_ui_button(code,0));}
 static void shifted(unsigned code){assert(sample_record_ui_button_at(code,1,1));assert(sample_record_ui_button_at(code,0,1));}
 /* Navigate by the visible label rather than a stale menu row number. */
@@ -83,6 +83,11 @@ static void finish_fixture(void){native_busy=0;done=1;sample_record_ui_tick(1);}
 int main(int argc,char**argv){
  record_count_in_set(0); /* fixtures start without Count-in; default is 1 bar */
  assert(argc==2);(void)argv;mixer_defaults(&model);pending=1;sample_record_ui_tick(1);sample_record_ui_control(0x12,127,0);pending=0;sample_record_ui_tick(1);
+ /* Physical source rows toggle with plain DATA; no Shift dependency. */
+ for(unsigned i=0;i<4;++i){sample_record_ui_control(0x64,127,0);}
+ sample_record_ui_control(0x64,1,0);
+ struct resample_painter source_painter={NULL,r,t};source_markers=0;sample_record_ui_paint(&source_painter);unsigned enabled_markers=source_markers;assert(enabled_markers);
+ button(0x6f);source_markers=0;sample_record_ui_paint(&source_painter);assert(source_markers+1==enabled_markers);button(0x6f);source_markers=0;sample_record_ui_paint(&source_painter);assert(source_markers==enabled_markers);for(unsigned i=0;i<4;++i)sample_record_ui_control(0x64,127,0);
  /* Button starts with Auto, and never reuses occupied or Arrange-reserved pads. */
  occupied=3;reserved_pads[0]=1u<<2;button(0x0e);assert(starts==1&&started.row[1].pad==3);finish_fixture();
  /* Exercise Settings through the real encoder, including draft cancellation. */
@@ -176,5 +181,17 @@ int main(int argc,char**argv){
  repeat_held_test=0;repeat_labels=0;sample_record_ui_paint(&painter);assert(!repeat_labels);
  puts("PASS recorder Repeat toolbar: host hold paints 1/8, 1/16 and 1/32 on the custom Sample Record screen; release removes it");
  puts("PASS Sample Record Note Repeat paired hold: Sample capture UI retains ownership and never forwards to stock screen");
+ sample_record_ui_arrange(0,0,0);sample_record_ui_tick(0);native_busy=0;done=0;
+ bank_probe=1;for(unsigned i=0;i<8;++i)bank_used[i]=65535;bank_used[1]&=~(1u<<2);
+ unsigned before_audio=starts,before_notes=notes,previous_to_seq=sample_record_ui_to_seq();
+ assert(sample_record_ui_mixer_record(0)&&sample_record_ui_mixer_capturing()&&starts==before_audio+1);
+ assert(started.row[0].enabled&&started.row[0].source==0&&started.row[0].pad==18&&!started.row[1].enabled&&!started.row[2].enabled);
+ assert(started.to_seq&&started.sequence==0x1234&&started.threshold>0&&started.tap==SAMPLE_RECORD_SOURCE_FX);
+ sample_record_ui_tick(0);assert(native_busy&&sample_record_ui_mixer_capturing());
+ assert(sample_record_ui_mixer_record(1)&&!native_busy);done=1;sample_record_ui_tick(0);
+ assert(!sample_record_ui_mixer_capturing()&&notes==before_notes+1&&sample_record_ui_to_seq()==previous_to_seq);
+ bank_used[1]=65535;before_audio=starts;assert(!sample_record_ui_mixer_record(0)&&starts==before_audio&&!sample_record_ui_mixer_capturing());
+ assert(strstr(sample_record_ui_notice(),"No free"));assert(!sample_record_ui_mixer_record(1));bank_probe=0;
+ puts("PASS Mixer Synth Audio: first free across A-H, source-only FX, To Seq result once, hidden recorder retained, Stop saves, full project refuses overwrite");
  puts("PASS Sample/Arrange routing: shared Mixer outputs, Dry/Source FX/Track FX, per-source Auto/manual pads, occupied and Arrange-reference exclusion, manual reservations before Auto, shared-pad sum, cross-lane conflict refusal, frozen routes during capture, deliberate Auto arm; bounded painter");return 0;
 }

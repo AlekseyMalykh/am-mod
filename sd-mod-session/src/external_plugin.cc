@@ -222,7 +222,9 @@ bool Instance::process(float*pcm,unsigned frames,const Midi*midi,unsigned count,
  for(unsigned i=0;i<n;++i)if(!std::isfinite(parameters[i])||parameters[i]<0||parameters[i]>1)return false;
  try{
   Impl::AudioScope scope(&s);s.event_count=0;
-  for(unsigned i=0;i<frames;++i){s.input[i]=pcm[2*i];s.input[s.capacity+i]=pcm[2*i+1];s.output[i]=s.output[s.capacity+i]=0;}
+  for(unsigned i=0;i<frames;++i){s.input[i]=pcm[2*i];s.input[s.capacity+i]=pcm[2*i+1];}
+  // VST2 below processes in place; only CLAP consumes the separate output.
+  if(!s.vst){std::fill_n(s.output.data(),frames,0.f);std::fill_n(s.output.data()+s.capacity,frames,0.f);}
   float*in[2]={s.input.data(),s.input.data()+s.capacity},*out[2]={s.output.data(),s.output.data()+s.capacity};
   if(s.vst){
    out[0]=in[0];out[1]=in[1]; // inMusic MPC contract: in-place planar float32

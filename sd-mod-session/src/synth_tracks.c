@@ -19,7 +19,13 @@ static struct route routes[AM_TRACK_SYNTHS];
 #pragma weak am_synth_instance_unplayed
 extern int pt_arr_synth_muted(uint64_t,uint64_t) __attribute__((weak));
 extern int am_external_instrument_pending(unsigned) __attribute__((weak));
+extern int am_external_instrument_active(unsigned) __attribute__((weak));
 static _Atomic unsigned live_slot=AM_SYNTH_INSTANCES;
+/* A silent external DSP retains its instance/state while stopped. Pending
+ * MIDI and control changes wake it before the current audio buffer. */
+/* Keep the established tail window: long delay repeats can contain gaps. */
+#define IDLE_FRAMES (44100u*30)
+static int idle_pinned(unsigned slot){return !(am_external_instrument_active&&am_external_instrument_active(slot))&&(slot==atomic_load_explicit(&live_slot,memory_order_acquire)||(am_synth_instance_ready&&am_synth_instance_ready(slot)));}
 static struct {uint64_t id,epoch,generation;unsigned quiet,activity;} sleep_state[AM_SYNTH_INSTANCES];
 void am_synth_tracks_live_slot(unsigned slot){atomic_store_explicit(&live_slot,slot,memory_order_release);}
 
@@ -28,6 +34,16 @@ static _Atomic uint64_t version,project_epoch,project_generation;
 static uint64_t next_serial=2;
 static _Atomic unsigned exporting;
 static atomic_flag render_busy=ATOMIC_FLAG_INIT;
+/* Audio owner. Cache only a stable pass that made no parameter changes.
+ * Concurrent UI/MIDI edits then invalidate on the following callback. */
+static struct {uint64_t version,id;unsigned source,target,valid;} follow_cache[AM_TRACK_SYNTHS];
+static void follow_parameters(unsigned i,uint64_t version,uint64_t id){
+ unsigned source=am_synth_instance_activity?am_synth_instance_activity(0):0,target=am_synth_instance_activity?am_synth_instance_activity(i+1):0;
+ if(am_synth_instance_activity&&follow_cache[i].valid&&follow_cache[i].version==version&&follow_cache[i].id==id&&follow_cache[i].source==source&&follow_cache[i].target==target)return;
+ for(unsigned p=0;p<AM_SYNTH_PARAMS;++p)(void)am_synth_instance_param_set(i+1,p,am_synth_instance_param_get(0,p));
+ follow_cache[i].valid=am_synth_instance_activity&&source==am_synth_instance_activity(0)&&target==am_synth_instance_activity(i+1);
+ follow_cache[i].version=version;follow_cache[i].id=id;follow_cache[i].source=source;follow_cache[i].target=target;
+}
 static float left[8192],right[8192];
 static int current(void){return (!am_synth_archive_loading||!am_synth_archive_loading())&&(!am_synth_archive_generation||am_synth_archive_generation()==atomic_load_explicit(&project_generation,memory_order_acquire))&&(!pt_epoch||pt_epoch()==atomic_load_explicit(&project_epoch,memory_order_acquire));}
 uint64_t am_synth_track_slot_id(unsigned slot){if(!slot||slot>8||!current())return 0;uint64_t v=atomic_load_explicit(&version,memory_order_acquire);if(v&1)return 0;uint64_t id=atomic_load(&routes[slot-1].id);return v==atomic_load_explicit(&version,memory_order_acquire)?id:0;}
@@ -37,18 +53,18 @@ int am_synth_slot_sleeping(unsigned slot){
  unsigned activity=am_synth_instance_activity?am_synth_instance_activity(slot):0;
  /* A loaded all-Freeze arrangement has never played these MIDI sources.
   * There is no tail to drain; prepared plugins need not process 30 seconds
-  * of empty buffers. Queued first notes and the live keyboard bypass this. */
- if(id&&slot!=atomic_load_explicit(&live_slot,memory_order_acquire)&&!(am_synth_instance_ready&&am_synth_instance_ready(slot))&&pt_arr_synth_muted&&pt_arr_synth_muted(slot?id:0,epoch)&&am_synth_instance_unplayed&&am_synth_instance_unplayed(slot))return 1;
- if(!id||sleep_state[slot].id!=id||sleep_state[slot].epoch!=epoch||sleep_state[slot].generation!=generation||sleep_state[slot].activity!=activity||slot==atomic_load_explicit(&live_slot,memory_order_acquire)||(am_synth_instance_ready&&am_synth_instance_ready(slot))||am_synth_instance_has_notes(slot)||(am_external_instrument_pending&&am_external_instrument_pending(slot))){
+  * of empty buffers. Pending control changes and queued first notes bypass this. */
+ if(id&&!idle_pinned(slot)&&!(am_external_instrument_pending&&am_external_instrument_pending(slot))&&pt_arr_synth_muted&&pt_arr_synth_muted(slot?id:0,epoch)&&am_synth_instance_unplayed&&am_synth_instance_unplayed(slot))return 1;
+ if(!id||sleep_state[slot].id!=id||sleep_state[slot].epoch!=epoch||sleep_state[slot].generation!=generation||sleep_state[slot].activity!=activity||idle_pinned(slot)||am_synth_instance_has_notes(slot)||(am_external_instrument_pending&&am_external_instrument_pending(slot))){
   sleep_state[slot].id=id;sleep_state[slot].epoch=epoch;sleep_state[slot].generation=generation;sleep_state[slot].activity=activity;sleep_state[slot].quiet=0;return 0;
  }
- return sleep_state[slot].quiet>=44100u*30;
+ return sleep_state[slot].quiet>=IDLE_FRAMES;
 }
 void am_synth_slot_quiet(unsigned slot,unsigned frames,int silent){
  if(slot>=AM_SYNTH_INSTANCES)return;
  (void)am_synth_slot_sleeping(slot);
- if(!silent||slot==atomic_load(&live_slot)||(am_synth_instance_ready&&am_synth_instance_ready(slot))||!am_synth_instance_has_notes||am_synth_instance_has_notes(slot))sleep_state[slot].quiet=0;
- else if(sleep_state[slot].quiet<44100u*30){unsigned remaining=44100u*30-sleep_state[slot].quiet;sleep_state[slot].quiet+=frames<remaining?frames:remaining;}
+ if(!silent||idle_pinned(slot)||!am_synth_instance_has_notes||am_synth_instance_has_notes(slot))sleep_state[slot].quiet=0;
+ else if(sleep_state[slot].quiet<IDLE_FRAMES){unsigned remaining=IDLE_FRAMES-sleep_state[slot].quiet;sleep_state[slot].quiet+=frames<remaining?frames:remaining;}
 }
 void am_synth_track_wake(uint64_t epoch,uint64_t id){
  if(!current()||epoch!=atomic_load(&project_epoch))return;
@@ -136,7 +152,7 @@ static int render_at(unsigned frames,int offline,am_synth_track_emit emit,am_syn
  int ok=1;
  if(current())for(unsigned i=0;i<AM_TRACK_SYNTHS;++i){uint64_t before=atomic_load_explicit(&version,memory_order_acquire);if(before&1)break;
   uint64_t id=atomic_load(&routes[i].id);unsigned output=atomic_load(&routes[i].output);float gl=atomic_load(&routes[i].gain_left),gr=atomic_load(&routes[i].gain_right);if(!id)continue;
-  if(atomic_load(&routes[i].follow_input))for(unsigned p=0;p<AM_SYNTH_PARAMS;++p)(void)am_synth_instance_param_set(i+1,p,am_synth_instance_param_get(0,p));
+  if(atomic_load(&routes[i].follow_input))follow_parameters(i,before,id);
   memset(left,0,frames*sizeof(float));memset(right,0,frames*sizeof(float));uint64_t dsp_start=offline?0:am_dsp_begin();
   if(offline)am_synth_instance_render_offline(i+1,left,right,frames);
   else if(!am_arrange_synth_render||!am_arrange_synth_render(i+1,left,right,frames))am_synth_instance_render(i+1,left,right,frames);

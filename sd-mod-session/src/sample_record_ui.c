@@ -42,6 +42,8 @@ extern int sample_record_native_resume_group(unsigned,unsigned,float) __attribut
 extern unsigned sample_record_native_state(void) __attribute__((weak));
 extern uint64_t sample_record_native_frames(void) __attribute__((weak));
 static unsigned next_groups,next_pad[3],finish_pending;
+static _Atomic unsigned mixer_capture;
+int sample_record_ui_mixer_capturing(void){return atomic_load(&mixer_capture)!=0;}
 static unsigned independent_groups(void){return !sample_record_ui_arranging()&&sample_record_native_group_count?sample_record_native_group_count():0;}
 static unsigned capture_state(void){return !sample_record_ui_arranging()&&sample_record_native_state?sample_record_native_state():sample_record_state();}
 static uint64_t capture_frames(void){return !sample_record_ui_arranging()&&sample_record_native_frames?sample_record_native_frames():sample_record_frames();}
@@ -325,7 +327,7 @@ static void start(unsigned overwrite){
  suggestions_needed=1;handoff_suggest=1;suggest_targets();handoff_suggest=0;struct sample_record_config checked=plan();for(unsigned i=0;i<3;++i)if(!sample_record_ui_arranging()&&checked.row[i].enabled&&!(valid_targets&(1u<<i))){hint("Choose a pad for each enabled input");return;}
  struct sample_record_config take=plan();
  if(!sample_record_ui_arranging())for(unsigned i=0;i<3;++i)if(take.row[i].enabled&&!free_record_pad(take.row[i].pad))return;
- if(!sample_record_ui_arranging()){if(start_button||(take.to_seq&&take.row[0].enabled))take.threshold=0;else if(take.threshold<=0)take.threshold=.001f;} /* Synth To Seq keeps the leading silence from Play. */
+ if(!sample_record_ui_arranging()){if(start_button)take.threshold=0;else if(take.threshold<=0)take.threshold=.001f;} /* Auto starts on signal; Button + To Seq starts at Play including silence. */
  if(sample_record_ui_arranging()){
   uint64_t reserved[2]={0};if(!recording_reserved(reserved)){hint("Audio destinations unavailable");return;}
   unsigned used[8];for(unsigned b=0;b<8;++b)used[b]=rear_native_bank_occupied(b)|(unsigned)((reserved[b/4]>>((b%4)*16))&65535);unsigned n=0;
@@ -364,6 +366,30 @@ static void start(unsigned overwrite){
 }
 /* Arrange: Play (armed) or Seq Rec while playing starts a take; 1 when the recorder took it. */
 const char*sample_record_ui_notice(void){return notice;}
+int sample_record_ui_mixer_record(int stop_only){
+ if(sample_record_ui_mixer_capturing()){
+  if(busy()){rear_native_stop();hint("Saving Synth audio");return 1;}
+  hint("Wait for the Synth sample to save");return 0;
+ }
+ if(stop_only)return 0;
+ if(busy()||independent_groups()||finish_pending||count_pending||sample_record_ui_arranging()){
+  hint("Finish the current take before recording Synth audio");return 0;
+ }
+ struct mixer_project snapshot;int wait=0;
+ if(!sample_record_mix_snapshot(&snapshot,&wait)||wait){hint("Mixer input is not ready");return 0;}
+ uintptr_t sequence=rear_native_current_sequence();if(!sequence){hint("Choose a sequence for To Seq");return 0;}
+ uint64_t reserved[2];if(!recording_reserved(reserved))return 0;
+ unsigned pad=0;
+ for(;pad<128;++pad)if(!(rear_native_bank_occupied(pad/16)&(1u<<(pad%16)))&&!((reserved[pad/64]>>(pad%64))&1u))break;
+ if(pad==128){hint("No free sample pad for Synth audio");return 0;}
+ struct sample_record_config take={0};
+ take.row[0]=(struct sample_record_row){1,SOURCE_SYNTH,snapshot.source_output[SOURCE_SYNTH],pad};
+ take.tap=SAMPLE_RECORD_SOURCE_FX;take.rate=44100;take.to_seq=1;take.sequence=sequence;
+ /* Auto begins on the first audible source block, independently of Play. */
+ take.threshold=.001f;take.limit=config.limit;
+ if(!sample_record_native_start(&take,0)){hint("Synth audio recording unavailable");return 0;}
+ atomic_store(&mixer_capture,1);snprintf(notice,sizeof notice,"Audio > %c%02u + Seq; Sample Rec / Stop: save",'A'+pad/16,pad%16+1);return 1;
+}
 int sample_record_ui_start_take(void){if(!sample_record_ui_arranging()||busy())return 0;start(0);return busy()!=0;}
 int sample_record_ui_start_joint(void){
  if(!sample_record_ui_arranging()||count_pending||rear_native_busy())return 0;
@@ -374,7 +400,7 @@ void sample_record_ui_tick(int visible){
  if(count_pending){if(!visible||!record_count_in_active||record_count_in_active()!=RCI_SAMPLE){count_pending=0;if(record_count_in_cancel)record_count_in_cancel();}else if(record_count_in_due(RCI_SAMPLE)){unsigned overwrite=count_overwrite;count_pending=0;start(overwrite);if(!count_pending&&record_count_in_active()==RCI_SAMPLE)record_count_in_cancel();}}
 
  if(previous&&!visible&&record_count_in_active&&record_count_in_active()==RCI_SAMPLE)record_count_in_cancel();
- if(previous&&!visible&&(busy()||independent_groups())){
+ if(previous&&!visible&&!sample_record_ui_mixer_capturing()&&(busy()||independent_groups())){
   if(sample_record_ui_arranging()){if(capture_state()<=SAMPLE_RECORD_RUNNING)sample_record_native_cancel();}
   else{next_groups=auto_pending=0;finish_pending=1;rear_native_stop();}
  }
@@ -384,6 +410,7 @@ void sample_record_ui_tick(int visible){
  uint64_t generation=sample_record_mix_generation();if(generation!=project_generation){if(count_pending){count_pending=0;if(record_count_in_cancel)record_count_in_cancel();}next_groups=0;if(independent_groups()){finish_pending=1;rear_native_stop();}if(previous){auto_pick=auto_pending=0;valid_targets=manual_targets=0;for(unsigned i=0;i<3;++i){config.row[i].pad=0;arrange_pads[i]=0;}}handoff_wait=handoff_ready=0;project_generation=generation;setting_edit=0;confirm=0;notice[0]=0;suggestions_needed=1;}
  unsigned pads[3],count,to_seq;int64_t tick;uintptr_t sequence;
  if(sample_record_native_result(pads,&count,&tick,&sequence,&to_seq)){
+  atomic_store(&mixer_capture,0);
   if(handoff_wait==1)handoff_ready=1;
   for(unsigned i=0;i<3;++i)for(unsigned p=0;p<count;++p)if(config.row[i].pad==pads[p]){valid_targets&=~(1u<<i);manual_targets&=~(1u<<i);}
   if(sample_record_ui_arranging())for(unsigned i=0;i<3;++i)for(unsigned p=0;p<count;++p)if(arrange_pads[i]==pads[p]+1)arrange_pads[i]=0;
@@ -394,6 +421,7 @@ void sample_record_ui_tick(int visible){
    if(failed)hint("Pads saved; To Seq could not add all notes");else hint("Pads saved + added to sequence");
   }else hint("Recorded pads saved");
  }
+ if(sample_record_ui_mixer_capturing()&&!busy())atomic_store(&mixer_capture,0);
  /* Each saved destination can be replaced while other destinations keep capturing. */
  for(unsigned g=0;g<independent_groups();++g)if((next_groups&(1u<<g))&&sample_record_native_group_state(g)==SAMPLE_RECORD_IDLE){
   unsigned bits=sample_record_native_group_rows(g);float threshold=start_button?0:config.threshold>0?config.threshold:.001f;
@@ -572,7 +600,7 @@ int sample_record_ui_button_at(unsigned code,int down,unsigned shift){
      if(!shift)config.row[1].enabled=config.row[2].enabled=0;
      hint(shift?"Synth Audio added":"Synth Audio only / physical inputs off");}
     else{if(synth_enabled)toggle_synth();config.row[0].enabled=0;hint("Synth Audio disabled");}suggestions_needed=1;
-   }else if(shift){close_idle_groups();config.row[slot(row)].enabled^=1;notice[0]=0;suggestions_needed=1;}
+   }else if(!sample_record_ui_arranging()||shift){close_idle_groups();config.row[slot(row)].enabled^=1;notice[0]=0;suggestions_needed=1;}
    else if(sample_record_ui_arranging()&&slot(row)==0){if(!ready||pending){hint("Wait for mixer settings");return 1;}settings=1;setting_row=setting_index(2);setting_value=setting_current();setting_edit=1;notice[0]=0;}}
   else if(setting_edit)setting_save();
   else if(ready&&!pending){setting_value=setting_current();setting_edit=1;notice[0]=0;}
@@ -732,7 +760,7 @@ static void record_paint_inner(const struct resample_painter*p){
  if(routes){route_paint(p);return;}
  unsigned state=capture_state(),midi_notes=0,midi_state=song_ui_arrange_midi_status?song_ui_arrange_midi_status(&midi_notes):0;char value[64];
  if(sample_record_ui_arranging()){text(p,"Back",0,3,106,25,14,WHITE,1);text(p,settings?"Sources":"Settings",106,3,106,25,14,WHITE,1);text(p,"Minimize",212,3,108,25,14,AMBER,1);}
- else{text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,"To Seq",106,3,106,25,14,config.to_seq?AMBER:GREY,1);text(p,record_b3_label(),212,3,108,25,14,record_b3_ink(),1);}rect(p,0,31,320,1,0xff36424du);
+ else{text(p,settings?"Sources":"Settings",0,3,106,25,14,WHITE,1);text(p,config.to_seq?"To Seq On":"To Seq Off",106,3,106,25,14,config.to_seq?AMBER:GREY,1);text(p,record_b3_label(),212,3,108,25,14,record_b3_ink(),1);}rect(p,0,31,320,1,0xff36424du);
  text(p,sample_record_ui_arranging()&&sample_record_ui_midi_requested()?(midi_record_mode==3?"Loop Overdub":midi_record_mode==1?"MIDI Overdub":midi_record_mode==2?"MIDI Replace":"Arrange MIDI Record"):sample_record_ui_arranging()?"Arrange Audio Record":"Sample Record",10,35,177,22,15,WHITE,0);snprintf(value,sizeof value,"%s %.1fs",state==SAMPLE_RECORD_RUNNING?"REC":"",(double)capture_frames()/44100);if(midi_state)snprintf(value,sizeof value,"%s %u notes",midi_state==2?"REC":"",midi_notes);if(busy()&&arrange_capture.loop_count)snprintf(value,sizeof value,"%s Loop %u/%u",state==SAMPLE_RECORD_RUNNING?"REC":state==SAMPLE_RECORD_WAITING?"Wait":"Save",sample_record_loop_pass(),arrange_capture.loop_count);text(p,value,190,35,120,22,13,midi_state==2||state==SAMPLE_RECORD_RUNNING?RED:GREY,1);
  if(settings){const char*labels[]={"Input","Input mode","Synth audio","Record tap","Threshold","Count-in","Count-in meter","MIDI Quantize","MIDI source","MIDI mode","Record bank"};unsigned count=setting_count(),first=setting_row>5?setting_row-5:0;if(first>count-6)first=count-6;int height=19;for(unsigned i=first;i<count&&i<first+6;++i){unsigned id=setting_id(i);int y=59+(int)(i-first)*height;rect(p,8,y,304,height-1,i==setting_row?0xff283440u:0xff141b21u);text(p,id==13?"Loop record":setting_is_monitor(i)?"Monitor":setting_is_bank(i)?"Record bank":id==2&&sample_record_ui_arranging()?"Record source":labels[id],15,y,140,height,12,WHITE,0);
    if(setting_is_monitor(i))snprintf(value,sizeof value,"%s",monitor_names[setting_edit&&i==setting_row?setting_value:monitor_choice()]);
@@ -766,7 +794,7 @@ static void record_paint_inner(const struct resample_painter*p){
   if(missing)snprintf(summary,sizeof summary,"%u Auto pads / B3: arm / Shift+B2: routes",missing);
   else snprintf(summary,sizeof summary,"%u inputs > %u pads  %s",inputs,groups,start_button?"B3: Start / Fader: Level":"Shift+B2: routes");}
  if(input_mix()&&!busy()&&!sample_record_ui_armed()&&!(slot(row)==0&&synth_midi()))snprintf(summary,sizeof summary,"L+R Mix: one WAV / separate L/R controls");
- const char*status=notice;if(!*status&&settings)status=setting_edit?"Turn DATA to edit; press to save":"DATA: select; press to edit";if(!*status)status=!ready?"Mixer input is not ready":pending?"Applying mixer settings":state==SAMPLE_RECORD_WAITING?(config.to_seq&&!(step_native_transport_playing())?"Waiting for Play":"Waiting for signal"):state==SAMPLE_RECORD_FINISHING?"Saving WAV files":summary;
+ const char*status=notice;if(!*status&&settings)status=setting_edit?"Turn DATA to edit; press to save":"DATA: select; press to edit";if(!*status)status=!ready?"Mixer input is not ready":pending?"Applying mixer settings":state==SAMPLE_RECORD_WAITING?(start_button&&config.to_seq&&!(step_native_transport_playing())?"Waiting for Play":"Waiting for signal"):state==SAMPLE_RECORD_FINISHING?"Saving WAV files":summary;
  char target[96];if(!*notice&&sample_record_ui_arranging()&&sample_record_ui_midi_mode()&&song_ui_arrange_midi_range&&song_ui_arrange_midi_range(target,sizeof target))status=target;
  text(p,status,10,174,300,19,11,GREY,0);
  if(sample_record_ui_pad_keys_mode()&&rear_ui_pad_keys_paint)rear_ui_pad_keys_paint(p,0);

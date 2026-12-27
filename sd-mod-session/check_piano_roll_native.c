@@ -75,7 +75,12 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  stub(0x211f960,cursor_seek);FIELD(sequence,0x480,int)=0;atomic_store(&clock_valid,1);atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
  /* During Play Seq Record belongs to the native live recorder, not Write at
   * the stationary yellow cursor; punch-out keeps the same ownership. */
+ assert(roll_button(BUTTON_RECORD,0)==2&&!atomic_load(&roll_write_armed)); /* Arm stopped too. */
+ assert(roll_button(BUTTON_SAMPLE_RECORD,0)==1&&atomic_load(&roll_write_armed));
+ assert(step_native_button_light(BUTTON_SAMPLE_RECORD,&record_light)&&record_light==2);
+ assert(step_native_record_light(&record_light)&&!record_light);
  atomic_store(&clock_running,1);assert(roll_button(BUTTON_RECORD,0)==2&&!atomic_load(&roll_write_armed));
+ assert(step_native_button_light(BUTTON_SAMPLE_RECORD,&record_light)&&!record_light);
  atomic_store(&clock_recording,1);assert(roll_button(BUTTON_RECORD,0)==2);
  assert(step_native_record_light(&record_light)&&record_light==2);
  atomic_store(&clock_running,0);atomic_store(&clock_recording,0);
@@ -277,7 +282,7 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&!steps);
  steps=want_steps=1;step_native_tick();button(0x00,1);button(0x00,0);assert(atomic_load(&piano_active));
  assert(roll.clip_count>0); /* Same-project sequence/view transitions retain copied notes. */
- check_roll_gestures(0);button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);assert(atomic_load(&roll_write_armed));
+ check_roll_gestures(0);button(BUTTON_SAMPLE_RECORD,1);button(BUTTON_SAMPLE_RECORD,0);assert(atomic_load(&roll_write_armed));
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps&&!atomic_load(&roll_write_armed));
  FN(0xf535c0,void(*)(void*,const char*))(program+0xdc8,"piano-synth-program");native_roll_synth_fixture=1;sound=127;roll_open();assert(atomic_load(&piano_active)&&roll.layer==PR_TUNE&&roll.sound==127&&roll_reference_note==60&&roll_melodic_entry&&roll_refresh(1)&&roll.layer==PR_TUNE);button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps);native_roll_synth_fixture=0;
  puts("PASS common Step/Arrange Piano Roll view: shared default grid, Synth carrier opens chromatic note rows without a WAV/Orig Note, stable refresh and one Back to the owning screen");

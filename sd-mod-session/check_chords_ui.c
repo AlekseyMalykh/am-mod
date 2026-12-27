@@ -8,8 +8,17 @@
 static unsigned char things[0x700],instrument[0x1700];
 static FILE*svg;
 static unsigned ink,texts,rects,repaints,underlines;static int underline_x;
-static unsigned poly_requests;
+static unsigned poly_requests,history_undo,history_redo;
+int phone_native_chords_history(void*event){unsigned c=F(event,8,unsigned char);assert(c==0x36||c==0x37);if(c==0x37)++history_undo;else ++history_redo;return 1;}
+static uint64_t physical_ms=1000;
 static float font_size;
+static unsigned octave_labels;static char highlighted_label[16];
+static unsigned synth_available,synth_keys,test_arp,header_names,highlighted_notes,header_count,note_label_count;
+int chords_ui_test_arp_step(void);unsigned chords_ui_test_visual(void);uint64_t chords_ui_test_gate_ms(void);
+int workflow_synth_chords_available(void){return synth_available&&synth_keys;}
+void am_synth_keys_set(int enabled){synth_keys=enabled!=0;}
+uint64_t am_synth_pad_info(unsigned pad,unsigned*out){assert(pad==0);if(out)*out=60;return 0;}
+void am_synth_keys_get_cfg(unsigned*a,unsigned*b,unsigned*c,unsigned*d,unsigned*e,unsigned*f){if(a)*a=synth_keys;if(b)*b=0;if(c)*c=1;if(d)*d=0;if(e)*e=0;if(f)*f=0;}
 void *note_native_context(void){return things;}
 int note_native_request_poly(void){++poly_requests;return F(instrument,0x1690,int)==0?1:2;}
 int note_native_pad_index(unsigned*p){*p=12;return 1;}
@@ -21,8 +30,8 @@ int music_ui_shift_active(void){return 0;}
 /* Arpeggiator/playback seams: no sequence playback or held arp notes here. */
 int step_native_playback_pitches(int*o,int m){(void)o;(void)m;return 0;}
 int64_t step_native_clock_ticks(uint64_t*s,unsigned*r){if(s)*s=0;if(r)*r=0;return 0;}
-int poly_record_arp_notes(int*n,int m,float*v){(void)n;(void)m;(void)v;return 0;}
-int poly_record_arp_emit(int p,int on,float v){(void)p;(void)on;(void)v;return 0;}
+int poly_record_arp_notes(int*n,int m,float*v){if(!test_arp)return 0;assert(m>=3);n[0]=0;n[1]=4;n[2]=test_arp==2?12:7;if(test_arp==3){assert(m>=4);n[3]=11;}if(v)*v=1;return test_arp==3?4:3;}
+int poly_record_arp_emit(int p,int on,float v){(void)p;(void)on;(void)v;return test_arp!=0;}
 void voice_guard_lock(void){}
 int music_ui_repeat_rate(void){return -1;}
 void music_ui_repeat_host_cancel(void){}
@@ -46,9 +55,13 @@ static void font_destroy(uint64_t*f){(void)f;}
 static void font_set(void*g,const void*f){(void)g;(void)f;}
 static void draw_text(void*g,const uint64_t*s,int x,int y,int w,int h,int align,int lines,float scale){
  (void)align;(void)lines;(void)scale;assert(g==(void*)0x1234&&x>=0&&y>=0&&x+w<=320&&y+h<=240);++texts;
+ const char*label=(const char*)(uintptr_t)*s;
+ if(x<158&&y>=35&&y<63){++header_count;if(!strcmp(label,"C"))header_names|=1;if(!strcmp(label,"Em"))header_names|=2;}
+ if(x>=158&&y>=35&&y<80){if(y<63)++note_label_count;if(!strcmp(label,"C4"))octave_labels|=1;if(!strcmp(label,"C5"))octave_labels|=2;
+  if(ink==0){++highlighted_notes;snprintf(highlighted_label,sizeof highlighted_label,"%s",label);}}
  fprintf(svg,"<text x='%g' y='%g' font-family='monospace' font-size='%g' text-anchor='middle' fill='#%06x'>%s</text>\n",x+w/2.,y+h*.78,font_size,ink,(const char*)(uintptr_t)*s);
 }
-static int button(unsigned code,unsigned down){unsigned char e[16]={0};e[8]=(unsigned char)code;e[9]=(unsigned char)down;return chords_ui_button(e);}
+static int button(unsigned code,unsigned down){unsigned char e[16]={0};e[8]=(unsigned char)code;e[9]=(unsigned char)down;physical_ms+=20;return chords_ui_button_at(e,physical_ms);}
 int main(int argc,char**argv){
  assert(argc==3);load(argv[1]);F(things,0x668,void*)=instrument;
  redirect(0x102d5e0,set_colour);redirect(0x102e000,rectangle);redirect(0x1082810,font_create);
@@ -72,7 +85,7 @@ int main(int argc,char**argv){
  chords_ui_tick(1);assert(button(0x4b,1)&&button(0x4b,0));
  /* Note Repeat keeps Chords: held, the chord repeats whole at the native
   * repeat rate (1/16 until the native overlay was seen). */
- assert(chords_ui_button_owns(0x0b)&&button(0x0b,1)&&chords_active());
+ assert(chords_ui_button_owns(0x0b)&&button(0x0b,1)&&button(0x0b,0)&&chords_active());
  chords_get(&c);assert(c.repeat&&c.repeat_rate==3&&chords_arp_pattern(&c)==ARP_CHORD&&chords_arp_rate(&c)==3);
  /* B1-B3 change rate even with roots held, instead of Back/Reset/Latch. */
  chords_roots(1,0);int latch=c.latch,inversion=c.inversion;
@@ -91,13 +104,15 @@ int main(int argc,char**argv){
  assert(button(0x0b,1)&&button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_arp_pattern(&c)==ARP_OFF);
  assert(button(0x0b,1));chords_get(&c);assert(c.repeat&&c.repeat_rate==6);assert(button(0x0b,0));
  e[8]=0x12;e[9]=43;assert(chords_ui_control(e));
- chords_get(&c);assert(c.repeat_rate==2&&chords_arp_rate(&c)==2); // 1/8T via K3
- assert(chords_ui_reset_knob(2,0));chords_get(&c);assert(c.repeat_rate==3);
+ chords_get(&c);assert(c.repeat_rate==6&&chords_arp_rate(&c)==6&&c.arp>0); // K3 changes pattern, not the B-button division
+ assert(chords_ui_reset_knob(2,0));chords_get(&c);assert(c.repeat_rate==6&&c.arp==ARP_OFF);
  assert(button(0x0b,1)&&button(0x0b,0)); /* close latched Repeat */
  assert(button(0x31,1));e[8]=0x11;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,0));
- e[8]=0x12;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,1)==ARP_CHORD);
- assert(chords_ui_reset_knob(1,1)&&!music_performance(0,0));assert(chords_ui_reset_knob(2,1)&&music_performance(0,1)==ARP_UP);
+ unsigned old_pattern=music_performance(0,1);e[8]=0x12;e[9]=127;assert(chords_ui_control(e));chords_get(&c);assert(c.arp_gate==95&&music_performance(0,1)==old_pattern);
+ assert(chords_ui_reset_knob(1,1)&&!music_performance(0,0));assert(chords_ui_reset_knob(2,1));chords_get(&c);assert(c.arp_gate==50&&music_performance(0,1)==old_pattern);
  assert(button(0x31,0));
+ assert(button(0x0b,1));physical_ms+=500;assert(button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_active());
+ assert(button(0x31,1));chords_ui_button_input(0x37,1);assert(button(0x37,1)&&button(0x37,0)&&history_undo==1&&chords_active());chords_ui_button_input(0x36,1);assert(button(0x36,1)&&button(0x36,0)&&history_redo==1&&chords_active());assert(button(0x31,0));
  chords_roots(0,-1);
  assert(button(0x0c,1)&&button(0x0c,0)&&!chords_active());
  F(instrument,0x1690,int)=1;chords_ui_tick(1);unsigned requests=poly_requests;
@@ -105,5 +120,26 @@ int main(int argc,char**argv){
  chords_ui_tick(1);chords_get(&c);assert(!c.valid&&poly_requests==requests+1);
  F(instrument,0x1690,int)=0;chords_ui_tick(1);chords_get(&c);assert(c.valid&&poly_requests==requests+1);
  assert(button(0x0c,1)&&button(0x0c,0)&&!chords_active());
+ chords_ui_tick(1);assert(chords_ui_enable(1));chords_roots(5,2);header_names=0;
+ svg=fopen("/dev/null","w");assert(svg);assert(chords_ui_paint(NULL,(void*)0x1234));fclose(svg);assert(header_names==3);
+ chords_roots(255,7);header_count=0;svg=fopen("/dev/null","w");assert(svg);assert(chords_ui_paint(NULL,(void*)0x1234));fclose(svg);assert(header_count==8);
+ test_arp=1;chords_roots(1,0);chords_set(CHORD_ARP,ARP_UP);chords_set(CHORD_REPEAT,1);chords_set(CHORD_REPEAT_RATE,3);chords_set(CHORD_ARP_GATE,5);
+ assert(chords_ui_test_arp_step()&&chords_ui_test_visual()==1&&chords_ui_test_gate_ms()<=7);
+ chords_roots(5,2);test_arp=3;highlighted_notes=note_label_count=0;svg=fopen("build/chords/ui-live-preview.svg","w");assert(svg);fputs("<svg xmlns='http://www.w3.org/2000/svg' width='960' height='720' viewBox='0 0 320 240'>\n",svg);assert(chords_ui_paint(NULL,(void*)0x1234));fputs("</svg>\n",svg);fclose(svg);assert(highlighted_notes==1&&note_label_count==4);test_arp=1;chords_roots(1,0);
+ chords_set(CHORD_ARP_GATE,95);assert(chords_ui_test_arp_step()&&chords_ui_test_visual()==(1u<<4)&&chords_ui_test_gate_ms()>=100);
+ assert(chords_ui_test_arp_step()&&chords_ui_test_visual()==(1u<<7));
+ test_arp=2;octave_labels=0;
+ for(unsigned i=0;i<3;++i){assert(chords_ui_test_arp_step());svg=fopen("/dev/null","w");assert(svg);assert(chords_ui_paint(NULL,(void*)0x1234));fclose(svg);}
+ assert(octave_labels==3&&!strcmp(highlighted_label,"C5"));
+ test_arp=0;assert(!chords_ui_test_arp_step()&&!chords_ui_test_visual());chords_roots(0,-1);chords_close();chords_set(CHORD_ARP_GATE,50);
+ puts("PASS actual Chords header: both held names, animated C/E/G highlight, stop clears visual, Gate 5/95 changes scheduler duration");
+ synth_available=1;synth_keys=1;assert(chords_ui_enable(1)); /* No availability poll before entry. */
+ assert(chords_active()&&chords_scope()==1);
+ for(unsigned tick=0;tick<3;++tick){chords_ui_poll(0);assert(chords_active()&&chords_scope()==1);}
+ unsigned before_texts=texts,before_rects=rects;svg=fopen("/dev/null","w");assert(svg);
+ assert(chords_ui_paint(NULL,(void*)0x1234));fclose(svg);
+ assert(texts>=before_texts+12&&rects>=before_rects+10&&synth_keys);
+ assert(button(0x4b,1)&&button(0x4b,0)&&!chords_active());
+ puts("PASS Synth Chords actual native painter after repeated availability polls, visible content and Chop close");
  puts("PASS production Chords UI paint bounds, controls, Back while held and asynchronous Auto Poly entry");return 0;
 }

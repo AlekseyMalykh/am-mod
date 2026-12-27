@@ -213,8 +213,8 @@ static void drain(void){
 #endif
   if(kind==1)start(a,b,&command);else if(kind==0)stop(a);
   else if(kind==3)state()->bend_semitones=((float)((b<<7)|a)-8192.0f)/8192.0f*2.0f;
-  else switch(a){case 70:atomic_store(&state()->parameters[0],b%4);break;case 71:atomic_store(&state()->parameters[1],b);break;case 72:atomic_store(&state()->parameters[5],b);break;
-   case 73:atomic_store(&state()->parameters[2],b);break;case 75:atomic_store(&state()->parameters[3],b);break;case 76:atomic_store(&state()->parameters[4],b);break;case 7:atomic_store(&state()->parameters[6],b);break;
+  else switch(a){case 70:am_synth_param_set(0,b%4);break;case 71:am_synth_param_set(1,b);break;case 72:am_synth_param_set(5,b);break;
+   case 73:am_synth_param_set(2,b);break;case 75:am_synth_param_set(3,b);break;case 76:am_synth_param_set(4,b);break;case 7:am_synth_param_set(6,b);break;
    case 1:state()->mod_depth=(float)b/127.0f;break;
    case 123:case 120:atomic_store(&state()->hold_note,-1);for(unsigned i=0;i<VOICES;++i)if(state()->voices[i].env!=ENV_OFF)state()->voices[i].env=ENV_RELEASE;break;}
  }
@@ -349,7 +349,10 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
  }
 
  /* Shared modulation cache. */
- float mod_vib[128],mod_lv[128],mod_pm[128];
+ /* The device commonly renders 256/512 frames. Reuse identical modulation
+  * across voices there too; larger blocks retain the exact fallback. */
+ enum {MOD_CACHE_FRAMES=512};
+ float mod_vib[MOD_CACHE_FRAMES],mod_lv[MOD_CACHE_FRAMES],mod_pm[MOD_CACHE_FRAMES];
  unsigned mod_cached=0;
  for(unsigned i=0;i<VOICES;++i){struct voice *v=&state()->voices[i];if(v->env==ENV_OFF)continue;alive=1;
   for(unsigned f=0;f<frames;++f){
@@ -368,7 +371,7 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
     default:break;
    }
     float vib,lv,pm;
-    if(frames<=128&&f<mod_cached){
+    if(frames<=MOD_CACHE_FRAMES&&f<mod_cached){
      vib=mod_vib[f];
      lv=mod_lv[f];
      pm=mod_pm[f];
@@ -376,7 +379,7 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
      vib=state()->mod_depth>0.0f?state()->mod_depth*0.03f*sinf(6.2831853f*(state()->lfo_phase+(float)f*5.5f/RATE)):0.0f;
      lv=ldepth>0.0f?lfo_wave(lshape,lfo_ph+(float)f*lrate/RATE):0.0f;
      pm=ltarget==0&&ldepth>0.0f?powf(2.0f,lv*ldepth*2.0f/12.0f):1.0f;
-     if(frames<=128){
+     if(frames<=MOD_CACHE_FRAMES){
       mod_vib[f]=vib;
       mod_lv[f]=lv;
       mod_pm[f]=pm;
@@ -445,7 +448,14 @@ publish_render_state:
 unsigned am_synth_param_get(unsigned index){return index<AM_SYNTH_PARAMS?atomic_load(&state()->parameters[index]):0;}
 static unsigned param_value(unsigned index,unsigned value){return index==0?value%4:index==7?value%16:index==8?value%2:index==9?value%3:index==10?value%2:index==11||index==16?value%3:index==17?value%4:index==22||index==35?value%4:value>127?127:value;}
 int am_synth_param_value_valid(unsigned index,unsigned value){return index<AM_SYNTH_PARAMS&&value==param_value(index,value);}
-void am_synth_param_set(unsigned index,unsigned value){if(index<AM_SYNTH_PARAMS&&atomic_exchange(&state()->parameters[index],param_value(index,value))!=param_value(index,value))atomic_fetch_add(&state()->activity,1);}
+void am_synth_param_set(unsigned index,unsigned value){
+ if(index>=AM_SYNTH_PARAMS)return;
+ value=param_value(index,value);
+ /* Common Arrange follows the same 36 values every audio buffer. Avoid a
+  * cache-line write/RMW for an unchanged parameter; real changes still use
+  * the original atomic exchange and activity publication. */
+ if(atomic_load(&state()->parameters[index])!=value&&atomic_exchange(&state()->parameters[index],value)!=value)atomic_fetch_add(&state()->activity,1);
+}
 int am_synth_direct_out(void){return atomic_load(&state()->parameters[10])!=0;}
 
 /* The microphone is muted only while the synth is being played (10 s after the last note), so the mic works again by itself. */
@@ -540,7 +550,11 @@ void am_synth_keys_set(int on){
 
 /* Explicit contexts never change a global UI selection or another thread's owner. */
 unsigned am_synth_instance_param_get(unsigned slot,unsigned index){return slot<AM_SYNTH_INSTANCES&&index<AM_SYNTH_PARAMS?atomic_load(&instances[slot].parameters[index]):0;}
-int am_synth_instance_param_set(unsigned slot,unsigned index,unsigned value){if(slot>=AM_SYNTH_INSTANCES||!am_synth_param_value_valid(index,value))return 0;if(atomic_exchange(&instances[slot].parameters[index],value)!=value)atomic_fetch_add(&instances[slot].activity,1);return 1;}
+int am_synth_instance_param_set(unsigned slot,unsigned index,unsigned value){
+ if(slot>=AM_SYNTH_INSTANCES||!am_synth_param_value_valid(index,value))return 0;
+ if(atomic_load(&instances[slot].parameters[index])!=value&&atomic_exchange(&instances[slot].parameters[index],value)!=value)atomic_fetch_add(&instances[slot].activity,1);
+ return 1;
+}
 void am_synth_instance_render(unsigned slot,float*l,float*r,unsigned frames){if(slot>=AM_SYNTH_INSTANCES||!l)return;struct synth_instance*old=instance_scope;instance_scope=instances+slot;am_synth_render_add(l,r,frames);instance_scope=old;}
 void am_synth_instance_render_offline(unsigned slot,float*l,float*r,unsigned frames){unsigned old=sleep_bypass;sleep_bypass=1;am_synth_instance_render(slot,l,r,frames);sleep_bypass=old;}
 int am_synth_instance_active(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_active();instance_scope=old;return result;}

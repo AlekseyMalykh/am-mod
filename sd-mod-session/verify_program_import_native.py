@@ -1,8 +1,8 @@
 """Pinned native CopyPadCommand proof; no device or SD writes."""
 from pathlib import Path
-import hashlib,json,subprocess,sys
+import hashlib,json,subprocess,sys,os
 R=Path(__file__).resolve().parent;O=R/'build/pgm-import';O.mkdir(exist_ok=True)
-stock=R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample'
+stock=Path(os.environ.get('MPC_STOCK_APP',str(R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample')))
 assert hashlib.sha256(stock.read_bytes()).hexdigest()=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 flags=['-O2','-g','-fPIC','-Wall','-Wextra','-Werror','-DMPC_PGM_NATIVE_PROBE=1','-mbranch-protection=standard','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-Ibuild']
 eq='--eq' in sys.argv[1:]

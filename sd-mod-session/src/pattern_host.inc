@@ -89,7 +89,8 @@ int step_pattern_button(unsigned code,int down,int shifted){
   roll_close();return 1;
  }
  if(code==0x23&&roll.layer==PR_PADS){browse_bank=(browse_bank+(shifted?7:1))%8;repaint();return 1;}
- roll_button(code,shifted);
+ int handled=roll_button(code,shifted);
+ if(handled==2&&code==BUTTON_RECORD)return 0; /* Host owns live recording. */
  if(pattern_finish_separate())return 1;
  if(pattern_host)repaint();
  return 1;

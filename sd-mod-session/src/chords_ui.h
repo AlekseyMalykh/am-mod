@@ -8,6 +8,7 @@ void chords_ui_tick(int available);
 /* UI owner: request Chords from the Scale/Degrees performance footer. */
 int chords_ui_enable(int enabled);
 int chords_ui_button(void *event);
+int chords_ui_button_at(void *event,uint64_t physical_ms);
 int chords_ui_button_owns(unsigned code);
 void chords_ui_button_input(unsigned code,int down);
 int chords_ui_control(void *event);

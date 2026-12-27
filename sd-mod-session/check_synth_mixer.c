@@ -11,6 +11,7 @@ uint64_t pt_epoch(void){return atomic_load(&project);}
 static unsigned created,destroyed,processing,fail_create,fx_blocks;
 static unsigned external_calls,external_enabled,external_pending,muted_policy;
 int pt_arr_synth_muted(uint64_t id,uint64_t epoch){return muted_policy&&epoch==10&&(!id||id==901);}
+int am_external_instrument_active(unsigned slot){return !slot&&external_enabled;}
 int am_external_instrument_pending(unsigned slot){return !slot&&external_enabled&&external_pending;}
 int am_external_instrument_render(unsigned slot,uint64_t id,float*l,float*r,unsigned frames,const unsigned*notes,const unsigned*velocities,const uint64_t*tokens,unsigned count,float bend,float mod){
  (void)id;(void)notes;(void)velocities;(void)tokens;(void)bend;(void)mod;
@@ -23,13 +24,13 @@ static void check_legacy_sleep(void){
  float l[256],r[256];external_enabled=1;am_synth_keys_set(0);am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);
  for(unsigned n=0;n<5600;++n){memset(l,0,sizeof l);memset(r,0,sizeof r);am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));unsigned before=external_calls;
  for(unsigned n=0;n<10;++n){am_synth_render_add(l,r,256);}assert(external_calls==before);
- am_synth_keys_set(1);am_synth_render_add(l,r,256);assert(!am_synth_slot_sleeping(0)&&external_calls==before+1);
- for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(!am_synth_slot_sleeping(0));am_synth_keys_set(0);
+ am_synth_keys_set(1);am_synth_render_add(l,r,256);assert(am_synth_slot_sleeping(0)&&external_calls==before);
+ for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));am_synth_keys_set(0);
  for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));
  external_pending=1;am_synth_render_add(l,r,256);assert(!am_synth_slot_sleeping(0)&&!external_pending);
  for(unsigned n=0;n<5600;++n){am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(0));
  am_synth_note(60,100,1);memset(l,0,sizeof l);memset(r,0,sizeof r);am_synth_render_add(l,r,256);assert(l[0]==.25f&&!am_synth_slot_sleeping(0));am_synth_note(60,0,0);am_synth_render_add(l,r,256);
- external_enabled=0;puts("PASS legacy idle: external process stops, Keys/16 Levels pins before first note, pending control and first MIDI wake in the same buffer");
+ external_enabled=0;puts("PASS legacy idle: external process stops, Keys/16 Levels preserves external sleep, pending control and first MIDI wake in the same buffer");
 }
 struct test_fx {float gain,memory[2];};
 static void*create(void*u,uint32_t id,double rate,const float*p){(void)u;assert(!processing&&id==1234&&rate==44100);if(fail_create)return NULL;struct test_fx*f=calloc(1,sizeof *f);assert(f);f->gain=p[0];++created;return f;}
@@ -77,7 +78,7 @@ static void check_loaded_freeze(void){
  struct am_synth_channel c={0};c.id=901;c.output=2;c.fx.count=1;c.fx.stage[0].kind=FX_STAGE_NATIVE;c.fx.stage[0].native_id=1234;c.fx.stage[0].parameter[0]=.5f;
  struct fx_backend backend={NULL,create,destroy,fx};struct am_synth_mixer*m=am_synth_mixer_create(44100,256,&backend);assert(m);am_synth_tracks_clear();assert(am_synth_tracks_publish("kit",10,7,&instrument,1)&&am_synth_mixer_update(m,&c,1,10,0));unsigned slot;assert(am_synth_track_slot(901,10,&slot));
  muted_policy=1;external_enabled=external_pending=1;am_synth_keys_set(0);am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);unsigned before=fx_blocks,generator=external_calls;float l[256]={0},r[256]={0};
- for(unsigned n=0;n<100;++n){block(m);am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(slot)&&am_synth_slot_sleeping(0)&&fx_blocks==before&&external_calls==generator);
+ for(unsigned n=0;n<100;++n){block(m);am_synth_render_add(l,r,256);}assert(am_synth_slot_sleeping(slot)&&am_synth_slot_sleeping(0)&&fx_blocks==before&&external_calls==generator+1&&!external_pending);generator=external_calls;
  am_synth_tracks_live_slot(slot);block(m);assert(!am_synth_slot_sleeping(slot)&&fx_blocks>before);am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);assert(am_synth_slot_sleeping(slot));
  struct am_synth_handle h;assert(am_synth_instance_owned_on(slot,60,100,&h));block(m);assert(energy(2)>0&&!am_synth_slot_sleeping(slot));assert(am_synth_instance_owned_off(slot,h));
  am_synth_note(60,100,1);am_synth_render_add(l,r,256);assert(external_calls==generator+1&&l[0]==.25f&&!am_synth_slot_sleeping(0));am_synth_note(60,0,0);am_synth_render_add(l,r,256);

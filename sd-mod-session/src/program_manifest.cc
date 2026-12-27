@@ -47,7 +47,7 @@ static void start(void*u,const char*n,const char**a){
   }
   s.route_fields[s.stack.size()]=0;s.stack.emplace_back(n);
   if(s.path("MPCVObject","Program")){
-   const char*t=attr(a,"type");if(++s.programs!=1||!t||std::strcmp(t,"Drum"))s.fail("Only Drum XPM programs are supported");
+   const char*t=attr(a,"type");if(++s.programs!=1||!t||strcasecmp(t,"Drum"))s.fail("Only Drum XPM programs are supported");
   }else if(s.path("MPCVObject","Program","Instruments","Instrument")){
    s.pad=number(attr(a,"number"),128);if(s.pad<0||s.pads[s.pad])s.fail("Invalid or duplicate XPM pad");else s.pads[s.pad]=true;
   }else if(s.stack.size()==6&&s.stack[3]=="Instrument"&&s.stack[4]=="Layers"&&s.stack[5]=="Layer"&&s.pad>=0){
@@ -89,3 +89,35 @@ extern "C" int program_xpm_read(const void*bytes,size_t size,program_manifest*ou
   *out=s->manifest;error[0]=0;return 1;
  }catch(...){std::snprintf(error,96,"XML metadata allocation failed");return 0;}
 }
+
+extern "C" int program_legacy_read(const void*bytes,size_t size,program_manifest*out,unsigned*kind,char error[96]){
+ if(!bytes||!out||!kind||!error)return 0;
+ auto reject=[&](const char*s){std::snprintf(error,96,"%s",s);return 0;};
+ const auto*b=static_cast<const unsigned char*>(bytes);
+ if(size<2||size>1024*1024||b[0]!=7)return reject("Unrecognised legacy PGM header");
+ unsigned type=0,count=128;size_t at=2;
+ if(b[1]==0){if(size!=4608)return reject("MPC60/3000 PGM must be 4608 bytes");type=PROGRAM_LEGACY_60;}
+ else if(b[1]==1||b[1]==4){
+  type=PROGRAM_LEGACY_2000;
+  if(b[1]==4){if(size<4)return reject("Truncated MPC2000 PGM");count=b[2]|(unsigned(b[3])<<8);at=4;if(!count||count>128)return reject("Invalid MPC2000 sample table");}
+  /* Native reader consumes the name table, then a parameter section. */
+  if(size<at+count*17+2048)return reject("Truncated MPC2000 parameter section");
+ }else return reject("Unsupported legacy PGM generation");
+ try{
+  auto m=std::unique_ptr<program_manifest>(new program_manifest{});
+  for(unsigned n=0;n<count;++n){
+   if(at+17>size)return reject("Truncated PGM sample name");
+   char name[17]={};size_t length=0;
+   while(length<16&&b[at+length]){unsigned c=b[at+length];
+    if(c<32||c>126||c=='/'||c=='\\'||c==':')return reject("Invalid legacy sample name");
+    name[length++]=char(c);
+   }
+   while(length&&name[length-1]==' ')name[--length]=0;
+   if(length){auto&s=m->samples[m->count++];s.pad=128;s.layer=0;std::memcpy(s.name,name,length+1);}
+   at+=17;
+  }
+  if(!m->count)return reject("Program contains no sample names");
+  *out=*m;*kind=type;error[0]=0;return 1;
+ }catch(...){return reject("Legacy metadata allocation failed");}
+}
+#include "program_document.inc"

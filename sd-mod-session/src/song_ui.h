@@ -11,6 +11,7 @@ void song_ui_memory_stop(void); /* UI: stop retained Arrange and finish capture 
 void song_ui_tick(void);        /* UI Timer */
 void song_ui_freeze_paint(void*graphics); /* Global display overlay, UI owner. */
 void song_ui_prepare_editor(void); /* UI: restore editor selection without changing Song playback. */
+int song_ui_performance_history(int direction); /* Retained Arrange recorder, no screen change. */
 int song_ui_arrange_playback(void); /* UI: retained Arrange owns the native Song playback. */
 int song_ui_arrange_position(int *bar,int *beat); /* UI: zero-based song position, including seek/loop range. */
 int song_ui_arrange_progress(int64_t *position,int64_t *duration);

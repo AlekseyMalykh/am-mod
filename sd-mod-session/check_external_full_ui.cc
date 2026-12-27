@@ -84,6 +84,15 @@ extern "C" int external_full_ui_probe(void*library,const char*card,const char*sy
   mixer_view_state view{};mixer_control_view(c,1000,&view);assert(!view.synth_cursor);mixer_control_destroy(c);
   for(unsigned i=0;i<am_external_instrument_count();++i){
    uint64_t ref=am_external_instrument_state(i);assert(am_external_instrument_select(0,0,ref));float left[256]{},right[256]{};am_synth_render_add(left,right,256);
+   auto capture_instance=[](void*user,void*instance,void*,const float*,unsigned)->int{
+    *static_cast<void**>(user)=instance;return 1;
+   };
+   void*live_instance=nullptr;void*editor_instance=nullptr;
+   assert(am_external_fx_with_ui(ref,&live_instance,capture_instance)&&live_instance);
+   assert(am_external_instrument_select(1,73,ref));
+   assert(am_external_fx_with_ui(ref,&editor_instance,capture_instance)&&editor_instance==live_instance);
+   assert(am_external_instrument_select(1,0,0));
+   std::printf("PASS %s editor keeps Input Synth when Arrange prepares the same preset\n",am_external_instrument_at(i)->name);
    mixer_defaults(&project);project.external_instrument_count=1;project.external_instrument[0].state=ref;
    c=mixer_control_create(&ops,44100);assert(c&&mixer_control_confirm(c,&project,1,100)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);ticket=mixer_control_ticket(c);open_synth(c,ticket);
    unsigned current,total;assert(am_external_ui_page_info(ref,&current,&total));unsigned first=current;std::vector<bool>seen(am_external_instrument_at(i)->count,false);

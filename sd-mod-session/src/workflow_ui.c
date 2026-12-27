@@ -1579,19 +1579,26 @@ static void batch_job_paint(void*g){
 static void program_paint(void*g){
  colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);text(g,"Back",0,6,106,23,14);
  colour(g,AMBER);text(g,program_page==2?"Import":"Review",214,6,106,23,14);
- colour(g,WHITE);text(g,"Import PGM / XPM",8,38,304,24,19);char line[128];
+ colour(g,WHITE);text(g,"Import programs / banks",8,38,304,24,19);char line[128];
  if(program_page==1){unsigned first=program_selected<5?0:program_selected-4;
   for(unsigned i=first;i<program_count&&i<first+6;++i){const char*n=strrchr(program_paths[i],'/');int y=67+(int)(i-first)*20;
    colour(g,i==program_selected?AMBER:WHITE);text_align(g,n?n+1:program_paths[i],8,y,304,20,12,0x21);}
-  colour(g,GREY);text(g,program_scanning?"Finding programs on this card":program_count?"DATA: file   B3: review":"No PGM / XPM files on this card",4,194,312,18,11);
+  colour(g,GREY);text(g,program_scanning?"Finding programs on this card":program_count?"PGM / XPM / XPJ | DATA: file | B3: review":"No PGM / XPM / XPJ on this card",4,194,312,18,11);
+ }else if(program_page==4){
+  unsigned count=program_import_program_count(),first=program_program_selected<5?0:program_program_selected-4;
+  for(unsigned i=first;i<count&&i<first+6;++i){colour(g,i==program_program_selected?AMBER:WHITE);text_align(g,program_import_program_name(i),8,67+(int)(i-first)*20,304,20,12,0x21);}
+  colour(g,GREY);text(g,"DATA: Drum program | B3: review banks",4,194,312,18,11);
+ }else if(program_page==3){colour(g,AMBER);text(g,"Loading program samples...",8,96,304,40,15);
  }else{
   unsigned pads=0,layers=0;char plan_error[96];int valid=program_import_plan(program_bank,&pads,&layers,plan_error);
   const char*n=strrchr(program_paths[program_selected],'/');text(g,n?n+1:program_paths[program_selected],8,72,304,24,14);
-  snprintf(line,sizeof line,"Start bank %c | %u pads | %u layers",'A'+program_bank,pads,layers);text(g,line,4,112,312,22,14);
+  if(program_source_bank==8)snprintf(line,sizeof line,"All > %c | %u pads | %u layers",'A'+program_bank,pads,layers);
+  else snprintf(line,sizeof line,"Bank %c > %c | %u pads | %u layers",'A'+program_source_bank,'A'+program_bank,pads,layers);
+  text(g,line,4,112,312,22,14);
   colour(g,valid?AMBER:RED);text(g,valid?"B3: import as one Undo operation":plan_error,4,146,312,30,12);
   colour(g,GREY);text(g,"Existing pads and MIDI map are preserved",4,181,312,18,11);
  }
  if(program_error[0]){colour(g,RED);text(g,program_error,4,204,312,18,11);}
- snprintf(line,sizeof line,"K1 / Pad Bank: destination bank %c",'A'+program_bank);colour(g,AMBER);text(g,line,4,223,312,16,12);
+ snprintf(line,sizeof line,program_page==2?"K1: destination %c | K2: source bank / All":"K1 / Pad Bank: destination bank %c",'A'+program_bank);colour(g,AMBER);text(g,line,4,223,312,16,12);
 }
 #endif

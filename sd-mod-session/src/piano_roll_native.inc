@@ -605,15 +605,15 @@ static int roll_button(unsigned code,int event_shift){
  if(roll_midi_state)return roll_midi_button(code);
 #endif
  if(code==BUTTON_RECORD){
+  atomic_store(&roll_write_armed,0);pr_cancel(&roll);roll_editing=roll_actions=roll_move_held=0;
 #ifdef MPC_PATTERN_TOOLS_TRIAL
-  if(roll_pattern_index<0&&
-#else
-  if(
-#endif
-     (step_native_transport_state()&1u)){
-   atomic_store(&roll_write_armed,0);pr_cancel(&roll);roll_editing=roll_actions=roll_move_held=0;
-   say("Seq Record: live recording at playhead");return 2;
+  if(roll_pattern_index>=0){
+   say(pattern_host?"Seq Record: live recording in Arrange":"Open this pattern in Arrange for live recording");return pattern_host?2:1;
   }
+#endif
+  say("Seq Record: live recording at playhead");return 2;
+ }
+ if(code==BUTTON_SAMPLE_RECORD){
   if(!atomic_load(&roll_write_armed)&&(step_native_transport_state()&4u)){say("Stop native recording before Write");return 1;}
   atomic_store(&roll_write_armed,!atomic_load(&roll_write_armed));
   pr_cancel(&roll);roll_editing=roll_actions=roll_move_held=0;
@@ -1117,7 +1117,7 @@ static void roll_paint(void*g){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0&&!message[0]&&!roll.error[0]&&!roll.range)footer=pattern_host?"Pattern edit | Shift B3: Actions | B1: Arrange":"Pattern edit | Play: sequence | Shift B3: Actions";
 #endif
- if(atomic_load(&roll_write_armed)&&!message[0]&&!roll.error[0])footer="WRITE: pads add at cursor | Seq Record: off";
+ if(atomic_load(&roll_write_armed)&&!message[0]&&!roll.error[0])footer="WRITE: pads at cursor | Sample Record: off";
  colour(g,AMBER);left_text(g,footer,4,199,308,9,9);
 }
 #ifdef MPC_MIDI_TOOLS

@@ -55,16 +55,24 @@ void sample_playing_render(const void *program){
  }
  /* With MPC_MIXER_LIVE this is the only publisher. The Program and voice
   * list are borrowed on the render owner, never stored for UI traversal. */
- atomic_fetch_add_explicit(&serial,1,memory_order_acq_rel);
- atomic_store(&published_program,(uintptr_t)program);
- atomic_store(&published_voices,count);atomic_store(&voices_ready,valid);
+ int changed=1;
+#ifdef MPC_MIXER_LIVE
+ /* The live render is the sole publisher. A stable voice/pad snapshot needs
+  * no repeated seqlock/cache-line writes, but peak metering still advances. */
+ static struct {const void*program;uint64_t bits[2];unsigned count,valid,ready;} previous;
+ changed=!previous.ready||previous.program!=program||previous.bits[0]!=bits[0]||previous.bits[1]!=bits[1]||previous.count!=count||previous.valid!=valid;
+ if(changed){previous.program=program;previous.bits[0]=bits[0];previous.bits[1]=bits[1];previous.count=count;previous.valid=valid;previous.ready=1;}
+#endif
+ if(changed){atomic_fetch_add_explicit(&serial,1,memory_order_acq_rel);
+  atomic_store(&published_program,(uintptr_t)program);
+  atomic_store(&published_voices,count);atomic_store(&voices_ready,valid);}
  /* One audio publisher and one UI consumer. A UI reset may race the first
   * CAS; the second strong attempt is sufficient, with fixed RT work. */
  unsigned peak=atomic_load_explicit(&voice_peak,memory_order_relaxed);
  for(unsigned attempt=0;attempt<2&&count>peak;++attempt)
   if(atomic_compare_exchange_strong_explicit(&voice_peak,&peak,count,memory_order_relaxed,memory_order_relaxed))break;
- atomic_store(&playing[0],bits[0]);atomic_store(&playing[1],bits[1]);
- atomic_fetch_add_explicit(&serial,1,memory_order_release);
+ if(changed){atomic_store(&playing[0],bits[0]);atomic_store(&playing[1],bits[1]);
+  atomic_fetch_add_explicit(&serial,1,memory_order_release);}
 }
 int sample_playing_voice_count(unsigned*out){
  if(!out)return 0;

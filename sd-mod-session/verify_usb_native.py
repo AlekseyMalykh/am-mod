@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,json,os,resource,subprocess
 R=Path(__file__).resolve().parent
-stock=R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample'
+stock=Path(os.environ.get('MPC_STOCK_APP',str(R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample')))
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 root=os.environ.get('MPC_QEMU_SYSROOT','/home/user/mpc-rootfs-user-20260808')

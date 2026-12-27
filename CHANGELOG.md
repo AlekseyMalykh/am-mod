@@ -1,5 +1,9 @@
 # Changelog
 
+## r34b — 2026-12-27
+
+Live Chords and arpeggiator, saved Sample slices in Arrange, explicit 16 Levels Tune → Chop entry, Host OPT2, program import and device workflow improvements. Two byte-identical builds, 22 regression groups, both firmware UIs and ten synthetic-card installations passed. Physical acceptance remains pending. [English](docs/RELEASE_NOTES-r34b.md) · [Русский](docs/RELEASE_NOTES-r34b.ru.md).
+
 ## Installer 1.7.2 — visible installation progress
 
 Immediate operation status, stage and elapsed time, chunk-level backup/verification counters, pre-write file status, asynchronous ZIP checking, disabled controls while busy and explicit success/failure. Backup integrity and launcher-last writes retained. 54 tests on Windows/Linux and Tk integration on synthetic cards; 10 real-package install cases passed. Mod payloads unchanged.

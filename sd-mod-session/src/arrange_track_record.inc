@@ -42,7 +42,7 @@ static const char*arrange_track_record_label(uint64_t id){
 }
 static int arrange_performance_layout(unsigned code){
  return atomic_load(&arrange_performance_input)&&sample_record_ui_pads_source()&&
-  (code==0x28||sample_record_ui_armed()||arrange_record_take||atomic_load(&arrange_midi_phase)||(!arrange_selected&&!arrange_multi_count));
+  (code==0x28||song_ui_arrange_pads_monitoring()||sample_record_ui_armed()||arrange_record_take||atomic_load(&arrange_midi_phase)||(!arrange_selected&&!arrange_multi_count));
 }
 static int arrange_track_record_prepare(void){
  arrange_record_prepare_pending=0;

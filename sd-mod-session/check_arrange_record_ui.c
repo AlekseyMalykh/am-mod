@@ -42,7 +42,8 @@ static unsigned cursor_editor_active;static int64_t cursor_editor_song;
 int step_pattern_active(void){return cursor_editor_active!=0;}
 int step_pattern_play_cursor(int64_t*out){if(!cursor_editor_active)return 0;*out=cursor_editor_song;return 1;}
 static unsigned editor_input_probe,editor_button_down,editor_button_up,editor_fader,editor_pad;
-int step_pattern_button(unsigned code,int down,int shifted){(void)shifted;if(code==0x50){assert(!down);return 1;}assert(editor_input_probe&&code==0x0b);if(down)++editor_button_down;else ++editor_button_up;return 1;}
+static unsigned editor_write_down,editor_write_up;
+int step_pattern_button(unsigned code,int down,int shifted){(void)shifted;if(code==0x50)return !down; if(code==0x49){assert(editor_input_probe);if(down)++editor_write_down;else ++editor_write_up;return 1;}assert(editor_input_probe&&code==0x0b);if(down)++editor_button_down;else ++editor_button_up;return 1;}
 int step_pattern_control(unsigned cc,unsigned value,int shifted){(void)shifted;assert(editor_input_probe&&cc==0x14);editor_fader=value;return 1;}
 int step_pattern_pad_velocity(unsigned pad,int shifted,unsigned velocity){(void)shifted;assert(editor_input_probe&&pad==1&&velocity==83);++editor_pad;return 1;}
 static uint64_t midi_input_faults;
@@ -322,6 +323,7 @@ int AM_RECORD_UI_MAIN(int argc,char**argv){
   sample_record_ui_arrange(1,0,1);sample_record_ui_tick(1);sample_record_ui_minimize((int)mini);
   cursor_editor_active=editor_input_probe=1;atomic_store(&arrangement_editor,1);arrange_editor_clip=cursor_block;
   unsigned downs=editor_button_down,ups=editor_button_up,pads=editor_pad;uint64_t before=pt_serial();
+  unsigned wd=editor_write_down,wu=editor_write_up;press_record(0x49,0);assert(editor_write_down==wd+1&&editor_write_up==wu+1);
   unsigned char event[16]={0};event[8]=0x0b;event[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(event,0));
   assert(arrange_control(0x14,127,0)&&editor_fader==127&&editor_button_down==downs+1);
   song_ui_pattern_pad_velocity(1,0,83,song_ui_ticket());assert(editor_pad==pads+1);

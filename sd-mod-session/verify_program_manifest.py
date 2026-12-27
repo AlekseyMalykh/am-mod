@@ -1,7 +1,7 @@
 from pathlib import Path
 import hashlib,json,subprocess
 R=Path(__file__).resolve().parent;O=R/'build/program-import-dev6';O.mkdir(exist_ok=True)
-sources=['src/program_manifest.cc','src/program_manifest.h','check_program_manifest.cc','verify_program_manifest.py']
+sources=['src/program_manifest.cc','src/program_manifest.h','src/program_document.h','src/program_document.inc','src/third_party/nlohmann/json.hpp','check_program_manifest.cc','verify_program_manifest.py']
 sha=lambda n:hashlib.sha256((R/n).read_bytes()).hexdigest();before={n:sha(n) for n in sources};checks=[]
 for arch,cc,prefix in [('host','g++',[]),('arm','aarch64-linux-gnu-g++',['qemu-aarch64','-L','/home/user/mpc-rootfs-user-20260808'])]:
  for mode,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-fno-sanitize-recover=all','-static-libubsan'])]:

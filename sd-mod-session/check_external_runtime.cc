@@ -187,10 +187,10 @@ int main(int argc,char**argv){
  for(unsigned b=0;b<32;++b){std::fill(left,left+256,0);std::fill(right,right+256,0);am_synth_render_add(left,right,256);for(float v:left)assert(std::isfinite(v));}
  for(unsigned b=0;b<12000&&!am_synth_slot_sleeping(0);++b){std::fill(left,left+256,0);std::fill(right,right+256,0);am_synth_render_add(left,right,256);}
  assert(am_synth_slot_sleeping(0));void*sleeping_instance=nullptr;assert(am_external_fx_with_ui(synth_draft.external_state,&sleeping_instance,offline_instance_pointer)&&sleeping_instance==before_offline);
- am_synth_keys_set(1);std::fill(left,left+256,0);am_synth_render_add(left,right,256);assert(!am_synth_slot_sleeping(0));am_synth_keys_set(0);
+ am_synth_keys_set(1);std::fill(left,left+256,0);am_synth_render_add(left,right,256);assert(am_synth_slot_sleeping(0));am_synth_keys_set(0);
  for(unsigned b=0;b<12000&&!am_synth_slot_sleeping(0);++b){std::fill(left,left+256,0);std::fill(right,right+256,0);am_synth_render_add(left,right,256);}assert(am_synth_slot_sleeping(0));
  assert(am_synth_owned_on(60,100,&note));std::fill(left,left+256,0);std::fill(right,right+256,0);am_synth_render_add(left,right,256);double first_note_energy=0;for(float v:left)first_note_energy+=std::fabs(v);assert(first_note_energy>1e-8&&!am_synth_slot_sleeping(0));assert(am_synth_owned_off(note));am_synth_render_add(left,right,256);
- std::puts("PASS real MoonBass idle: sleeps after release/tail/silence; retains exact author instance; Keys pins and first owned note wakes with audible PCM in the same buffer");
+ std::puts("PASS real MoonBass idle: sleeps after release/tail/silence; retains exact author instance; silent Keys sleep and first owned note wakes with audible PCM in the same buffer");
  mixer_project full_registry{};mixer_defaults(&full_registry);full_registry.external_instrument_count=9;for(unsigned i=0;i<9;++i){full_registry.external_instrument[i].id=i;full_registry.external_instrument[i].state=synth_draft.external_state;}
  auto*registry_control=mixer_control_create(&ops,44100);assert(registry_control&&mixer_control_confirm(registry_control,&full_registry,1,10));uint64_t cloned_ref=0;
  assert(mixer_control_instrument_snapshot(registry_control,0,&cloned_ref)&&cloned_ref);retained_policy=1;assert(!mixer_control_instrument_bind(registry_control,99,cloned_ref));mixer_project unchanged{};int registry_pending=0;assert(mixer_control_source_snapshot(registry_control,&unchanged,&registry_pending)&&unchanged.external_instrument_count==9);

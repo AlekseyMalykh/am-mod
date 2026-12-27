@@ -67,6 +67,17 @@ int main(int argc,char**argv){
  assert(((int(*)(void*))FIELD((void*)FIELD(allcmd,0,uintptr_t),0x40,uintptr_t))(allcmd)==0);
  for(unsigned i=0;i<128;++i)assert(FIELD(pads[i],0x100,int)==(i?5000+(int)i:9999));
  puts("PASS 128-pad external XPM command with one Undo/Redo and equal ordinals");
+ assert(((int(*)(void*))FIELD((void*)FIELD(allcmd,0,uintptr_t),0x48,uintptr_t))(allcmd)==0);
+ /* A full kit need not fit above H: import source bank F alone into H. */
+ unsigned bank_src[16],bank_dst[16];for(unsigned i=0;i<16;++i){bank_src[i]=80+i;bank_dst[i]=112+i;}
+ assert(batch_copy_import_program_submit(base,context,imported_program,bank_src,bank_dst,16));
+ void*bankcmd=(void*)kept[0];
+ for(unsigned i=0;i<128;++i)assert(FIELD(pads[i],0x100,int)==(i>=112?5000+(int)(i-32):original_values[i]));
+ assert(((int(*)(void*))FIELD((void*)FIELD(bankcmd,0,uintptr_t),0x48,uintptr_t))(bankcmd)==0);
+ for(unsigned i=0;i<128;++i)assert(FIELD(pads[i],0x100,int)==original_values[i]);
+ assert(((int(*)(void*))FIELD((void*)FIELD(bankcmd,0,uintptr_t),0x40,uintptr_t))(bankcmd)==0);
+ for(unsigned i=112;i<128;++i)assert(FIELD(pads[i],0x100,int)==5000+(int)(i-32));
+ puts("PASS selected source bank F -> H: exactly 16 native pad copies, other 112 unchanged, one Undo/Redo");
  puts("PASS external program import: 64 native pad copies; one Undo/Redo; destination MIDI preserved; occupied target/invalid source rejected; failed preparation leaves destinations unchanged");
  return 0;
 }

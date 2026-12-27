@@ -4,6 +4,10 @@
 #include "synth.h"
 #include <time.h>
 #include "synth_archive.h"
+#include "synth_input_policy.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record_ui.h"
+#endif
 #ifdef MPC_CHORDS
 #include "performance_keys.h"
 #include "chords.h"
@@ -26,6 +30,14 @@ static uint64_t synth_record_serial,synth_record_ids[16];
 static struct am_synth_handle synth_arrange_handles[16];
 static unsigned synth_arrange_keys,synth_arrange_slots[16],synth_visual_slot;
 unsigned workflow_synth_live_slot(void){(void)synth_visual_slot;return 0;}
+int workflow_synth_record_target(unsigned*pad){if(!pad||!synth_record_enabled||synth_record_carrier>=128)return 0;*pad=synth_record_carrier;return 1;}
+int workflow_synth_input_midi(void){
+#ifdef MPC_MULTI_INPUT_STAGE3
+ return am_synth_input_midi(am_synth_record_mode_get(),sample_record_ui_active()||sample_record_ui_mixer_capturing(),sample_record_ui_arranging());
+#else
+ return am_synth_input_midi(am_synth_record_mode_get(),0,0);
+#endif
+}
 extern unsigned song_ui_arrange_synth_slot(void) __attribute__((weak));
 #pragma weak am_synth_instance_preview_on
 #pragma weak am_synth_instance_owned_off

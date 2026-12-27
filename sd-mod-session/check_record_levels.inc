@@ -28,6 +28,16 @@ static void check_record_levels(void){
   arrange_tick();assert(!arrange_track_focus&&!arrange_loop_edit&&sample_record_ui_minimized()==(int)mini&&atomic_load(&arrange_midi_phase)==2&&pt_serial()==before);
   unsigned drawn_layout=pads?pad_layout_paints:synth_layout_paints;paint(screen_obj,(void*)0x10);assert((pads?pad_layout_paints:synth_layout_paints)==drawn_layout+1);
   unsigned controls=synth_layout_controls;assert(arrange_control(0x12,79,0));if(pads)assert(pad_keys_value==79);else assert(synth_layout_controls==controls+1);
+  if(!pads){
+   repeat_surface_test=1;arrange_tick();assert(arrange_repeat_visible());
+   for(unsigned shift=0;shift<2;++shift)for(unsigned cc=0x10;cc<=0x12;++cc){
+    unsigned n=synth_layout_controls;unsigned char event[16]={0};event[8]=(unsigned char)cc;event[9]=91;
+    assert(song_ui_owns(PHONE_CONTROLLER,cc,(int)shift,1));
+    assert(song_ui_control_ticket(event,(int)shift,song_ui_ticket())&&synth_layout_controls==n+1);
+   }
+   unsigned n=synth_layout_controls;assert(arrange_control(0x14,44,0)&&synth_layout_controls==n);
+   repeat_surface_test=0;arrange_tick();assert(!arrange_repeat_visible()&&pt_serial()==before);
+  }
   press_record(0x49,0);assert(atomic_load(&arrange_midi_phase)==2&&sample_record_ui_minimized()==(int)mini);
   press_record(0x49,1);assert(atomic_load(&arrange_midi_phase)==2&&sample_record_ui_minimized()!=(int)mini&&pt_serial()==before);
   press_record(0x49,1);assert(atomic_load(&arrange_midi_phase)==2&&sample_record_ui_minimized()==(int)mini&&pt_serial()==before);

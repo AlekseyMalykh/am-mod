@@ -16,9 +16,13 @@ static int performance_tick(void){
  }
  return performance_keys.physical!=0;
 }
+static unsigned performance_chords(const struct synth_input_event*e){
+ if(e->pads==1)return e->modifier>=1&&e->modifier<=128&&chords_active()&&chords_scope()==0;
+ return music_performance(1,2);
+}
 static int performance_input(struct synth_input_event*input){
  struct synth_input_event e=*input;unsigned scope=e.pads==1?0:1;
- unsigned chords=e.pads==1?(chords_active()||music_performance(0,2)):music_performance(1,2);
+ unsigned chords=performance_chords(&e);
  if(!performance_ready){am_keys_reset(&performance_keys);performance_ready=1;}
  if(!e.down&&(performance_keys.physical&(1u<<e.key))){
   if(!am_keys_release(&performance_keys,e.key,synth_repeat_clock(),performance_emit,NULL)){synth_input_failed(-7);workflow_synth_record_stop();}
@@ -62,7 +66,9 @@ static void performance_adopt(void){
  if(!synth_repeat_ready||!synth_repeat.held||performance_keys.physical)return;
  unsigned held=synth_repeat.held;struct synth_input_event events[16];memcpy(events,synth_repeat_inputs,sizeof events);
  unsigned scope=1;for(unsigned i=0;i<16;++i)if(held&(1u<<i)){scope=events[i].pads==1?0:1;break;}
- if(!music_performance(scope,0)&&!music_performance(scope,2)&&!(scope==0&&chords_active()))return;
+ if(!music_performance(scope,0)){
+  for(unsigned i=0;i<16;++i)if((held&(1u<<i))&&!performance_chords(events+i))return;
+ }
  for(unsigned i=0;i<16;++i)if(held&(1u<<i)){struct synth_input_event e=events[i];e.down=0;e.at=synth_input_now();synth_input_apply(e);}
  synth_repeat_reset();
  for(unsigned i=0;i<16;++i)if(held&(1u<<i)){events[i].down=1;events[i].at=synth_input_now();if(!performance_input(events+i)){synth_input_failed(-7);workflow_synth_record_stop();break;}}

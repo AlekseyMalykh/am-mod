@@ -1,10 +1,10 @@
 """PlayingPadsLighting owner snapshot using the real firmware voice lookup."""
 from pathlib import Path
-import hashlib,json,subprocess
+import hashlib,json,subprocess,os
 R=Path(__file__).resolve().parent;O=R/'build/sample-playing';O.mkdir(exist_ok=True)
 sources=['src/sample_playing.c','src/sample_playing.h','src/mixer_live_native.c','check_sample_playing.c','check_fx_native.c','verify_sample_playing.py']
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();before={n:sha(R/n) for n in sources}
-stock=R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample'
+stock=Path(os.environ.get('MPC_STOCK_APP',str(R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample')))
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all']),('audio',['-DMPC_MIXER_LIVE=1']),('audio-ubsan',['-DMPC_MIXER_LIVE=1','-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
     exe=O/name

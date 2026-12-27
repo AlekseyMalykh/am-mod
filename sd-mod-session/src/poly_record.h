@@ -8,6 +8,7 @@ void poly_record_release_event(void *engine,void *track,unsigned source,unsigned
 /* Chords arpeggiator (MPC_CHORDS). Held chord notes in press order, filled
  * on the pad input thread; the UI timer reads them and plays one step at a
  * time through the same native Engine/recorder route as a chord. */
+void poly_record_chords_refresh(void) __attribute__((weak));
 int poly_record_arp_notes(int *notes,int max,float *velocity);
 int poly_record_arp_emit(int pitch,int on,float velocity);
 /* UI owner under voice guard: hand held notes between chords and Repeat. */
