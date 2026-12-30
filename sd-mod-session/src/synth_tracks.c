@@ -95,6 +95,7 @@ int am_synth_tracks_publish(const char*key,uint64_t epoch,uint64_t generation,co
   for(unsigned j=0;j<i;++j)if(values[i].id==values[j].id||values[i].carrier==values[j].carrier)return 0;
   for(unsigned p=0;p<AM_SYNTH_PARAMS;++p)if(!am_synth_param_value_valid(p,values[i].parameters[p]))return 0;}
  if(next_serial>UINT64_MAX-2*AM_TRACK_SYNTHS)return 0;
+ if(atomic_load(&project_epoch)&&atomic_load(&project_epoch)!=epoch&&!am_synth_project_clear())return 0;
  unsigned slots[AM_TRACK_SYNTHS],used=0;int same_project=atomic_load(&project_epoch)==epoch&&atomic_load(&project_generation)==generation;
  if(same_project){for(unsigned n=0;n<128;++n){unsigned char c=atomic_load(program_key+n);if(c!=(unsigned char)key[n]){same_project=0;break;}if(!c)break;}}
  for(unsigned i=0;i<count;++i){slots[i]=AM_TRACK_SYNTHS;if(same_project)for(unsigned j=0;j<AM_TRACK_SYNTHS;++j)if(atomic_load(&routes[j].id)==values[i].id){slots[i]=j;used|=1u<<j;break;}}
@@ -181,7 +182,8 @@ uint64_t am_synth_track_slot_id(unsigned s){(void)s;return 0;}
 uint64_t am_synth_tracks_audio_epoch(int o){(void)o;return 0;}
 int am_synth_tracks_render_channels(unsigned n,int o,am_synth_channel_emit e,void*p){(void)n;(void)o;(void)e;(void)p;return 1;}
 int am_synth_tracks_publish(const char*k,uint64_t e,uint64_t g,const struct am_track_synth*v,unsigned n){(void)k;(void)e;(void)g;(void)v;return !n;}
-void am_synth_tracks_clear(void){}void am_synth_tracks_stop(void){}void am_synth_tracks_export_enabled(int on){(void)on;}
+void am_synth_tracks_clear(void){}void am_synth_tracks_stop(void){}
+void am_synth_tracks_export_enabled(int on){(void)on;}
 int am_synth_track_binding(uint64_t i,uint64_t e,unsigned*p){(void)i;(void)e;(void)p;return 0;}
 int am_synth_track_identity(uint64_t e,uint64_t i,struct am_track_synth_route*p){(void)e;(void)i;(void)p;return 0;}
 int am_synth_track_slot(uint64_t i,uint64_t e,unsigned*p){(void)i;(void)e;(void)p;return 0;}

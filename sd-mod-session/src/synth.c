@@ -3,6 +3,10 @@
 #include <time.h>
 #include "synth.h"
 #include "external_plugin_runtime.h"
+#include "arrange_playback_live.h"
+#include "synth_values.h"
+#pragma weak pt_arr_auto_target_values
+extern int am_synth_track_follows_input(uint64_t) __attribute__((weak));
 extern uint64_t am_synth_track_slot_id(unsigned) __attribute__((weak));
 extern int am_synth_slot_sleeping(unsigned) __attribute__((weak));
 extern void am_synth_slot_quiet(unsigned,unsigned,int) __attribute__((weak));
@@ -244,10 +248,36 @@ static void drain(void){
 static float lfo_wave(unsigned shape,float x){x-=floorf(x);return shape==0?sinf(6.2831853f*x):shape==1?(x<0.5f?4.0f*x-1.0f:3.0f-4.0f*x):shape==2?(x<0.5f?1.0f:-1.0f):1.0f-2.0f*x;}
 static float osc_wave(unsigned w,float ph){return w==0?sinf(6.2831853f*ph):w==1?2.0f*ph-1.0f:w==2?(ph<0.5f?1.0f:-1.0f):(ph<0.5f?4.0f*ph-1.0f:3.0f-4.0f*ph);}
 static float seconds(unsigned cc,float low,float high){float x=(float)cc/127.0f;return low*powf(high/low,x);}
+struct synth_automation {
+ uint64_t mask;
+ unsigned value[AM_SYNTH_PARAMS];
+};
+static inline unsigned render_param(const struct synth_automation*profile,unsigned index){
+ return (profile->mask&(UINT64_C(1)<<index))?profile->value[index]:atomic_load(&state()->parameters[index]);
+}
+static void synth_automation_at(struct synth_automation*profile){
+ if(offline_scope||!pt_arr_auto_target_values||!am_arrange_playback_automation_position)return;
+ uint64_t epoch;long double tick;
+ if(!am_arrange_playback_automation_position(&epoch,&tick))return;
+ unsigned slot=(unsigned)(state()-instances);
+ uint64_t id=slot&&am_synth_track_slot_id?am_synth_track_slot_id(slot):0;
+ if(slot&&!id)return;
+ int shared=!slot||(am_synth_track_follows_input&&am_synth_track_follows_input(id));
+ struct am_auto_plugin_value values[AM_AUTO_PLUGIN_LANES];
+ unsigned count=pt_arr_auto_target_values(epoch,shared?AM_AUTO_SYNTH:AM_AUTO_SYNTH_INSTANCE,shared?1:id,tick,values);
+ for(unsigned i=0;i<count;++i){
+  unsigned index=values[i].parameter;
+  if(!am_synth_auto_parameter(index))continue;
+  profile->value[index]=(unsigned)lroundf(values[i].value*am_synth_parameter_max(index));
+  profile->mask|=UINT64_C(1)<<index;
+ }
+}
 void am_synth_render_add(float *left,float *right,unsigned frames){
  if(!left||!frames)return;
+ struct synth_automation profile={0};
+ synth_automation_at(&profile);
  if(!offline_scope&&!sleep_bypass&&am_synth_slot_sleeping&&am_synth_slot_sleeping((unsigned)(state()-instances))){
-  float rate=.1f*powf(200.f,(float)atomic_load(&state()->parameters[14])/127.f);
+  float rate=.1f*powf(200.f,(float)render_param(&profile,14)/127.f);
   state()->lfo2_phase=fmodf(state()->lfo2_phase+frames*rate/RATE,1.f);
   state()->lfo_phase=fmodf(state()->lfo_phase+frames*5.5f/RATE,1.f);return;
  }
@@ -275,7 +305,7 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
  int alive=0;
  float lrate=0.1f*powf(
      200.0f,
-     (float)atomic_load(&state()->parameters[14])/127.0f);
+     (float)render_param(&profile,14)/127.0f);
 
  unsigned has_voice=0;
  for(unsigned i=0;i<VOICES;++i){
@@ -310,20 +340,20 @@ void am_synth_render_add(float *left,float *right,unsigned frames){
 
  if(!has_voice)goto publish_render_state;
 
- unsigned w=atomic_load(&state()->parameters[0]);
- float att=1.0f/(RATE*seconds(atomic_load(&state()->parameters[2]),0.002f,2.0f)),dec=1.0f/(RATE*seconds(atomic_load(&state()->parameters[3]),0.01f,3.0f));
- float rel=1.0f/(RATE*seconds(atomic_load(&state()->parameters[5]),0.01f,4.0f)),sus=(float)atomic_load(&state()->parameters[4])/127.0f;
- float cut=atomic_load(&state()->parameters[1])/127.0f,out=(float)atomic_load(&state()->parameters[6])/127.0f*0.25f;
- unsigned ftype=atomic_load(&state()->parameters[11])%3;float res=(float)atomic_load(&state()->parameters[12])/127.0f,eamt=(float)atomic_load(&state()->parameters[13])/127.0f;
- float ldepth=(float)atomic_load(&state()->parameters[15])/127.0f;unsigned ltarget=atomic_load(&state()->parameters[16])%3;
- unsigned nuni=atomic_load(&state()->parameters[17])%4+1;float det=(float)atomic_load(&state()->parameters[18])/127.0f*50.0f,spr=(float)atomic_load(&state()->parameters[19])/127.0f;
- unsigned gl=atomic_load(&state()->parameters[20]);float gcoef=gl?1.0f/(RATE*seconds(gl,0.005f,1.0f)*0.35f):1.0f;float vs=(float)atomic_load(&state()->parameters[21])/127.0f;
- unsigned w2=atomic_load(&state()->parameters[22])%4;float mix2=(float)atomic_load(&state()->parameters[23])/127.0f,subl=(float)atomic_load(&state()->parameters[25])/127.0f*0.8f,noisel=(float)atomic_load(&state()->parameters[26])/127.0f*0.5f;
- float r2=powf(2.0f,((float)(((int)atomic_load(&state()->parameters[24])*24+63)/127-12)+((float)atomic_load(&state()->parameters[28])-64.0f)*50.0f/64.0f/100.0f)/12.0f);
- float dr=(float)atomic_load(&state()->parameters[27])/127.0f,gdr=1.0f+dr*8.0f,invg=1.0f/sqrtf(gdr);
- float brange=(float)((atomic_load(&state()->parameters[29])*12u+63u)/127u);
- float fatt=1.0f/(RATE*seconds(atomic_load(&state()->parameters[30]),0.002f,2.0f)),fdec=1.0f/(RATE*seconds(atomic_load(&state()->parameters[31]),0.01f,3.0f)),frel=1.0f/(RATE*seconds(atomic_load(&state()->parameters[33]),0.01f,4.0f)),fsus=(float)atomic_load(&state()->parameters[32])/127.0f;
- float kt=(float)atomic_load(&state()->parameters[34])/127.0f;unsigned lshape=atomic_load(&state()->parameters[35])%4;
+ unsigned w=render_param(&profile,0);
+ float att=1.0f/(RATE*seconds(render_param(&profile,2),0.002f,2.0f)),dec=1.0f/(RATE*seconds(render_param(&profile,3),0.01f,3.0f));
+ float rel=1.0f/(RATE*seconds(render_param(&profile,5),0.01f,4.0f)),sus=(float)render_param(&profile,4)/127.0f;
+ float cut=render_param(&profile,1)/127.0f,out=(float)render_param(&profile,6)/127.0f*0.25f;
+ unsigned ftype=render_param(&profile,11)%3;float res=(float)render_param(&profile,12)/127.0f,eamt=(float)render_param(&profile,13)/127.0f;
+ float ldepth=(float)render_param(&profile,15)/127.0f;unsigned ltarget=render_param(&profile,16)%3;
+ unsigned nuni=render_param(&profile,17)%4+1;float det=(float)render_param(&profile,18)/127.0f*50.0f,spr=(float)render_param(&profile,19)/127.0f;
+ unsigned gl=render_param(&profile,20);float gcoef=gl?1.0f/(RATE*seconds(gl,0.005f,1.0f)*0.35f):1.0f;float vs=(float)render_param(&profile,21)/127.0f;
+ unsigned w2=render_param(&profile,22)%4;float mix2=(float)render_param(&profile,23)/127.0f,subl=(float)render_param(&profile,25)/127.0f*0.8f,noisel=(float)render_param(&profile,26)/127.0f*0.5f;
+ float r2=powf(2.0f,((float)(((int)render_param(&profile,24)*24+63)/127-12)+((float)render_param(&profile,28)-64.0f)*50.0f/64.0f/100.0f)/12.0f);
+ float dr=(float)render_param(&profile,27)/127.0f,gdr=1.0f+dr*8.0f,invg=1.0f/sqrtf(gdr);
+ float brange=(float)((render_param(&profile,29)*12u+63u)/127u);
+ float fatt=1.0f/(RATE*seconds(render_param(&profile,30),0.002f,2.0f)),fdec=1.0f/(RATE*seconds(render_param(&profile,31),0.01f,3.0f)),frel=1.0f/(RATE*seconds(render_param(&profile,33),0.01f,4.0f)),fsus=(float)render_param(&profile,32)/127.0f;
+ float kt=(float)render_param(&profile,34)/127.0f;unsigned lshape=render_param(&profile,35)%4;
  float unorm=1.0f/sqrtf((float)nuni);float uo[4],gL[4],gR[4];
  for(unsigned k=0;k<nuni;++k){float t=nuni>1?((float)k/(float)(nuni-1))*2.0f-1.0f:0.0f;uo[k]=powf(2.0f,t*det/1200.0f);
   float pan=t*spr;float ang=(pan+1.0f)*0.78539816f;gL[k]=cosf(ang)*1.41421356f;gR[k]=sinf(ang)*1.41421356f;}
@@ -574,6 +604,11 @@ int am_synth_instance_preview_on(unsigned slot,unsigned note,unsigned velocity,s
 int am_synth_instance_owned_off(unsigned slot,struct am_synth_handle handle){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_owned_off(handle);instance_scope=old;return result;}
 int am_synth_instance_owned_reset(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;struct synth_instance*old=instance_scope;instance_scope=instances+slot;int result=am_synth_owned_reset();instance_scope=old;return result;}
 int am_synth_instance_preview_reset(unsigned slot){if(slot>=AM_SYNTH_INSTANCES)return 0;unsigned epoch=atomic_load(&instances[slot].preview_epoch);for(unsigned n=0;n<64;++n){if(epoch==UINT32_MAX)return 0;if(atomic_compare_exchange_weak(&instances[slot].preview_epoch,&epoch,epoch+1))return 1;}return 0;}
+/* A new project drops all live and Arrange voices at the same audio boundary. */
+int am_synth_project_clear(void){
+ if(!am_synth_instance_owned_reset(0)||!am_synth_instance_preview_reset(0))return 0;
+ atomic_store(&instances[0].hold_note,-1);atomic_store(&instances[0].hard_reset,1);return 1;
+}
 int am_synth_instance_clear(unsigned slot){if(!slot||slot>=AM_SYNTH_INSTANCES||!am_synth_instance_owned_reset(slot))return 0;if(atomic_load(&instances[slot].preview_epoch)==UINT32_MAX)return 0;atomic_fetch_add(&instances[slot].preview_epoch,1);atomic_store(&instances[slot].hard_reset,1);return 1;}
 #endif
 

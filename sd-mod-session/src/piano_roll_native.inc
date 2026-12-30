@@ -100,12 +100,18 @@ static const char *const roll_action_names[]={"Copy","Cut","Paste","Delete","Sel
 /* One Actions menu for native sequence and Arrange hosts. Stable operation IDs
  * stay private to execution; visible groups omit unavailable operations. */
 static const char*const roll_action_groups[]={"Notes","Timing","View","Files","Patterns"};
+#ifdef MPC_PATTERN_TOOLS_TRIAL
 static const int roll_action_order[]={12,15,ROLL_ACTION_PROBABILITY,0,1,2,3,4,5,19,20,6,7,8,9,10,11,16,17,18};
 static const unsigned roll_action_group_from[]={0,11,14,17,19,20};
+#else
+/* Without Patterns, ID 18 is Probability, already shown under Notes. */
+static const int roll_action_order[]={12,15,ROLL_ACTION_PROBABILITY,0,1,2,3,4,5,6,7,8,9,10,11,16,17};
+static const unsigned roll_action_group_from[]={0,9,12,15,17,17};
+#endif
 static unsigned roll_action_groups_open;static int roll_action_pick;
 #define ROLL_MENU_CAPACITY 26
 static int roll_action_available(int action){
- if(action==13||action==14)return 0;
+ if(action==13||action==14||(action==11&&roll.layer!=PR_PADS))return 0;
 #ifndef MPC_MIDI_TOOLS
  if(action==16||action==17)return 0;
 #endif
@@ -624,6 +630,8 @@ static int roll_button(unsigned code,int event_shift){
    if(roll_move_held)say("Note Repeat held: move; release applies");}
   repaint();return 1;
  }
+ /* Erase must never delete notes hidden under Actions. */
+ if(roll_actions&&code==BUTTON_ERASE){roll_erase_held=roll_erase_used=0;return 1;}
  if(code==BUTTON_ERASE&&event_shift&&!roll_editing&&!roll_actions){
   if(pr_selected(&roll)){
    if(pr_copy(&roll)){for(unsigned i=0;i<roll.count;++i)roll.notes[i].selected=0;roll.range=0;pr_cancel(&roll);say("Copied; move cursor, Shift+Erase pastes");}
@@ -664,7 +672,17 @@ static int roll_button(unsigned code,int event_shift){
   else{int64_t tick=roll.cursor_tick;roll_close();steps=roll_source_steps;FN(0x15814a0,void(*)(void*,int64_t))(controller,tick);edit_tick=tick;cursor=(int)(tick/grid_ticks[grid]);page=cursor/16;invalidate();}
  }else if(code==0x0d){if(event_shift){roll.follow=!roll.follow;pr_follow(&roll,play_tick,was_playing);say(roll.follow?"Follow on":"Follow off");}else if(!roll_editing&&!roll_actions){roll_rows_held=1;roll_rows_used=0;say("Tap B2: range / hold B2 + pads: rows");}}
  else if(code==0x0e){
-  if(event_shift){roll_actions=!roll_actions;roll_action_pick=clamp(roll_action_pick,0,roll_actions_count()-1);roll_editing=0;pr_cancel(&roll);}
+  if(event_shift){
+   roll_actions=!roll_actions;
+   if(roll_actions){
+    roll_erase_held=roll_erase_used=0;
+    roll_action_pick=clamp(roll_action_pick,0,roll_actions_count()-1);
+    int rows[ROLL_MENU_CAPACITY];roll_action_rows(rows);
+    /* Reopening on a destructive command makes an extra click unsafe. */
+    while(roll_action_pick>0&&rows[roll_action_pick]>=0)--roll_action_pick;
+   }
+   roll_editing=0;pr_cancel(&roll);
+  }
   else if(roll_actions)roll_action_choose();
   else if(roll_editing){int result=roll.plan.removed_count?pr_apply(&roll):1;roll_editing=0;roll_error(result,"Event edit applied; Undo / Redo available");}
   else if(!pr_selected(&roll)&&roll_empty_cell()){roll_action=12;roll_action_run();}
@@ -933,11 +951,16 @@ static void roll_paint(void*g){
  if(roll_midi_state){roll_midi_paint(g);return;}
 #endif
  colour(g,0xff000000);rect(g,0,0,320,240);
- const char*back_label=roll_row_pending()?"Cancel":shift?(roll.note_focus?"Cursor":"Notes"):roll_actions?"Close":roll_editing?"Cancel":roll.layer==PR_PADS?(roll_source_steps?"Steps":"Events"):"Pad view";
+ AM_UI_NATIVE_BUTTONS(g);
+ const char*back_label=roll_row_pending()?"Cancel":shift?(roll.note_focus?"Cursor":"Notes"):roll_actions?"Back":roll_editing?"Cancel":roll.layer==PR_PADS?(roll_source_steps?"Steps":"Events"):"Pad view";
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0&&!shift&&!roll_editing&&!roll_actions&&(roll.layer==PR_PADS||(roll_pattern_melodic&&roll.layer==PR_TUNE)))back_label=pattern_host?"Arrange":"Patterns";
 #endif
- if(roll_melodic_entry&&!shift&&!roll_actions&&!roll_editing&&!roll_row_pending())back_label=roll_source_steps?"Steps":"Events";
+ if(roll_melodic_entry&&!shift&&!roll_actions&&!roll_editing&&!roll_row_pending()
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    &&roll_pattern_index<0
+#endif
+ )back_label=roll_source_steps?"Steps":"Events";
  colour(g,WHITE);text(g,back_label,0,6,105,23,14);
  const char*range_label=shift?(roll.follow?"Follow On":"Follow Off"):roll.range?"End range":"Select range";
  if(!shift)range_label=roll_editing||roll_actions?"--":roll_rows_held?"Pads: rows":roll.range?"End range":"Range / rows";
@@ -947,6 +970,11 @@ static void roll_paint(void*g){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(pattern_host_clip&&roll_rows_held&&!shift&&!roll_actions&&!roll_editing&&!roll_row_pending())primary="Separate";
 #endif
+ if(roll_actions){
+  int items[ROLL_MENU_CAPACITY],n=roll_action_rows(items);
+  int id=items[clamp(roll_action_pick,0,n-1)];
+  primary=shift?"Close":id<0?(roll_action_groups_open&(1u<<(-1-id))?"Collapse":"Expand"):id==3?"Delete":id==1?"Cut":"Choose";
+ }
  colour(g,AMBER);text(g,primary,214,6,105,23,14);
  char title[80],pad[8];pad_name(roll.sound,pad);
  uint64_t sequence_muted[2];int has_seq_mutes=roll_sequence_mutes(sequence_muted);
@@ -979,12 +1007,14 @@ static void roll_paint(void*g){
    snprintf(title,sizeof(title),"%s%s%s",roll.layer==PR_PADS?"":roll.layer==PR_TUNE?"Tune ":"Chop ",seq[0]?seq:roll_grid_name(),cnt);}
   colour(g,WHITE);right_text(g,title,196,34,118,20,12);}
  if(roll_actions){int rows[ROLL_MENU_CAPACITY],count=roll_action_rows(rows);roll_action_pick=clamp(roll_action_pick,0,count-1);int first=ui_list_first(roll_action_pick,count,6);
-  for(int i=first;i<count&&i<first+6;++i){int y=61+(i-first)*22;if(i==roll_action_pick){colour(g,0xff303030);rect(g,6,y,302,22);}int id=rows[i];char label[80];if(id<0)snprintf(label,sizeof label,"%s %s",roll_action_groups[-1-id],roll_action_groups_open&(1u<<(-1-id))?"-":"+");else snprintf(label,sizeof label,"%s",roll_action_names[id]);
+  for(int i=first;i<count&&i<first+6;++i){int y=61+(i-first)*22;AM_UI_NATIVE_ROW(g,6,y,302,21,i==roll_action_pick,0);int id=rows[i];char label[80];if(id<0)snprintf(label,sizeof label,"%s %s",roll_action_groups[-1-id],roll_action_groups_open&(1u<<(-1-id))?"-":"+");else snprintf(label,sizeof label,"%s",roll_action_names[id]);
    colour(g,i==roll_action_pick?AMBER:id<0?WHITE:0xffd0d0d0u);left_text(g,label,id<0?12:24,y,id<0?292:280,22,13);
   }
   int offset,thumb=ui_list_thumb(first,count,6,132,&offset);colour(g,0xff303030);rect(g,314,61,2,132);colour(g,AMBER);rect(g,314,61+offset,2,thumb);
-  char position[40];snprintf(position,sizeof position,"Actions %d / %d",roll_action_pick+1,count);colour(g,GREY);left_text(g,position,6,200,308,16,11);
-  colour(g,AMBER);left_text(g,"DATA choose / B3 open / Shift - Undo / + Redo",6,218,308,17,11);return;
+  char position[40];snprintf(position,sizeof position,"%d / %d",roll_action_pick+1,count);
+  AM_UI_COMPACT_K(g,0,"Action",position,1);
+  colour(g,GREY);left_text(g,"DATA / Fader: browse",114,207,200,14,11);
+  left_text(g,"Press DATA or B3 to choose",114,223,200,14,11);return;
  }
  /* The current row is visible across the entire workspace, beneath grid,
   * notes, ranges and edit previews. Both native and Arrange hosts use this. */
@@ -1100,8 +1130,7 @@ static void roll_paint(void*g){
  int thumb=clamp(120*roll.rows_visible/roll.row_count,3,120);rect(g,314,70+120-thumb-(roll.top*(120-thumb)/(roll.row_count>1?roll.row_count-1:1)),2,thumb);
  const char *labels[3]={roll_editing?(shift?"Fine move":"Move"):shift?"Zoom rows":"Scroll rows",roll_editing?(shift?"Velocity":"Pad / Pitch"):"Grid",roll_editing?(shift?"Fine length":"Length"):shift?"Zoom time":"Scroll time"};
  if(roll_editing&&roll_page){labels[0]="Probability";labels[1]="Ratchet";labels[2]="Velocity";}
- for(int k=0;k<3;++k){colour(g,0xff242424);rect(g,k*106,209,105,31);colour(g,WHITE);
-  if(roll_editing&&k==roll_parameter_focus){colour(g,AMBER);rect(g,k*106,209,105,1);}
+ for(int k=0;k<3;++k){
   char value[40];value[0]=0;
   if(k==1&&!roll_editing)snprintf(value,sizeof(value),"%s",roll_grid_name());
   else if(!roll_editing&&k==0){if(shift)snprintf(value,sizeof(value),"%d rows",roll.rows_visible);else snprintf(value,sizeof(value),"%d / %d",roll.top+1,roll.row_count);}
@@ -1111,8 +1140,7 @@ static void roll_paint(void*g){
   else if(roll_editing){int64_t t=k==0?roll_delta_time:k==2?roll_delta_length:0;
    if(k==1){if(shift)roll_velocity_label(value,sizeof value);else snprintf(value,sizeof(value),"%+d rows",roll_delta_row);}
    else if(t%960==0)snprintf(value,sizeof(value),"%+lld beat",(long long)(t/960));else snprintf(value,sizeof(value),"%+lld tick",(long long)t);}
-  if(value[0]){text(g,labels[k],k*106,210,105,11,10);colour(g,AMBER);text(g,value,k*106,222,105,16,13);}
-  else text(g,labels[k],k*106,212,105,20,12);}
+  AM_UI_COMPACT_K(g,k,labels[k],value,roll_editing&&k==roll_parameter_focus);}
  const char*footer=roll.range?"Range: DATA = time, Fader = rows":message[0]?message:roll.error[0]?roll.error:roll_editing?(roll_page?"Probability / Ratchet | Click: K1-K3 | DATA: Edit":"Click: K1-K3 | DATA: Edit | Shift: Fine"):roll.note_focus?"MUTE: Row | DATA: Notes | Click: Select":roll.follow?"MUTE: Row | Follow On | Shift B3: Actions":"MUTE: Row | B2: Range | Shift B3: Actions";
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0&&!message[0]&&!roll.error[0]&&!roll.range)footer=pattern_host?"Pattern edit | Shift B3: Actions | B1: Arrange":"Pattern edit | Play: sequence | Shift B3: Actions";

@@ -937,7 +937,7 @@ extern "C" int rear_native_use_synth(void) {
 extern "C" int rear_native_threshold_set(float db) {
     auto *s=session.load();
     if(!s||!s->live.load()||!s->properties_input||!std::isfinite(db))return 0;
-    db=std::fmin(0.f,std::fmax(-60.f,db));
+    db=db==-96.f?-96.f:std::fmin(0.f,std::fmax(-60.f,db));
     if(FIELD((void*)(image+0x13bbb20),0,uint32_t)!=0xd503233fu)return 0;
     float cur=FIELD(s->properties_input,0x44,float);if(!std::isfinite(cur)||cur<-120.f||cur>6.f)return 0;
     if(cur!=db)native<void(*)(void *,float)>(0x13bbb20)(static_cast<char *>(s->properties_input)+0x28,db);
@@ -996,6 +996,7 @@ extern "C" int sample_record_native_start_independent(const sample_record_config
   child->parent=s;child->copy=s->copy;child->services=s->services;child->properties_input=s->properties_input;child->loader=s->loader;child->queue=s->queue;child->looked_up=true;
   child->context_id=g+1;child->source.store(s->source.load());child->epoch.store(s->epoch.load());child->requested_epoch=s->epoch.load();child->record_config=*config;child->multirecord=true;
   for(unsigned i=0;i<3;++i){child->record_config.row[i].enabled=config->row[i].enabled&&config->row[i].pad==pads[g];if(child->record_config.row[i].enabled)child->source_rows|=1u<<i;}
+  if(!child->record_config.row[0].enabled){child->record_config.synth_id=0;child->record_config.synth_epoch=0;}
   child->target_pad.store(pads[g]);child->overwrite=(overwrite>>g)&1u;child->busy.store(true);child->phase.store(1);child->command.store(1);
  }
  s->record_config=*config;s->record_complete.store(0);message(s,0,"");s->multirecord=true;s->finish_all.store(0);s->stop_requested.store(0);

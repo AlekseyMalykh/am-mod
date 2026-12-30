@@ -31,10 +31,13 @@ struct fx_advanced {
  uint32_t id;double rate;float p[32],target[32];unsigned remaining;
  struct adv_bq detector[3],eq[3],split[12];
  float envelope[3],gain[3],gr[3],attack[3],release[3],desired[3],makeup[3];
+ /* Physical values are refreshed on creation and every smoothing step.
+  * Envelope followers and filter memories remain per instance and band. */
+ float frequency[3],quality[3],threshold[3],range[3],base_db[3],ratio[3],knee[3];
  float output,gr_pole;
  /* Eight modulated FDN delays, stereo pre-delay, four input diffusers. */
  float *line[8],*pre,*diff[4];unsigned capacity,pos[8],pre_capacity,pre_pos,diff_len[4],diff_pos[4];
- float delay[8],delay_target[8],feedback[8],lp[8],damping,phase,modulation,mix,pre_delay;
+ float delay[8],delay_target[8],feedback[8],lp[8],damping,phase,modulation,mix,pre_delay,shimmer_mix;
  struct pitchc shimmer;
 };
 static _Thread_local uint32_t adv_meter_id;
@@ -51,37 +54,60 @@ static void adv_config(struct fx_advanced*s,int parameters_changed){
  if(parameters_changed)
   s->gr_pole=adv_pole(s->rate,2);
  if(s->id==FX_OWN_DYNAMIC_EQ){
-  for(unsigned b=0;b<3;++b){unsigned i=b*6;float f=fx_advanced_value(s->id,i,s->p[i]),q=fx_advanced_value(s->id,i+4,s->p[i+4]);
-   s->attack[b]=adv_pole(s->rate,5);s->release[b]=adv_pole(s->rate,fx_advanced_value(s->id,i+5,s->p[i+5]));
-   float threshold=fx_advanced_value(s->id,i+3,s->p[i+3]),range=fx_advanced_value(s->id,i+2,s->p[i+2]);
-   s->desired[b]=-range*fmaxf(0,fminf(1,(adv_db(s->envelope[b])-threshold)/12));
-   adv_coeff(s->detector+b,2,f,q,0,s->rate);
-   adv_coeff(s->eq+b,3,f,q,fx_advanced_value(s->id,i+1,s->p[i+1])-s->desired[b],s->rate);
+  for(unsigned b=0;b<3;++b){
+   if(parameters_changed){
+    unsigned i=b*6;
+    s->frequency[b]=fx_advanced_value(s->id,i,s->p[i]);
+    s->quality[b]=fx_advanced_value(s->id,i+4,s->p[i+4]);
+    s->attack[b]=adv_pole(s->rate,5);
+    s->release[b]=adv_pole(s->rate,fx_advanced_value(s->id,i+5,s->p[i+5]));
+    s->threshold[b]=fx_advanced_value(s->id,i+3,s->p[i+3]);
+    s->range[b]=fx_advanced_value(s->id,i+2,s->p[i+2]);
+    s->base_db[b]=fx_advanced_value(s->id,i+1,s->p[i+1]);
+    adv_coeff(s->detector+b,2,s->frequency[b],s->quality[b],0,s->rate);
+   }
+   float reduction=-s->range[b]*fmaxf(0,fminf(1,(adv_db(s->envelope[b])-s->threshold[b])/12));
+   if(parameters_changed||reduction!=s->desired[b])
+    adv_coeff(s->eq+b,3,s->frequency[b],s->quality[b],s->base_db[b]-reduction,s->rate);
+   s->desired[b]=reduction;
   }
  }else if(s->id==FX_OWN_MULTIBAND){
   if(parameters_changed){
    float lo=fx_advanced_value(s->id,18,s->p[18]),hi=fx_advanced_value(s->id,19,s->p[19]);
-   for(unsigned i=0;i<12;++i)
-    adv_coeff(s->split+i,(i%4)>=2,i<4?lo:hi,.7071067811865476,0,s->rate);
-  }
-  for(unsigned b=0;b<3;++b){unsigned i=b*6;
-   if(parameters_changed){
+   /* LR4 sections share coefficients, never the two delay registers. */
+   for(unsigned i=0;i<12;++i){
+    unsigned first=(i<4?0u:4u)+(i&2u);
+    if(i==first)adv_coeff(s->split+i,(i&2u)!=0,i<4?lo:hi,.7071067811865476,0,s->rate);
+    else{
+     struct adv_bq*dst=s->split+i,*src=s->split+first;
+     dst->b0=src->b0;dst->b1=src->b1;dst->b2=src->b2;dst->a1=src->a1;dst->a2=src->a2;
+    }
+   }
+   for(unsigned b=0;b<3;++b){unsigned i=b*6;
+    s->threshold[b]=fx_advanced_value(s->id,i,s->p[i]);
+    s->ratio[b]=fx_advanced_value(s->id,i+1,s->p[i+1]);
+    s->makeup[b]=powf(10,fx_advanced_value(s->id,i+2,s->p[i+2])*.05f);
     s->attack[b]=adv_pole(s->rate,fx_advanced_value(s->id,i+3,s->p[i+3]));
     s->release[b]=adv_pole(s->rate,fx_advanced_value(s->id,i+4,s->p[i+4]));
+    s->knee[b]=fx_advanced_value(s->id,i+5,s->p[i+5]);
    }
-   float db=adv_compression(adv_db(s->envelope[b]),fx_advanced_value(s->id,i,s->p[i]),fx_advanced_value(s->id,i+1,s->p[i+1]),fx_advanced_value(s->id,i+5,s->p[i+5]));
-   s->desired[b]=powf(10,-db*.05f);
-   if(parameters_changed)
-    s->makeup[b]=powf(10,fx_advanced_value(s->id,i+2,s->p[i+2])*.05f);
-  }
-  if(parameters_changed)
    s->output=powf(10,fx_advanced_value(s->id,20,s->p[20])*.05f);
+  }
+  for(unsigned b=0;b<3;++b){
+   float db=adv_compression(adv_db(s->envelope[b]),s->threshold[b],s->ratio[b],s->knee[b]);
+   s->desired[b]=db==0?1.f:powf(10,-db*.05f);
+  }
  }else if(s->id==FX_OWN_DEESSER){
-  float width=fx_advanced_value(s->id,3,s->p[3]),q=1/(2*sinhf(.34657359028f*width));
-  adv_coeff(s->detector,2,fx_advanced_value(s->id,0,s->p[0]),q,0,s->rate);
-  s->attack[0]=adv_pole(s->rate,fx_advanced_value(s->id,4,s->p[4]));s->release[0]=adv_pole(s->rate,fx_advanced_value(s->id,5,s->p[5]));
-  float gr=fminf(fx_advanced_value(s->id,2,s->p[2]),fmaxf(0,adv_db(s->envelope[0])-fx_advanced_value(s->id,1,s->p[1])));
-  s->desired[0]=powf(10,-gr*.05f);
+  if(parameters_changed){
+   float width=fx_advanced_value(s->id,3,s->p[3]),q=1/(2*sinhf(.34657359028f*width));
+   adv_coeff(s->detector,2,fx_advanced_value(s->id,0,s->p[0]),q,0,s->rate);
+   s->attack[0]=adv_pole(s->rate,fx_advanced_value(s->id,4,s->p[4]));
+   s->release[0]=adv_pole(s->rate,fx_advanced_value(s->id,5,s->p[5]));
+   s->threshold[0]=fx_advanced_value(s->id,1,s->p[1]);
+   s->range[0]=fx_advanced_value(s->id,2,s->p[2]);
+  }
+  float gr=fminf(s->range[0],fmaxf(0,adv_db(s->envelope[0])-s->threshold[0]));
+  s->desired[0]=gr==0?1.f:powf(10,-gr*.05f);
  }else {
   static const float times[8]={.0311f,.0437f,.0479f,.0593f,.0617f,.0731f,.0797f,.0899f};
   float size=(fx_advanced_value(s->id,1,s->p[1])-10)/90,decay=fx_advanced_value(s->id,0,s->p[0]);
@@ -89,6 +115,7 @@ static void adv_config(struct fx_advanced*s,int parameters_changed){
   for(unsigned i=0;i<8;++i){s->delay_target[i]=times[i]*(.45f+1.25f*size)*(plate?.73f:1.f)*(float)s->rate;
    s->feedback[i]=powf(10,-3*s->delay_target[i]/((float)s->rate*decay));}
   s->damping=1-expf((float)(-TAU)*fminf(fx_advanced_value(s->id,4,s->p[4]),(float)s->rate*.45f)/(float)s->rate);
+  s->shimmer_mix=fx_advanced_value(s->id,6,s->p[6])==2?.15f:0;
   s->modulation=s->p[5]*5;s->mix=s->p[2];s->pre_delay=fx_advanced_value(s->id,3,s->p[3])*(float)s->rate*.001f;
  }
 }
@@ -116,6 +143,8 @@ static inline unsigned adv_ring_next(unsigned pos,unsigned capacity){
 }
 static float adv_read(const float*line,unsigned capacity,unsigned pos,float delay){
  float at=(float)pos-fmaxf(1,delay);while(at<0)at+=capacity;unsigned i=(unsigned)at;float f=at-i;
+ /* Adding capacity to a tiny negative fraction can round up to capacity. */
+ if(i==capacity)i=0;
  return line[i]*(1-f)+line[adv_ring_next(i,capacity)]*f;
 }
 static float adv_diffuse(struct fx_advanced*s,unsigned i,float in){
@@ -125,7 +154,8 @@ static float adv_diffuse(struct fx_advanced*s,unsigned i,float in){
 static void adv_verb_tick(struct fx_advanced*s,float*x){
  float in[2]={x[0],x[1]},wet_in[2];
  unsigned d=(unsigned)s->pre_delay;
- unsigned at=(s->pre_pos+s->pre_capacity-d)%s->pre_capacity;
+ /* Pre-delay is at most 200 ms, capacity exceeds 201 ms. */
+ unsigned at=s->pre_pos>=d?s->pre_pos-d:s->pre_pos+s->pre_capacity-d;
  for(unsigned c=0;c<2;++c){
   s->pre[s->pre_pos*2+c]=in[c];wet_in[c]=s->pre[at*2+c];wet_in[c]=adv_diffuse(s,c*2,wet_in[c]);wet_in[c]=adv_diffuse(s,c*2+1,wet_in[c]);}
  s->pre_pos=adv_ring_next(s->pre_pos,s->pre_capacity);s->phase+=(float)(.13/s->rate);if(s->phase>=1)s->phase-=1;
@@ -138,7 +168,14 @@ static void adv_verb_tick(struct fx_advanced*s,float*x){
   l+=taps[i]*(i&1?-.35355339059f:.35355339059f);r+=taps[i]*(i&2?-.35355339059f:.35355339059f);
  }
  for(unsigned stride=1;stride<8;stride*=2)for(unsigned at=0;at<8;at+=stride*2)for(unsigned j=0;j<stride;++j){float a=feedback[at+j],b=feedback[at+j+stride];feedback[at+j]=a+b;feedback[at+j+stride]=a-b;}
- float octave=pitch_tick(&s->shimmer,mono,2,s->rate*.04),shimmer=fx_advanced_value(s->id,6,s->p[6])==2?.15f:0;
+ float shimmer=s->shimmer_mix,octave=0;
+ if(shimmer)octave=pitch_tick(&s->shimmer,mono,2,s->rate*.04);
+ else{
+  /* Keep the history warm for live mode changes, omit unused read heads. */
+  struct pitchc *p=&s->shimmer;
+  pitch_advance(p,2,s->rate*.04);
+  p->buf[p->w]=mono;p->w=(p->w+1)&p->mask;
+ }
  for(unsigned i=0;i<8;++i){float f=feedback[i]*.35355339059f;
   f=(1-shimmer)*f+shimmer*octave*.35355339059f;
   float injection=(i&1?wet_in[1]:wet_in[0])*.25f;
@@ -146,7 +183,7 @@ static void adv_verb_tick(struct fx_advanced*s,float*x){
  }x[0]=in[0]*(1-s->mix)+l*s->mix;x[1]=in[1]*(1-s->mix)+r*s->mix;
 }
 static float adv_process(void*object,float*x,size_t frames){
- struct fx_advanced*s=object;float minimum=1,meters[3]={0};
+ struct fx_advanced*s=object;float max_reduction=0,meters[3]={0};
  float minimum_gain[3]={1,1,1};
  for(size_t at=0;at<frames;){size_t n=frames-at;if(n>32)n=32;
   const int parameters_changed=s->remaining!=0;
@@ -170,14 +207,17 @@ static float adv_process(void*object,float*x,size_t frames){
      s->gain[b]=s->desired[b]+s->gr_pole*(s->gain[b]-s->desired[b]);minimum_gain[b]=fminf(minimum_gain[b],s->gain[b]);
      for(unsigned c=0;c<2;++c)sample[c]+=bands[b][c]*s->gain[b]*s->makeup[b]*s->output;}
    }else {float band[2],peak=0;for(unsigned c=0;c<2;++c){band[c]=adv_tick(s->detector,original[c],c);peak=fmaxf(peak,fabsf(band[c]));}
-    s->envelope[0]=adv_envelope(s->envelope[0],peak,s->attack[0],s->release[0]);s->gain[0]=s->desired[0]+s->gr_pole*(s->gain[0]-s->desired[0]);meters[0]=fmaxf(meters[0],-adv_db(s->gain[0]));
+    s->envelope[0]=adv_envelope(s->envelope[0],peak,s->attack[0],s->release[0]);s->gain[0]=s->desired[0]+s->gr_pole*(s->gain[0]-s->desired[0]);minimum_gain[0]=fminf(minimum_gain[0],s->gain[0]);
     for(unsigned c=0;c<2;++c)sample[c]=s->p[6]<.5f?original[c]+(s->gain[0]-1)*band[c]:original[c]*s->gain[0];
    }
   }at+=n;
  }
+ /* Peak reduction is monotone in minimum gain. Convert once per block. */
+ if(s->id==FX_OWN_DEESSER)meters[0]=fmaxf(0.f,-adv_db(minimum_gain[0]));
  if(s->id==FX_OWN_MULTIBAND)
   for(unsigned b=0;b<3;++b)
    meters[b]=fmaxf(0.0f,-adv_db(minimum_gain[b]));
- for(unsigned b=0;b<3;++b){adv_meter_bands[b]=meters[b];minimum=fminf(minimum,powf(10,-meters[b]*.05f));}
- adv_meter_id=s->id;return minimum;
+ for(unsigned b=0;b<3;++b){adv_meter_bands[b]=meters[b];max_reduction=fmaxf(max_reduction,meters[b]);}
+ /* Largest reduction in dB gives the smallest linear gain. */
+ adv_meter_id=s->id;return max_reduction>0?powf(10,-max_reduction*.05f):1.f;
 }

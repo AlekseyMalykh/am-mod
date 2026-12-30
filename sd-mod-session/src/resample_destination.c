@@ -1,4 +1,5 @@
 #include "resample_destination.h"
+#include "ui_controls.h"
 #include <stdio.h>
 #include <string.h>
 static void copy(char*out,size_t capacity,const char*text){
@@ -112,7 +113,7 @@ void resample_destination_finished(struct resample_destination*d,uint64_t token,
 }
 void resample_destination_paint(const struct resample_destination*d,const struct resample_painter*p){
     if(!d||!p||!p->rect||!p->text||d->page==RD_CLOSED)return;
-    const uint32_t white=0xffffffffu,grey=0xffaaaaaau,amber=0xffffc247u,red=0xffff4040u;
+    const uint32_t white=0xffffffffu,grey=AM_UI_HINT,amber=AM_UI_ACCENT,red=0xffff4040u;
     p->rect(p->user,0,5,320,235,0xff000000u);
     const char*b2="",*b3="";
     if(d->page==RD_SOURCE){b2="Seq";b3="Sample";}
@@ -120,20 +121,20 @@ void resample_destination_paint(const struct resample_destination*d,const struct
     else if(d->page==RD_CONFIRM)b3="Replace";
     /* Header blocks, as in Chords. */
     const char*heads[3]={d->page==RD_CONFIRM?"Back":"Cancel",b2,b3};
+    am_ui_buttons(p,0);
     for(int i=0;i<3;++i)if(*heads[i]){
         uint32_t ink=white;
         if(d->page==RD_SOURCE&&((i==1&&!d->has_sequence)||(i==2&&!d->has_sample)))ink=grey;
         if(i==2&&d->page==RD_TARGET)ink=d->target_pad<128?amber:grey;
         if(i==2&&d->page==RD_CONFIRM)ink=red;
-        p->rect(p->user,i*106+2,2,i==2?105:102,26,0xff242424u);
-        p->text(p->user,heads[i],i*106+2,2,i==2?105:102,25,13,ink,1);
+        p->text(p->user,heads[i],am_ui_x(i)+2,2,am_ui_w(i)-4,25,13,ink,1);
     }
     p->text(p->user,d->page==RD_SOURCE?"Resample":d->kind==RESAMPLE_SEQUENCE?"Resample Seq":"Resample Sample",8,40,304,28,20,white,d->page==RD_SOURCE);
     char text[112];
     if(d->page==RD_SOURCE){
         /* Two choice blocks under their buttons: B2 the sequence, B3 the pad. */
         const int bx[2]={8,166};
-        for(int i=0;i<2;++i){p->rect(p->user,bx[i],80,146,96,0xff1c1c1cu);
+        for(int i=0;i<2;++i){p->rect(p->user,bx[i],80,146,96,AM_UI_PANEL);
             uint32_t edge=i==0?white:amber;
             p->rect(p->user,bx[i],80,146,2,edge);p->rect(p->user,bx[i],174,146,2,edge);
             p->rect(p->user,bx[i],80,2,96,edge);p->rect(p->user,bx[i]+144,80,2,96,edge);}
@@ -149,7 +150,7 @@ void resample_destination_paint(const struct resample_destination*d,const struct
         /* Source block on the left, the destination bank as a 4x4 grid laid
          * out like the pads: recorded pads dim, source outlined white,
          * free destination green, replacement red. */
-        p->rect(p->user,8,72,104,104,0xff1c1c1cu);
+        p->rect(p->user,8,72,104,104,AM_UI_PANEL);
         p->rect(p->user,8,72,104,2,amber);p->rect(p->user,8,174,104,2,amber);p->rect(p->user,8,72,2,104,amber);p->rect(p->user,110,72,2,104,amber);
         p->text(p->user,"Source",8,78,104,18,12,grey,1);
         if(d->kind==RESAMPLE_SEQUENCE){
@@ -167,7 +168,7 @@ void resample_destination_paint(const struct resample_destination*d,const struct
             unsigned i=(unsigned)((3-row)*4+col),pad=d->bank*16+i;
             int x=130+col*46,y=78+row*25,w=43,h=22;
             int used=(int)((d->occupied[pad/64]>>(pad%64))&1),chosen=pad==d->target_pad;
-            uint32_t fill=chosen?(used?red:0xff32c780u):used?0xff3a3a3au:0xff1c1c1cu;
+            uint32_t fill=chosen?(used?red:0xff32c780u):used?0xff3a3a3au:AM_UI_PANEL;
             p->rect(p->user,x,y,w,h,fill);
             if(d->kind==RESAMPLE_SOUND&&pad==d->source_pad){
                 p->rect(p->user,x,y,w,2,white);p->rect(p->user,x,y+h-2,w,2,white);
@@ -176,11 +177,14 @@ void resample_destination_paint(const struct resample_destination*d,const struct
             p->text(p->user,text,x,y+1,w,h-2,13,chosen?0xff000000u:used?white:grey,1);
         }
         if(d->target_pad<128)snprintf(text,sizeof(text),"To %c%02u: %s",'A'+d->target_pad/16,d->target_pad%16+1,
-            d->page==RD_CONFIRM?"press the pad again to replace":occupied(d)?"occupied, confirm to replace":"empty pad");
+            d->page==RD_CONFIRM?"same pad or B3 to replace":occupied(d)?"occupied, confirm to replace":"empty pad");
         else snprintf(text,sizeof(text),"Press a free pad to render");
-        p->text(p->user,text,8,182,304,20,14,d->page==RD_CONFIRM||(d->target_pad<128&&occupied(d))?red:d->target_pad<128?white:grey,1);
-        if(d->page==RD_TARGET&&!d->error[0])
-            p->text(p->user,"Recorded pad: asks to replace  /  K1: bank",8,210,304,19,12,grey,1);
+        p->text(p->user,text,8,180,304,18,13,d->page==RD_CONFIRM||(d->target_pad<128&&occupied(d))?red:d->target_pad<128?white:grey,1);
+        if(d->page==RD_TARGET&&!d->error[0]){
+            char bank[2]={(char)('A'+d->bank),0};
+            am_ui_knob(p,0,"Bank",bank,0,AM_UI_PANEL,AM_UI_RULE,grey,white);
+            p->text(p->user,"Occupied pads ask to replace",110,206,206,22,12,grey,1);
+        }
     }else{
         if(d->kind==RESAMPLE_SEQUENCE)snprintf(text,sizeof(text),"Seq: %s",d->sequence);
         else snprintf(text,sizeof(text),"%c%02u  %s",'A'+d->source_pad/16,d->source_pad%16+1,d->sample);
@@ -188,7 +192,11 @@ void resample_destination_paint(const struct resample_destination*d,const struct
         {
             p->text(p->user,d->page==RD_RUNNING?"Resampling...":d->page==RD_CANCELLING?"Cancelling...":"Resampling failed",8,128,304,30,22,d->page==RD_ERROR?red:white,0);
             if(d->page==RD_RUNNING){unsigned fill=d->total?(unsigned)((double)d->done/d->total*304):0;
-                p->rect(p->user,8,179,304,5,0xff333333u);if(fill)p->rect(p->user,8,179,(int)fill,5,amber);}
+                p->rect(p->user,8,179,304,5,0xff333333u);if(fill)p->rect(p->user,8,179,(int)fill,5,amber);
+                if(d->total){
+                    snprintf(text,sizeof text,"%.0f%%",100.*d->done/d->total);
+                    p->text(p->user,text,8,188,304,18,14,amber,1);
+                }}
         }
     }
     if(d->error[0])p->text(p->user,d->error,8,214,304,21,14,red,0);

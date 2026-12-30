@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "song_ui.h"
+#include "ui_controls.h"
 #include "music_ui.h"
 #pragma weak music_ui_repeat_active
 #pragma weak music_ui_repeat_held
@@ -28,6 +29,8 @@ extern int internal_storage_enabled(void) __attribute__((weak));
 #include "music_settings.h"
 #ifdef MPC_PATTERN_TOOLS_TRIAL
 #include "pattern_tools.h"
+#include "arrange_automation.h"
+#pragma weak pt_arr_auto_armed
 #include "step_native.h"
 #pragma weak step_pattern_open
 #pragma weak step_pattern_open_clip
@@ -54,6 +57,7 @@ static _Atomic unsigned arrange_mixer_buttons,arrange_repeat_down,arrange_repeat
 static _Atomic unsigned arrange_transport_claim,arrange_external_buttons;
 static _Atomic unsigned arrange_last_pad=128;
 static _Atomic uint64_t arrange_last_pad_epoch;
+enum { ARRANGE_SWITCH_TO_NATIVE=1, ARRANGE_SWITCH_TO_ARRANGE };
 static unsigned arrange_switch_kind,arrange_switch_shift;
 static uint64_t arrange_switch_epoch,arrange_switch_deadline;
 static int64_t arrange_switch_from;
@@ -65,6 +69,7 @@ extern void phone_native_play_from_start(void) __attribute__((weak));
 extern void phone_native_transport_stop(void) __attribute__((weak));
 extern int step_native_step_audition_requested(void) __attribute__((weak));
 static int arrange_repeat_visible(void);
+static int arrange_curve_note_release(void);
 extern int phone_native_arrange_mixer(void) __attribute__((weak));
 static int arrange_mixer_transport(void);
 static _Atomic unsigned arrange_naming; /* Arrange rename: pads type letters */
@@ -235,6 +240,7 @@ static int visible(void *p)
 { return p && FN(0x112fd50,int(*)(void*))(p) && !FN(0x112f6b0,int(*)(void*))(p); }
 static void repaint(void *p)
 { if (p) FN(0x1149880,void(*)(void*,uint64_t,uint64_t))(p,0,FIELD(p,0x28,uint64_t)); }
+void song_ui_repaint(void){if(atomic_load(&shown))repaint(screen);}
 static unsigned button_bit(unsigned code)
 {
     if(code==0x6f)return 256u; /* DATA also confirms the export chooser. */
@@ -412,6 +418,12 @@ static int arrange_sample_record_lit(void);
 static int arrange_performance_layout(unsigned);
 #endif
 int song_ui_button_light(unsigned code,unsigned*value){
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    if(code==0x50&&value&&pt_arr_auto_armed&&pt_arr_auto_armed()&&
+       atomic_load(&arrangement_active)&&(atomic_load(&shown)||arrange_mixer_transport())){
+        *value=((now_ms()/300)&1u)?2u:0u;return 1;
+    }
+#endif
 #ifdef MPC_MULTI_INPUT_STAGE4
     /* Own idle LEDs too: stock Song hints must not look like active recording.
      * Piano Roll keeps its own write-arm indicator. */
@@ -487,7 +499,7 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
     if((code==0x51||code==0x52)&&atomic_load(&arrange_transport_claim)&&!atomic_load(&shown)&&!arrange_mixer_transport()){
         atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_external_buttons,bit);return 1;
     }
-    if((code==0x51||code==0x52)&&arrange_mixer_transport()){
+    if((code==0x50||code==0x51||code==0x52)&&arrange_mixer_transport()){
         atomic_fetch_or(&owned_buttons,bit);atomic_fetch_or(&arrange_mixer_buttons,bit);return 1;
     }
     if(code==0x50&&atomic_load(&arrange_service_busy)&&!atomic_load(&shown)){
@@ -500,7 +512,14 @@ int song_ui_owns(unsigned kind,unsigned code,int shift,int down)
         if(code==0x49){if(atomic_load(&arrangement_editor))return 0;atomic_fetch_or(&owned_buttons,bit);return 1;}
         if((code==0x28||code==0x4b)&&sample_record_ui_arranging()&&sample_record_ui_pads_source()&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
 #endif
-        if(code==0x35&&!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if(code==0x51&&atomic_load(&arrange_transport_claim)){atomic_fetch_or(&owned_buttons,bit);return 1;}
+        if(code==0x35){
+            /* Keep both edges of Shift+Tap on the native input path. In
+             * particular, its release still belongs there after Shift goes up. */
+            if(atomic_load(&owned_buttons)&bit)return 1;
+            if(shift)return 0;
+            if(!atomic_load(&arrangement_editor)){atomic_fetch_or(&owned_buttons,bit);return 1;}
+        }
         if(bit>=256u&&code!=0x6f&&code!=0x09&&code!=0x0b&&code!=0x4a&&code!=0x2b&&!atomic_load(&arrangement_editor))return 0;
         atomic_fetch_or(&owned_buttons,bit);return 1;
     }
@@ -793,6 +812,7 @@ int song_ui_button(void *e,int shift)
         atomic_fetch_and(&arrange_mixer_buttons,~bit);
         if(atomic_fetch_and(&arrange_external_buttons,~bit)&bit)return 1;
         if(atomic_fetch_and(&arrange_repeat_buttons,~bit)&bit)return 1;
+        if(code==0x0b&&arrange_curve_note_release())return 1;
         if(code==0x0b&&atomic_exchange(&arrange_repeat_down,0)){repaint(screen);return 1;}
         int release=arrange_forwarded_release(code);if(release)return release==2?1:0; /* matched owner: consume chord or forward stock transport */
 #ifdef MPC_MULTI_INPUT_STAGE4
@@ -807,13 +827,13 @@ int song_ui_button(void *e,int shift)
     if(atomic_load(&arrange_external_buttons)&bit){
         if(!arrange_external_valid())return 1;
         if(code==0x51){arrange_switch_kind=0;arrange_global_stop();}
-        else if(code==0x52){arrange_switch_kind=1;arrange_switch_shift=!!shift;arrange_switch_epoch=pt_epoch();arrange_switch_deadline=now_ms()+3000;arrange_global_stop();}
+        else if(code==0x52){arrange_switch_kind=ARRANGE_SWITCH_TO_NATIVE;arrange_switch_shift=!!shift;arrange_switch_epoch=pt_epoch();arrange_switch_deadline=now_ms()+3000;arrange_global_stop();}
         return 1;
     }
     if(atomic_load(&arrange_mixer_buttons)&bit){
         /* A queued Mixer gesture cannot become native Seq Play after exit. */
         if(!arrange_mixer_transport()||!atomic_load(&arrangement_active))return 1;
-        report(code==0x52?"ARRANGE_MIXER Play":"ARRANGE_MIXER Stop");
+        report(code==0x52?"ARRANGE_MIXER Play":code==0x50?"ARRANGE_MIXER Seq Rec":"ARRANGE_MIXER Stop");
         return arrange_button(code,shift);
     }
     if(code==0x50&&atomic_load(&arrange_service_busy)&&!atomic_load(&shown)){
@@ -970,15 +990,24 @@ static void arrange_global_stop(void){
 void song_ui_memory_stop(void){arrange_switch_kind=0;arrange_global_stop();}
 static void arrange_global_tick(void){
  if(arrange_switch_kind){
-  if(arrange_switch_epoch!=pt_epoch()||now_ms()>arrange_switch_deadline){arrange_switch_kind=0;report("TRANSPORT_SWITCH cancelled: epoch/timeout");}
-  else if(!arrange_play_state&&(!am_arrange_playback_state||!am_arrange_playback_state())&&(!step_native_transport_state||!(step_native_transport_state()&(arrange_switch_kind==1?1u:5u)))){
+  unsigned native=step_native_transport_state?step_native_transport_state():0;
+  if(arrange_switch_epoch!=pt_epoch()||now_ms()>arrange_switch_deadline){
+   if(arrange_switch_kind==ARRANGE_SWITCH_TO_ARRANGE)say("Arrange Play cancelled before Seq stopped");
+   arrange_switch_kind=0;report("TRANSPORT_SWITCH cancelled: epoch/timeout");
+  }else if(arrange_switch_kind==ARRANGE_SWITCH_TO_ARRANGE&&
+           (!arrange_external_valid()||(!atomic_load(&shown)&&!arrange_mixer_transport()))){
+   arrange_switch_kind=0;
+  }else if(!arrange_play_state&&(!am_arrange_playback_state||!am_arrange_playback_state())&&
+           (arrange_switch_kind==ARRANGE_SWITCH_TO_NATIVE?!(native&1u):(native&7u)==2u)){
    unsigned kind=arrange_switch_kind;arrange_switch_kind=0;
-   if(kind==1){
+   if(kind==ARRANGE_SWITCH_TO_NATIVE){
     report("TRANSPORT_SWITCH Arrange -> Sequence acknowledged");
     if(arrange_switch_shift&&phone_native_play_continue)phone_native_play_continue();
     else if(phone_native_play_from_start)phone_native_play_from_start();
-   }else if(atomic_load(&shown)||arrange_mixer_transport()){
-    arrange_cursor_request=arrange_switch_shift;arrange_transport_play(arrange_switch_from);
+   }else{
+    report("TRANSPORT_SWITCH Sequence -> Arrange acknowledged");
+    if(arrange_switch_shift)arrange_cursor=arrange_switch_from;
+    arrange_button(0x52,arrange_switch_shift);
    }
   }
  }
@@ -1103,6 +1132,7 @@ static void reserve_song_footer(void *p)
         repaint(p);
     }
 }
+extern void phone_native_quick_paint(void*) __attribute__((weak));
 static void paint(void *p,void *g)
 {
     if(FIELD(p,0,uintptr_t)!=base+SONG_VPTR) return;
@@ -1114,7 +1144,11 @@ static void paint(void *p,void *g)
     if(!atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active)&&!arrange_export_pending&&!export_route_stage){
         unsigned transport=arrange_transport_state();if((transport&2u)&&!(transport&4u))arrange_open();
     }
-    if(atomic_load(&arrangement_active)){arrange_paint(g);return;}
+    if(atomic_load(&arrangement_active)){
+        arrange_paint(g);
+        if(phone_native_quick_paint)phone_native_quick_paint(g);
+        return;
+    }
     if(!atomic_load(&export_menu_active)){
         colour(g,0xff000000u);rect(g,0,0,320,240);colour(g,0xffffffffu);
         text(g,"",0,4,106,25,13);text(g,"Song / Arrange",8,36,304,28,20);text(g,arrange_export_pending?"Returning from export...":"Waiting for transport / finish recording",8,104,304,24,15);return;
@@ -1143,7 +1177,7 @@ static void paint(void *p,void *g)
         int arranging=0;
 #endif
         colour(g,0xff000000u);rect(g,0,0,320,240);
-        colour(g,0xff242424u);rect(g,2,2,102,26);rect(g,214,2,105,26);
+        AM_UI_NATIVE_BUTTONS(g);
         colour(g,0xffffffffu);text(g,"Back",2,2,102,25,13.0f);
         colour(g,can_export||arranging?0xffffc247u:0xff777777u);text(g,arranging?"Open":future?"Later":"Export",214,2,105,25,13.0f);
         colour(g,0xffffffffu);text_at(g,arranging?"Song Mode":"Song Export",14,31,292,28,20.0f,0x21);
@@ -1151,8 +1185,7 @@ static void paint(void *p,void *g)
         for(unsigned i=first;i<song_menu_items()&&i<first+4;++i){
             int y=67+(int)(i-first)*31;unsigned kind=i==export_items()?6:export_kind(i);
             int current=i==selected;
-            colour(g,current?0xff302412u:0xff161616u);rect(g,12,y,288,28);
-            if(current){colour(g,0xffffc247u);rect(g,12,y,3,28);}
+            AM_UI_NATIVE_ROW(g,12,y,288,28,current,0);
             int deferred=export_future(kind);
             colour(g,deferred?0xff888888u:current?0xffffc247u:0xffeeeeeeu);
             text_at(g,items[kind],23,y+1,273,16,14.0f,0x21);
@@ -1173,7 +1206,7 @@ static void paint(void *p,void *g)
     }
     if(atomic_load(&clear_pending)){
         colour(g,0xff000000u);rect(g,0,0,320,240);
-        colour(g,0xff242424u);rect(g,2,2,102,26);rect(g,214,2,105,26);
+        AM_UI_NATIVE_BUTTONS(g);
         colour(g,0xffffffffu);text(g,"Cancel",2,2,102,25,13.0f);
         colour(g,0xffff4040u);text(g,"Clear All",214,2,105,25,13.0f);
         colour(g,0xffffffffu);text(g,"Clear all song steps?",12,74,296,29,20.0f);
@@ -1194,12 +1227,12 @@ static void paint(void *p,void *g)
     if(!song_footer_ready(p))return;
     int have_step=song_ref(&r)&&step_at(&r,r.row,&seq,&rep);
     colour(g,0xff000000u);rect(g,0,198,320,42);
-    colour(g,0xff202020u);rect(g,2,198,102,40);
+    colour(g,AM_UI_PANEL);rect(g,2,198,102,40);colour(g,AM_UI_RULE);rect(g,2,198,102,1);
     colour(g,have_step?0xffffffffu:0xff888888u);
     text(g,"Repeats",4,200,98,12,12.0f);
     if(have_step)snprintf(line,sizeof(line),"×%d",rep);
     else snprintf(line,sizeof(line),"--");
-    text(g,line,4,214,98,19,16.0f);
+    text(g,line,4,211,98,19,16.0f);
     if(have_step){
         colour(g,0xffaaaaaau);snprintf(line,sizeof(line),"Step %d / %d",r.row+1,r.count);
         text_at(g,line,112,200,200,12,12.0f,0x21);
@@ -1408,7 +1441,6 @@ void song_ui_tick(void)
     }else{if(arrange_detached){arrange_detached=0;report("ARRANGE_PLAY attached");}if(atomic_load(&arrangement_active))arrange_tick();}
 #endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
-    arrange_global_tick();
     arrange_export_continue();
 #endif
     unsigned shift=atomic_load(&export_shift);
@@ -1447,6 +1479,9 @@ void song_ui_tick(void)
      * open, discard the selector rather than drawing it on a stale screen. */
     if(!v && atomic_load(&export_menu_active))atomic_store(&export_menu_active,0u);
     if(v!=(int)atomic_load(&shown)){ atomic_fetch_add(&input_epoch,1);atomic_store(&shown,(unsigned)v); knob_last=-1; if(v)report("SONG_SCREEN_VISIBLE"); }
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    arrange_global_tick();
+#endif
     if(toast_until&&now_ms()>=toast_until){ toast_until=0; repaint(screen); }
     if(!v){ if(atomic_load(&clear_pending))close_clear(); pending_row=-1; last_row=last_repeats=-1; return; } /* keep the last selection for Song Export */
 #ifdef MPC_PATTERN_TOOLS_TRIAL

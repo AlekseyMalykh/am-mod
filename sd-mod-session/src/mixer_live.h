@@ -9,6 +9,7 @@ struct mixer_live;
 int mixer_live_synth_prepare(struct mixer_live*); /* UI owner, before publishing a new instrument voice. */
 int mixer_live_synth_channel_set(struct mixer_live*,const struct am_synth_channel*,uint64_t epoch,uint64_t receipt);
 int mixer_live_synth_channels_ready(const struct mixer_live*);
+int mixer_live_synth_peak(const struct mixer_live*,uint64_t id,uint64_t epoch,float*);
 int mixer_live_native_input_position(void *position88);
 struct mixer_live_ops {
     struct mixer_route_ops route;
@@ -36,6 +37,7 @@ enum mixer_bus_result mixer_live_flush_fx(struct mixer_live*,const struct mixer_
 enum mixer_bus_result mixer_live_publish(struct mixer_live*,const struct mixer_project*,uint64_t part,uint64_t revision);
 void mixer_live_collect(struct mixer_live*);
 uint64_t mixer_live_applied_revision(const struct mixer_live*);
+int mixer_live_synth_monitor(struct mixer_live*,uint64_t,uint64_t,unsigned,struct mixer_fx_monitor*);
 int mixer_live_fx_monitor(struct mixer_live*,unsigned channel,unsigned slot,struct mixer_fx_monitor*);
 int mixer_live_take_meter(struct mixer_live*,struct mixer_meter_snapshot*);
 /* Native dispatch: engine executes exactly once, Program capture only inside

@@ -8,10 +8,14 @@ extern "C" {
 enum mixer_bus_result { MIXER_BUS_OK, MIXER_BUS_INVALID, MIXER_BUS_RESOURCE,
     MIXER_BUS_FX_ERROR, MIXER_BUS_UNSUPPORTED, MIXER_BUS_STATE, MIXER_BUS_AUDIO_ERROR };
 struct mixer_buses;
+struct am_auto_mix;
+void mixer_buses_automation(struct mixer_buses*, const struct am_auto_mix*);
+void mixer_buses_enable_fx_automation(struct mixer_buses*,int master);
 struct mixer_bus_update;
 #define MIXER_FX_MONITOR_FRAMES 4096u
 struct mixer_fx_monitor {
     unsigned channel,slot;
+    uint64_t synth_id,synth_epoch;
     unsigned stereo; /* mono trace retained; left = 2*mono-right for spectrum */
     float input_peak,output_peak,key_peak,gain_reduction_db;
     float input_pcm[MIXER_FX_MONITOR_FRAMES];
@@ -23,6 +27,10 @@ struct mixer_fx_monitor {
 /* Audio owner only. The final Master graph may borrow the Track graph's
  * pre-FX detector levels for this block. */
 void mixer_buses_key_source(struct mixer_buses*,const struct mixer_buses*);
+/* Audio owner, during begin/accumulate: previous completed block's pre-FX
+ * A-H keys. One block of latency breaks Synth/Track dependency cycles.
+ * Returns no keys after faults, on first block, or a changed frame count. */
+int mixer_buses_previous_keys(const struct mixer_buses*,unsigned frames,const float*keys[FX_SIDECHAIN_KEYS]);
 void mixer_buses_monitor(struct mixer_buses*,unsigned channel,unsigned slot);
 int mixer_buses_take_monitor(struct mixer_buses*,struct mixer_fx_monitor*);
 struct mixer_pcm_view {const float *channel[2];unsigned frames;};

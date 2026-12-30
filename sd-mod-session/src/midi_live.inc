@@ -28,7 +28,7 @@ static void synth_instrument_end(void*,int);
 #endif
 void am_midi_native_key_begin(void *owner,unsigned key,unsigned layer){
  if(live_key_depth<8)live_key_stack[live_key_depth]=live_key;
- ++live_key_depth;live_key.owner=live_key_depth<=8&&key<16?(uintptr_t)owner:0;live_key.key=key;live_key.layer=layer;
+ ++live_key_depth;live_key.owner=live_key_depth<=8&&key<32?(uintptr_t)owner:0;live_key.key=key;live_key.layer=layer;
 }
 void am_midi_native_key_end(void){
  if(live_key_depth){--live_key_depth;if(live_key_depth<8)live_key=live_key_stack[live_key_depth];}
@@ -238,7 +238,7 @@ void am_midi_native_release_choice(void *track,unsigned source,unsigned choice){
  }
 }
 void am_midi_native_key_release(void *owner,unsigned key,void *track){
- if(!image||!owner||!track||key>=16)return;
+ if(!image||!owner||!track||key>=32)return;
  for(unsigned i=0;i<LIVE_COUNT;++i)if(live[i].used&&live[i].key_owner==(uintptr_t)owner&&live[i].key==key&&live[i].track==(uintptr_t)track)live_finish(live+i,1);
 }
 static void live_send(void *owner,void *message){

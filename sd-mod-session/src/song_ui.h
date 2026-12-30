@@ -17,6 +17,8 @@ int song_ui_arrange_position(int *bar,int *beat); /* UI: zero-based song positio
 int song_ui_arrange_progress(int64_t *position,int64_t *duration);
 int song_ui_arrange_retained(void); /* Producer: existing Arrange may be reattached while playing. */
 int song_ui_active(void);       /* SongScreen visible */
+int song_ui_quick_available(void); /* UI: plain Arrange timeline, no child editor/modal. */
+void song_ui_repaint(void); /* UI: redraw retained visible Song/Arrange. */
 int song_ui_pads_active(void);   /* Sequence pads: Song/Export, except the Pattern editor */
 int song_ui_selected_sequence(void); /* pad-selected sequence on the Song page, -1 unknown */
 /* Producer side (input thread). A claimed button down is remembered so its

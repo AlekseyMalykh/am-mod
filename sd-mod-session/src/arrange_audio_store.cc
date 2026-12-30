@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <dirent.h>
+#include <sys/file.h>
 #include <limits.h>
 #include <map>
 #include <mutex>
@@ -104,11 +106,51 @@ bool same(int a,int b){
  char x[65536],y[65536];for(;;){ssize_t n=read(a,x,sizeof x);if(n<0&&errno==EINTR)continue;if(n<0)throw std::runtime_error("Cannot compare Freeze audio");
   size_t used=0;while(used<(size_t)n){ssize_t m=read(b,y+used,size_t(n)-used);if(m<0&&errno==EINTR)continue;if(m<=0)return false;used+=size_t(m);}if(n&&std::memcmp(x,y,size_t(n)))return false;if(!n){char last;return read(b,&last,1)==0;}}
 }
+// A killed legacy FAT writer leaves both its flushed mkstemp file and a
+// shorter copy. Require both witnesses. Never truncate or replace a file.
+bool resume_freeze(int source,int prior,const std::string&dest){
+ const auto slash=dest.rfind('/');
+ if(slash==std::string::npos||dest.compare(slash+1,7,"Freeze-")||complete_wav(dest)!=0)return false;
+ struct stat full{},old{};
+ if(fstat(source,&full)||fstat(prior,&old)||!S_ISREG(old.st_mode)||old.st_nlink!=1||
+    old.st_size>=full.st_size||full.st_size<44)return false;
+ const auto parent=dest.substr(0,slash),prefix=dest.substr(slash+1)+".partial-";
+ struct CloseDir{void operator()(DIR*d)const{closedir(d);}};
+ std::unique_ptr<DIR,CloseDir> dir(opendir(parent.c_str()));
+ if(!dir)return false;
+ while(auto *entry=readdir(dir.get())){
+  std::string name=entry->d_name;
+  if(name.size()!=prefix.size()+6||name.compare(0,prefix.size(),prefix))continue;
+  FD stage(openat(dirfd(dir.get()),name.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+  struct stat st{};
+  if(stage.value<0||fstat(stage.value,&st)||!S_ISREG(st.st_mode)||st.st_size!=full.st_size||
+     lseek(source,0,SEEK_SET)<0||!same(source,stage.value))continue;
+  FD out(open(dest.c_str(),O_WRONLY|O_APPEND|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+  struct stat now{};
+  if(out.value<0||flock(out.value,LOCK_EX|LOCK_NB)||fstat(out.value,&now)||
+     now.st_dev!=old.st_dev||now.st_ino!=old.st_ino||now.st_size!=old.st_size||now.st_nlink!=1)return false;
+  char buf[16384],check[16384];
+  for(off_t pos=0;pos<full.st_size;){
+   const auto end=pos<old.st_size?old.st_size:full.st_size;
+   ssize_t n=std::min<off_t>(sizeof buf,end-pos);
+   if(pread(stage.value,buf,n,pos)!=n)return false;
+   if(pos<old.st_size){
+    if(pread(prior,check,n,pos)!=n||memcmp(check,buf,n))return false;
+   }else write_all(out.value,buf,size_t(n));
+   pos+=n;
+  }
+  if(fsync(out.value)||fsync(dirfd(dir.get())))throw std::runtime_error("Cannot flush resumed Freeze audio");
+  return lseek(source,0,SEEK_SET)==0&&lseek(prior,0,SEEK_SET)==0&&same(source,prior);
+ }
+ return false;
+}
 void copy(const std::string&source,const std::string&dest){
+ static std::mutex writer;
+ std::lock_guard<std::mutex> guard(writer);
  if(source==dest)return;
  FD in(open(source.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));if(in.value<0)throw std::runtime_error("Cannot reopen Freeze audio");
  int status=regular(dest);if(status<0)throw std::runtime_error("Unsafe Freeze project audio destination");
- if(status){FD prior(open(dest.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));if(prior.value<0||!same(in.value,prior.value))throw std::runtime_error("Freeze audio name collision");return;}
+ if(status){FD prior(open(dest.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC));if(prior.value<0||(!same(in.value,prior.value)&&!resume_freeze(in.value,prior.value,dest)))throw std::runtime_error("Freeze audio name collision");return;}
  std::string temporary=dest+".partial-XXXXXX";std::vector<char>path(temporary.begin(),temporary.end());path.push_back(0);
  FD out(mkstemp(path.data()));if(out.value<0)throw std::runtime_error("Cannot stage Freeze project audio");
  try{char buffer[65536];for(;;){ssize_t n=read(in.value,buffer,sizeof buffer);if(n<0&&errno==EINTR)continue;if(n<0)throw std::runtime_error("Cannot read Freeze audio");if(!n)break;write_all(out.value,buffer,size_t(n));}

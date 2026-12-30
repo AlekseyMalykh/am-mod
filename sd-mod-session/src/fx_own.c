@@ -25,7 +25,7 @@ struct fx_own {
     /* Shimmer FDN */
     float *line[4];unsigned len[4],pos[4];float lp[4],gain[4],damp;
     float *pre;unsigned pre_len,pre_pos;
-    float shim_prev,in_gain,shim_gain;
+    float shim_prev,in_gain,shim_gain;unsigned shimmer_started;
     /* Reverse delay tone */
     float tone[2];
     /* Tremolo / ring phase, swell state, crusher hold */
@@ -49,19 +49,32 @@ static float pitch_tap(const struct pitchc *s,double delay)
     return (float)(s->buf[i]*(1-f)+s->buf[(i+1)&s->mask]*f);
 }
 /* Two crossfaded read heads; ratio 2 = octave up, 0.5 = octave down, -1 = reversed. */
-static float pitch_tick(struct pitchc *s,float in,double ratio,double window)
+static void pitch_advance(struct pitchc *s,double ratio,double window)
+{
+    s->phase+=(1.0-ratio)/window;s->phase-=floor(s->phase);
+}
+struct pitch_heads {double d1,d2,g1,g2;};
+static struct pitch_heads pitch_window(double phase,double window)
+{
+    double p2=phase+.5;if(p2>=1)p2-=1;
+    return (struct pitch_heads){1+phase*window,1+p2*window,.5-.5*cos(TAU*phase),.5-.5*cos(TAU*p2)};
+}
+static float pitch_read(struct pitchc *s,float in,struct pitch_heads h)
 {
     s->buf[s->w]=in;
-    s->phase+=(1.0-ratio)/window;s->phase-=floor(s->phase);
-    double p2=s->phase+.5;if(p2>=1)p2-=1;
-    double g1=.5-.5*cos(TAU*s->phase),g2=.5-.5*cos(TAU*p2);
-    float o=(float)(pitch_tap(s,1+s->phase*window)*g1+pitch_tap(s,1+p2*window)*g2);
+    float o=(float)(pitch_tap(s,h.d1)*h.g1+pitch_tap(s,h.d2)*h.g2);
     s->w=(s->w+1)&s->mask;return o;
+}
+static float pitch_tick(struct pitchc *s,float in,double ratio,double window)
+{
+    pitch_advance(s,ratio,window);
+    return pitch_read(s,in,pitch_window(s->phase,window));
 }
 #include "fx_advanced.inc"
 #include "fx_guitar.inc"
 #include "fx_pedal_time.inc"
 #include "fx_radio.inc"
+#include "fx_drum_color.inc"
 void fx_own_opto_config(const float *p,struct comp_config *c)
 {
     float v[7];for(unsigned i=0;i<7;++i)v[i]=fminf(1.f,fmaxf(0.f,p[i]));
@@ -78,7 +91,7 @@ void fx_own_destroy(void *object)
     struct fx_own *s=object;if(!s)return;
     if(fx_advanced_is(s->id)){adv_destroy(object);return;}
     if(fx_pedal_time_is(s->id)){pedal_destroy(object);return;}
-    if(s->id==FX_OWN_RADIO){free(object);return;}
+    if(s->id==FX_OWN_DRUM_COLOR||s->id==FX_OWN_RADIO){free(object);return;}
     if(fx_guitar_is(s->id)){gtr_destroy(object);return;}
     if(FX_ADDON_ID(s->id)){fx_addon_destroy(object);return;}
     if(hs_id(s->id)){fx_hs_destroy(object);return;}
@@ -92,6 +105,7 @@ void *fx_own_create(uint32_t id,double rate,const float *parameters)
     if(!fx_own_is(id)||!parameters||!isfinite(rate)||rate<8000||rate>192000)return NULL;
     if(fx_advanced_is(id))return adv_create(id,rate,parameters);
     if(fx_pedal_time_is(id))return pedal_create(id,rate,parameters);
+    if(id==FX_OWN_DRUM_COLOR)return drum_create(rate,parameters);
     if(id==FX_OWN_RADIO)return radio_create(rate,parameters);
     if(fx_guitar_is(id))return gtr_create(id,rate,parameters);
     if(id>=FX_OWN_HS_SATURATOR)return hs_id(id)?fx_hs_create(id,rate,parameters):NULL;
@@ -123,6 +137,20 @@ void *fx_own_create(uint32_t id,double rate,const float *parameters)
 static void shimmer(struct fx_own *s,float *x,size_t frames)
 {
     double ratio=pow(2.0,fx_own_shimmer_semitones(s->p[3])/12.0);
+    /* Only a pristine network can skip processing. Keep the oscillator
+     * sample-exact, including parameter ramps. Zeroed rings are rotationally
+     * invariant until the first input. Never gate a running feedback tail. */
+    if(!s->shimmer_started){
+        size_t i=0;
+        while(i<frames&&x[2*i]==0.f&&x[2*i+1]==0.f){
+            pitch_advance(&s->pitch[0],ratio,s->rate*.04);
+            ++i;
+        }
+        /* Preserve the floating-point interpolation coordinates as well. */
+        s->pitch[0].w=(s->pitch[0].w+(unsigned)i)&s->pitch[0].mask;
+        if(i==frames)return;
+        s->shimmer_started=1;x+=2*i;frames-=i;
+    }
     float mix=s->p[0],amount=s->p[2],dc=1.f-s->damp;
     for(size_t n=0;n<frames;++n){
         float l=x[n*2],r=x[n*2+1],in=.5f*(l+r);
@@ -146,32 +174,46 @@ static void pitch_shift(struct fx_own *s,float *x,size_t frames)
 {
     double semis=fx_own_pitch_semitones(s->p[0])+(s->p[1]-.5)*1.0;
     double ratio=pow(2.0,semis/12.0);float mix=s->p[2];
-    for(size_t n=0;n<frames;++n)for(unsigned c=0;c<2;++c){
-        float in=x[n*2+c],o=pitch_tick(&s->pitch[c],in,ratio,s->rate*.04);
-        x[n*2+c]=in*(1-mix)+o*mix;
+    for(size_t n=0;n<frames;++n){
+        /* Stereo heads share a clock, but keep independent delay buffers. */
+        pitch_advance(s->pitch,ratio,s->rate*.04);
+        struct pitch_heads h=pitch_window(s->pitch->phase,s->rate*.04);
+        for(unsigned c=0;c<2;++c){
+            float in=x[n*2+c],o=pitch_read(&s->pitch[c],in,h);
+            x[n*2+c]=in*(1-mix)+o*mix;
+        }
     }
 }
 static void reverse(struct fx_own *s,float *x,size_t frames)
 {
     double window=s->rate*(.08+1.42*s->p[0]);
     float fb=.85f*s->p[1],mix=s->p[2],tone=.1f+.9f*s->p[3];
-    for(size_t n=0;n<frames;++n)for(unsigned c=0;c<2;++c){
-        float in=x[n*2+c];
-        float o=pitch_tick(&s->pitch[c],in+fb*s->tone[c],-1.0,window);
-        s->tone[c]=flush(s->tone[c]+(o-s->tone[c])*tone);
-        x[n*2+c]=in*(1-mix)+o*mix;
+    for(size_t n=0;n<frames;++n){
+        pitch_advance(s->pitch,-1.0,window);
+        struct pitch_heads h=pitch_window(s->pitch->phase,window);
+        for(unsigned c=0;c<2;++c){
+            float in=x[n*2+c];
+            float o=pitch_read(&s->pitch[c],in+fb*s->tone[c],h);
+            s->tone[c]=flush(s->tone[c]+(o-s->tone[c])*tone);
+            x[n*2+c]=in*(1-mix)+o*mix;
+        }
     }
 }
 static void tremolo(struct fx_own *s,float *x,size_t frames)
 {
     double hz=.5*pow(28.0,s->p[0]),step=TAU*hz/s->rate;float depth=s->p[1],shape=s->p[2],spread=s->p[3]*3.14159265f;
+    const float drive=1.f+14.f*shape, norm=tanhf(drive);
     for(size_t n=0;n<frames;++n){
         s->phase+=step;if(s->phase>TAU)s->phase-=TAU;
+        float gain=1.f;
         for(unsigned c=0;c<2;++c){
-            float lfo=sinf((float)s->phase+(c?spread:0.f));
-            float sq=tanhf(lfo*(1.f+14.f*shape))/tanhf(1.f+14.f*shape);
-            float u=.5f+.5f*(lfo*(1-shape)+sq*shape);
-            x[n*2+c]*=1.f-depth*(1.f-u);
+            if(!c || spread!=0.f){
+                float lfo=sinf((float)s->phase+(c?spread:0.f));
+                float sq=tanhf(lfo*drive)/norm;
+                float u=.5f+.5f*(lfo*(1-shape)+sq*shape);
+                gain=1.f-depth*(1.f-u);
+            }
+            x[n*2+c]*=gain;
         }
     }
 }
@@ -253,6 +295,7 @@ void fx_own_update(void*object,const float*p)
     struct fx_own*s=object;if(!s)return;
     if(fx_advanced_is(s->id)){adv_update(object,p);return;}
     if(fx_pedal_time_is(s->id)){pedal_update(object,p);return;}
+    if(s->id==FX_OWN_DRUM_COLOR){drum_update(object,p);return;}
     if(s->id==FX_OWN_RADIO){radio_update(object,p);return;}
     if(fx_guitar_is(s->id)){gtr_update(object,p);return;}
     if(FX_ADDON_ID(s->id)){fx_addon_update(object,p);return;}
@@ -265,6 +308,7 @@ float fx_own_process(void*object,float*samples,size_t frames)
     struct fx_own*s=object;if(!s||!samples)return 1;
     if(fx_advanced_is(s->id))return adv_process(object,samples,frames);
     if(fx_pedal_time_is(s->id))return pedal_process(object,samples,frames);
+    if(s->id==FX_OWN_DRUM_COLOR)return drum_process(object,samples,frames);
     if(s->id==FX_OWN_RADIO)return radio_process(object,samples,frames);
     if(fx_guitar_is(s->id))return gtr_process(object,samples,frames);
     if(FX_ADDON_ID(s->id))return fx_addon_process(object,samples,frames);

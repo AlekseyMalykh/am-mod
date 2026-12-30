@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
+#include "ui_controls.h"
 #include "spectrum_plot.h"
 #include "spectrum_trace.h"
 #include "pad_eq.h"
@@ -150,12 +151,12 @@ void pad_eq_paint(uint64_t v,unsigned pad,int muted,int shift,int focus,const st
     snprintf(values[2],32,"%s",cfg.bypass?"Bypass":types[type]);
     uint64_t actual=v?v:pad_eq_default();
     for(unsigned k=0;k<3;++k){
-        int x=k==2?213:(int)k*106,w=k==2?107:106;
+        int x=am_ui_x(k),w=am_ui_w(k);
         int enabled=!(k==1&&!shift&&(type==PAD_EQ_LOW_PASS||type==PAD_EQ_HIGH_PASS||type==PAD_EQ_NOTCH));
         uint32_t ink=!enabled?grey:(int)k==focus?amber:white;
-        p->text(p->user,names[k],x+4,200,k==1?w-22:w-8,12,12,ink,1);
-        p->text(p->user,values[k],x+4,214,w-8,19,16,ink,1);
-        if((int)k==focus&&enabled){p->rect(p->user,x,198,w,2,ink);p->rect(p->user,x,198,2,34,ink);p->rect(p->user,x+w-2,198,2,34,ink);}
+        int active=(int)k==focus&&enabled;
+        am_ui_knob(p,k,names[k],values[k],k==1,active?AM_UI_FOCUS:AM_UI_PANEL,
+                   active?AM_UI_ACCENT:AM_UI_RULE,AM_UI_HINT,ink);
         if(k==2){
             unsigned selected=cfg.bypass?0:type+1;
             for(unsigned n=0;n<PAD_EQ_TYPES+1;++n){int a=(int)n*(w-8)/(PAD_EQ_TYPES+1),b=(int)(n+1)*(w-8)/(PAD_EQ_TYPES+1);p->rect(p->user,x+4+a,235,b-a-1,2,n==selected?ink:0xff3b3b3bu);}

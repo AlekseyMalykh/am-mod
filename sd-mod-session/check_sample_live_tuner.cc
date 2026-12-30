@@ -64,5 +64,20 @@ int main()
     for(unsigned i=0;i<200;++i)sample_live_tuner_clock(128,48000);
     analyse_pending(2600);assert(!read_snapshot(2600,&hz,&pad));
     sample_live_tuner_target(0,128);assert(!read_snapshot(2200,&hz,&pad));
+    sample_live_tuner_target(program,14);sample_live_tuner_key_session(1);
+    for(unsigned i=0;i<20;i++){tone(program,14,48000,440,4096);analyse_pending(3000+i);}
+    unsigned blocks=0;assert(sample_live_tuner_key(&blocks)==-1&&blocks==20);
+    const int phrase[2][8]={{0,4,7,0,5,7,4,0},{0,3,7,0,5,7,3,0}};
+    for(int key=0;key<24;++key){
+        sample_live_tuner_key_session(2+key);assert(sample_live_tuner_key(&blocks)==-1&&!blocks);
+        for(int i=0;i<32;++i){
+            tone(program,14,48000,261.625565*std::exp2((key%12+phrase[key/12][i/4])/12.),4096);
+            analyse_pending(4000+i);
+        }
+        assert(sample_live_tuner_key(&blocks)==key);
+    }
+    sample_live_tuner_target(program,15);assert(sample_live_tuner_key(&blocks)==-1&&!blocks);
+    sample_live_tuner_key_session(0);
+    std::puts("PASS Sample Key: 24 transposed phrases, single note rejected, resets between pads and sessions");
     std::puts("PASS live Sample tuner: same-Sound pitch changes, 44.1/48/192k capture, silence/expiry, source isolation, target changes and bounded backlog");
 }

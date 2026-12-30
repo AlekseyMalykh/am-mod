@@ -38,9 +38,15 @@ struct fx_program *fx_program_prepare(const struct fx_chain_config *,double,cons
 struct fx_program *fx_program_prepare_delta(const struct fx_chain_config *,double,const struct fx_backend *,const struct fx_chain_config *previous);
 void fx_program_destroy(struct fx_program *);
 void fx_program_process(struct fx_program *,float*,size_t);
+/* Prepare owner before publication; audio owner may suppress live lanes offline. */
+void fx_program_set_synth_automation(struct fx_program*,uint64_t instrument);
+void fx_program_process_synth(struct fx_program*,float*,size_t,int offline);
+void fx_program_process_synth_keyed(struct fx_program*,float*,size_t,int offline,const float*const keys[FX_SIDECHAIN_KEYS]);
 /* One control owner, one audio owner. Only complete prepared programs cross
  * this boundary; previous programs are reclaimed off the audio thread. */
 struct fx_exchange *fx_exchange_create(void);
+/* Control owner, before the first block. 1..8 = Tracks A-H, 9 = Master. */
+void fx_exchange_set_automation_bus(struct fx_exchange *,unsigned);
 /* Audio owner only: stable empty exchange with no pending swap. */
 int fx_exchange_empty_audio(const struct fx_exchange *);
 /* Off RT, before first process/publication only. Takes ownership, including
@@ -50,11 +56,13 @@ int fx_exchange_seed(struct fx_exchange *,struct fx_program *);
  * retired instances still belongs to the control owner. */
 int fx_exchange_ready_audio(const struct fx_exchange *);
 int fx_exchange_transitioning_audio(const struct fx_exchange *);
+void fx_exchange_bypass_audio(struct fx_exchange *);
 enum fx_result fx_exchange_publish(struct fx_exchange *,struct fx_program *);
 void fx_exchange_collect(struct fx_exchange *);
 void fx_exchange_process(struct fx_exchange *,float *,size_t);
 /* Audio-only observation of one stage of the active chain, before/after DSP. */
 typedef void (*fx_stage_tap)(void*,const float*,size_t,int after,float minimum_gain);
+void fx_program_monitor_synth(struct fx_program*,float*,size_t,const float*const*,unsigned,fx_stage_tap,void*);
 void fx_exchange_process_keyed(struct fx_exchange *,float *,size_t,unsigned,fx_stage_tap,void *,
                                const float *const keys[FX_SIDECHAIN_KEYS]);
 void fx_exchange_process_tapped(struct fx_exchange *,float *,size_t,unsigned,fx_stage_tap,void *);

@@ -1,8 +1,29 @@
 #include "mixer_control.h"
+#include "arrange_playback_live.h"
+#pragma weak pt_arr_auto_armed
+#pragma weak pt_arr_auto_record
+#pragma weak pt_arr_auto_mix
+#pragma weak pt_arr_auto_plugin_record
+#pragma weak pt_arr_auto_learning
+#pragma weak pt_arr_auto_learn_target
+#pragma weak pt_arr_auto_target_values
+#pragma weak mixer_view_synth_name
+#include "synth_values.h"
+#include "fx_automation.h"
+#include "synth_automation.h"
+#include "pattern_tools.h"
+#include "mixer_runtime.h"
+#pragma weak pt_arr_synth_by_id
+#pragma weak pt_serial
+#pragma weak pt_synth_slots
+#pragma weak pt_synth_slots_initialized
+#pragma weak pt_synth_slots_adopt
+#pragma weak mixer_runtime_synth_parameter_set
 #include "fx_catalog.h"
 #include "external_plugin_runtime.h"
 #include "external_plugin_ui.h"
 #include "fader_curve.h"
+#include "control_takeover.h"
 extern unsigned music_mixer_fader_curve(void) __attribute__((weak));
 extern unsigned music_levels_k1_octave(void) __attribute__((weak));
 extern int chords_ui_enable(int) __attribute__((weak));
@@ -53,6 +74,9 @@ extern unsigned music_light_colour_index(unsigned) __attribute__((weak));
 extern const char *music_light_colour_name(unsigned) __attribute__((weak));
 extern int am_synth_keys_get(void) __attribute__((weak));
 extern void am_synth_keys_set(int) __attribute__((weak));
+extern int workflow_synth_seq_select(uint64_t) __attribute__((weak));
+extern void workflow_synth_pad_queue_cancel(void) __attribute__((weak));
+extern int workflow_synth_preview_target(uint64_t,uint64_t) __attribute__((weak));
 extern unsigned rear_setting(unsigned,unsigned) __attribute__((weak));
 extern int rear_set_setting(unsigned,unsigned,unsigned) __attribute__((weak));
 extern int sample_record_mix_set(unsigned,unsigned,float) __attribute__((weak));
@@ -73,6 +97,7 @@ extern void rear_native_clear(void) __attribute__((weak));
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "synth_channel.h"
 struct mixer_control {
     struct mixer_control_ops ops;
     struct mixer_project model,desired,history[MIXER_HISTORY];
@@ -82,6 +107,8 @@ struct mixer_control {
     unsigned naming;
     unsigned source_original;
     unsigned synth_browser_from_source;
+    uint64_t synth_editor_id,synth_editor_epoch;
+    unsigned synth_editor_return;
     char name_preview[80];
     struct mixer_view_state view,back;
     struct mixer_meter_snapshot meter;
@@ -89,6 +116,7 @@ struct mixer_control {
     uint64_t fx_signal_ms,name_since;
     unsigned name_target;
     uint64_t revision,epoch,ticket,submitted,present[2];
+    unsigned project_slots;
     double rate;
     unsigned synth_notes,synth_hold;uint8_t synth_pad_note[16],synth_hold_note,synth_last;
     unsigned synth_input_velocity,synth_trial_notes,synth_performance_notes,synth_performance_audio;
@@ -99,7 +127,24 @@ struct mixer_control {
     unsigned takeover_mode[3];
     struct {uint64_t key;unsigned valid,physical,picked,mode;float position,expected;} takeover[4];
     unsigned catalog,parameter_page,fx_copied;
-    unsigned plugin_loop_owned,plugin_owned_pads,plugin_momentary;
+    unsigned quick_bus,quick_fx_slot,quick_exit,quick_overlay;
+    uint64_t quick_instrument,quick_synth_epoch,quick_synth_receipt;
+    struct am_synth_channel quick_synth_base;
+    struct mixer_channel quick_synth_edit;
+    struct am_control_takeover quick_takeover[MIXER_QUICK_SLOTS];
+#ifdef MPC_MULTI_INPUT_STAGE2
+    struct mixer_synth_shortcut synth_shortcut_choice;
+    struct am_control_takeover synth_shortcut_takeover[MIXER_SYNTH_SHORTCUTS][3];
+    struct am_synth_channel synth_fx_base;
+    struct mixer_channel synth_fx_display;
+    struct mixer_channel synth_fx_edit;
+    uint64_t synth_fx_epoch;
+    unsigned synth_fx_active,synth_fx_return;
+    uint64_t synth_feedback_epoch;
+    uint64_t synth_slots_attempt_epoch,synth_slots_attempt_receipt;
+    struct {uint64_t id,base,state;uint32_t plugin;unsigned slot;} synth_feedback[AM_SYNTH_CHANNELS*FX_CHAIN_MAX];
+#endif
+    unsigned plugin_loop_owned,plugin_owned_pads,plugin_momentary,plugin_auto_owned;
     uint64_t plugin_pad_ref[16];unsigned plugin_pad_parameter[16];
     struct fx_stage fx_clipboard;
     char fx_select_error[128];
@@ -127,6 +172,7 @@ static unsigned source_index(const struct mixer_control*c){return source_channel
 #endif
 static struct mixer_channel*selected(struct mixer_control*c){
 #ifdef MPC_MULTI_INPUT_STAGE2
+ if(c->synth_fx_active)return &c->synth_fx_edit;
  if(c->view.source_page)return c->desired.source+source_index(c);
 #endif
  return c->view.master==2?&c->desired.input:c->view.master?&c->desired.master:c->desired.track+c->view.primary;
@@ -139,13 +185,40 @@ extern int rear_native_source_set(int) __attribute__((weak));
 extern int rear_native_threshold_set(float) __attribute__((weak));
 extern int rear_native_threshold(float*) __attribute__((weak));
 /* 0 Mic/Resample, 1 Rear, 2 USB (stereo, L, R): kinds 1 and 2 have a mode row. */
-static int input_kind(void){int v=rear_native_source?rear_native_source():-1;return v==1?1:(v==5||v==6||v==7)?2:0;}
+static int input_kind(void){
+#ifdef MPC_MULTI_INPUT_STAGE3
+ if(input_fx_mode&&input_fx_mode()==2)return 0;
+#endif
+ int v=rear_native_source?rear_native_source():-1;return v==1?1:(v==5||v==6||v==7)?2:0;}
 static unsigned input_rows(void){return mixer_view_input_rows(input_kind());}
 extern void phone_native_open_midi_in(void) __attribute__((weak));
 #define INPUT_PAGE(c) ((c)->view.master==2&&(c)->view.page==MIXER_KNOB_FX&&!(c)->catalog&&!(c)->view.fx_parameters&&!(c)->view.fx_delete)
+static unsigned sidechain_excluded(const struct mixer_control*c){
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->synth_fx_active)return 0;
+#endif
+    return c->view.master?0:1u<<c->view.primary;
+}
 static void pickup(struct mixer_control*c){c->pickup=0;c->last_fader_valid=0;}
-static void changed(struct mixer_control*c){c->dirty=1;c->message="";}
+#ifdef MPC_MULTI_INPUT_STAGE2
+static void synth_fx_commit(struct mixer_control*);
+static int synth_fx_different(const struct mixer_control*c){
+ const struct mixer_mix*m=&c->synth_fx_edit.mix;const struct am_synth_channel*b=&c->synth_fx_base;
+ return !am_synth_fx_same(&c->synth_fx_edit.fx,&b->fx)||c->synth_fx_edit.fx_bypass!=b->fx_bypass||
+        m->level_db!=b->level/10.f||m->pan!=b->pan/50.f||m->mute!=b->mute||m->solo!=b->solo;
+}
+#endif
+static void synth_keyboard_toggle(struct mixer_control*);
+static void changed(struct mixer_control*c){
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(c->synth_fx_active&&synth_fx_different(c)){synth_fx_commit(c);return;}
+#endif
+ c->dirty=1;c->message="";
+}
+static int external_button_record(struct mixer_control*,uint64_t,unsigned,int);
 static void external_buttons_release(struct mixer_control*c){
+    for(unsigned i=0;i<16;++i)if(c->plugin_auto_owned&(1u<<i))external_button_record(c,c->plugin_pad_ref[i],c->plugin_pad_parameter[i],0);
+    c->plugin_auto_owned=0;
     for(unsigned i=0;i<16;++i)if(c->plugin_momentary&(1u<<i)){
         if(am_external_fx_button)am_external_fx_button(c->plugin_pad_ref[i],c->plugin_pad_parameter[i],AM_EXTERNAL_MOMENTARY,0);
     }
@@ -158,11 +231,61 @@ static int external_step(struct mixer_control*c,uint64_t ref,int delta,int bank)
     if(am_external_ui_step_shift)return am_external_ui_step_shift(ref,delta,bank,c->shift);
     return am_external_ui_step?am_external_ui_step(ref,delta,bank):0;
 }
-static int external_parameter_set(struct fx_stage*stage,unsigned index,float value,int reset){
+static int automation_clock(uint64_t *epoch,int64_t *tick,uint64_t *lap){
+    if(pt_arr_auto_learning&&pt_arr_auto_learning()&&pt_arr_auto_learn_target){
+        *epoch=*lap=0;*tick=-1;return 1;
+    }
+    if(!pt_arr_auto_armed||!pt_arr_auto_armed()||!pt_arr_auto_plugin_record||
+       !am_arrange_playback_automation_clock)return 0;
+    *tick=am_arrange_playback_automation_clock(epoch,lap);
+    return *tick>=0;
+}
+static void record_parameter(struct mixer_control*c,const struct am_auto_plugin_target*target,
+                             float value,float base,uint64_t epoch,int64_t tick,uint64_t lap){
+    if(tick<0){
+        c->message=pt_arr_auto_learn_target(target)?"Parameter selected / return to Arrange":"Parameter could not be selected";
+        return;
+    }
+    struct am_auto_plugin_value current[AM_AUTO_PLUGIN_LANES];
+    unsigned count=pt_arr_auto_target_values?
+        pt_arr_auto_target_values(epoch,target->kind,target->instance,tick,current):0;
+    unsigned found=0;
+    for(unsigned i=0;i<count;++i)if(current[i].parameter==target->parameter){base=current[i].value;found=1;break;}
+    if(fabsf(value-base)>1e-6f){
+        if(!found&&tick>0&&am_auto_target_step(target->kind,target->parameter)&&
+           pt_arr_auto_plugin_record(target,base,epoch,0,lap)<=0){c->message="Automation base not recorded";return;}
+        int recorded=pt_arr_auto_plugin_record(target,value,epoch,tick,lap);
+        c->message=recorded>0?"Recording automation":"Automation point not recorded";
+    }
+}
+#include "mixer_quick_fx.inc"
+static void label_plugin_lane(const struct mixer_control*c,struct am_auto_plugin_target*target){
+    char context[24],name[AM_AUTO_PLUGIN_LABEL];
+    memcpy(name,target->label,sizeof name);
+    if(c->view.synth_page)snprintf(context,sizeof context,"Synth");
+    else if(c->view.source_page)snprintf(context,sizeof context,"Src %u FX%u",c->view.source_page,c->view.fx_slot+1);
+    else if(c->view.master)snprintf(context,sizeof context,"%s FX%u",c->view.master==2?"Input":"Master",c->view.fx_slot+1);
+    else snprintf(context,sizeof context,"%c FX%u",'A'+c->view.primary,c->view.fx_slot+1);
+    snprintf(target->label,sizeof target->label,"%.15s %.38s",context,name);
+}
+static int external_parameter_set(struct mixer_control*c,struct fx_stage*stage,unsigned index,float value,int reset){
     struct am_external_button b={0};uint64_t ref=stage->external_state;
     int mapped=am_external_ui_button_parameter&&am_external_ui_button_parameter(ref,index,&b)&&b.kind==AM_EXTERNAL_TOGGLE;
     if(reset&&am_external_parameter_default)value=am_external_parameter_default(ref,index);
     if(mapped)value=roundf(value*(b.steps-1))/(b.steps-1);
+    uint64_t epoch,lap;int64_t tick;
+    if(!reset&&automation_clock(&epoch,&tick,&lap)){
+        struct am_auto_plugin_target target={0};
+        float base=0;
+        if(!am_external_automation_target||!am_external_automation_target(ref,index,&value,&base,&target)){
+            c->message="Parameter cannot be automated";
+            return 0;
+        }
+        label_plugin_lane(c,&target);
+        if(mapped)target.kind=AM_AUTO_EXTERNAL_SWITCH;
+        record_parameter(c,&target,value,base,epoch,tick,lap);
+        return 0;
+    }
     struct fx_stage next=*stage;
     int ok=reset&&!mapped?(am_external_stage_reset&&am_external_stage_reset(&next,index)):(am_external_stage_set&&am_external_stage_set(&next,index,value));
     if(!ok)return 0;
@@ -170,11 +293,25 @@ static int external_parameter_set(struct fx_stage*stage,unsigned index,float val
     *stage=next;return 1;
 }
 extern unsigned workflow_synth_live_slot(void) __attribute__((weak));
+static int external_button_record(struct mixer_control*c,uint64_t ref,unsigned parameter,int down){
+    uint64_t epoch,lap;int64_t tick;
+    if(!automation_clock(&epoch,&tick,&lap))return 0;
+    struct am_auto_plugin_target target={0};float value=(float)down,base=0;
+    if(!am_external_automation_target||!am_external_automation_target(ref,parameter,&value,&base,&target)){
+        c->message="Plugin button cannot be automated";return -1;
+    }
+    target.kind=AM_AUTO_EXTERNAL_SWITCH;label_plugin_lane(c,&target);
+    record_parameter(c,&target,value,base,epoch,tick,lap);return 1;
+}
 extern uint64_t am_synth_track_slot_id(unsigned) __attribute__((weak));
 extern int am_synth_track_follows_input(uint64_t) __attribute__((weak));
 static unsigned external_synth_slot(void){unsigned s=workflow_synth_live_slot?workflow_synth_live_slot():0;return s<9?s:0;}
 static uint64_t external_synth_id(unsigned slot){return slot?(am_synth_track_slot_id?am_synth_track_slot_id(slot):0):0;}
 static uint64_t external_synth_ref(const struct mixer_control*c){
+    if(c->synth_editor_return){
+        for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==c->synth_editor_id)return c->desired.external_instrument[i].state;
+        return 0;
+    }
     unsigned slot=external_synth_slot();uint64_t id=external_synth_id(slot);if(slot&&!id)return 0;
     for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==id)return c->desired.external_instrument[i].state;
     return 0;
@@ -191,7 +328,7 @@ static int external_instrument_room(struct mixer_control*c){
     c->desired.external_instrument_count=count;return 1;
 }
 static void external_synth_put(struct mixer_control*c,uint64_t ref){
-    unsigned slot=external_synth_slot();uint64_t id=external_synth_id(slot);if(slot&&!id){c->message="Instrument route unavailable";return;}
+    unsigned slot=external_synth_slot();uint64_t id=c->synth_editor_return?c->synth_editor_id:external_synth_id(slot);if(slot&&!id&&!c->synth_editor_return){c->message="Instrument route unavailable";return;}
     unsigned n=c->desired.external_instrument_count,i=0;
     while(i<n&&c->desired.external_instrument[i].id!=id)++i;
     if(!ref){if(i<n){memmove(c->desired.external_instrument+i,c->desired.external_instrument+i+1,(n-i-1)*sizeof(c->desired.external_instrument[0]));--c->desired.external_instrument_count;changed(c);}return;}
@@ -232,7 +369,43 @@ static uint64_t external_editor_ref(const struct mixer_control*c){
     }
     return 0;
 }
-int mixer_control_plugin_editor(const struct mixer_control*c){return external_editor_ref(c)!=0;}
+static struct fx_stage*builtin_editor(struct mixer_control*c){
+    if(!c||!c->active||c->naming||c->catalog||c->view.fx_delete||c->view.quick.open||
+       c->view.synth_page||c->view.page!=MIXER_KNOB_FX||!c->view.fx_parameters)return NULL;
+    struct fx_chain_config*fx=&selected(c)->fx;
+    if(c->view.fx_slot>=fx->count)return NULL;
+    struct fx_stage*s=fx->stage+c->view.fx_slot;
+    return s->kind==FX_STAGE_NATIVE?s:NULL;
+}
+struct builtin_key {unsigned index;float value;};
+static unsigned builtin_keys(const struct fx_stage*s,struct mixer_view_state*out,unsigned position,struct builtin_key*key){
+    if(!s)return 0;
+    const struct fx_catalog_entry*e=fx_catalog_find(s->native_id);if(!e)return 0;
+    unsigned count=0;struct fx_grid_map m;fx_grid_map_build(e,&m);
+    for(unsigned i=0;i<m.count;++i){
+        unsigned index=m.index[i],steps=fx_catalog_choice_count(e,index);
+        int head=e->id==0x41435658u&&(index==13||index==9||index==5||index==1);
+        if(!head&&steps<2)continue;
+        float value=fx_catalog_parameter_value(s,index);
+        const char*name=fx_catalog_parameter_label(e,index);
+        unsigned choices=head?1:steps;
+        for(unsigned j=0;j<choices;++j,++count){
+            float next=head?(value>=.5f?0.f:1.f):(float)j/(steps-1);
+            if(key&&position==count){key->index=index;key->value=next;}
+            if(!out||count/16!=out->plugin_button_page)continue;
+            unsigned pad=count%16;
+            out->builtin_group[pad]=head?"Toggle":name;
+            out->builtin_label[pad]=head?name:fx_catalog_choice_name(e,index,next);
+            if(head?value>=.5f:!strcmp(out->builtin_label[pad],fx_catalog_choice_name(e,index,value)))
+                out->builtin_active|=1u<<pad;
+        }
+    }
+    return count;
+}
+static int record_builtin_fx(struct mixer_control*,const struct fx_stage*,unsigned,float,const char*);
+int mixer_control_plugin_editor(const struct mixer_control*c){
+    return external_editor_ref(c)!=0||builtin_keys(builtin_editor((struct mixer_control*)c),NULL,0,NULL)!=0;
+}
 static int external_synth_index(const struct mixer_control*c,uint64_t ref,unsigned knob,int shifted){
     unsigned controls[3];if(am_external_ui_controls&&am_external_ui_controls(ref,shifted,controls))return controls[knob]==UINT32_MAX?-1:(int)controls[knob];
     unsigned i=c->parameter_page*6+(shifted?3:0)+knob;
@@ -246,14 +419,19 @@ static int external_synth_knob(struct mixer_control*c,unsigned cc,unsigned value
     if(cc<0x10||cc>0x12)return 0;
     int index=external_synth_index(c,ref,cc-0x10,shifted);if(index<0)return 1;
     struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=ref;
-    int ok=external_parameter_set(&stage,(unsigned)index,value/127.f,reset);
+    int ok=external_parameter_set(c,&stage,(unsigned)index,value/127.f,reset);
     if(ok)external_synth_put(c,stage.external_state);
     return 1;
 }
 #ifdef MPC_MULTI_INPUT_STAGE2
 static void source_monitor_set(struct mixer_control*,unsigned,unsigned);
 #endif
-static int one(const struct mixer_control*c){return c->view.source_page||c->view.master||count(c->view.selected)==1;}
+static int one(const struct mixer_control*c){
+#ifdef MPC_MULTI_INPUT_STAGE2
+ if(c->synth_fx_active)return 1;
+#endif
+ return c->view.source_page||c->view.master||count(c->view.selected)==1;
+}
 static const struct mixer_comp_ops*comp_ops;
 void mixer_control_set_comp_ops(const struct mixer_comp_ops*ops){comp_ops=ops;}
 static unsigned name_pads_default;
@@ -264,7 +442,7 @@ static int comp_available(void){struct mixer_sample_comp k;memset(&k,0,sizeof(k)
 static void open_fx(struct mixer_control*);
 static void clear_fx_page(struct mixer_control*c)
 {
-    c->catalog=c->view.fx_parameters=c->view.fx_delete=0;c->fx_signal_ms=0;
+    c->view.fx_grid=c->view.fx_grid_row=0;c->catalog=c->view.fx_parameters=c->view.fx_delete=0;c->fx_signal_ms=0;
 }
 struct mixer_control*mixer_control_create(const struct mixer_control_ops*ops,double rate)
 {
@@ -300,15 +478,29 @@ int mixer_control_confirm(struct mixer_control*c,const struct mixer_project*p,ui
     if(!own_ack){c->dirty=0;c->view.colour_edit=0;pickup(c);if(c->view.page==MIXER_KNOB_FX)open_fx(c);}
     return 1;
 }
-int mixer_control_open(struct mixer_control*c,int ready,int blocked)
+static int mixer_control_open_mode(struct mixer_control*c,int ready,int blocked,int overlay)
 {
     if(!c||!ready||blocked||!c->epoch)return 0;
-    if(am_synth_keys_set)am_synth_keys_set(0);
-    clear_fx_page(c);c->name_since=0;
+    c->quick_overlay=overlay!=0;
+    c->synth_editor_id=c->synth_editor_epoch=0;c->synth_editor_return=0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    c->synth_fx_active=c->synth_fx_return=0;
+#endif
+    if(!c->view.master&&!c->view.selected){
+        if(c->view.primary>=MIXER_TRACKS)c->view.primary=0;
+        c->view.selected=1u<<c->view.primary;
+    }
+    if(!c->quick_overlay&&am_synth_keys_set)am_synth_keys_set(0);
+    clear_fx_page(c);c->view.quick.open=0;c->name_since=0;
     c->view.route_tab=c->view.route_focus=0;
     if(c->view.master==2)c->view.master=1;
-    c->view.source_page=0;c->view.synth_page=0;c->view.synth_keys=0;c->view.synth_keys_setup=0;c->view.synth_pick=0;c->active=1;c->erase_held=c->erase_used=0;c->view.page=MIXER_OVERVIEW;c->temporary=0;c->held_tracks=0;
+    c->view.source_page=0;c->view.synth_page=0;c->view.synth_audition=0;c->view.synth_keys=0;c->view.synth_keys_setup=0;c->view.synth_pick=0;c->active=1;c->erase_held=c->erase_used=0;c->view.page=MIXER_OVERVIEW;c->temporary=0;c->held_tracks=0;
     c->view.cursor=c->view.scroll=c->view.colour_edit=c->view.fx_delete=0;c->message="";++c->ticket;pickup(c);return 1;
+}
+int mixer_control_open(struct mixer_control*c,int ready,int blocked){return mixer_control_open_mode(c,ready,blocked,0);}
+int mixer_control_quick_overlay_open(struct mixer_control*c,int ready){
+    if(!c||c->active||!mixer_control_open_mode(c,ready,0,1))return 0;
+    return mixer_control_quick_open(c,1);
 }
 int mixer_control_reject(struct mixer_control*c,uint64_t revision,const char *reason)
 {
@@ -329,14 +521,41 @@ static void synth_release_all(struct mixer_control*c){
     c->synth_notes=c->synth_hold=0;
 }
 static int synth_pitch_down(const struct mixer_control*c,unsigned note){for(unsigned i=0;i<16;++i)if((c->synth_notes&(1u<<i))&&c->synth_pad_note[i]==note)return 1;return 0;}
+static void synth_set_parameter(struct mixer_control*c,int id,unsigned index,unsigned value){
+    if(c->synth_editor_id){
+        struct pt_track_instrument instrument;
+        if(!pt_arr_synth_by_id||!pt_arr_synth_by_id(c->synth_editor_id,&instrument,NULL,0)||instrument.follow_input){c->message="Synth instrument changed / choose it again";return;}
+        uint64_t epoch,lap;int64_t tick;
+        if(!am_synth_auto_parameter(index)){c->message="Use slot MIDI and Mixer output settings";return;}
+        if(automation_clock(&epoch,&tick,&lap)){
+            struct am_auto_plugin_target target={.instance=c->synth_editor_id,.parameter=index,.kind=AM_AUTO_SYNTH_INSTANCE};
+            snprintf(target.label,sizeof target.label,"Synth / %.36s",mixer_view_synth_name?mixer_view_synth_name(id):"Parameter");
+            float max=(float)am_synth_parameter_max(index);
+            record_parameter(c,&target,value/max,instrument.parameters[index]/max,epoch,tick,lap);return;
+        }
+        if(!mixer_runtime_synth_parameter_set||!mixer_runtime_synth_parameter_set(c->synth_editor_id,index,value,c->synth_editor_epoch,pt_serial?pt_serial():0))c->message="Synth edit not applied / finish recording or retry";
+        return;
+    }
+    if(!am_synth_param_set)return;
+    uint64_t epoch,lap;int64_t tick;
+    if(am_synth_auto_parameter(index)&&am_synth_param_get&&automation_clock(&epoch,&tick,&lap)){
+        struct am_auto_plugin_target target={.instance=1,.parameter=index,.kind=AM_AUTO_SYNTH};
+        const char*name=mixer_view_synth_name?mixer_view_synth_name(id):"Parameter";
+        snprintf(target.label,sizeof target.label,"AM Synth / %.36s",name);
+        const float max=(float)am_synth_parameter_max(index);
+        record_parameter(c,&target,value/max,am_synth_param_get(index)/max,epoch,tick,lap);
+        return;
+    }
+    am_synth_param_set(index,value);
+}
 static void synth_set_slot(struct mixer_control*c,int id,unsigned value){
     if(id<0)return;
     if(id<10){
-        if(!am_synth_param_set)return;
+        if(!am_synth_param_set&&!c->synth_editor_id)return;
         unsigned v=id==0?value*4/128:id==7?value*16/128:id==8?value*2/128:id==9?value*3/128:value;
-        am_synth_param_set((unsigned)id,v);
+        synth_set_parameter(c,id,(unsigned)id,v);
     }else if(id>=17&&id<=41){
-        if(am_synth_param_set){unsigned v=id==17||id==22?value*3/128:id==23||id==28||id==41?value*4/128:value;am_synth_param_set((unsigned)id-6u,v);}
+        if(am_synth_param_set||c->synth_editor_id){unsigned v=id==17||id==22?value*3/128:id==23||id==28||id==41?value*4/128:value;synth_set_parameter(c,id,(unsigned)id-6u,v);}
         return;
     }else if(id==50||id==51){if(music_set_performance)music_set_performance(1,id==50?0:1,id==50?value*2/128:1+value*7/128);return;
     }else if(id==10){unsigned layout=value*(music_set_performance?5u:4u)/128;if(music_set_performance)music_set_performance(1,2,layout==4);c->view.synth_layout=layout==4?3:layout;if(c->view.synth_role>=mixer_view_synth_roles(c->view.synth_layout))c->view.synth_role=0;}
@@ -354,9 +573,9 @@ static void synth_reset(struct mixer_control*c,unsigned cc,int shift){
     if(cc<0x10||cc>0x12)return;
     int id=mixer_view_synth_slot(mixer_view_synth_knob_page(&c->view),cc-0x10,shift?1:0);
     if(id<0)return;
-    if(id<10){static const unsigned char def[10]={0,100,2,40,90,40,100,15,0,0};if(am_synth_param_set)am_synth_param_set((unsigned)id,def[id]);return;}
+    if(id<10){synth_set_parameter(c,id,(unsigned)id,am_synth_parameter_default((unsigned)id));return;}
     if(id==50||id==51){if(music_set_performance)music_set_performance(1,id==50?0:1,id==50?0:1);return;}
-    if(id>=17){static const unsigned char def[25]={0,0,0,40,0,0,0,30,64,0,127,0,0,64,0,0,0,64,21,2,40,90,40,0,0};if(am_synth_param_set&&id<=41)am_synth_param_set((unsigned)id-6u,def[id-17]);return;}
+    if(id>=17){if(id<=41)synth_set_parameter(c,id,(unsigned)id-6u,am_synth_parameter_default((unsigned)id-6u));return;}
     static const unsigned char colours[6]={5,1,10,4,8,3};
     if(id==10){if(music_set_performance)music_set_performance(1,2,0);c->view.synth_layout=2;c->view.synth_role=0;}
     else if(id==11)c->view.synth_root=0;
@@ -381,6 +600,7 @@ static void synth_keyboard_toggle(struct mixer_control*c){
     c->view.synth_keys_setup=0;
 }
 static void synth_control(struct mixer_control*c,unsigned cc,unsigned value){
+    if(c->synth_editor_id&&cc==0x14){c->message="Level: use the Synth strip fader";return;}
     if(c->view.synth_plugin_browser){if(cc==0x64){int d=value>64?(int)value-128:value==64?0:(int)value;int n=(int)c->view.synth_plugin_index+d;unsigned last=am_external_instrument_count?am_external_instrument_count():0;c->view.synth_plugin_index=n<0?0:(unsigned)n>last?last:(unsigned)n;}return;}
     if(external_synth_knob(c,cc,value,0,c->shift))return;
     if(cc==0x14){if(am_synth_fader)am_synth_fader(value);return;}
@@ -393,8 +613,23 @@ static void synth_control(struct mixer_control*c,unsigned cc,unsigned value){
 }
 void mixer_control_close(struct mixer_control*c)
 {
-    if(c)external_buttons_end(c);
-    if(c){synth_release_all(c);c->erase_held=c->erase_used=0;if(am_synth_keys_set)am_synth_keys_set(0);c->view.synth_page=0;c->view.synth_keys=0;c->view.synth_keys_setup=0;c->view.synth_pick=0;c->active=0;c->naming=0;c->temporary=0;c->held_tracks=0;c->shift=c->view.colour_edit=0;++c->ticket;pickup(c);}
+    if(c&&c->view.synth_audition){
+        if(workflow_synth_pad_queue_cancel)workflow_synth_pad_queue_cancel();
+        if(chords_active&&chords_active()&&chords_ui_enable)chords_ui_enable(0);
+    }
+    if(c){c->synth_editor_id=c->synth_editor_epoch=0;c->synth_editor_return=0;}
+    if(c&&workflow_synth_preview_target)workflow_synth_preview_target(0,0);
+    if(c){external_buttons_end(c);c->view.quick.open=0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+        c->synth_fx_active=c->synth_fx_return=0;
+        c->view.synth_shortcuts=0;c->view.synth_shortcut_row=0;
+#endif
+    }
+    if(c){
+        /* The drawer never owns the underlying keyboard or its MIDI take. */
+        if(!c->quick_overlay){synth_release_all(c);if(am_synth_keys_set)am_synth_keys_set(0);}
+        c->quick_overlay=0;c->erase_held=c->erase_used=0;c->view.synth_page=0;c->view.synth_audition=0;c->view.synth_keys=0;c->view.synth_keys_setup=0;c->view.synth_pick=0;c->active=0;c->naming=0;c->temporary=0;c->held_tracks=0;c->shift=c->view.colour_edit=0;++c->ticket;pickup(c);
+    }
 }
 int mixer_control_active(const struct mixer_control*c){return c&&c->active;}
 uint64_t mixer_control_name_light(const struct mixer_control*c,unsigned pad)
@@ -409,7 +644,7 @@ uint64_t mixer_control_ticket(const struct mixer_control*c){return c?c->ticket:0
 static void group_gate(struct mixer_control*c,int solo)
 {
 #ifdef MPC_MULTI_INPUT_STAGE2
-    if(c->view.source_page){struct mixer_mix*m=&selected(c)->mix;if(solo)m->solo^=1;else m->mute^=1;changed(c);return;}
+    if(c->view.source_page||c->synth_fx_active){struct mixer_mix*m=&selected(c)->mix;if(solo)m->solo^=1;else m->mute^=1;changed(c);return;}
 #endif
     if(c->view.master){c->message="Master has no Mute/Solo";return;}
     int all=1;for(unsigned i=0;i<8;++i)if(c->view.selected&(1u<<i))if(!(solo?c->desired.track[i].mix.solo:c->desired.track[i].mix.mute))all=0;
@@ -445,6 +680,21 @@ static int fx_page_count(const struct fx_stage*stage)
 static void select_fx_page(struct mixer_control*c,const struct fx_stage*stage,int delta,int wrap)
 {
     if(stage->kind==FX_STAGE_EXTERNAL&&external_step(c,stage->external_state,delta,0))return;
+    if(c->view.fx_grid&&stage->kind==FX_STAGE_NATIVE){
+        struct fx_grid_map m;fx_grid_map_build(fx_catalog_find(stage->native_id),&m);
+        int rows=(int)(m.count+2)/3;if(!rows)return;
+        int r=(int)c->view.fx_grid_row;
+        int graph=fx_has_level_graph(stage->native_id);
+        int last=rows-1+graph;
+        if(c->shift){
+            int page=(r==rows?(rows+3)/4:r/4)+delta;
+            r=page<0?0:page*4>=rows?(graph?rows:(rows-1)/4*4):page*4;
+        }else r+=delta;
+        if(wrap)r=(r%(last+1)+last+1)%(last+1);
+        else r=r<0?0:r>last?last:r;
+        c->view.fx_grid_row=(unsigned)r;
+        c->parameter_page=c->view.cursor=m.page[r==rows?0:r*3];pickup(c);return;
+    }
     int count=fx_page_count(stage);
     int next=(int)c->parameter_page+delta;
     if(wrap)next=(next%count+count)%count;
@@ -494,7 +744,7 @@ static int put_fx(struct mixer_control*c,const struct fx_stage*stage)
 static void each(struct mixer_control*c,void(*apply)(struct mixer_mix*,float),float value)
 {
 #ifdef MPC_MULTI_INPUT_STAGE2
-    if(c->view.source_page){apply(&selected(c)->mix,value);changed(c);return;}
+    if(c->view.source_page||c->synth_fx_active){apply(&selected(c)->mix,value);changed(c);return;}
 #endif
     if(c->view.master==2)return;
     if(c->view.master){apply(&c->desired.master.mix,value);changed(c);return;}
@@ -608,8 +858,6 @@ static void route_open_key(struct mixer_control*c)
     c->view.page=MIXER_KNOB_FX;c->temporary=2;open_fx(c);
     c->view.fx_parameters=1;
 }
-/* Shift+Knob FX (Am MOD): select the Track that carries this sound (Master when
- * it has none) and open its FX page. */
 /* Input Config (Am MOD): open the Mixer straight on the Input track, tab 1 FX or 2 ROUTE. */
 int mixer_control_show_input(struct mixer_control*c,unsigned tab)
 {
@@ -632,6 +880,16 @@ int mixer_control_focus_sound_fx(struct mixer_control*c,unsigned sound)
 }
 #ifdef MPC_MULTI_INPUT_STAGE2
 static void source_instrument(struct mixer_control*c,int keys){
+    if(!c->synth_editor_return&&pt_synth_slots&&pt_synth_slots_initialized&&pt_synth_slots_initialized()){
+        uint64_t ids[3],epoch,receipt;if(pt_synth_slots(ids,&epoch,&receipt)){
+            uint64_t id=external_synth_id(external_synth_slot());int found=0;
+            for(unsigned k=0;k<3;++k)found|=id&&ids[k]==id;
+            if(!found)id=ids[0];
+            if(id){if(workflow_synth_seq_select)(void)workflow_synth_seq_select(id);
+                if(workflow_synth_preview_target)(void)workflow_synth_preview_target(id,epoch);
+                c->synth_editor_id=id;c->synth_editor_epoch=epoch;c->synth_editor_return=1;}
+        }
+    }
     c->synth_browser_from_source=0;c->view.synth_plugin_browser=0;
     c->view.source_page=0;c->view.synth_page=1;c->view.synth_cursor=0;c->view.master=2;
     c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;
@@ -758,15 +1016,42 @@ static void request_fx_delete(struct mixer_control*c,int whole_effect){
  if(whole_effect||!c->view.fx_parameters)c->view.fx_delete=MIXER_DELETE_EFFECT;
  else if(stage->kind==FX_STAGE_EQ&&c->parameter_page<stage->eq.count)c->view.fx_delete=MIXER_DELETE_POINT;
 }
-int mixer_control_button(struct mixer_control*c,enum mixer_action action,int down,uint64_t ticket)
+#ifdef MPC_MULTI_INPUT_STAGE2
+#include "mixer_synth_shortcuts.inc"
+#endif
+int mixer_control_focus_synth_fx(struct mixer_control*c,uint64_t id){
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(!c||!c->active)return 0;
+    struct am_synth_channel rows[AM_SYNTH_CHANNELS];uint64_t epoch=0;
+    unsigned n=synth_shortcut_channels(rows,&epoch);
+    struct am_synth_channel*channel=id?synth_shortcut_find(rows,n,id):NULL;
+    if(id&&!channel){c->message="Synth instrument unavailable";return 0;}
+    return synth_fx_open(c,channel,epoch);
+#else
+    (void)c;(void)id;return 0;
+#endif
+}
+static int mixer_button_base(struct mixer_control*c,enum mixer_action action,int down,uint64_t ticket)
 {
     if(!c||(unsigned)action>MIXER_SAMPLE_RECORD)return 0;
     unsigned bit=1u<<action;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(action==MIXER_LEVELS){
+        if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
+        if(down&&c->active&&!c->naming&&(c->view.synth_shortcuts||c->synth_fx_return)){
+            if(ticket!=c->ticket||(c->owned_buttons&bit))return 1;
+            c->owned_buttons|=bit;
+            if(!c->view.plugin_buttons&&!c->view.synth_shortcut_assign&&!c->view.synth_shortcut_midi)
+                synth_audition_toggle(c);
+            return 1;
+        }
+    }
+#endif
     if(action==MIXER_CHORDS){
         /* Own both Chop edges here even before Chords' next availability poll.
          * Otherwise the first press can reach stock Sample and leave the Synth. */
         if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
-        if(!down||!c->active||!c->view.synth_page||c->naming||c->shift||!chords_ui_enable)return 0;
+        if(!down||!c->active||!(c->view.synth_page||c->view.synth_audition)||c->naming||c->shift||!chords_ui_enable)return 0;
         if(ticket!=c->ticket)return 1;
         if(!c->view.synth_keys)return 0; /* Chop cannot activate the 16 Levels keyboard. */
         int opening=!(chords_active&&chords_active());
@@ -792,6 +1077,17 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(action==MIXER_RECORD){
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL
     if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
+#ifdef MPC_MULTI_INPUT_STAGE2
+        if(down&&c->active&&c->view.synth_shortcuts&&!c->naming){
+            if(step_native_transport_state()&4u)return 0;
+            const struct mixer_synth_shortcut*s=c->desired.synth_shortcut+c->view.synth_shortcut_row;
+            if(!s->kind||!workflow_synth_seq_select||!am_synth_record_mode_set||!am_synth_record_mode_set(0)||
+               !workflow_synth_seq_select(s->instrument)||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0){
+                c->message="Synth MIDI target unavailable / finish the current take";c->owned_buttons|=bit;return 1;
+            }
+            c->message="Selected Synth MIDI -> current Seq / Play to record";return 0;
+        }
+#endif
         if(down&&c->active&&c->view.synth_page&&!c->naming&&sample_record_ui_mixer_capturing&&sample_record_ui_mixer_capturing()){
             c->message="Finish Synth audio before MIDI recording";c->owned_buttons|=bit;return 1;
         }
@@ -812,6 +1108,12 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(action==MIXER_LOOP){
         if(!down&&c->plugin_loop_owned){external_buttons_end(c);c->plugin_loop_owned=0;return 1;}
         uint64_t ref=external_editor_ref(c);
+        struct fx_stage*st=builtin_editor(c);
+        if(down&&!c->plugin_loop_owned&&st&&builtin_keys(st,NULL,0,NULL)){
+            if(ticket!=c->ticket)return 1;
+            c->plugin_loop_owned=1;c->message="";c->view.plugin_buttons=2;
+            c->view.plugin_button_page=0;c->view.plugin_button_ref=st->native_id;return 1;
+        }
         if(down&&(ref||c->plugin_loop_owned)){
             if(c->plugin_loop_owned)return 1;
             c->plugin_loop_owned=1;c->message="";
@@ -832,14 +1134,17 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         c->view.synth_pick=down!=0;return 1;
     }
     if(action==MIXER_SHIFT){
-        if(c->shift!=(down!=0))pickup(c);
+        if(c->shift!=(down!=0)){
+            pickup(c);
+            if(c->view.quick.open)for(unsigned i=0;i<3;++i)c->quick_takeover[(down?3:0)+i].valid=0;
+        }
         c->shift=down!=0;
         return 0;
     }
     if(c->view.plugin_buttons&&action!=MIXER_NATIVE_MODE){
         if(down)c->owned_buttons|=bit;else c->owned_buttons&=~bit;return 1;
     }
-    if(action==MIXER_ERASE&&!c->naming&&c->active&&(c->erase_held||(!c->shift&&!c->view.synth_keys&&!c->view.synth_pick))){
+    if(action==MIXER_ERASE&&!c->view.quick.open&&!c->naming&&c->active&&(c->erase_held||(!c->shift&&!c->view.synth_keys&&!c->view.synth_pick))){
         if(ticket!=c->ticket)return 1;
         if(down){if(!c->erase_held){c->erase_held=1;c->erase_used=0;}c->owned_buttons|=bit;}
         else{int used=c->erase_used;c->erase_held=c->erase_used=0;c->owned_buttons&=~bit;
@@ -849,7 +1154,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(!down&&(c->owned_buttons&bit)){c->owned_buttons&=~bit;return 1;}
     if(down&&(c->owned_buttons&bit))return 1;
     int bank_action=action>=MIXER_BANK&&action<=MIXER_BANK_PREVIOUS;
-    if(action==MIXER_ERASE&&!c->naming&&(c->view.page!=MIXER_KNOB_FX||!c->fx_editing)){
+    if(action==MIXER_ERASE&&!c->view.quick.open&&!c->naming&&(c->view.page!=MIXER_KNOB_FX||!c->fx_editing)){
         /* Shift+Erase in the Mixer must not reach the stock Copy-from-pads gesture. */
         if(down&&c->active&&c->shift){c->owned_buttons|=bit;return 1;}
         return 0;
@@ -863,7 +1168,19 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(ticket!=c->ticket)return 1;
     if(!down)return 1;
     c->owned_buttons|=bit;c->message="";
+    if(c->view.quick.open){
+        int handled=quick_button(c,action);
+        if(!handled)c->owned_buttons&=~bit;
+        return handled;
+    }
+    if(action==MIXER_KNOB&&c->shift&&!c->naming&&mixer_control_quick_open(c,0))return 1;
 #ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.synth_shortcuts){
+        int handled=synth_shortcut_button(c,action);
+        if(!handled)c->owned_buttons&=~bit;
+        return handled;
+    }
+    if(c->synth_fx_return&&synth_fx_button(c,action))return 1;
     if(c->view.source_page&&!c->naming&&source_button(c,action))return 1;
 #elif defined(MPC_MULTI_INPUT_STAGE1)
     if(c->view.source_page&&!c->naming){
@@ -885,6 +1202,24 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     }
 #endif
     if(!c->naming&&c->view.synth_page){
+#ifdef MPC_MULTI_INPUT_STAGE2
+        if(c->synth_editor_return&&!c->view.synth_plugin_browser&&(action==MIXER_B1||action==MIXER_KNOB)){
+            uint64_t id=c->synth_editor_id;
+            unsigned resume_keys=c->view.synth_keys&&action==MIXER_KNOB;
+            synth_release_all(c);c->view.synth_page=0;c->view.synth_keys_setup=0;
+            if(workflow_synth_preview_target)workflow_synth_preview_target(0,0);
+            c->synth_editor_id=c->synth_editor_epoch=0;c->synth_editor_return=0;
+            synth_shortcuts_open(c);
+            if(action==MIXER_KNOB){
+                struct am_synth_channel rows[AM_SYNTH_CHANNELS];uint64_t epoch=0;
+                unsigned n=synth_shortcut_channels(rows,&epoch);
+                struct am_synth_channel*channel=id?synth_shortcut_find(rows,n,id):NULL;
+                if(!id||channel){if(synth_fx_open(c,channel,epoch)&&resume_keys)synth_audition_toggle(c);}
+                else c->message="Synth instrument unavailable";
+            }
+            pickup(c);return 1;
+        }
+#endif
         if(action==MIXER_KNOB){
             /* Leave the instrument without changing its binding or audio owner.
              * Shift opens the same Synth channel chain as its Mixer source tile. */
@@ -913,10 +1248,17 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
             }
             else if(action==MIXER_SELECT){uint64_t ref=c->view.synth_plugin_index&&am_external_instrument_state?am_external_instrument_state(c->view.synth_plugin_index-1):0;
                 if(c->view.synth_plugin_index&&!ref){c->message="Plugin unavailable";return 1;}
+                if((rear_native_busy&&rear_native_busy())||(song_ui_arrange_midi_status&&song_ui_arrange_midi_status(NULL))||(step_native_transport_state&&(step_native_transport_state()&4u))){c->message="Finish recording before changing instrument";return 1;}
                 synth_release_all(c);external_synth_put(c,ref);c->parameter_page=0;c->view.synth_plugin_browser=0;c->synth_browser_from_source=0;c->view.synth_keys_setup=0;pickup(c);}
             return 1;
         }
         uint64_t external_ref=external_synth_ref(c);
+        if(c->synth_editor_id&&action==MIXER_B3&&!c->shift){
+#ifdef MPC_MULTI_INPUT_STAGE2
+            synth_editor_solo(c,1);
+#endif
+            return 1;
+        }
         if(external_ref&&!c->view.synth_keys_setup){
             if(action==MIXER_SELECT)return 1; /* DATA push selects in browsers, never changes plugin pages. */
             if((action==MIXER_BANK_NEXT||action==MIXER_BANK_PREVIOUS)&&external_step(c,external_ref,action==MIXER_BANK_NEXT?1:-1,1))return 1;
@@ -961,9 +1303,10 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         else if(action==MIXER_B3&&c->naming==2){
             char text[MIXER_NAME_BYTES]={0};
             if(c->name.length&&!phone_utf8(&c->name,text,sizeof(text))){c->message="Bad text";return 1;}
-            fx_mixer_search_set("");c->view.catalog_filter=0;
-            if(text[0]&&!fx_mixer_filtered_count(0)){c->message="No effect found";return 1;}
-            fx_mixer_search_set(text);c->view.cursor=0;c->naming=0;
+            char previous[MIXER_NAME_BYTES];snprintf(previous,sizeof previous,"%s",fx_mixer_search_get());
+            fx_mixer_search_set(text);
+            if(!fx_mixer_filtered_count(0)){fx_mixer_search_set(previous);c->message="No effect found";return 1;}
+            c->view.catalog_filter=0;c->view.cursor=0;c->naming=0;c->message="";
         }else if(action==MIXER_B3){
             char name[MIXER_NAME_BYTES]={0};
             if(!phone_utf8(&c->name,name,sizeof(name))){c->message="Name required (max 31 bytes)";return 1;}
@@ -1056,6 +1399,16 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     if(c->catalog&&action==MIXER_B3)return 1;
     if(c->view.page==MIXER_KNOB_FX&&c->view.fx_parameters&&!c->catalog){
         struct mixer_channel*ch=selected(c);
+        if(action==MIXER_B3&&!c->shift&&c->view.fx_slot<ch->fx.count&&ch->fx.stage[c->view.fx_slot].kind==FX_STAGE_NATIVE){
+            struct fx_grid_map m;fx_grid_map_build(fx_catalog_find(ch->fx.stage[c->view.fx_slot].native_id),&m);
+            if(!m.count)return 1;
+            c->view.fx_grid^=1u;
+            if(c->view.fx_grid){
+                unsigned i=0;while(i+1<m.count&&m.page[i]<c->parameter_page)i++;
+                c->view.fx_grid_row=i/3;
+            }
+            pickup(c);return 1;
+        }
         if(c->view.fx_slot<ch->fx.count&&ch->fx.stage[c->view.fx_slot].kind==FX_STAGE_EXTERNAL){
             uint64_t ref=ch->fx.stage[c->view.fx_slot].external_state;
             if(action==MIXER_B3&&!c->shift&&am_external_ui_toggle){am_external_ui_toggle(ref);pickup(c);return 1;}
@@ -1157,10 +1510,6 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         clear_fx_page(c);c->view.page=c->shift?MIXER_INSPECT:MIXER_ASSIGN;c->temporary=1;
         c->view.pad_lock=1;
     }else if(action==MIXER_KNOB){
-        if(c->shift&&c->view.page==MIXER_OVERVIEW){
-            c->view.master=2;c->view.selected=0;c->held_tracks=0;clear_fx_page(c);c->view.input_tab=1;c->view.input_edit=0;c->view.input_tuner=0;
-            c->view.page=MIXER_KNOB_FX;c->temporary=2;c->view.fx_slot=0;open_fx(c);return 1;
-        }
         if(c->view.master==2)c->view.master=1;
         if(c->view.page==MIXER_KNOB_FX){clear_fx_page(c);c->view.page=MIXER_OVERVIEW;c->temporary=0;c->view.cursor=PARAM_LEVEL;return 1;}
         if(c->fx_editing&&!one(c)){c->message="Select one Track";return 1;}
@@ -1173,6 +1522,7 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
         }
         else if(c->view.page==MIXER_KNOB_FX&&c->fx_editing){struct mixer_channel*ch=selected(c);
             if(c->catalog){struct fx_stage stage;
+                if(c->view.cursor>=fx_mixer_filtered_count(c->view.catalog_filter)){c->message="No effect found";return 1;}
                 if(fx_mixer_catalog_stage(fx_mixer_filtered_index(c->view.catalog_filter,c->view.cursor),c->rate,&stage)){
                     if(stage.kind==FX_STAGE_EQ)stage.eq.count=1;
                     put_fx(c,&stage);
@@ -1201,28 +1551,85 @@ int mixer_control_button(struct mixer_control*c,enum mixer_action action,int dow
     }
     return 1;
 }
-int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t ticket)
+static int synth_keyboard_pad(struct mixer_control*c,unsigned pad,unsigned bit)
+{if(c->view.synth_keys&&am_synth_note){unsigned n=synth_key_note(c,pad);c->synth_pad_note[pad]=(uint8_t)n;c->synth_last=(uint8_t)n;
+        if(c->synth_hold&&c->synth_hold_note==n){c->synth_notes|=bit;return 1;}
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+        unsigned audio=workflow_synth_input_midi?!workflow_synth_input_midi():(am_synth_record_mode_get&&am_synth_record_mode_get()!=0);
+        if(audio||(music_performance&&(music_performance(1,0)||music_performance(1,2)))){
+
+         int accepted=audio?(workflow_synth_audio_pad_queue&&workflow_synth_audio_pad_queue(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)):(workflow_synth_pad_queue&&workflow_synth_pad_queue(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1));
+         if(accepted){c->synth_performance_notes|=bit;if(audio)c->synth_performance_audio|=bit;return 1;}
+        }
+        if(c->synth_editor_id){
+            if(audio||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0){
+                c->message="Synth keys unavailable / check recording";return 1;
+            }
+        }
+        if(workflow_synth_pad(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)){c->synth_trial_notes|=bit;return 1;}
+        if(c->synth_editor_id){c->message="Synth note unavailable";return 1;}
+#endif
+        am_synth_note(n,100,1);c->synth_notes|=bit;}return 1;}
+
+static int mixer_pad_base(struct mixer_control*c,unsigned pad,int down,uint64_t ticket)
 {
     if(!c||pad>=16)return 0;
     unsigned bit=1u<<pad;
     if(!down&&(c->plugin_owned_pads&bit)){
+        if(c->plugin_auto_owned&bit)external_button_record(c,c->plugin_pad_ref[pad],c->plugin_pad_parameter[pad],0);
+        c->plugin_auto_owned&=~bit;
         if((c->plugin_momentary&bit)&&am_external_fx_button)am_external_fx_button(c->plugin_pad_ref[pad],c->plugin_pad_parameter[pad],AM_EXTERNAL_MOMENTARY,0);
         c->plugin_momentary&=~bit;c->plugin_owned_pads&=~bit;c->view.plugin_button_held&=~bit;return 1;
     }
     if(down&&(c->plugin_owned_pads&bit))return 1;
+    if(c->view.quick.open&&ticket==c->ticket&&!(c->owned_pads&bit)){
+        /* A drawer over Mixer keeps Mixer pads; only detached Sample/Seq/Arrange
+         * drawers leave physical pads with the underlying native owner. */
+        if(c->quick_overlay)return 0;
+        if(!c->view.synth_audition&&(!c->view.synth_page||!c->view.synth_keys)){if(down)c->owned_pads|=bit;return 1;}
+        /* An already open Synth keyboard retains its pad On/Off owner while
+         * the drawer takes only K controls and its own buttons. */
+    }
     if(down&&c->active&&c->view.plugin_buttons){
         if(ticket!=c->ticket)return 1;
         c->plugin_owned_pads|=bit;
+        if(c->view.plugin_buttons==2){
+            struct fx_stage*st=builtin_editor(c);
+            if(!st||st->native_id!=c->view.plugin_button_ref)return 1;
+            unsigned pos=c->view.plugin_button_page*16+pad;
+            struct builtin_key key={0};if(pos>=builtin_keys(st,NULL,pos,&key))return 1;
+            c->view.plugin_button_held|=bit;c->message="";
+            if(key.index==FX_CONTROL_AMP_MODEL){
+                unsigned model=(unsigned)lroundf(key.value*(fx_amp_model_count()-1));
+                if(model!=fx_amp_model_index(st)&&fx_amp_model_apply(st,model))changed(c);
+            }else if(key.index<FX_CHAIN_PARAMETERS){
+                const char*name=fx_catalog_parameter_label(fx_catalog_find(st->native_id),key.index);
+                if(!record_builtin_fx(c,st,key.index,key.value,name)&&st->parameter[key.index]!=key.value){
+                    st->parameter[key.index]=key.value;changed(c);
+                }
+            }
+            return 1;
+        }
         struct am_external_button b={0};uint64_t ref=c->view.plugin_button_ref;
         if(!am_external_ui_button_info||!am_external_ui_button_info(ref,c->view.plugin_button_page*16+pad,&b))return 1;
         if(!b.enabled){c->message="Plugin action unavailable";return 1;}
         if(b.kind!=AM_EXTERNAL_TOGGLE){
+            if(b.kind==AM_EXTERNAL_MOMENTARY){
+                int recorded=external_button_record(c,ref,b.parameter,1);
+                if(recorded){if(recorded>0){c->plugin_auto_owned|=bit;c->plugin_pad_ref[pad]=ref;c->plugin_pad_parameter[pad]=b.parameter;c->view.plugin_button_held|=bit;}return 1;}
+            }
             if(!am_external_fx_button||!am_external_fx_button(ref,b.parameter,b.kind,1)){c->message="Plugin action queue full";return 1;}
             if(b.kind==AM_EXTERNAL_MOMENTARY){c->plugin_momentary|=bit;c->plugin_pad_ref[pad]=ref;c->plugin_pad_parameter[pad]=b.parameter;}
         }else{
-            if(b.release_held&&c->plugin_momentary)external_buttons_release(c);
+            if(b.release_held&&(c->plugin_momentary||c->plugin_auto_owned))external_buttons_release(c);
             int step=(int)lroundf(b.value*(b.steps-1))+(c->shift?-1:1);step=(step%(int)b.steps+(int)b.steps)%(int)b.steps;
             struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=ref;
+            uint64_t epoch,lap;int64_t tick;
+            if(automation_clock(&epoch,&tick,&lap)){
+                external_parameter_set(c,&stage,b.parameter,(float)step/(b.steps-1),0);
+                c->view.plugin_button_held|=bit;
+                return 1;
+            }
             if(!am_external_stage_set||!am_external_stage_set(&stage,b.parameter,(float)step/(b.steps-1))){c->message="Cannot change plugin button";return 1;}
             if(am_external_fx_button_set&&!am_external_fx_button_set(ref,b.parameter,(float)step/(b.steps-1))){c->message="Plugin action queue full";return 1;}
             if(c->view.synth_page)external_synth_put(c,stage.external_state);
@@ -1247,10 +1654,35 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
     if(!down)return 1;
     c->owned_pads|=bit;
 #ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.synth_shortcuts&&(c->view.synth_shortcut_assign||c->view.synth_shortcut_midi))return 1;
+    if(c->view.synth_audition&&!c->naming)return synth_keyboard_pad(c,pad,bit);
+    if(c->view.synth_shortcuts&&!c->naming&&pad>=12&&pad<=15){
+        struct mixer_synth_shortcut*s=c->desired.synth_shortcut+c->view.synth_shortcut_row;
+        struct am_synth_channel rows[AM_SYNTH_CHANNELS];uint64_t epoch=0;
+        unsigned n=synth_shortcut_channels(rows,&epoch);struct am_synth_channel*v=synth_shortcut_find(rows,n,s->instrument);
+        if(!s->kind||(s->kind==MIXER_SYNTH_INSTRUMENT&&!v))return 1;
+        if(!synth_fx_open(c,v,epoch))return 1;
+    }
+    if(c->synth_fx_return&&!c->naming&&(pad<12||pad>15)){
+        c->synth_fx_active=c->synth_fx_return=0;clear_fx_page(c);c->view.source_page=c->view.synth_page=0;c->view.page=MIXER_OVERVIEW;
+    }
     /* A keyboard/module chooser owns physical pads. Leaving the plain
      * instrument editor restores the mixer surface before interpreting them. */
     if(c->view.synth_page&&!c->naming&&!c->view.synth_keys&&!c->view.synth_pick){
         synth_release_all(c);c->view.synth_page=0;c->view.master=0;c->view.source_page=1;c->view.source_tab=0;c->view.page=MIXER_OVERVIEW;
+    }
+    if(c->view.synth_shortcuts){
+        if(c->view.quick.open)return 1;
+        c->view.synth_shortcuts=c->view.synth_shortcut_assign=c->view.synth_shortcut_midi=c->view.synth_shortcut_fx=0;
+        if(pad==8)return 1;
+    }
+    /* Resolve physical Pad 9 before the legacy logical Synth Input map. */
+    if(pad==8&&!c->naming&&!c->view.quick.open&&!c->view.synth_page&&!c->view.fx_delete&&
+       !c->view.input_tuner&&!c->view.plugin_buttons&&
+       (c->view.page==MIXER_OVERVIEW||c->view.page==MIXER_KNOB_FX)){
+        c->temporary=0;c->view.source_tab=0;c->view.fx_slot=0;c->message="";
+        if(!c->view.selected)c->view.selected=1u<<c->view.primary;
+        synth_shortcuts_open(c);pickup(c);return 1;
     }
     if(!c->naming&&!c->view.synth_page&&!mixer_view_sound_pads(&c->view))pad=mixer_surface_pad(pad);
 #endif
@@ -1274,20 +1706,10 @@ int mixer_control_pad(struct mixer_control*c,unsigned pad,int down,uint64_t tick
 #endif
 #endif
     if(c->view.synth_page&&!c->naming&&c->view.synth_pick){if(!external_synth_ref(c)){int pg=mixer_view_synth_pad_page(pad);if(pg>=0)synth_goto_module(c,(unsigned)pg);}return 1;}
+    if(c->synth_editor_return&&c->view.synth_page&&!c->view.synth_keys)return 1;
     if(c->view.synth_page&&!c->naming&&pad==13&&!c->view.synth_keys){c->owned_pads&=~bit;return 1;} /* unused pad: stay in the synth */
     if(c->view.synth_page&&!c->naming&&pad!=12&&!c->view.synth_keys){synth_release_all(c);c->view.synth_page=0;} /* pads navigate to other entities */
-    if(c->view.synth_page&&!c->naming){if(c->view.synth_keys&&am_synth_note){unsigned n=synth_key_note(c,pad);c->synth_pad_note[pad]=(uint8_t)n;c->synth_last=(uint8_t)n;
-        if(c->synth_hold&&c->synth_hold_note==n){c->synth_notes|=bit;return 1;}
-#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
-        unsigned audio=workflow_synth_input_midi?!workflow_synth_input_midi():(am_synth_record_mode_get&&am_synth_record_mode_get()!=0);
-        if(audio||(music_performance&&(music_performance(1,0)||music_performance(1,2)))){
-
-         int accepted=audio?(workflow_synth_audio_pad_queue&&workflow_synth_audio_pad_queue(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)):(workflow_synth_pad_queue&&workflow_synth_pad_queue(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1));
-         if(accepted){c->synth_performance_notes|=bit;if(audio)c->synth_performance_audio|=bit;return 1;}
-        }
-        if(workflow_synth_pad(pad,n,c->synth_input_velocity?c->synth_input_velocity:100,1)){c->synth_trial_notes|=bit;return 1;}
-#endif
-        am_synth_note(n,100,1);c->synth_notes|=bit;}return 1;}
+    if(c->view.synth_page&&!c->naming)return synth_keyboard_pad(c,pad,bit);
     if(pad==12&&!c->naming&&!c->view.fx_delete&&(c->view.page==MIXER_OVERVIEW||c->view.page==MIXER_KNOB_FX)&&am_synth_note){c->view.synth_page=1;c->view.synth_cursor=0;c->view.master=2;c->view.selected=0;c->held_tracks=0;{unsigned l,r,sc,o,t;if(am_synth_keys_get_cfg){am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);c->view.synth_layout=l%4;c->view.synth_root=r;c->view.synth_scale=sc;c->view.synth_octave=o;c->view.synth_transpose=t;}} /* Record's K knobs may have changed them */c->view.synth_keys=am_synth_keys_get?(unsigned)am_synth_keys_get():0;c->view.synth_keys_setup=0;if(am_synth_keys_cfg)am_synth_keys_cfg(c->view.synth_layout,c->view.synth_root,c->view.synth_scale,c->view.synth_octave,c->view.synth_transpose,c->view.synth_cols);c->owned_pads&=~bit;return 1;}
     if(c->naming){c->name.shift=c->shift;phone_pad(&c->name,pad+1,1,name_time());return 1;}
     int fx_pad=pad>=8&&pad<8+MIXER_FX_SLOTS;
@@ -1489,6 +1911,15 @@ const char*mixer_input_row_apply(unsigned row,int delta,int mode,unsigned value)
         if(cur<0)cur=0;
         int maximum=4;
 #ifdef MPC_MULTI_INPUT_STAGE3
+        if(row==15){
+            int choice=mode==2?0:mode==1?(int)(value*5/128):cur+delta;
+            choice=choice<0?0:choice>4?4:choice;
+            if(choice!=3)return select_input_source(choice==4?3u:(unsigned)choice);
+            if((rear_native_busy&&rear_native_busy())||!rear_native_source_set||!rear_native_source_set(4))return "Stop recording to resample";
+            input_fx_set_mode(1);
+            if(sample_record_ui_input_source&&!sample_record_ui_input_source(0))return "Finish recording before resampling";
+            return NULL;
+        }
         if(row==5){int current=(int)source_input_menu_choice(src,fxm==2);
          int chosen=mode==2?0:mode==1?(int)(value*4/128):current+delta;
          return select_input_source((unsigned)(chosen<0?0:chosen>3?3:chosen));
@@ -1537,12 +1968,19 @@ static void input_row_change(struct mixer_control*c,unsigned row,int delta,int m
 static int input_record_control(struct mixer_control*c,unsigned cc,unsigned value,int reset,int shift){
     if(c->view.master!=2||c->view.page!=MIXER_KNOB_FX||c->catalog||c->view.fx_parameters||c->view.fx_delete||cc<0x10||cc>0x12)return 0;
     if(c->view.input_tab!=2)return 0; /* FX tab: ordinary effect knobs */
-    if(cc==0x12){input_row_change(c,5,0,reset?2:1,value);c->message="";return 1;} /* K3 Source */
+    if(cc==0x12){
+        c->message="";
+        unsigned id=mixer_view_input_row(c->view.cursor,input_kind());
+        input_row_change(c,mixer_view_input_row(0,input_kind()),0,reset?2:1,value);
+        unsigned pos=0;while(pos<input_rows()&&mixer_view_input_row(pos,input_kind())!=id)++pos;
+        if(pos==input_rows()){pos=0;c->view.input_edit=0;}
+        c->view.cursor=pos;return 1;
+    } /* K3 Source */
     /* Same layout for every source, Rear included: K1 = Input track Pan, K2 = Threshold.
      * Rear's own L/R pan and level stay in Rear Routing. */
     (void)shift;
     if(cc==0x10){set_pan(&c->desired.input.mix,reset||value==64?0:((float)value-64)/(value<64?64:63));changed(c);}
-    else{input_row_change(c,7,0,reset?2:1,value);c->message="";} /* K2 Threshold */
+    else{c->message="";input_row_change(c,7,0,reset?2:1,value);} /* K2 Threshold */
     return 1;
 }
 static int effect_parameter_index(const struct mixer_control*c,const struct fx_catalog_entry*entry,
@@ -1553,13 +1991,36 @@ static int effect_parameter_index(const struct mixer_control*c,const struct fx_c
         /* Controller views hold no project pointer: use the UI draft. */
 #ifdef MPC_MULTI_INPUT_STAGE2
         if(c->view.source_page)ch=c->desired.source+source_index(c);
+        if(c->synth_fx_active)ch=&c->synth_fx_edit;
 #endif
         if(c->view.fx_slot<ch->fx.count){unsigned indices[3];
             if(am_external_ui_controls(ch->fx.stage[c->view.fx_slot].external_state,shift,indices))return knob<3&&indices[knob]!=UINT32_MAX?(int)indices[knob]:-1;
         }
     }
+    if(c->view.fx_grid){
+        struct fx_grid_map m;fx_grid_map_build(entry,&m);
+        unsigned row=c->view.fx_grid_row;
+        if(entry&&fx_has_level_graph(entry->id)&&row==(m.count+2)/3)
+            row=shift&&(entry->id==FX_OWN_OPTO||entry->id==0x4143564au);
+        unsigned i=row*3+knob;
+        return i<m.count?(int)m.index[i]:-1;
+    }
     if(shift&&!fx_catalog_shift_layer(entry,c->parameter_page))shift=0;
     return fx_catalog_parameter_index(entry,c->parameter_page*6+(shift?3:0)+knob);
+}
+static void reset_eq_parameter(struct fx_eq_config*eq,unsigned index,double rate)
+{
+    if(index==FX_AUTO_OUTPUT){eq->output_db=0;return;}
+    unsigned point=index/FX_AUTO_BAND_FIELDS;
+    if(point>=eq->count)return;
+    struct fx_eq_band defaults=mixer_eq_point_default(point,rate),*band=eq->band+point;
+    switch(index%FX_AUTO_BAND_FIELDS){
+    case FX_AUTO_HZ:band->hz=defaults.hz;break;
+    case FX_AUTO_GAIN:band->gain_db=defaults.gain_db;break;
+    case FX_AUTO_TYPE:band->type=defaults.type;break;
+    case FX_AUTO_Q:band->q=defaults.q;break;
+    case FX_AUTO_ENABLED:band->enabled=defaults.enabled;break;
+    }
 }
 static void reset_fx_parameter(struct mixer_control*c,unsigned knob,int shift)
 {
@@ -1572,20 +2033,15 @@ static void reset_fx_parameter(struct mixer_control*c,unsigned knob,int shift)
             return;
         }
         unsigned point=c->parameter_page<stage->eq.count?c->parameter_page:0;
-        struct fx_eq_band*b=stage->eq.band+point;
-        struct fx_eq_band defaults=mixer_eq_point_default(point,c->rate);
-        if(shift){
-            if(knob==0)b->enabled=defaults.enabled;
-            else if(knob==1)b->q=defaults.q;
-            else stage->eq.output_db=0;
-        }else if(knob==0)b->hz=defaults.hz;
-        else if(knob==1)b->gain_db=defaults.gain_db;
-        else b->type=defaults.type;
+        static const unsigned normal[]={FX_AUTO_HZ,FX_AUTO_GAIN,FX_AUTO_TYPE};
+        static const unsigned shifted[]={FX_AUTO_ENABLED,FX_AUTO_Q,FX_AUTO_OUTPUT};
+        unsigned field=shift?shifted[knob]:normal[knob];
+        reset_eq_parameter(&stage->eq,field==FX_AUTO_OUTPUT?field:point*FX_AUTO_BAND_FIELDS+field,c->rate);
     }else{
         const struct fx_catalog_entry*entry=fx_catalog_find(stage->native_id);
         int index=effect_parameter_index(c,entry,knob,shift);
         if(index<0)return;
-        if(stage->kind==FX_STAGE_EXTERNAL){external_parameter_set(stage,(unsigned)index,0,1);}
+        if(stage->kind==FX_STAGE_EXTERNAL){external_parameter_set(c,stage,(unsigned)index,0,1);}
         else if(index==FX_CONTROL_AMP_MODEL)fx_amp_model_apply(stage,0);
         else stage->parameter[index]=fx_catalog_parameter_default(stage,(unsigned)index);
     }
@@ -1595,14 +2051,19 @@ int mixer_control_reset(struct mixer_control*c,unsigned cc,int shift,uint64_t ti
 {
     /* Pad Bank held + control: default value for the whole selection. */
     if(!c||!c->active)return 0;
-    if(c->view.plugin_buttons)return 1;
+    if(c->view.plugin_buttons||c->view.quick.open)return 1;
     if(ticket!=c->ticket||c->naming||c->view.fx_delete)return 1;
 #ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->view.synth_shortcuts)return synth_shortcut_reset(c,cc,shift);
     if(source_cc(c,cc,0,1))return 1;
 #elif defined(MPC_MULTI_INPUT_STAGE1)
     if(c->view.source_page){unsigned id=source_id(c->view.source_page);if(cc==0x10||cc==0x14)source_channel_set(id,SOURCE_LEVEL,600);else if(cc==0x11)source_channel_set(id,SOURCE_PAN,100);return 1;}
 #endif
     if(INPUT_PAGE(c)&&c->view.input_tuner)return 1;
+    if(c->catalog&&!c->naming&&cc==0x12){
+        c->view.catalog_filter=c->view.cursor=0;c->takeover[2].valid=0;
+        return 1;
+    }
     if(c->view.synth_page){synth_reset(c,cc,shift);return 1;}
     if(INPUT_PAGE(c)&&cc==0x14){c->desired.input.mix.level_db=0;changed(c);return 1;}
     if(input_record_control(c,cc,0,1,shift))return 1;
@@ -1629,6 +2090,33 @@ int mixer_control_reset(struct mixer_control*c,unsigned cc,int shift,uint64_t ti
         c->view.cursor=PARAM_SEND;
     }
     else if(cc==0x12&&!c->view.master){set_colour(c,MIXER_DEFAULT_TRACK_COLOUR);c->view.cursor=PARAM_COLOUR;}
+    return 1;
+}
+static int record_builtin_fx(struct mixer_control*c,const struct fx_stage*s,unsigned index,
+                             float value,const char*name){
+    uint64_t epoch,lap;int64_t tick;
+    if(c->view.source_page||c->view.master==2||!automation_clock(&epoch,&tick,&lap))return 0;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c->synth_fx_active){
+        unsigned parameter=0;
+        if(!am_synth_fx_parameter(s,c->view.fx_slot,index,&parameter)){c->message="FX parameter cannot be automated";return 1;}
+        struct am_auto_plugin_target target={.instance=c->synth_fx_base.id,.parameter=parameter,.kind=AM_AUTO_SYNTH_FX};
+        snprintf(target.label,sizeof target.label,"%.25s FX%u / %.19s",c->synth_fx_base.name,c->view.fx_slot+1,name);
+        record_parameter(c,&target,value,s->kind==FX_STAGE_EQ?fx_auto_eq_value(&s->eq,index):s->parameter[index],epoch,tick,lap);return 1;
+    }
+#endif
+    if(!fx_auto_parameter(s,index)){c->message="FX parameter cannot be automated";return 1;}
+    unsigned bus=c->view.master?9:c->view.primary+1;
+    struct am_auto_plugin_target target={
+        .instance=am_auto_fx_address(bus,c->view.fx_slot,fx_auto_effect(s)),
+        .parameter=index,.kind=AM_AUTO_BUILTIN_FX
+    };
+    const struct fx_catalog_entry *effect=s->kind==FX_STAGE_EQ?NULL:fx_catalog_find(s->native_id);
+    const char*effect_name=s->kind==FX_STAGE_EQ?"EQ":effect?effect->name:"FX";
+    if(c->view.master)snprintf(target.label,sizeof target.label,"Master FX%u %.14s / %.19s",c->view.fx_slot+1,effect_name,name);
+    else snprintf(target.label,sizeof target.label,"%c FX%u %.16s / %.21s",'A'+c->view.primary,c->view.fx_slot+1,effect_name,name);
+    const float base=s->kind==FX_STAGE_EQ?fx_auto_eq_value(&s->eq,index):s->parameter[index];
+    record_parameter(c,&target,value,base,epoch,tick,lap);
     return 1;
 }
 static int fx_cc(struct mixer_control*c,unsigned cc,unsigned value)
@@ -1678,7 +2166,7 @@ static int fx_cc(struct mixer_control*c,unsigned cc,unsigned value)
         if(c->catalog){
             int next=(int)c->view.cursor+delta;
             int last=(int)fx_mixer_filtered_count(c->view.catalog_filter)-1;
-            c->view.cursor=(unsigned)(next<0?0:next>last?last:next);
+            c->view.cursor=(unsigned)(next<0||last<0?0:next>last?last:next);
         }else if(c->view.fx_slot<ch->fx.count){
             const struct fx_stage*stage=ch->fx.stage+c->view.fx_slot;
             select_fx_page(c,stage,delta,stage->kind==FX_STAGE_EQ);
@@ -1695,7 +2183,11 @@ static int fx_cc(struct mixer_control*c,unsigned cc,unsigned value)
     if(c->catalog){
         if(cc==0x10)c->view.cursor=value*fx_mixer_filtered_count(c->view.catalog_filter)/128;
         else if(cc==0x12){ /* K3: category filter (All, Filter, Dynamics ...) */
-            unsigned f=value*fx_mixer_category_count()/128;
+            unsigned count=fx_mixer_category_count(),f=value*count/128;
+            /* One MIDI step of hysteresis either side of a category boundary. */
+            unsigned old=c->view.catalog_filter;
+            if((f>old&&value&&(value-1)*count/128==old)||
+               (f<old&&value<127&&(value+1)*count/128==old))return 1;
             if(f!=c->view.catalog_filter){c->view.catalog_filter=f;c->view.cursor=0;fx_mixer_search_set("");}
         }
         return 1;
@@ -1715,19 +2207,42 @@ static int fx_cc(struct mixer_control*c,unsigned cc,unsigned value)
         }
         if(index>=0){
             float v=value/127.f;
-            if(s->kind==FX_STAGE_EXTERNAL){if(external_parameter_set(s,(unsigned)index,v,0))changed(c);return 1;}
-            if(s->kind==FX_STAGE_SIDECHAIN&&index==0){unsigned excluded=c->view.master?0:1u<<c->view.primary;
+            if(s->kind==FX_STAGE_EXTERNAL){if(external_parameter_set(c,s,(unsigned)index,v,0))changed(c);return 1;}
+            if(s->kind==FX_STAGE_SIDECHAIN&&index==0){unsigned excluded=sidechain_excluded(c);
                 v=mixer_routing_source(excluded,value*mixer_routing_choice_count(excluded)/128)/8.f;
-                s->parameter[index]=v;changed(c);return 1;}
+                if(!record_builtin_fx(c,s,(unsigned)index,v,"Detector")){
+                    s->parameter[index]=v;changed(c);
+                }
+                return 1;}
             unsigned n=fx_catalog_choice_count(fx_catalog_find(s->native_id),(unsigned)index);
             if(n>1)v=roundf(v*(float)(n-1))/(float)(n-1); /* named choices: whole steps only */
-            s->parameter[index]=v;changed(c);}
+            const struct fx_catalog_entry*entry=fx_catalog_find(s->native_id);
+            const char*name=entry?fx_catalog_parameter_label(entry,(unsigned)index):NULL;
+            if(!record_builtin_fx(c,s,(unsigned)index,v,name&&*name?name:"Parameter")){
+                s->parameter[index]=v;changed(c);
+            }
+        }
     }else{
         if(!s->eq.count){
-            if(c->shift&&cc==0x12){s->eq.output_db=-24+value*36./127;changed(c);}
+            if(c->shift&&cc==0x12&&!record_builtin_fx(c,s,FX_AUTO_OUTPUT,value/127.f,"Output")){
+                s->eq.output_db=-24+value*36./127;changed(c);
+            }
             return 1;
         }
-        struct fx_eq_band*b=s->eq.band+(c->parameter_page<s->eq.count?c->parameter_page:0);
+        const unsigned band=c->parameter_page<s->eq.count?c->parameter_page:0;
+        const unsigned knob=cc-0x10;
+        const unsigned normal[]={FX_AUTO_HZ,FX_AUTO_GAIN,FX_AUTO_TYPE};
+        const unsigned shift[]={FX_AUTO_ENABLED,FX_AUTO_Q,FX_AUTO_OUTPUT};
+        const unsigned field=c->shift?shift[knob]:normal[knob];
+        const unsigned index=field==FX_AUTO_OUTPUT?field:band*FX_AUTO_BAND_FIELDS+field;
+        const char*names[]={"Freq","Gain","Type","Q","Enable"};
+        char name[24];
+        if(field==FX_AUTO_OUTPUT)snprintf(name,sizeof name,"Output");
+        else snprintf(name,sizeof name,"Band %u %s",band+1,names[field]);
+        const float input=field==FX_AUTO_TYPE?(float)(value*6/128)/5:
+            field==FX_AUTO_ENABLED?(float)(value>=64):value/127.f;
+        if(record_builtin_fx(c,s,index,input,name))return 1;
+        struct fx_eq_band*b=s->eq.band+band;
         if(c->shift&&cc==0x10)b->enabled=value>=64;
         else if(c->shift&&cc==0x11)b->q=.2*pow(80,value/127.);
         else if(c->shift&&cc==0x12)s->eq.output_db=-24+value*36./127;
@@ -1746,7 +2261,7 @@ static int raw_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t tic
     if(ticket!=c->ticket||value>127)return 1;
     if(c->view.plugin_buttons){
         if(cc==0x64){int delta=value>64?(int)value-128:value==64?0:(int)value;
-            unsigned total=am_external_ui_button_count?am_external_ui_button_count(c->view.plugin_button_ref):0,pages=(total+15)/16;if(!pages)pages=1;
+            unsigned total=c->view.plugin_buttons==2?builtin_keys(builtin_editor(c),NULL,0,NULL):am_external_ui_button_count?am_external_ui_button_count(c->view.plugin_button_ref):0,pages=(total+15)/16;if(!pages)pages=1;
             int page=(int)c->view.plugin_button_page+delta;unsigned next=page<0?0:(unsigned)page>=pages?pages-1:(unsigned)page;
             if(next!=c->view.plugin_button_page){external_buttons_release(c);c->view.plugin_button_page=next;}}
         return 1;
@@ -1782,6 +2297,9 @@ static int raw_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t tic
     /* PAD FX (Select pads): the enlarged Track on the left keeps Fader, K1,
      * K3 and the encoder exactly as on the Mixer page; banks via Bank/+/-. */
     if(cc==0x14&&!c->view.fx_delete){
+#ifdef MPC_MULTI_INPUT_STAGE2
+        if(c->synth_fx_active&&record_synth_mix(c,c->synth_fx_base.id,c->synth_fx_base.name,AM_AUTO_LEVEL,mixer_fader_db(value),selected(c)->mix.level_db))return 1;
+#endif
         if(c->view.master==2){
             if(INPUT_PAGE(c)){c->desired.input.mix.level_db=mixer_fader_db(value);changed(c);}
             return 1;
@@ -1849,10 +2367,14 @@ static float takeover_target(struct mixer_control*c,unsigned cc){
  } /* synth K knobs follow the MIDI config takeover too */
  if(c->naming||c->view.fx_delete||c->view.page==MIXER_INSPECT||c->view.input_tuner)return -1;
  struct mixer_channel*ch=selected(c);unsigned k=cc-0x10;
- if(cc==0x14){float db=ch->mix.level_db;return am_fader_curve_position(fader_curve(),db);}
+ if(cc==0x14){float db=ch->mix.level_db;
+#ifdef MPC_MULTI_INPUT_STAGE2
+  if(c->synth_fx_active)db=synth_mix_current(c->synth_fx_base.id,AM_AUTO_LEVEL,db);
+#endif
+  return am_fader_curve_position(fader_curve(),db);}
  if(c->view.page==MIXER_KNOB_FX&&c->fx_editing){
   if(INPUT_PAGE(c))return -1;
-  if(c->catalog){if(k==0)return (c->view.cursor+.5f)*128/fx_mixer_filtered_count(c->view.catalog_filter);
+  if(c->catalog){if(k==0){unsigned n=fx_mixer_filtered_count(c->view.catalog_filter);return n?(c->view.cursor+.5f)*128/n:-1.f;}
    if(k==2)return (c->view.catalog_filter+.5f)*128/fx_mixer_category_count();
    return -1;}
   if(!c->view.fx_parameters)return -1;
@@ -1864,7 +2386,7 @@ static float takeover_target(struct mixer_control*c,unsigned cc){
   if(c->view.fx_slot>=ch->fx.count)return -1;
   struct fx_stage*s=ch->fx.stage+c->view.fx_slot;
   if(s->kind!=FX_STAGE_EQ){int index=effect_parameter_index(c,fx_catalog_find(s->native_id),k,c->shift);
-   if(s->kind==FX_STAGE_SIDECHAIN&&index==0){unsigned excluded=c->view.master?0:1u<<c->view.primary;
+   if(s->kind==FX_STAGE_SIDECHAIN&&index==0){unsigned excluded=sidechain_excluded(c);
     return (mixer_routing_index(excluded,(unsigned)fx_sidechain_value(0,s->parameter[0]))+.5f)*128/mixer_routing_choice_count(excluded);}
    return index<0?-1:fx_catalog_parameter_value(s,(unsigned)index)*127;}
   if(c->shift&&k==2)return (s->eq.output_db+24)/36*127;
@@ -1880,7 +2402,7 @@ static float takeover_target(struct mixer_control*c,unsigned cc){
  if(k==2)return (mixer_colour_index(ch->colour)+.5f)*128/mixer_colour_count();
  return -1;
 }
-int mixer_control_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t ticket){
+static int mixer_cc_with_takeover(struct mixer_control*c,unsigned cc,unsigned value,uint64_t ticket){
  if(c&&c->active&&ticket==c->ticket&&c->view.synth_page&&value<=127&&(cc==0x14||cc==0x64)){synth_control(c,cc,value);return 1;}
  if(!c||!c->active||ticket!=c->ticket||value>127||!(cc==0x14||(cc>=0x10&&cc<=0x12)))return raw_cc(c,cc,value,ticket);
  unsigned slot=cc==0x14?3:cc-0x10;
@@ -1895,19 +2417,22 @@ int mixer_control_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t 
 #elif defined(MPC_MULTI_INPUT_STAGE1)
  if(source_context)source_context=1+source_id(source_context);
 #endif
- const unsigned context[]={c->view.master,c->view.primary,c->view.selected,c->view.page,c->shift,c->view.fx_slot,c->parameter_page,c->catalog,c->view.fx_parameters,c->view.catalog_filter,c->view.synth_page?c->view.synth_cursor+1:0,c->view.synth_keys,c->view.synth_keys_setup,source_context,fader_curve(),am_external_ui_generation?(unsigned)am_external_ui_generation():0};
+ const unsigned context[]={c->view.master,c->view.primary,c->view.selected,c->view.page,c->shift,c->view.fx_slot,c->parameter_page,c->view.fx_grid,c->view.fx_grid_row,c->catalog,c->view.fx_parameters,(c->catalog&&cc==0x12)?0:c->view.catalog_filter,c->view.synth_page?c->view.synth_cursor+1:0,c->view.synth_keys,c->view.synth_keys_setup,source_context,fader_curve(),am_external_ui_generation?(unsigned)am_external_ui_generation():0};
  for(unsigned i=0;i<sizeof(context)/sizeof(context[0]);++i)key=key*257+context[i]+1;
  // Keep independent histories per physical control and parameter binding.
  unsigned fresh=!c->takeover[slot].valid||c->takeover[slot].key!=key||c->takeover[slot].mode!=mode||fabsf(c->takeover[slot].expected-target)>.01f;
  if(fresh){c->takeover[slot].valid=1;c->takeover[slot].key=key;c->takeover[slot].mode=mode;
   c->takeover[slot].physical=value;c->takeover[slot].position=target;c->takeover[slot].expected=target;c->takeover[slot].picked=0;
-  if(mode==1||fabsf(target-value)>.5f)return 1;
+  /* A selector is picked up throughout the selected bin, including All at zero. */
+  int in_bin=c->catalog&&cc==0x12&&value*fx_mixer_category_count()/128==c->view.catalog_filter;
+  if(mode==1||(!in_bin&&fabsf(target-value)>.5f))return 1;
   c->takeover[slot].picked=1;
  }
  unsigned previous=c->takeover[slot].physical;c->takeover[slot].physical=value;
  unsigned mapped=value;
  if(mode==0&&!c->takeover[slot].picked){
-  if((previous<target&&value<target)||(previous>target&&value>target))return 1;
+  int in_bin=c->catalog&&cc==0x12&&value*fx_mixer_category_count()/128==c->view.catalog_filter;
+  if(!in_bin&&((previous<target&&value<target)||(previous>target&&value>target)))return 1;
   c->takeover[slot].picked=1;
  }
  if(mode==1){
@@ -1921,18 +2446,74 @@ int mixer_control_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t 
  int handled=raw_cc(c,cc,mapped,ticket);
  c->takeover[slot].expected=takeover_target(c,cc);return handled;
 }
+int mixer_control_cc(struct mixer_control*c,unsigned cc,unsigned value,uint64_t ticket)
+{
+    if(c&&c->active&&c->view.quick.open&&ticket==c->ticket&&value<=127&&
+       ((cc>=0x10&&cc<=0x12)||cc==0x14||cc==0x64))return quick_cc(c,cc,value);
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c&&c->active&&c->view.synth_shortcuts&&ticket==c->ticket&&value<=127&&
+       ((cc>=0x10&&cc<=0x12)||cc==0x14||cc==0x64))return synth_shortcut_cc(c,cc,value);
+#endif
+    const unsigned field=cc==0x10?AM_AUTO_PAN:AM_AUTO_LEVEL;
+    if(!c||!c->active||ticket!=c->ticket||value>127||(cc!=0x10&&cc!=0x14)||
+       !c->view.selected||c->view.master||c->view.source_page||c->view.synth_page||
+       c->naming||(c->view.page!=MIXER_OVERVIEW&&c->view.page!=MIXER_ASSIGN)||
+       !pt_arr_auto_armed||!pt_arr_auto_armed()||!pt_arr_auto_record||!am_arrange_playback_automation_clock)
+        return mixer_cc_with_takeover(c,cc,value,ticket);
+
+    uint64_t epoch=0,lap=0;
+    const int64_t tick=am_arrange_playback_automation_clock(&epoch,&lap);
+    if(tick<0)return mixer_cc_with_takeover(c,cc,value,ticket);
+
+    struct am_auto_mix automation[AM_AUTO_TRACKS]={0};
+    if(pt_arr_auto_mix&&!pt_arr_auto_mix(epoch,tick,automation))
+        memset(automation,0,sizeof automation);
+    float base[AM_AUTO_TRACKS],before[AM_AUTO_TRACKS],after[AM_AUTO_TRACKS];
+    for(unsigned i=0;i<AM_AUTO_TRACKS;++i){
+        struct mixer_mix *mix=&c->desired.track[i].mix;
+        float *parameter=field==AM_AUTO_PAN?&mix->pan:&mix->level_db;
+        base[i]=*parameter;
+        if(automation[i].mask&(1u<<field))*parameter=automation[i].value[field];
+        before[i]=*parameter;
+    }
+    const unsigned dirty=c->dirty;
+    int handled=mixer_cc_with_takeover(c,cc,value,ticket);
+    unsigned changed_tracks=0;
+    for(unsigned i=0;i<AM_AUTO_TRACKS;++i){
+        struct mixer_mix *mix=&c->desired.track[i].mix;
+        float *parameter=field==AM_AUTO_PAN?&mix->pan:&mix->level_db;
+        after[i]=*parameter;
+        if(after[i]!=before[i])changed_tracks|=1u<<i;
+        *parameter=base[i];
+    }
+    c->dirty=dirty;
+    if(changed_tracks){
+        const int result=pt_arr_auto_record(field,changed_tracks,after,epoch,tick,lap);
+        c->message=result>0?"Recording automation":"Automation point not recorded";
+    }
+    return handled;
+}
+
 int mixer_control_exit_requested(struct mixer_control*c)
 {
     if(!c||!c->exit_requested)return 0;
     c->exit_requested=0;return 1;
 }
+void mixer_control_project_slots_enable(struct mixer_control*c){if(c)c->project_slots=1;}
 void mixer_control_tick(struct mixer_control*c)
 {
     if(!c||c->submitted)return;
-    if(am_external_instrument_select)for(unsigned slot=0;slot<9;++slot){uint64_t id=external_synth_id(slot),ref=0;uint64_t selected_id=slot&&am_synth_track_follows_input&&am_synth_track_follows_input(id)?0:id;
-        if(!slot||id)for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==selected_id){ref=c->desired.external_instrument[i].state;break;}
-        if(ref&&selected_id==id&&am_external_stage_feedback){struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=ref;
-            if(am_external_stage_feedback(&stage)){for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==id)c->desired.external_instrument[i].state=stage.external_state;ref=stage.external_state;changed(c);}}
+#ifdef MPC_MULTI_INPUT_STAGE2
+    synth_slots_sync(c);
+    synth_fx_feedback(c);
+#endif
+    if(am_external_instrument_select)for(unsigned slot=0;slot<9;++slot){
+        uint64_t id=external_synth_id(slot),ref=0;
+        uint64_t owner=slot&&id&&am_synth_track_follows_input&&am_synth_track_follows_input(id)?0:id;
+        if(!slot||id)for(unsigned i=0;i<c->desired.external_instrument_count;++i)
+            if(c->desired.external_instrument[i].id==owner){ref=c->desired.external_instrument[i].state;break;}
+        if(ref&&owner==id&&am_external_stage_feedback){struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=ref;
+            if(am_external_stage_feedback(&stage)){for(unsigned i=0;i<c->desired.external_instrument_count;++i)if(c->desired.external_instrument[i].id==owner)c->desired.external_instrument[i].state=stage.external_state;ref=stage.external_state;changed(c);}}
         if(!am_external_instrument_select(slot,id,ref))c->message="Instrument preparation failed";
     }
     if(am_external_stage_feedback){
@@ -2010,6 +2591,19 @@ void mixer_control_fx_monitor(struct mixer_control*c,const struct mixer_fx_monit
 {
     c->fx_signal=*signal;c->fx_signal_ms=now;
 }
+int mixer_control_synth_midi_snapshot(const struct mixer_control*c,
+                                      struct mixer_synth_shortcut slots[MIXER_SYNTH_SHORTCUTS],
+                                      uint8_t channel[MIXER_SYNTH_SHORTCUTS])
+{
+    if(!c||!c->epoch||!slots||!channel)return 0;
+    memcpy(slots,c->model.synth_shortcut,sizeof c->model.synth_shortcut);
+    if(pt_synth_slots&&pt_synth_slots_initialized&&pt_synth_slots_initialized()){
+        uint64_t ids[3],epoch,receipt;if(!pt_synth_slots(ids,&epoch,&receipt))return 0;
+        for(unsigned k=0;k<3;++k)slots[k]=(struct mixer_synth_shortcut){.kind=ids[k]?MIXER_SYNTH_INSTRUMENT:MIXER_SYNTH_EMPTY,.instrument=ids[k]};
+    }
+    memcpy(channel,c->model.synth_midi_channel,sizeof c->model.synth_midi_channel);
+    return 1;
+}
 int mixer_control_source_snapshot(const struct mixer_control*c,struct mixer_project*p,int*pending){
     if(!c||!p||!pending)return 0;
     *p=c->desired;*pending=c->dirty||c->submitted;return 1;
@@ -2028,22 +2622,148 @@ int mixer_control_source_set(struct mixer_control*c,unsigned source,unsigned fie
     (void)c;(void)source;(void)field;(void)value;return 0;
 #endif
 }
+/* Reset by the recorded target, independent of the currently selected channel
+ * or parameter page. A removed/replaced effect has no live parameter to reset. */
+int mixer_control_automation_reset(struct mixer_control*c,unsigned lane,const struct am_auto_plugin_target*target)
+{
+    if(!c)return 0;
+    if(lane<AM_AUTO_MIX_LANES){
+        struct mixer_mix*m=&c->desired.track[lane/AM_AUTO_FIELDS].mix;
+        if(lane%AM_AUTO_FIELDS==AM_AUTO_LEVEL)m->level_db=0;
+        else m->pan=0;
+        changed(c);return 1;
+    }
+    if(!target||!target->instance)return 0;
+    unsigned index=target->parameter;
+    if(target->kind==AM_AUTO_MIX_SWITCH||target->kind==AM_AUTO_FX_SWITCH||target->kind==AM_AUTO_PERFORMANCE)return 1;
+    if(target->kind==AM_AUTO_SYNTH_MIX||target->kind==AM_AUTO_SYNTH_FX){
+        struct am_synth_channel rows[AM_SYNTH_CHANNELS];uint64_t epoch=0;
+        unsigned count=pt_arr_synth_channels?pt_arr_synth_channels(rows,AM_SYNTH_CHANNELS,&epoch):0;
+        for(unsigned i=0;i<count&&i<AM_SYNTH_CHANNELS;++i)if(rows[i].id==target->instance){
+            struct am_synth_channel*channel=rows+i;
+            if(target->kind==AM_AUTO_SYNTH_MIX){if(index>=AM_AUTO_FIELDS)return 1;if(index==AM_AUTO_LEVEL)channel->level=0;else channel->pan=0;}
+            else{unsigned slot=(index>>6)&7u,field=0;
+                if(channel->shared_source||slot>=channel->fx.count||!am_synth_fx_field(channel->fx.stage+slot,slot,index,&field))return 1;
+                struct fx_stage*s=channel->fx.stage+slot;
+                if(s->kind==FX_STAGE_EQ)reset_eq_parameter(&s->eq,field,c->rate);
+                else s->parameter[field]=fx_catalog_parameter_default(s,field);
+            }
+            return mixer_runtime_synth_channel_set&&pt_serial&&mixer_runtime_synth_channel_set(channel,epoch,pt_serial());
+        }
+        return 1;
+    }
+    if(target->kind==AM_AUTO_SYNTH_INSTANCE){
+        if(!am_synth_auto_parameter(index))return 1;
+        return mixer_runtime_synth_parameter_set&&pt_epoch&&pt_serial&&
+            mixer_runtime_synth_parameter_set(target->instance,index,am_synth_parameter_default(index),pt_epoch(),pt_serial());
+    }
+    if(target->kind==AM_AUTO_SYNTH){
+        if(target->instance!=1||!am_synth_auto_parameter(index))return 1;
+        if(!am_synth_param_set)return 0;
+        am_synth_param_set(index,am_synth_parameter_default(index));return 1;
+    }
+    if(target->kind==AM_AUTO_BUILTIN_FX){
+        unsigned bus=(unsigned)((target->instance>>8)&255u),slot=(unsigned)(target->instance&255u);
+        if(!bus||bus>9||!slot||slot>MIXER_FX_SLOTS)return 1;
+        struct mixer_channel*ch=bus==9?&c->desired.master:&c->desired.track[bus-1];
+        if(slot>ch->fx.count)return 1;
+        struct fx_stage*stage=&ch->fx.stage[slot-1];
+        if(am_auto_fx_address(bus,slot-1,fx_auto_effect(stage))!=target->instance||!fx_auto_parameter(stage,index))return 1;
+        if(stage->kind==FX_STAGE_EQ)reset_eq_parameter(&stage->eq,index,c->rate);
+        else stage->parameter[index]=fx_catalog_parameter_default(stage,index);
+        changed(c);return 1;
+    }
+    if(target->kind==AM_AUTO_EXTERNAL_SWITCH)return 1;
+    if(target->kind!=AM_AUTO_EXTERNAL||!am_external_automation_target)return 0;
+    struct mixer_channel*channels[14];unsigned n=0;
+    for(unsigned i=0;i<MIXER_TRACKS;++i)channels[n++]=&c->desired.track[i];
+    channels[n++]=&c->desired.master;channels[n++]=&c->desired.input;
+    for(unsigned i=0;i<MIXER_SOURCES;++i)channels[n++]=&c->desired.source[i];
+    for(unsigned i=0;i<n;++i)for(unsigned j=0;j<channels[i]->fx.count;++j){
+        struct fx_stage*stage=&channels[i]->fx.stage[j];
+        if(stage->kind!=FX_STAGE_EXTERNAL)continue;
+        struct am_auto_plugin_target candidate={0};float value=.5f,base=0;
+        if(am_external_automation_target(stage->external_state,index,&value,&base,&candidate)&&candidate.instance==target->instance){
+            if(!external_parameter_set(c,stage,index,0,1))return 0;
+            changed(c);return 1;
+        }
+    }
+    for(unsigned i=0;i<c->desired.external_instrument_count;++i){
+        struct fx_stage stage={0};stage.kind=FX_STAGE_EXTERNAL;stage.external_state=c->desired.external_instrument[i].state;
+        struct am_auto_plugin_target candidate={0};float value=.5f,base=0;
+        if(am_external_automation_target(stage.external_state,index,&value,&base,&candidate)&&candidate.instance==target->instance){
+            if(!external_parameter_set(c,&stage,index,0,1))return 0;
+            c->desired.external_instrument[i].state=stage.external_state;changed(c);return 1;
+        }
+    }
+    return 1;
+}
 void mixer_control_meter(struct mixer_control*c,const struct mixer_meter_snapshot*m,uint64_t now)
 {
     if(c&&m&&m->epoch==c->epoch){c->meter=*m;c->view.meter_ms=now;}
 }
 void mixer_control_view(struct mixer_control*c,uint64_t now,struct mixer_view_state*out)
 {
-    if(c&&out){*out=c->view;memset(&out->comp,0,sizeof(out->comp));out->synth_hold=c->synth_hold;out->synth_hold_note=c->synth_hold_note;out->synth_shift=c->shift;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    if(c&&c->synth_fx_active)synth_fx_refresh(c);
+#endif
+    if(c&&out){*out=c->view;quick_view(c,&out->quick);memset(&out->comp,0,sizeof(out->comp));out->synth_hold=c->synth_hold;out->synth_hold_note=c->synth_hold_note;out->synth_shift=c->shift;
+        if(out->plugin_buttons==2){
+            const struct fx_stage*st=builtin_editor(c);
+            if(st&&st->native_id==out->plugin_button_ref)out->builtin_count=builtin_keys(st,out,0,NULL);
+        }
         out->synth_external=external_synth_ref(c);
+        out->synth_instrument=c->synth_editor_id;
+        memset(out->synth_parameters,0,sizeof out->synth_parameters);
+        if(c->synth_editor_id&&pt_arr_synth_by_id){struct pt_track_instrument instrument;
+            if(pt_arr_synth_by_id(c->synth_editor_id,&instrument,NULL,0))memcpy(out->synth_parameters,instrument.parameters,sizeof out->synth_parameters);
+        }
         if(comp_visible(c)){out->comp.visible=1;comp_ops->state(&out->comp);out->comp.visible=1;}
         out->fx_signal=c->fx_signal_ms&&now>=c->fx_signal_ms&&now-c->fx_signal_ms<=250?&c->fx_signal:NULL;out->project=c->view.page==MIXER_KNOB_FX||(c->view.page==MIXER_INSPECT&&c->view.route_tab)||c->view.cursor==PARAM_SEND?&c->desired:&c->model;out->meter=&c->meter;out->epoch=c->epoch;out->now_ms=now;
+        /* UI clock is published by Arrange; the audio-owner clock is thread local. */
+        out->automation_armed=c->active&&pt_arr_auto_armed&&pt_arr_auto_armed();
+        memset(out->automation,0,sizeof out->automation);
+        out->automation_epoch=0;
+        out->automation_tick=-1;
+        if(c->active&&am_arrange_playback_automation_clock){
+            uint64_t generation=0,lap=0;
+            const int64_t tick=am_arrange_playback_automation_clock(&generation,&lap);
+            out->automation_epoch=generation;
+            out->automation_tick=tick;
+            if(tick>=0&&pt_arr_auto_mix&&!pt_arr_auto_mix(generation,tick,out->automation))
+                memset(out->automation,0,sizeof out->automation);
+        }
         out->revision=c->revision;out->pending=c->submitted||c->dirty;out->fx_catalog=c->catalog;out->parameter_page=c->parameter_page;
         out->message=c->message;out->pickup=!c->pickup;out->present[0]=c->present[0];out->present[1]=c->present[1];}
 #ifdef MPC_MULTI_INPUT_STAGE2
+    if(c&&out){
+        out->synth_fx_channel=NULL;out->synth_fx_shared=c->synth_fx_return&&!c->synth_fx_active;
+        if(out->synth_fx_shared)out->synth_fx_output=c->desired.source_output[0];
+        if(c->synth_fx_active){
+            c->synth_fx_display=c->synth_fx_edit;
+            c->synth_fx_display.mix.level_db=synth_mix_current(c->synth_fx_base.id,AM_AUTO_LEVEL,c->synth_fx_edit.mix.level_db);
+            c->synth_fx_display.mix.pan=synth_mix_current(c->synth_fx_base.id,AM_AUTO_PAN,c->synth_fx_edit.mix.pan);
+            out->synth_fx_channel=&c->synth_fx_display;
+            out->synth_fx_id=c->synth_fx_base.id;out->synth_fx_epoch=c->synth_fx_epoch;
+            if(out->fx_signal&&(out->fx_signal->channel!=14||out->fx_signal->synth_id!=out->synth_fx_id||
+                out->fx_signal->synth_epoch!=out->synth_fx_epoch))out->fx_signal=NULL;
+            out->synth_fx_output=c->synth_fx_base.output;out->synth_fx_peak=0;
+            if(mixer_runtime_synth_peak)mixer_runtime_synth_peak(c->synth_fx_base.id,c->synth_fx_epoch,&out->synth_fx_peak);
+        }
+    }
+    if(c&&out&&out->synth_page&&out->synth_instrument)out->synth_solo=synth_editor_solo(c,0);
+    if(c&&out)synth_shortcuts_view(c,out);
     if(c&&out&&c->view.source_page){out->project=&c->desired;if(out->fx_signal&&(out->fx_signal->channel!=10+source_index(c)||out->fx_signal->slot!=c->view.fx_slot))out->fx_signal=NULL;}
 #endif
     if(c&&out){
+        if(out->fx_signal){
+            unsigned bus=out->master==2?9:out->master?8:out->primary;
+#ifdef MPC_MULTI_INPUT_STAGE2
+            if(out->source_page)bus=10+source_index(c);
+            if(out->synth_fx_channel)bus=14;
+#endif
+            if(out->fx_signal->channel!=bus||out->fx_signal->slot!=out->fx_slot)out->fx_signal=NULL;
+        }
         unsigned target=(unsigned)c->view.page*9+(c->view.master?8:c->view.primary);
         if(now&&(!c->name_since||target!=c->name_target||now<c->name_since)){
             c->name_since=now;c->name_target=target;
@@ -2067,8 +2787,19 @@ int mixer_control_pad_velocity(struct mixer_control*c,unsigned pad,int down,unsi
 int mixer_control_synth_source(const struct mixer_control*c){return c&&c->active&&!c->view.synth_page&&c->view.source_page==1&&!c->naming;}
 int mixer_control_synth_state(const struct mixer_control*c,unsigned*keys,unsigned*pick)
 {
-    if(!c||!c->active||!c->view.synth_page)return 0;
+    if(!c||!c->active||c->naming)return 0;
+    if(!c->view.synth_page){
+#ifdef MPC_MULTI_INPUT_STAGE2
+        if(!c->view.synth_shortcuts&&!c->synth_fx_return)return 0;
+        if(keys)*keys=c->view.synth_audition;
+        if(pick)*pick=0;
+        return 1;
+#else
+        return 0;
+#endif
+    }
     if(keys)*keys=c->view.synth_keys;
     if(pick)*pick=c->view.synth_pick;
     return 1;
 }
+#include "mixer_switch_automation.inc"

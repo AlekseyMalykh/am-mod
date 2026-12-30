@@ -37,6 +37,10 @@ static uintptr_t image,release_original;
 static pthread_mutex_t render_lock,program_lock;
 static unsigned guard_priority_inheritance;
 static _Atomic uint64_t guard_wait[4]; /* calls, sum ns, max ns, waits >100us */
+static _Atomic uint64_t guard_late[2];
+void voice_guard_late_stats(uint64_t out[2]){
+ for(unsigned i=0;i<2;++i)out[i]=atomic_load_explicit(&guard_late[i],memory_order_relaxed);
+}
 static uint64_t guard_now_ns(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
 void voice_guard_audio_wait_stats(uint64_t out[5]){
  if(!out)return;
@@ -109,13 +113,9 @@ static void *audio_render(void *engine,void *a,void *b){
 #ifdef MPC_PCM_CONTINUITY
     if(start)am_pcm_continuity_begin();
 #endif
+    uint64_t before_lock=start?guard_now_ns():0;
     pthread_mutex_lock(&render_lock);
-    if(start){uint64_t end=guard_now_ns(),wait=end>=start?end-start:0;
-        atomic_fetch_add_explicit(&guard_wait[0],1,memory_order_relaxed);atomic_fetch_add_explicit(&guard_wait[1],wait,memory_order_relaxed);
-        if(wait>100000)atomic_fetch_add_explicit(&guard_wait[3],1,memory_order_relaxed);
-        uint64_t peak=atomic_load_explicit(&guard_wait[2],memory_order_relaxed);
-        for(unsigned n=0;n<2&&wait>peak;++n)if(atomic_compare_exchange_strong_explicit(&guard_wait[2],&peak,wait,memory_order_relaxed,memory_order_relaxed))break;
-    }
+    uint64_t acquired=before_lock?guard_now_ns():0;
     ++audio_owner_depth;
 
 
@@ -150,6 +150,16 @@ static void *audio_render(void *engine,void *a,void *b){
         if(end>=start)am_audio_load_add(AM_LOAD_FULL,end-start,
             cpu_start&&cpu_end>=cpu_start?cpu_end-cpu_start:UINT64_MAX,
             frames,44100,0,0);
+        /* Publish diagnostics after releasing the native voice lock. */
+        uint64_t wait=acquired>=before_lock?acquired-before_lock:0;
+        atomic_fetch_add_explicit(&guard_wait[0],1,memory_order_relaxed);atomic_fetch_add_explicit(&guard_wait[1],wait,memory_order_relaxed);
+        if(wait>100000)atomic_fetch_add_explicit(&guard_wait[3],1,memory_order_relaxed);
+        uint64_t peak=atomic_load_explicit(&guard_wait[2],memory_order_relaxed);
+        for(unsigned n=0;n<2&&wait>peak;++n)if(atomic_compare_exchange_strong_explicit(&guard_wait[2],&peak,wait,memory_order_relaxed,memory_order_relaxed))break;
+        if(frames&&frames<=8192&&end>=start&&end-start>(uint64_t)frames*1000000000ULL/44100){
+            atomic_fetch_add_explicit(&guard_late[0],1,memory_order_relaxed);
+            if(wait>100000)atomic_fetch_add_explicit(&guard_late[1],1,memory_order_relaxed);
+        }
     }
     return r;
 }

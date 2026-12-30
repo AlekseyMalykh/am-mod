@@ -69,7 +69,7 @@ const char*fx_catalog_page_name(const struct fx_catalog_entry*e,unsigned page)
 }
 int fx_catalog_parameter_index(const struct fx_catalog_entry*e,unsigned position)
 {
-    if(e&&AM_EXTERNAL_ID(e->id))return position<e->count?(int)position:-1;
+    if(e&&AM_EXTERNAL_ID(e->id))return position<fx_catalog_parameter_count(e)?(int)position:-1;
     unsigned pages;const signed char*cells;
     if(addon_layout(e,&pages,0,&cells))return position<pages*6?cells[position]:-1;
     const struct fx_layout*l=layout_for(e);
@@ -100,7 +100,7 @@ const char*fx_catalog_parameter_label(const struct fx_catalog_entry*e,unsigned i
     return label;
 }
 unsigned fx_catalog_choice_count(const struct fx_catalog_entry*e,unsigned index){
-    if(e&&e->id==FX_OWN_RADIO&&index==0)return 3;
+    if(e&&(e->id==FX_OWN_RADIO||e->id==FX_OWN_DRUM_COLOR)&&index==0)return 3;
     if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return 3;
     if(e&&index==6&&e->id==FX_OWN_DEESSER)return 2;
     if(e&&index==5&&e->id==FX_OWN_GTR_LIFT)return 2;
@@ -109,6 +109,7 @@ unsigned fx_catalog_choice_count(const struct fx_catalog_entry*e,unsigned index)
 }
 const char *fx_catalog_choice_name(const struct fx_catalog_entry*e,unsigned index,float v)
 {
+    if(e&&e->id==FX_OWN_DRUM_COLOR&&index==0)return v<.25f?"8-bit":v<.75f?"12-bit":"16-bit";
     if(e&&e->id==FX_OWN_RADIO&&index==0)return fx_radio_name(fx_radio_mode(v));
     if(e&&index==6&&e->id==FX_OWN_SPACE_VERB)return v<.25f?"Hall":v<.75f?"Plate":"Shimmer";
     if(e&&index==6&&e->id==FX_OWN_DEESSER)return v<.5f?"Split":"Wideband";
@@ -170,6 +171,7 @@ static const struct fx_catalog_entry own_entries[FX_OWN_COUNT]={
  {FX_OWN_GTR_ECHO,"Echo","Guitar",6,{"Time","Feedback","Mix","Tone","Width","Output"},{.65f,.45f,.35f,.65f,0,.75f}},
  {FX_OWN_GTR_COIL,"Coil","Guitar",6,{"Decay","Tone","Mix","Spring","Width","Output"},{.5f,.65f,.3f,.6f,.8f,.75f}},
  {FX_OWN_RADIO,"Radio","Emulator",6,{"Mode","Tone","Drive","Noise","Mix","Output"},{0,.5f,.2f,0,1,.75f}},
+ {FX_OWN_DRUM_COLOR,"Drum Color","Emulator",6,{"Mode","Drive","Mix","Clock","Tone","Output"},{.5f,.28f,1.f,.5f,.72f,.75f}},
 };
 /* Mixer list: firmware effects, Sidechain, Am MOD's own, then loaded add-ons (none without add-on folders). */
 static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;}

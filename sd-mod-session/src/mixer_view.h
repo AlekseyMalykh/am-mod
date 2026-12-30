@@ -1,6 +1,7 @@
 #ifndef AM_MIXER_VIEW_H
 #define AM_MIXER_VIEW_H
 #include "mixer_model.h"
+#include "arrange_automation.h"
 #include "mixer_buses.h"
 #include "resample_view.h"
 #ifdef __cplusplus
@@ -21,13 +22,26 @@ enum mixer_fx_delete {MIXER_DELETE_NONE,MIXER_DELETE_EFFECT,MIXER_DELETE_POINT};
 #define MIXER_COMP_SLOT 7u /* fx_slot value of the pinned row on Master */
 struct mixer_sample_comp {
     unsigned visible,available,type,bypass,warm; /* type 0 Duck, 1 OptoCat */
+    float input_peak,output_peak;
     float threshold,ratio,gain,attack,release,knee,reduction,level; /* level: input RMS dB for the cat */
 };
+struct mixer_quick_view {
+    /* step: 0 drawer, 1 source, 2 effect, 3 parameter, 4 six-control list. */
+    unsigned open,step,slot,pick,count;
+    unsigned list_first,list_count;
+    char list_title[80],list[6][154];
+    char label[MIXER_QUICK_SLOTS][56],value[MIXER_QUICK_SLOTS][14],choice[154];
+};
 struct mixer_view_state {
+    struct mixer_quick_view quick;
     enum mixer_page page;
     unsigned selected,primary,master,cursor,scroll,bank,fx_slot;
     uint64_t part_id,epoch,now_ms,meter_ms,revision;
     const struct mixer_project*project;
+    struct am_auto_mix automation[AM_AUTO_TRACKS]; /* Playback values for painting. */
+    unsigned automation_armed;
+    uint64_t automation_epoch;
+    int64_t automation_tick;
     const struct mixer_meter_snapshot*meter;
     unsigned pending;
     unsigned source_page; /* stage-1 trial: 1 Synth, 2 Rear L/Stereo, 3 Rear R */
@@ -35,7 +49,7 @@ struct mixer_view_state {
     unsigned route_tab,route_focus;
     unsigned sound,fx_catalog,parameter_page,pickup,pad_lock;
     unsigned catalog_filter; /* Add Effect category: 0 = All */
-    unsigned shifted,colour_edit,fx_editing,fx_parameters,fx_delete;
+    unsigned shifted,colour_edit,fx_editing,fx_parameters,fx_delete,fx_grid,fx_grid_row;
     unsigned sequence_muted; /* UI-owner snapshot: local pad mutes in the current sequence. */
     uint64_t present[2];
     const char*message;
@@ -51,12 +65,35 @@ struct mixer_view_state {
     unsigned input_tuner; /* Input: the full-screen tuner window is open */
     unsigned synth_pick,synth_prev,synth_transpose,synth_colour,synth_role; unsigned char synth_cols[6]; /* project colour slots: tonic, scale, other, original, V, IV */ /* transpose 0..24 = -12..+12; colour index; prev: synth knob page underneath the Keys module */
      /* Loop held: pads 1-3 jump between synth pages */
-    unsigned synth_hold,synth_hold_note,synth_page,synth_shift,synth_cursor,synth_keys,synth_layout,synth_root,synth_scale,synth_octave; /* synth_keys: 16 Levels keyboard on pads */ /* trial synth window (Mixer pad 13) */
+    unsigned synth_solo,synth_hold,synth_hold_note,synth_page,synth_shift,synth_cursor,synth_keys,synth_layout,synth_root,synth_scale,synth_octave; /* synth_keys: 16 Levels keyboard on pads */ /* trial synth window (Mixer pad 13) */
+    unsigned synth_audition; /* Keyboard over the synth list or its FX, independent of editor focus. */
     unsigned synth_keys_setup; /* K-only layout overlay; independent of keyboard and open module. */
     unsigned synth_plugin_browser,synth_plugin_index;
+#ifdef MPC_MULTI_INPUT_STAGE2
+    unsigned synth_shortcuts,synth_shortcut_row,synth_shortcut_assign,synth_shortcut_fx;
+    const struct mixer_channel*synth_fx_channel; /* UI-owned, never serialized. */
+    uint64_t synth_fx_id,synth_fx_epoch;
+    unsigned synth_fx_shared,synth_fx_output;
+    float synth_fx_peak;
+    unsigned synth_shortcut_midi,synth_shortcut_channel;
+    unsigned synth_shortcut_fx_count,synth_shortcut_fx_bypass;
+    char synth_shortcut_fx_names[FX_CHAIN_MAX][32];
+    char synth_shortcut_choice[32];
+    unsigned synth_shortcut_copy,synth_slots_fixed;
+    struct {
+        char name[32];
+        float level,pan,peak;
+        unsigned output,kind,available,midi_channel,shared_meter,mute,solo,inserts,bypass;
+    } synth_strip[MIXER_SYNTH_SHORTCUTS];
+#endif
     unsigned plugin_buttons,plugin_button_page,plugin_button_held;
     uint64_t plugin_button_ref;
+    unsigned builtin_count,builtin_active;
+    const char*builtin_label[16];
+    const char*builtin_group[16];
     uint64_t synth_external;
+    uint64_t synth_instrument; /* Stable identity of the open project instrument. */
+    unsigned char synth_parameters[36];
     double rate;
 };
 /* Loop + pad: synth modules sit on pads 13-16 (bottom row) and 9 (0-based 12..15, 8); -1 for other pads.
@@ -69,6 +106,7 @@ static inline unsigned mixer_view_synth_first_page(unsigned module){static const
 /* the other page of the same module (Keys has one) */
 static inline unsigned mixer_view_synth_sibling(unsigned page){static const unsigned char n[MIXER_SYNTH_PAGES]={1,0,3,2,4,6,5,8,7};return n[page%MIXER_SYNTH_PAGES];}
 /* synth param id (0-9), key setting (10-16) or Filter/LFO/Voices id (17-27 = engine param id-6) on a K knob, -1 none */
+const char *mixer_view_synth_name(int id);
 float mixer_view_synth_frac(const struct mixer_view_state*s,int id); /* 0..1 position of a synth slot, for K takeover */
 /* Hiding layout knobs keeps the graphic/module and the pad keyboard intact. */
 static inline unsigned mixer_view_synth_knob_page(const struct mixer_view_state*s){
@@ -95,14 +133,16 @@ static inline int mixer_view_synth_slot(unsigned page,unsigned knob,unsigned shi
 /* Input ROUTE ids as route_row. MIDI configuration is outside the Mixer. */
 static inline unsigned mixer_view_input_rows(int rear){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    (void)rear;return 7;
+    return rear==1||rear==2?6u:5u;
 #else
     return rear==1?14u:rear?8u:7u;
 #endif
 }
 static inline unsigned mixer_view_input_row(unsigned pos,int rear){
 #ifdef MPC_MULTI_INPUT_STAGE3
-    (void)rear;static const unsigned char rows[7]={5,1,6,7,4,0,15};return rows[pos%7];
+    static const unsigned char rows[6]={15,6,1,7,4,0};
+    unsigned n=mixer_view_input_rows(rear);pos%=n;
+    return rows[pos+(n==5&&pos!=0)];
 #else
     static const unsigned char n[7]={5,1,7,2,3,4,0},u[8]={5,1,6,7,2,3,4,0},
         r[14]={5,1,6,7,9,10,11,12,13,14,2,3,4,0};
@@ -129,6 +169,7 @@ static inline void mixer_view_synth_defaults(struct mixer_view_state*s)
 static inline const struct mixer_channel*mixer_view_selected(const struct mixer_view_state*s)
 {
 #ifdef MPC_MULTI_INPUT_STAGE2
+ if(s->synth_fx_channel)return s->synth_fx_channel;
  if(s->source_page){unsigned id=s->source_page==1?0:s->project->source_split?(s->source_page==3?3:2):1;return s->project->source+id;}
 #endif
  return s->master==2?&s->project->input:s->master?&s->project->master:s->project->track+s->primary;
@@ -142,9 +183,12 @@ void mixer_view_overview(const struct mixer_view_state*,const struct resample_pa
 void mixer_view_channel_strip(const struct mixer_view_state*,unsigned track,int x,int width,const struct resample_painter*);
 void mixer_view_context(const struct mixer_view_state*,const struct resample_painter*);
 void mixer_view_paint(const struct mixer_view_state*,const struct resample_painter*);
+/* Drawer only; preserves the current native Seq/Arrange background. */
+void mixer_view_quick_overlay(const struct mixer_view_state*,const struct resample_painter*);
 /* Full-screen tuner (320x240): note row, straight +-50 cent scale, moving needle, Hz. Shared by the Mixer Input page and Sample Record. */
 void mixer_view_tuner(const struct resample_painter*);
 /* Same window for another source: tag (bottom right), have/hz (0 = none), idle text, hint (bottom left). */
+void mixer_view_sample_key(const struct resample_painter*,const char*,int,unsigned);
 void mixer_view_tuner_ex(const struct resample_painter*,const char*tag,int have,float hz,const char*idle,const char*hint);
 /* Dynamic-only draw: touches meter/Peak bounds, no faders/context/footer.
  * mask bit0..7 Track, bit8 Master; caller combines changed bounds on UI tick. */

@@ -1,10 +1,10 @@
 """Recovery origin archive, native identity setter and first-Save routing checks."""
 from pathlib import Path
-import subprocess,json,hashlib
+import subprocess,json,hashlib,os
 R=Path(__file__).resolve().parent;O=R/'build/project-recovery';O.mkdir(exist_ok=True)
 sources=['src/project_recovery.c','src/project_recovery.h','src/music_archive.c','src/music_settings.c','src/music_settings.h','src/startup_project.cc','src/compressor_native.c','src/compressor_dsp.c','src/compressor.h','src/project_exit.cc','src/phone_native.c','src/workflow_ui.c','src/music_ui.c','check_project_recovery.c','verify_project_recovery.py']
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
-before={n:sha(R/n) for n in sources};stock=R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample'
+before={n:sha(R/n) for n in sources};stock=Path(os.environ.get('MPC_STOCK_APP',R.parent/'extracted_v1.3.0/partitions/part3/usr/bin/MPC Sample'))
 assert sha(stock)=='b6584cba76e416e432ad202509099d34373dc2c3d6a8fb625f5678bf0193b508'
 for name,flags in [('normal',[]),('ubsan',['-fsanitize=undefined','-static-libubsan','-fno-sanitize-recover=all'])]:
  target=O/name

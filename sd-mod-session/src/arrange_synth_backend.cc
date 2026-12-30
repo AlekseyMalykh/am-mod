@@ -9,8 +9,8 @@ bool ArrangeSynthBackend::valid(unsigned n)const noexcept {
 bool ArrangeSynthBackend::configure(std::uint64_t epoch,const ArrangeSynthBinding*b,unsigned count,Validate validate,void*context,am_midi_choice_get get) noexcept {
  if(!epoch||!b||count>8||!validate||live_||pending_)return false;
  for(unsigned i=0;i<count;++i){
-  if(!b[i].id||!b[i].revision||!b[i].slot||b[i].slot>=AM_SYNTH_INSTANCES||b[i].transpose< -127||b[i].transpose>127)return false;
-  for(unsigned j=0;j<i;++j)if(b[i].id==b[j].id||b[i].slot==b[j].slot)return false;
+  if(!b[i].id||!b[i].revision||b[i].slot>=AM_SYNTH_INSTANCES||b[i].transpose< -127||b[i].transpose>127)return false;
+  for(unsigned j=0;j<i;++j)if(b[i].id==b[j].id||(b[i].slot&&b[i].slot==b[j].slot))return false;
  }
  std::copy(b,b+count,bindings_.begin());epoch_=epoch;count_=count;validate_=validate;context_=context;get_=get;
  frames_=used_=rendered_=0;fault_=building_=false;return true;
@@ -62,7 +62,7 @@ bool ArrangeSynthBackend::on(void*p,const InstrumentTarget&t,const IndependentEv
  unsigned binding=0;while(binding<s.count_&&s.bindings_[binding].id!=t.synth_track)++binding;
  if(binding==s.count_&&s.resolve_&&s.count_<s.bindings_.size()){
   ArrangeSynthBinding next;if(!s.resolve_(s.resolve_context_,s.epoch_,t.synth_track,next)||next.id!=t.synth_track)return false;
-  for(unsigned i=0;i<s.count_;++i)if(s.bindings_[i].slot==next.slot)return false;
+  for(unsigned i=0;i<s.count_;++i)if(next.slot&&s.bindings_[i].slot==next.slot)return false;
   s.bindings_[s.count_++]=next;
  }
  if(binding==s.count_||!s.valid(binding))return false;
@@ -104,18 +104,18 @@ SamplerMultiBackend ArrangeSynthBackend::backend()const noexcept {
  SamplerMultiBackend b;b.on=on;b.off=off;b.kill=kill;b.reconcile=reconcile;b.drained=drained;return b;
 }
 bool ArrangeSynthBackend::render(unsigned slot,float*l,float*r,unsigned frames) noexcept {
- if(!l||!r||frames!=frames_||!frames||!slot||slot>=AM_SYNTH_INSTANCES||(rendered_&(1u<<slot)))return false;
+ if(!l||!r||frames!=frames_||!frames||slot>=AM_SYNTH_INSTANCES||(rendered_&(1u<<slot)))return false;
  unsigned binding=0;while(binding<count_&&bindings_[binding].slot!=slot)++binding;if(binding==count_)return false;
  building_=false;rendered_|=1u<<slot;unsigned at=0;
  // Stop may promote an already queued Off to offset zero.
  for(unsigned i=1;i<used_;++i){Command c=commands_[i];unsigned j=i;while(j&&commands_[j-1].offset>c.offset){commands_[j]=commands_[j-1];--j;}commands_[j]=c;}
  for(unsigned i=0;i<used_;++i){auto&c=commands_[i];if(!c.pending)continue;auto&v=voices_[c.voice];
   if(v.generation!=c.generation||v.state==Free){c.pending=0;--pending_;continue;}
-  if(v.binding!=binding)continue;
+  if(bindings_[v.binding].slot!=slot)continue;
   if(c.offset>at){am_synth_instance_render(slot,l+at,r+at,c.offset-at);at=c.offset;}
   c.pending=0;--pending_;
   if(c.on){
-   if(!valid(binding)){fault_=true;forget(c.voice);continue;}
+   if(!valid(v.binding)){fault_=true;forget(c.voice);continue;}
    am_synth_handle h{};
    auto old=am_synth_arrange_clip_scope(v.clip);
    int accepted=am_synth_instance_owned_on(slot,c.pitch,c.velocity,&h);
@@ -126,9 +126,10 @@ bool ArrangeSynthBackend::render(unsigned slot,float*l,float*r,unsigned frames) 
   else{fault_=true;v.off_queued=0;}
  }
  if(at<frames)am_synth_instance_render(slot,l+at,r+at,frames-at);
- if(!valid(binding)){
-  fault_=true;std::memset(l,0,frames*sizeof(float));std::memset(r,0,frames*sizeof(float));
-  for(unsigned i=0;i<voice_capacity;++i)if(voices_[i].state==Sounding&&voices_[i].binding==binding&&am_synth_instance_owned_off(slot,voices_[i].handle))forget(i);
+ for(unsigned b=0;b<count_;++b)if(bindings_[b].slot==slot&&!valid(b)){
+  fault_=true;
+  if(slot){std::memset(l,0,frames*sizeof(float));std::memset(r,0,frames*sizeof(float));}
+  for(unsigned i=0;i<voice_capacity;++i)if(voices_[i].state==Sounding&&voices_[i].binding==b&&am_synth_instance_owned_off(slot,voices_[i].handle))forget(i);
  }
  return true;
 }

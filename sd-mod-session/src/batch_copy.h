@@ -49,6 +49,9 @@ int batch_piano_synth_input(uintptr_t base,void *context,void *program,
                            const void *event,unsigned key,uint64_t occurrence);
 unsigned batch_piano_synth_faults(void); /* asynchronous rejected Downs */
 unsigned batch_piano_synth_held(void); /* music-worker snapshot; retry failed releases before closing */
+/* Record through the native timing/quantize/history owner, with no Synth
+ * monitor voice. Keys 0..15 local, 16..31 external; releases retain occurrence. */
+int batch_piano_record_input(uintptr_t,void*,void*,const void*,unsigned key,uint64_t occurrence,uint64_t project_generation);
 #endif
 /* Chops are independent native Extract results, not pad Trim aliases.
  * slices[i] is a zero-based source slice index, copied before dispatch. */

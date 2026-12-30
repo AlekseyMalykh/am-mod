@@ -161,10 +161,13 @@ static void *synth_instrument_on(void*owner,uint64_t offset,int route,void*out,c
  const unsigned char*program;memcpy(&program,(char*)n->track+0xbb8,sizeof program);
  if(!program||owner!=program+0xdf0)return previous;
  const char*key;memcpy(&key,program+0xdc8,sizeof key);if(!key||strnlen(key,128)==128)return previous;
- unsigned slot=0;struct am_track_synth_route track_binding;
+ unsigned slot=0,legacy=0;struct am_track_synth_route track_binding;
+ uint64_t track_serial=0;
  if(!am_synth_route_read(generation,&binding)||n->sound!=binding.carrier||strcmp(key,binding.program_key)){
   if(!am_synth_track_route||!am_synth_track_route(generation,key,n->sound,&track_binding))return previous;
-  memset(&binding,0,sizeof binding);memcpy(binding.program_key,key,strlen(key)+1);binding.carrier=n->sound;binding.serial=track_binding.serial;binding.stop=am_synth_route_stop_serial();slot=track_binding.slot;
+  legacy=1;track_serial=track_binding.serial;
+  slot=track_binding.slot;
+  memset(&binding,0,sizeof binding);memcpy(binding.program_key,key,strlen(key)+1);binding.carrier=n->sound;binding.stop=am_synth_route_stop_serial();
  }
  if(n->synth_stop!=binding.stop)return previous;
  struct am_synth_sequence*player=synth_owner(slot);if(!player)return previous;player->slot=slot;
@@ -176,7 +179,8 @@ static void *synth_instrument_on(void*owner,uint64_t offset,int route,void*out,c
  if(bytes[0]!=n->source.source_note||(mask&~1u))return previous;
  struct am_midi_event accepted;
  if(!am_midi_command_copy(command,&n->source,(am_midi_choice_get)(image+0x27e4230),&accepted))return previous;
- if(player->epoch!=binding.serial&&am_synth_sequence_configure(player,binding.serial)!=AM_SYNTH_SEQUENCE_ACCEPTED)return previous;
+ uint64_t player_epoch=slot?track_serial:binding.serial;
+ if(player->epoch!=player_epoch&&am_synth_sequence_configure(player,player_epoch)!=AM_SYNTH_SEQUENCE_ACCEPTED)return previous;
  if(n->synth_handled){n=live_repeat(n);if(!n)return previous;live_event=n;}
  if(!n->id)n->id=am_midi_wire_id();
  if(!n->id)return previous;
@@ -187,7 +191,7 @@ static void *synth_instrument_on(void*owner,uint64_t offset,int route,void*out,c
   * being copied. Cancel a late On even if it acquired the new DSP epoch. */
  struct am_synth_route_snapshot after;
  if(am_synth_archive_loading()||am_synth_archive_generation()!=generation||
-    (slot?(!am_synth_track_route(generation,key,n->sound,&track_binding)||track_binding.serial!=binding.serial||am_synth_route_stop_serial()!=binding.stop):(!am_synth_route_read(generation,&after)||after.serial!=binding.serial||after.stop!=binding.stop)))synth_cancel();
+    (legacy?(!am_synth_track_route(generation,key,n->sound,&track_binding)||track_binding.serial!=track_serial||am_synth_route_stop_serial()!=binding.stop):(!am_synth_route_read(generation,&after)||after.serial!=binding.serial||after.stop!=binding.stop)))synth_cancel();
  return previous;
 }
 static void synth_instrument_end(void*cookie,int failed){

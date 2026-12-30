@@ -41,7 +41,7 @@ public:
  Instance(const Instance&)=delete;Instance&operator=(const Instance&)=delete;
  const Descriptor& descriptor()const;
  bool process(float*interleaved,unsigned frames,const Midi*,unsigned count,
-   const Transport&,const float*normalized,unsigned parameters) noexcept;
+   const Transport&,const float*normalized,unsigned parameters,bool suppress_feedback=false) noexcept;
  std::vector<unsigned char> save_state();
  bool load_state(const unsigned char*,std::size_t);
  bool value_text(unsigned,float,char*,unsigned)const;

@@ -48,6 +48,7 @@ static int program_button(unsigned code,unsigned down){
  repaint(files);return 1;
 }
 static int program_control(unsigned cc,unsigned v){
+ if(cc==0x64&&v==64)return 1;
  if(cc==0x10){program_bank=v*8/128;step_native_browser_bank((int)program_bank);program_error[0]=0;}
  if(cc==0x11&&program_page==2){unsigned next=v*9/128;if(program_import_source_bank(next)){program_source_bank=next;program_error[0]=0;}}
  if(cc==0x64&&program_page==1)program_selected=(unsigned)clamp((int)program_selected+(v>64?(int)v-128:(int)v),0,program_count?(int)program_count-1:0);

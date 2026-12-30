@@ -1,13 +1,12 @@
-# Am MOD r34c
+# Am MOD r35a Atlas5
 
-Mezclador, efectos, sintetizadores, grabación y Arrange para Akai MPC Sample. Inicio desde SD, sin flashear el dispositivo.
+Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[English](README.md) · [Русский](README.ru.md) · Español
+**[Descargar r35a Atlas5 para FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/am-mod-r35a_1.4.zip)** · [SampleBoot](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/sampleboot-r35a-Atlas5_1.4.zip) · [Instalador](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/MPC-Sample-Mod-Installer.exe) · [Versión](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
-**[Instalador Windows 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)** · **[ZIP para firmware 1.3.0.12](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/am-mod-r34c_1.3.zip)** · **[ZIP para firmware 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/am-mod-r34c_1.4.zip)** · [Todos los archivos](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c)
+Se necesita tu copia local de la aplicación Akai 1.3.0.12. Haz una copia de seguridad de tus proyectos. Las pruebas en el dispositivo siguen pendientes. Para firmware 1.3.0.12 usa [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-Es una versión candidata: las pruebas de software pasaron; la aceptación física completa está pendiente. Para firmware 1.4 se necesita la aplicación local Akai 1.3 del propietario. No se distribuye firmware ni contenido de Akai.
-
+[AM Grain 0.1.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/AM-Grain-0.1.1-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [PDF RU](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-RU.pdf) · [PDF EN](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-EN.pdf) · [PDF ES](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-ES.pdf)
 
 - Arrange independiente, edición de audio, superposiciones/crossfades, Combine de WAV, exportación de muestras y Freeze de Pads/Synth.
 - AM Synth e instrumentos externos ARM64 VST2/CLAP de [SampleMods](https://samplemods.com/). Elegir instrumento: Shift+DATA. B3: Hold note; Shift+B3: interfaz/parámetros del instrumento.
@@ -16,4 +15,4 @@ Es una versión candidata: las pruebas de software pasaron; la aceptación físi
 - Instalación universal con autorun normal, SampleBoot, D.S.B Boot y mpc-boot-thingy. Usar el instalador para conservar el menú y otros módulos.
 - MPC Mix: gracias a [orrpunk-art](https://github.com/orrpunk-art), [aplicación e instrucciones](https://github.com/orrpunk-art/altstore). Efectos Henry Skillz: gracias a [Henry Skillz](https://github.com/Holla-Back-Entertainment/hs-mpc-plugins).
 
-[Descripción completa en inglés](docs/RELEASE_NOTES-r34c.md) · [Descripción en ruso](docs/RELEASE_NOTES-r34c.ru.md). Audio completo en RAM, presupuesto Arrange 256 MiB; streaming y ampliaciones MIDI/automatización siguen en el plan. La versión 1.4 utiliza la aplicación 1.3 Legacy.
+[Descripción completa en inglés](docs/release/r35a/RELEASE_NOTES-r35a.md) · [Descripción en ruso](docs/release/r35a/RELEASE_NOTES-r35a.md). Audio completo en RAM, presupuesto Arrange 256 MiB; streaming y ampliaciones MIDI/automatización siguen en el plan. La versión 1.4 utiliza la aplicación 1.3 Legacy.

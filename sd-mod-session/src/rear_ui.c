@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
+#include "ui_controls.h"
 #include "rear_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
 #include "sample_record_ui.h"
@@ -133,13 +134,13 @@ static void right(void *g,const char *value,int x,int y,int w,int h,float height
 #define REAR_RED 0xffff4040u
 /* Stock K panel: label, value, thin value bar and the Shift arrow. */
 static void panel(void *g,unsigned i,const char *label,const char *value,int badge,int shift,unsigned position,unsigned count){
-    int x=i==2?213:(int)i*106,w=i==2?107:106;
+    int x=am_ui_x(i),w=am_ui_w(i);
     int focused=knob_focus==(int)i&&*label;
     uint32_t ink=focused?REAR_AMBER:REAR_WHITE;
     rect(g,x,198,w,42,0xff000000u);
-    rect(g,x+2,198,w-4,40,synth_keys_knobs()?0xff153e48u:focused?0xff302412u:0xff202020u);
-    if(focused)rect(g,x+2,198,w-4,1,ink);
-    text(g,label,x+4,200,badge?w-22:w-8,12,12,ink);text(g,value,x+4,214,w-8,19,16,ink);
+    rect(g,x+2,198,w-4,40,focused?AM_UI_FOCUS:AM_UI_PANEL);
+    rect(g,x+2,198,w-4,1,focused?ink:AM_UI_RULE);
+    text(g,label,x+4,200,badge?w-22:w-8,12,12,AM_UI_HINT);text(g,value,x+4,211,w-8,19,16,ink);
     if(badge){
         int bx=(int)i*106+94;uint32_t c=shift?0xffff4747u:REAR_WHITE;
         SHIFT_BADGE_COLOURED(rect,g,bx,200,c);}
@@ -193,7 +194,7 @@ static void synth_keys_paint(const struct resample_painter*p,unsigned compact){
     unsigned l,r,sc,o,t,shifted=music_ui_shift_active()!=0;unsigned char cols[16]={0};char lab[24],val[24];
     am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,cols);rec_role%=synth_role_count(l);
     for(unsigned k=0;k<3;++k){static const unsigned normal[]={14,11,12},shift[]={10,16,15};
-        int x=(int)k*106,w=k==2?108:106;
+        int x=am_ui_x(k),w=am_ui_w(k);
         mixer_view_synth_cfg_text(shifted?shift[k]:normal[k],l,r,sc,t,rec_role,cols,lab,sizeof lab,val,sizeof val);
 #ifdef MPC_CHORDS
         if(shifted){snprintf(lab,sizeof lab,"%s",k==0?"Layout":k==1?"Arp":"Pattern");
@@ -202,9 +203,10 @@ static void synth_keys_paint(const struct resample_painter*p,unsigned compact){
         }
 #endif
         if(!shifted&&!k&&music_levels_k1_octave()){snprintf(lab,sizeof lab,"Octave");snprintf(val,sizeof val,"%+d",((int)t-24)/(l==3?7:12));}
-        p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,0xff153e48u);
+        p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,AM_UI_PANEL);
+  p->rect(p->user,x+2,compact?209:198,w-4,1,AM_UI_RULE);
         p->text(p->user,lab,x+4,compact?210:200,w-8,compact?11:12,compact?10:11,0xffaaaaaau,1);
-        p->text(p->user,val,x+4,compact?222:214,w-8,compact?16:20,compact?13:16,0xffffffffu,1);
+        p->text(p->user,val,x+4,compact?222:211,w-8,compact?16:19,compact?13:16,0xffffffffu,1);
     }
 }
 void rear_ui_keys_paint(const struct resample_painter*p){synth_keys_paint(p,0);}
@@ -254,10 +256,11 @@ void rear_ui_pad_keys_paint(const struct resample_painter*p,unsigned compact){
   else if(!shift&&!k){label=music_levels_k1_octave()?"Octave":"Transpose";snprintf(value,sizeof value,"%+d%s",music_levels_k1_octave()?s.transpose/(s.mode==MUSIC_DEGREES?7:12):s.transpose,music_levels_k1_octave()?"":" st");}
   else if(!shift&&k==1){label="Key";snprintf(value,sizeof value,"%s",s.tonic<0?"Project":music_note_names[s.tonic%12]);}
   else if(!shift){label="Scale";snprintf(value,sizeof value,"%s",s.scale<0?"Project":music_scale_names[s.scale%8]);}
-  int x=(int)k*106,w=k==2?108:106;
-  p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,0xff153e48u);
+  int x=am_ui_x(k),w=am_ui_w(k);
+  p->rect(p->user,x+2,compact?209:198,w-4,compact?31:40,AM_UI_PANEL);
+  p->rect(p->user,x+2,compact?209:198,w-4,1,AM_UI_RULE);
   p->text(p->user,label,x+4,compact?210:200,w-8,compact?11:12,compact?10:11,0xffaaaaaau,1);
-  p->text(p->user,value,x+4,compact?222:214,w-8,compact?16:20,compact?13:16,0xffffffffu,1);
+  p->text(p->user,value,x+4,compact?222:211,w-8,compact?16:19,compact?13:16,0xffffffffu,1);
  }
 }
 int rear_ui_keys_control(unsigned cc,unsigned value,unsigned shift){
@@ -369,7 +372,7 @@ static void paint(void *p,void *g){
         return;
     }
     unsigned busy=rear_native_busy(),selected=kind?mask():0,shift=music_ui_shift_active()!=0;
-    for(unsigned i=0;i<3;++i)rect(g,(int)i*106+2,2,i==2?105:102,26,0xff242424u);
+    for(unsigned i=0;i<3;++i)rect(g,am_ui_x(i)+2,2,am_ui_w(i)-4,26,AM_UI_PANEL);
     text(g,waiting_right?"Cancel":"Back",2,2,102,25,13,REAR_WHITE);
     for(unsigned ch=0;ch<2;++ch){
         unsigned on=rear_setting(ch,REAR_MONITOR);int x=ch?214:107,w=ch?106:105;

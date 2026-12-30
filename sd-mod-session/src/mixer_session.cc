@@ -7,8 +7,10 @@
 
 #include "mixer_route_native.h"
 #include "fx_slot_profile.h"
+#include "developer_info.h"
 #include "music_settings.h"
 #pragma weak mixer_live_native_budget
+extern "C" void voice_guard_late_stats(uint64_t out[2]) __attribute__((weak));
 extern "C" void voice_guard_audio_wait_stats(uint64_t out[5]) __attribute__((weak));
 extern "C" void am_external_audio_diag(uint64_t out[3]) __attribute__((weak));
 extern "C" void mixer_live_route_diag_read(uint64_t out[6])
@@ -141,9 +143,23 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
         static uint64_t last_ms,last_blocks,last_ns,last_late;
         timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);uint64_t ms=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
         if(music_app_trace_active()&&mixer_live_native_budget&&ms-last_ms>=3000){last_ms=ms;uint64_t d[8];mixer_live_native_budget(d);
+            // UI owner only. Sample alongside audio diagnostics without opening Developer Info.
+            static am_dev_info cores{};
+            if(FILE*stats=std::fopen("/proc/stat","r")){
+                am_dev_parse_cpu(&cores,stats);std::fclose(stats);
+                if(cores.cpu[0].valid){
+                    char line[512];int pos=std::snprintf(line,sizeof line,"CPU_LOAD mono_ms=%llu total=%.1f",(unsigned long long)ms,cores.cpu[0].percent);
+                    for(unsigned i=1;i<cores.count&&pos>0&&pos<(int)sizeof line;++i)if(cores.cpu[i].valid)
+                        pos+=std::snprintf(line+pos,sizeof line-pos," cpu%u=%.1f irq%u=%.1f",i-1,cores.cpu[i].percent,i-1,cores.cpu[i].irq_percent);
+                    std::fprintf(stderr,"%s\n",line);
+                }
+            }else cores=am_dev_info{};
+            if(d[0]<last_blocks||d[1]<last_ns||d[3]<last_late){last_blocks=last_ns=last_late=0;}
             if(d[0]>last_blocks){double mean=(double)(d[1]-last_ns)/(double)(d[0]-last_blocks)/1000.;
                 std::fprintf(stderr,"AUDIO_DIAG_SYNC mono_ms=%llu blocks=%llu\n",(unsigned long long)ms,(unsigned long long)d[0]);
                 if(am_external_audio_diag){uint64_t gaps[3]={0};am_external_audio_diag(gaps);std::fprintf(stderr,"AUDIO_EXTERNAL_GAPS fx_owner=%llu instrument_owner=%llu dsp_errors=%llu\n",(unsigned long long)gaps[0],(unsigned long long)gaps[1],(unsigned long long)gaps[2]);}
+                if(voice_guard_late_stats){uint64_t late[2]={};voice_guard_late_stats(late);
+                    std::fprintf(stderr,"AUDIO_OUTER_LATE blocks=%llu with_lock_over_100us=%llu\n",(unsigned long long)late[0],(unsigned long long)late[1]);}
                 if(voice_guard_audio_wait_stats){uint64_t waits[5]={0};voice_guard_audio_wait_stats(waits);
                     std::fprintf(stderr,"AUDIO_GUARD_WAIT blocks=%llu mean_us=%.2f max_us=%.2f waits_over_100us=%llu priority_inheritance=%llu\n",(unsigned long long)waits[0],waits[0]?(double)waits[1]/waits[0]/1000.:0.,waits[2]/1000.,(unsigned long long)waits[3],(unsigned long long)waits[4]);}
                 std::fprintf(stderr,"AUDIO_RENDER_PERF blocks=%llu mean_us=%.2f max_us=%.2f last_budget_us=%.2f late_delta=%llu late_total=%llu worst_load_pct=%.1f frames=%llu invalid=%llu\n",(unsigned long long)d[0],mean,d[2]/1000.,d[4]/1000.,(unsigned long long)(d[3]-last_late),(unsigned long long)d[3],d[5]/10.,(unsigned long long)d[6],(unsigned long long)d[7]);
@@ -474,7 +490,12 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
     mixer_fx_monitor signal;
     int input_view=view.master==2&&view.page==MIXER_KNOB_FX&&view.fx_parameters;
     int got_input=input_fx_monitor?input_fx_monitor(input_view?view.fx_slot:~0u,&signal):0;
-    if(got_input||mixer_live_fx_monitor(s->live,channel,view.fx_slot,&signal)){
+    int got_synth=0;
+#if defined(MPC_MULTI_INPUT_STAGE2) && defined(MPC_SYNTH_CHANNELS_TRIAL)
+    if(view.synth_fx_channel&&channel<9)channel=14;
+    got_synth=mixer_live_synth_monitor(s->live,channel==14?view.synth_fx_id:0,view.synth_fx_epoch,view.fx_slot,&signal);
+#endif
+    if(got_input||got_synth||mixer_live_fx_monitor(s->live,channel,view.fx_slot,&signal)){
         timespec time{};clock_gettime(CLOCK_MONOTONIC,&time);
         mixer_control_fx_monitor(s->control,&signal,static_cast<uint64_t>(time.tv_sec)*1000+time.tv_nsec/1000000);
     }

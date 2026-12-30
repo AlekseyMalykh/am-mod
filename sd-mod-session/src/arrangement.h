@@ -2,6 +2,7 @@
 #define AM_ARRANGEMENT_H
 #include "pattern_library.h"
 #include "arrange_tempo_map.h"
+#include "arrange_automation.h"
 namespace am_pattern {
 /* Value model on the control owner. No native pointers, transport thread,
  * audio callback or native Sequence mutations. Pattern IDs refer to Library. */
@@ -41,12 +42,22 @@ struct ArrangementClip {
     Id frozen_from=0;
     bool frozen_was_muted=false;
 };
+struct PluginAutomationLane {
+    am_auto_plugin_target target{};
+    std::vector<am_auto_point> points;
+};
 struct Arrangement {
     Id next=1;std::uint64_t revision=1;
     std::int64_t length=30720; /* Eight 4/4 bars initially; all data is ticks. */
     std::vector<ArrangementTrack>tracks;std::vector<ArrangementClip>clips;
     /* Empty in legacy songs: inherit the selected sequence until explicitly set. */
     std::vector<am_arrange_tempo_point>tempo;
+    std::array<std::vector<am_auto_point>, AM_AUTO_MIX_LANES> automation;
+    std::vector<PluginAutomationLane> plugin_automation;
+    std::uint32_t automation_muted = 0;
+    std::uint32_t automation_curve_muted = 0;
+    std::vector<am_arrange_row_key> row_order;
+    std::array<std::vector<am_auto_region>, AM_AUTO_MIX_LANES+AM_AUTO_PLUGIN_LANES> automation_regions;
     Result validate(const Library&)const;
     Result add_track(const std::string&,const Library&,Id&);
     Result add_clip(Id,Id,std::int64_t,std::int64_t,std::int64_t,const Library&,Id&);

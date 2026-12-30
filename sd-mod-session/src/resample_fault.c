@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <ucontext.h>
+#include <fcntl.h>
 #include <unistd.h>
 #if !defined(__aarch64__) || ATOMIC_POINTER_LOCK_FREE != 2 || ATOMIC_INT_LOCK_FREE != 2
 #error Fault diagnostics require AArch64 lock-free atomics
@@ -15,11 +16,22 @@ static pthread_mutex_t install_mutex=PTHREAD_MUTEX_INITIALIZER;
 static struct sigaction previous,previous_abort,previous_bus;
 static _Atomic uintptr_t application,library;
 static _Atomic unsigned stage;
+static _Atomic int diagnostic_fd=-1;
+int resample_fault_capture_output(int fd){
+ if(atomic_load(&diagnostic_fd)>=0)return 1;
+ int copy=fcntl(fd,F_DUPFD_CLOEXEC,3);if(copy<0)return 0;
+ int empty=-1;if(!atomic_compare_exchange_strong(&diagnostic_fd,&empty,copy))close(copy);
+ return 1;
+}
 struct line {char bytes[1024];size_t n;};
 static void word(struct line*b,const char*s){while(*s&&b->n<sizeof(b->bytes))b->bytes[b->n++]=*s++;}
 static void number(struct line*b,const char*name,uintptr_t n){
  static const char digit[]="0123456789abcdef";word(b," ");word(b,name);word(b,"=0x");
  for(int shift=60;shift>=0;shift-=4)if(b->n<sizeof(b->bytes))b->bytes[b->n++]=digit[(n>>shift)&15];
+}
+void resample_fault_checkpoint(unsigned value){
+ atomic_store(&stage,value);struct line b={{0},0};word(&b,"ARRANGE_CHECKPOINT");number(&b,"stage",value);word(&b,"\n");
+ int fd=atomic_load(&diagnostic_fd);if(fd>=0){ssize_t done=write(fd,b.bytes,b.n);(void)done;}
 }
 static void fault(int sig,siginfo_t*info,void*context){
  ucontext_t*u=context;struct line b={{0},0};uintptr_t pc=u->uc_mcontext.pc;
@@ -31,7 +43,8 @@ static void fault(int sig,siginfo_t*info,void*context){
  number(&b,"app_base",app);number(&b,"mod_base",so);
  uintptr_t lr=u->uc_mcontext.regs[30];number(&b,"native_lr",app&&lr-app<0x7500000?lr-app:UINTPTR_MAX);number(&b,"mod_lr",so&&lr-so<0x1000000?lr-so:UINTPTR_MAX);
  for(unsigned i=0;i<6;++i){char key[3]={'x',(char)('0'+i),0};number(&b,key,u->uc_mcontext.regs[i]);}
- word(&b,"\n");ssize_t written=write(STDERR_FILENO,b.bytes,b.n);(void)written;
+ int fd=atomic_load_explicit(&diagnostic_fd,memory_order_relaxed);if(fd<0)fd=STDERR_FILENO;
+ word(&b,"\n");ssize_t written=write(fd,b.bytes,b.n);(void)written;
  /* Bounded AArch64 frame-record walk (x29 chain) for aborts such as
   * "pure virtual method called": the caller of __cxa_pure_virtual is a few
   * frames above abort(). Only reads aligned addresses inside the current
@@ -43,7 +56,7 @@ static void fault(int sig,siginfo_t*info,void*context){
    if(app&&ret-app<0x7500000)number(&t,"n",ret-app);else if(so&&ret-so<0x1000000)number(&t,"m",ret-so);else number(&t,"x",ret);
    if(next<=fp)break;
    fp=next;}
-  word(&t,"\n");written=write(STDERR_FILENO,t.bytes,t.n);(void)written;}
+  word(&t,"\n");written=write(fd,t.bytes,t.n);(void)written;}
  /* Keep normal failure semantics, including the independent stock recovery.
   * No stdio, allocation, mutex, unwinding or unsafe stack reads in handler. */
  struct sigaction old=sig==SIGABRT?previous_abort:sig==SIGBUS?previous_bus:previous,restore=old;
@@ -60,6 +73,12 @@ static void fault(int sig,siginfo_t*info,void*context){
 int resample_fault_install(uintptr_t base){
  if(!base||pthread_mutex_lock(&install_mutex))return 0;
  int ok=0;struct sigaction current;
+ /* UI callers get an alternate signal stack so a stack exhaustion can still
+  * report its first register line. Never replace an application-owned stack. */
+ static _Thread_local unsigned char signal_stack[65536];stack_t active;
+ if(!sigaltstack(NULL,&active)&&(active.ss_flags&SS_DISABLE)){
+  stack_t next={0};next.ss_sp=signal_stack;next.ss_size=sizeof signal_stack;(void)sigaltstack(&next,NULL);
+ }
  if(!sigaction(SIGSEGV,NULL,&current)){
   atomic_store_explicit(&application,base,memory_order_relaxed);
   Dl_info module;if(dladdr((void*)(uintptr_t)resample_fault_install,&module))atomic_store_explicit(&library,(uintptr_t)module.dli_fbase,memory_order_relaxed);

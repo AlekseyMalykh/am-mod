@@ -3,9 +3,10 @@
 #include "step_native.h"
 #include <string.h>
 #define AM_ARRANGE_MIDI_CAPACITY 8192u
+#define AM_ARRANGE_MIDI_KEYS 32u /* physical pads 0-15, external MIDI 16-31 */
 /* UI-owner values only. Monitoring remains in the existing Synth input worker. */
 struct am_arrange_midi_take {
- unsigned active,fault,count,held[16];uint64_t epoch;int64_t from,last,grid;
+ unsigned active,fault,count,held[AM_ARRANGE_MIDI_KEYS];uint64_t epoch;int64_t from,last,grid;
  struct step_event events[AM_ARRANGE_MIDI_CAPACITY];
 };
 static inline void am_arrange_midi_begin(struct am_arrange_midi_take*t,int64_t from,uint64_t epoch){
@@ -32,7 +33,7 @@ static inline void am_arrange_midi_close_key(struct am_arrange_midi_take*t,unsig
  memcpy(e->data+24,&duration,sizeof duration);t->held[key]=0;
 }
 static inline int am_arrange_midi_input(struct am_arrange_midi_take*t,unsigned key,const struct step_event*on,int64_t tick){
- if(!t->active||key>=16)return 0;
+ if(!t->active||key>=AM_ARRANGE_MIDI_KEYS)return 0;
  if(tick<t->last||tick<t->from){t->fault=1;return 0;}
  t->last=tick;am_arrange_midi_close_key(t,key,tick);
  if(!on)return 1;
@@ -43,7 +44,7 @@ static inline int am_arrange_midi_input(struct am_arrange_midi_take*t,unsigned k
 static inline void am_arrange_midi_finish(struct am_arrange_midi_take*t,int64_t tick){
  if(!t->active)return;
  if(tick<t->last)tick=t->last;
- for(unsigned key=0;key<16;++key)am_arrange_midi_close_key(t,key,tick);
+ for(unsigned key=0;key<AM_ARRANGE_MIDI_KEYS;++key)am_arrange_midi_close_key(t,key,tick);
  t->last=tick;t->active=0;
 }
 #endif

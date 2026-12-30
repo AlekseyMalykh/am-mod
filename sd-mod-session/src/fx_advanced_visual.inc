@@ -64,7 +64,7 @@ static void fxv_advanced(const struct resample_painter*p,const struct fx_stage*s
     rect(p,left,89,1,54,AMBER);rect(p,left+width-1,89,1,54,AMBER);
    }
    char caption[32];const char*name=band==0?"L":band==1?"M":"H";
-   snprintf(caption,sizeof caption,"%s TH %.1f dB",name,threshold);
+   snprintf(caption,sizeof caption,"%s %.1f dB",name,threshold);
    text(p,caption,FXV_X+(int)band*(FXV_W/3),75,FXV_W/3-2,12,9,ink,0);
   }
   fxv_adv_gr(p,s,m,3);

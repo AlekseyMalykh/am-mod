@@ -3,6 +3,7 @@
 #include "arrangement.h"
 #include "synth_channel.h"
 #include <map>
+#include <array>
 namespace am_pattern {
 /* Stage 1 model. Control owner only. Store and XPJ own the complete value;
  * layout and bindings are published in one transaction.
@@ -13,6 +14,7 @@ struct SynthInstrument {
     Id id=0;std::string name;TrackInstrument sound;InstrumentMix mix;
     unsigned mute=0,solo=0,fx_bypass=0;fx_chain_config fx{};
     bool follow_input=false; /* One current Mixer Synth for newly recorded MIDI. */
+    bool direct_output=false; /* An explicit Master or Mixer destination instead of Synth Source. */
 };
 struct BlockInstrument {
     Id synth=0; /* Instrument identity, never a row ID or DSP slot. */
@@ -23,6 +25,11 @@ struct InstrumentArrangement {
     Arrangement layout;
     Id next_instrument=1;
     std::vector<SynthInstrument>instruments;
+    /* Permanent project owners, independent of rows, carriers and DSP slots.
+     * Zero is empty. Legacy definitions remain until their references end. */
+    std::array<Id,3> synth_slots{{0,0,0}};
+    bool synth_slots_initialized=false;
+    std::map<Id,unsigned> synth_outputs; /* Arrange row -> permanent slot 1..3. */
     std::map<Id,BlockInstrument>blocks; /* clip ID -> playback binding */
     std::map<Id,Id>sources; /* row ID -> Synth for the NEXT take, 0 = Pads */
     Result validate(const Library&)const;
@@ -36,15 +43,22 @@ struct InstrumentArrangement {
     Result assign_clip(Id,Id,const Library&);
     Result source(Id,Id,const Library&);
     Result create_instrument(const SynthInstrument&,const Library&,Id&);
+    Result bind_synth_slot(unsigned,Id,const Library&);
+    Result create_synth_slot(unsigned,const SynthInstrument&,const Library&,Id&);
+    Result track_synth_output(Id,unsigned,const Library&);
     Result copy_instrument(Id,const std::string&,const Library&,Id&);
     Result erase_instrument(Id,const Library&);
 };
 /* All commands and codecs preserve their output on failure or exception.
  * Migration never merges equal presets: legacy rows had independent voices. */
 Result migrate_block_instruments(const Arrangement&,const Library&,InstrumentArrangement&);
-/* Only actual block bindings and row input sources retain an instrument.
+/* Permanent Synth slots, actual block bindings and row input sources retain an instrument.
  * Muted/frozen MIDI retains its sound too. Control owner / private copy only. */
 bool instrument_referenced(const InstrumentArrangement&,Id);
+/* Explicit track output overrides legacy block binding, without changing notes.
+ * An assigned empty slot stays silent; it never falls through to a pad. */
+BlockInstrument playback_block_binding(const InstrumentArrangement&,Id);
+bool track_has_unassigned_midi(const InstrumentArrangement&,const Library&,Id);
 void reclaim_unused_instruments(InstrumentArrangement&);
 Result prepare_block_instruments(const InstrumentArrangement&,const Library&,std::uint64_t,PreparedArrangement&);
 std::string block_instruments_encode(const InstrumentArrangement&,const Library&);

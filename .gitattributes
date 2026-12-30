@@ -12,3 +12,6 @@
 sd-mod-session/src/** -text
 docs/release/r34-rc1/generated/** -text
 docs/release/r34c/build-plan.json -text
+
+docs/release/r35a/build-plan.json -text
+docs/release/r35a/generated/** -text

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
+#include "ui_controls.h"
 #include "compressor.h"
 #include "phone_events.h"
 #include "music_ui.h"
@@ -193,26 +194,26 @@ static void paint(void*p,void*g){
  if(root!=p){root=p;reset_knob_anchors();compressor_animation_init(&animation);atomic_fetch_add(&epoch,1);}
  compressor_ui_tick();if(!visible()||music_ui_repeat_active())return;
  unsigned type=compressor_type();int ready=compressor_ready();
- colour(g,0xff202020);rect(g,107,1,105,28);
+ colour(g,AM_UI_PANEL);rect(g,am_ui_x(1)+2,2,am_ui_w(1)-4,26);
  colour(g,ready?0xffffc247:0xff707070);text(g,"Type",110,1,98,22,14);
  for(unsigned i=0;i<COMP_TYPES;++i){colour(g,i==type?0xffffc247:0xff606060);rect(g,153+(int)i*7,25,5,i==type?3:1);}
  if(!ready){colour(g,0xffffffff);text(g,"OptoCat not ready",106,31,108,15,11);return;}
  if(type!=COMP_OPTO){
   int shifted=music_ui_shift_active();const char*labels[]={"Attack","Release",shifted?"In Boost":"Amount"};
-  for(int k=0;k<3;++k){int x=k==0?0:k==1?106:213,w=k==2?107:106;char value[64]="--";
+  for(int k=0;k<3;++k){int x=am_ui_x(k),w=am_ui_w(k);char value[64]="--";
    compressor_duck_text(shifted&&k==2?3u:(unsigned)k,value,sizeof(value));
    colour(g,0xff000000u);rect(g,x,198,w,40);
-   colour(g,k==knob_focus?0xff302412u:0xff202020u);rect(g,x+2,198,w-4,38);
+   colour(g,k==knob_focus?AM_UI_FOCUS:AM_UI_PANEL);rect(g,x+2,198,w-4,40);
    colour(g,k==knob_focus?0xffffc247u:0xffffffffu);
    if(k==knob_focus)rect(g,x+2,198,w-4,1);
    text(g,labels[k],x+4,200,w-22,12,12);if(k==2)shift_badge(g,306,shifted);
-   text(g,value,x+4,214,w-8,19,16);
+   text(g,value,x+4,211,w-8,19,16);
   }
   return;
  }
  struct comp_config c;compressor_config(&c);char value[64];
  colour(g,0xff000000);rect(g,0,34,320,164);
- colour(g,0xff202020);rect(g,1,1,105,28);rect(g,215,1,105,28);
+ colour(g,AM_UI_PANEL);rect(g,2,2,102,26);rect(g,214,2,104,26);
  colour(g,c.warm?0xffffc247:0xffffffff);text(g,"Warm",4,1,98,22,14);
  if(c.warm)rect(g,8,25,90,1);
  colour(g,c.bypass?0xffff4040:0xffffffff);text(g,"Bypass",217,1,99,22,14);
@@ -239,11 +240,11 @@ static void paint(void*p,void*g){
  }
  const char*normal_names[]={"Threshold","Ratio","Gain"},*shift_names[]={"Attack","Release","Knee"};
  const char**names=shifted?shift_names:normal_names;
- for(int k=0;k<3;++k){int x=k==0?0:k==1?106:213,w=k==2?107:106;
+ for(int k=0;k<3;++k){int x=am_ui_x(k),w=am_ui_w(k);
   int focused=k==knob_focus;
   uint32_t ink=focused?0xffffc247u:0xffffffffu;
   colour(g,0xff000000);rect(g,x,198,w,40);
-  colour(g,focused?0xff302412u:0xff202020u);rect(g,x+2,198,w-4,38);
+  colour(g,focused?AM_UI_FOCUS:AM_UI_PANEL);rect(g,x+2,198,w-4,40);
   colour(g,ink);if(focused)rect(g,x+2,198,w-4,1);
   text(g,names[k],x+4,200,w-22,12,12);
   shift_badge(g,k*106+94,shifted);
@@ -253,7 +254,7 @@ static void paint(void*p,void*g){
   else if(k==0)snprintf(value,sizeof(value),"%.1f dB",c.threshold);
   else if(k==1)snprintf(value,sizeof(value),"%.1f:1",c.ratio);
   else snprintf(value,sizeof(value),"%+.1f dB",c.gain);
-  colour(g,ink);text(g,value,x+4,214,w-8,19,16);
+  colour(g,ink);text(g,value,x+4,211,w-8,19,16);
  }
 }
 static void destroyed(void*p){if(root==p){root=0;atomic_store(&active,0);atomic_fetch_add(&epoch,1);}FN(0x15f8dd0,void(*)(void*))(p);}

@@ -1,4 +1,5 @@
 #include "resample_ui.h"
+#include "ui_controls.h"
 #include "resample_destination.h"
 #include "resample_stock_backend.h"
 #ifdef MPC_FAST_RESAMPLE
@@ -214,13 +215,13 @@ extern "C" void resample_ui_draw(const resample_painter*p){
     if(!p||!active.load())return;
     if(stop_phase){
         p->rect(p->user,0,5,320,235,0xff000000);
-        p->rect(p->user,1,6,105,26,0xff202020);p->rect(p->user,215,6,105,26,0xff202020);
-        p->text(p->user,"Cancel",1,7,105,24,14,0xffffffff,1);
-        p->text(p->user,stop_phase==1?"Stop & Render":"Stopping...",215,7,105,24,14,0xffffc247,1);
+        am_ui_buttons(p,0);
+        p->text(p->user,"Cancel",2,2,102,25,13,0xffffffff,1);
+        p->text(p->user,stop_phase==1?"Stop & Render":"Stopping...",214,2,104,25,13,0xffffc247,1);
         p->text(p->user,"Stop playback?",8,75,304,30,23,0xffffffff,0);
         p->text(p->user,"Resampling starts after transport stops",8,124,304,36,14,0xffaaaaaa,0);return;
     }
-    if(capturing){p->rect(p->user,0,5,320,235,0xff000000);p->text(p->user,"Cancel",0,7,106,24,15,0xffff4040,1);p->text(p->user,"Reading source...",8,95,304,30,22,0xffffffff,0);return;}
+    if(capturing){p->rect(p->user,0,5,320,235,0xff000000);am_ui_buttons(p,0);p->text(p->user,"Cancel",2,2,102,25,13,0xffffffff,1);p->text(p->user,"Reading source...",8,95,304,30,22,0xffffffff,0);return;}
     resample_destination_paint(&dialog,p);
 }
 static void rect(void*g,int x,int y,int w,int h,uint32_t colour){reinterpret_cast<void(*)(void*,uint32_t)>(base+0x102d5e0)(g,colour);reinterpret_cast<void(*)(void*,int,int,int,int)>(base+0x102e000)(g,x,y,w,h);}

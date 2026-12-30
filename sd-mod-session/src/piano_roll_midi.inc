@@ -86,14 +86,14 @@ static void roll_midi_pad(unsigned pad){
  roll_midi_options.sound=(unsigned)browse_bank*16+pad;roll_midi_preview();repaint();
 }
 static void roll_midi_paint(void*g){
- colour(g,0xff000000u);rect(g,0,0,320,240);colour(g,WHITE);text(g,"Back",0,6,105,23,14);
+ colour(g,0xff000000u);rect(g,0,0,320,240);AM_UI_NATIVE_BUTTONS(g);text(g,"Back",0,6,105,23,14);
  text(g,roll_midi_state==2?(roll_midi_options.skip_unmapped?"Skip On":"Skip Off"):"",107,6,105,23,14);
  colour(g,roll_midi_state==2&&!roll_midi_valid?GREY:AMBER);text(g,roll_midi_state==2?"Import":"Open",214,6,105,23,14);
  colour(g,WHITE);left_text(g,"Import MIDI",8,35,304,21,17);char line[160];
  if(roll_midi_state==1){
   unsigned first=roll_midi_selected<5?0:roll_midi_selected-4;
   for(unsigned i=first;i<roll_midi_files&&i<first+6;++i){const char *name=strrchr(roll_midi_paths[i],'/');int y=64+(int)(i-first)*21;
-   if(i==roll_midi_selected){colour(g,0xff302412u);rect(g,6,y,308,21);}colour(g,i==roll_midi_selected?AMBER:WHITE);left_text(g,name?name+1:roll_midi_paths[i],10,y,300,21,12);}
+   AM_UI_NATIVE_ROW(g,6,y,308,21,i==roll_midi_selected,0);colour(g,i==roll_midi_selected?AMBER:WHITE);left_text(g,name?name+1:roll_midi_paths[i],10,y,300,21,12);}
   colour(g,AMBER);left_text(g,roll_midi_error[0]?roll_midi_error:roll_midi_scanning?"Finding .mid / .midi files on this card":roll_midi_files?"DATA: select file   B3: review":"No MIDI files in MPC-Sample on this card",8,204,304,24,11);return;
  }
  const char *name=strrchr(roll_midi_paths[roll_midi_selected],'/');colour(g,GREY);left_text(g,name?name+1:roll_midi_paths[roll_midi_selected],8,58,304,17,11);
@@ -106,5 +106,5 @@ static void roll_midi_paint(void*g){
  colour(g,GREY);left_text(g,"Notes only | DATA: track | Fader: port",8,191,304,7,8);
  cell(g,0,"Mode",modes[roll_midi_options.mode],0,(int)roll_midi_options.mode,3,0);
  char channel[24];if(roll_midi_options.channel<0)snprintf(channel,sizeof(channel),"All");else snprintf(channel,sizeof(channel),"%d",roll_midi_options.channel+1);
- cell(g,106,"Channel",channel,0,roll_midi_options.channel+1,17,0);cell(g,213,"Timing",roll_midi_options.fit?"Fit":"Original",0,(int)roll_midi_options.fit,2,0);
+ cell(g,106,"Channel",channel,0,roll_midi_options.channel+1,17,0);cell(g,212,"Timing",roll_midi_options.fit?"Fit":"Original",0,(int)roll_midi_options.fit,2,0);
 }

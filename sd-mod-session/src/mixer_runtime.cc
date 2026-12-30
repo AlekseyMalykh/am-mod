@@ -5,6 +5,9 @@
 #include "mixer_fx.h"
 #include "input_fx.h"
 #include "external_plugin_runtime.h"
+#include "synth_tracks.h"
+extern "C" uint64_t pt_epoch(void);
+extern "C" int pt_arr_set_synth_parameter(uint64_t,unsigned,unsigned,uint64_t,uint64_t);
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -124,6 +127,23 @@ extern "C" int mixer_runtime_synth_channel_set(const am_synth_channel*in,uint64_
 extern "C" int mixer_runtime_synth_channels_ready(void){
  return current&&mixer_session_status(current)==1&&mixer_live_synth_channels_ready(mixer_session_live(current));
 }
+extern "C" int mixer_runtime_synth_peak(uint64_t id,uint64_t epoch,float*out){
+ return current&&mixer_session_status(current)==1&&mixer_live_synth_peak(mixer_session_live(current),id,epoch,out);
+}
+extern "C" int mixer_runtime_synth_parameter_set(uint64_t id,unsigned parameter,unsigned value,uint64_t epoch,uint64_t receipt){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ if(!current||mixer_session_status(current)!=1||
+    (rear_native_busy&&rear_native_busy())||(song_ui_arrange_midi_status&&song_ui_arrange_midi_status(nullptr))||
+    (step_native_transport_state&&(step_native_transport_state()&4u)))return 0;
+ if(!pt_arr_set_synth_parameter(id,parameter,value,epoch,receipt))return 0;
+ unsigned slot=0;
+ if(pt_epoch()==epoch&&am_synth_track_slot(id,epoch,&slot)&&am_synth_track_slot_id(slot)==id)
+  (void)am_synth_instance_param_set(slot,parameter,value);
+ return 1;
+#else
+ (void)id;(void)parameter;(void)value;(void)epoch;(void)receipt;return 0;
+#endif
+}
 extern "C" int mixer_runtime_synth_prepare(void){
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
  return current&&mixer_session_status(current)==1&&mixer_live_synth_prepare(mixer_session_live(current));
@@ -198,6 +218,7 @@ extern "C" void mixer_runtime_ui_tick()
         return;
     }
     mixer_session_health(prepared,fx_healthy,preparing_fx);
+    mixer_control_project_slots_enable(mixer_session_control(prepared));
     if (mixer_archive_loading() || mixer_archive_generation() != generation ||
         !mixer_live_native_attach_binding(mixer_session_live(prepared),&observed)) {
         diag("ATTACH_FAILED");

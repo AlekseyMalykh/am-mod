@@ -41,6 +41,11 @@ MixSlot mix_table[mix_slots];std::atomic<unsigned>mix_count{0},mix_version{0};
 struct MixCopy {uint64_t track;unsigned out;float gl,gr;};
 struct MixRamp {uint64_t track;float gl,gr;};
 struct RenderScratch {
+ // Live and offline renders own separate scratch space. Preserve clip order.
+ unsigned short candidates[ARRANGE_AUDIO_WINDOWS]{};
+ // Reuse the normalization pass for up to 32 clips at 128 frames.
+ // Larger buffers and additional clips fall back to direct calculation.
+ float gains[4096]{};
  double exact_ticks[capacity]{},exact_seconds[capacity]{};
  float left[capacity]{},right[capacity]{},row_norm[32][capacity]{};
  unsigned char row_count[32][capacity]{};
@@ -136,9 +141,12 @@ extern "C" void arrange_audio_player_enable(int on){enabled.store(on!=0,std::mem
 extern "C" void arrange_audio_player_collect(uint64_t epoch,int retain){
  auto&c=control();
  if(c.job&&(!retain||c.job->graph->epoch!=epoch)&&c.job->done.load(std::memory_order_acquire)){delete c.job;c.job=nullptr;}
+ // A prepared graph has not been published to audio readers. Drop stale PCM
+ // even if playback never started or another graph still has readers.
+ if(c.ready&&(!retain||c.ready->epoch!=epoch))c.ready.reset();
  if(!retain||(c.owner&&c.owner->epoch!=epoch)){
   active.store(nullptr,std::memory_order_seq_cst);
-  if(!readers.load(std::memory_order_seq_cst)){c.owner.reset();c.retired.clear();if(c.ready&&(!retain||c.ready->epoch!=epoch))c.ready.reset();}
+  if(!readers.load(std::memory_order_seq_cst)){c.owner.reset();c.retired.clear();}
  }else reclaim(c);
 }
 extern "C" int arrange_audio_player_prepare(const arrange_audio_window*w,const char assets[][128],unsigned n,const char*dir,uint64_t epoch,uint64_t receipt,int64_t length,int looping){
@@ -182,7 +190,9 @@ static bool pcm_tick(const am_arrange_tempo_prepared&m,double seconds,double&tic
 }
 extern "C" int am_arrange_playback_clip_audible(uint64_t) __attribute__((weak));
 static float fade_curve(double x,unsigned curve){
- x=std::max(0.,std::min(1.,x));return float(curve==1?std::sin(x*1.5707963267948966):curve==2?x*x*(3-2*x):x);
+ if(x<=0.)return 0.f;
+ if(!(x<1.))return 1.f;
+ return float(curve==1?std::sin(x*1.5707963267948966):curve==2?x*x*(3-2*x):x);
 }
 static float automatic_gain(const Clip&c,double tick){
  double gain=1;
@@ -196,6 +206,9 @@ static float automatic_gain(const Clip&c,double tick){
 static int render_graph(const Graph*g,RenderScratch&scratch,double tick,double step,unsigned frames,unsigned rate,int64_t clock_frame,arrange_audio_emit emit,void*user,const am_arrange_timeline_plan*plan,const am_arrange_timeline_span*span,uint64_t receipt){
  auto&exact_ticks=scratch.exact_ticks;auto&exact_seconds=scratch.exact_seconds;
  auto&left=scratch.left;auto&right=scratch.right;auto&row_norm=scratch.row_norm;auto&row_count=scratch.row_count;
+ // Include every sample, even when the block wraps or spans multiple laps.
+ double min_tick=DBL_MAX,max_tick=-DBL_MAX;
+ double tail_min=DBL_MAX,tail_max=-DBL_MAX;
  int result=0;
  if(plan){
   if(!span||!g||g->epoch!=plan->epoch||g->receipt!=receipt||span->epoch!=plan->epoch||!plan->rate||span->frames>frames){return -1;}
@@ -210,21 +223,50 @@ static int render_graph(const Graph*g,RenderScratch&scratch,double tick,double s
    exact_seconds[i]=begin+elapsed;
    if(!pcm_tick(plan->tempo,exact_seconds[i],exact_ticks[i])){return -1;}
    double rounded=std::round(exact_ticks[i]);if(std::fabs(exact_ticks[i]-rounded)<1e-9)exact_ticks[i]=rounded;
+   // A wrap touches two short ranges, not the whole song between them.
+   // Split once. Further laps use conservative bounds for the second range.
+   if(i&&tail_min==DBL_MAX&&exact_ticks[i]<exact_ticks[i-1]){
+    tail_min=min_tick;tail_max=max_tick;min_tick=DBL_MAX;max_tick=-DBL_MAX;
+   }
+   min_tick=std::min(min_tick,exact_ticks[i]);
+   max_tick=std::max(max_tick,exact_ticks[i]);
   }
  }
  if(g){result=1;if(!scratch.private_mix)mix_snapshot(scratch);uint64_t touched[mix_slots];float target_l[mix_slots],target_r[mix_slots];unsigned touched_count=0;
-  /* Only the current callback can read these columns. The arrays have
-   * maximum-buffer stride, so clearing one flat prefix would leave stale rows. */
-  for(unsigned row=0;row<32;++row){std::memset(row_norm[row],0,frames*sizeof(float));std::memset(row_count[row],0,frames*sizeof(unsigned char));}
-  for(const auto&c:g->clips){if(!c.audio||c.group>=32)continue;
+  auto outside=[&](const arrange_audio_window&w){
+   if(!plan)return false;
+   double lo=double(w.start),hi=double(w.start+w.length);
+   return (max_tick<lo||min_tick>=hi)&&(tail_max<lo||tail_min>=hi);
+  };
+  // At most two simultaneous clips use their own crossfade gains directly.
+  // Count candidates per row first, then build normalization only where a
+  // third clip is possible. Include unselected neighbours for offline mix.
+  unsigned rows[32]={},count=0;
+  if(g->clips.size()>ARRANGE_AUDIO_WINDOWS)return -1;
+  for(unsigned k=0;k<g->clips.size();++k){
+   const auto&c=g->clips[k];
+   if(!c.audio||outside(c.window))continue;
    if(plan&&!scratch.private_mix&&am_arrange_playback_clip_audible&&!am_arrange_playback_clip_audible(c.window.clip))continue;
+   scratch.candidates[count++]=k;
+   if(c.group<32)++rows[c.group];
+  }
+  for(unsigned row=0;row<32;++row)if(rows[row]>2){
+   std::memset(row_norm[row],0,frames*sizeof(float));
+   std::memset(row_count[row],0,frames*sizeof(unsigned char));
+  }
+  const unsigned cache_count=frames?std::min(count,4096u/frames):0;
+  for(unsigned k=0;k<count;++k){
+   const auto&c=g->clips[scratch.candidates[k]];
+   if(c.group>=32||rows[c.group]<=2)continue;
    for(unsigned i=0;i<frames;++i){if(plan&&i>=span->frames)break;double t=plan?exact_ticks[i]:tick+i*step;if(!plan&&g->looping)t=std::fmod(t,double(g->length));
     if(t<c.window.start||t>=c.window.start+c.window.length)continue;
-    float gain=automatic_gain(c,t);row_norm[c.group][i]+=gain*gain;if(row_count[c.group][i]<255)++row_count[c.group][i];
+    float gain=automatic_gain(c,t);if(k<cache_count)scratch.gains[k*frames+i]=gain;row_norm[c.group][i]+=gain*gain;if(row_count[c.group][i]<255)++row_count[c.group][i];
    }
   }
-  for(const auto&c:g->clips){if(!c.audio||(scratch.private_mix&&!c.render_include))continue;const auto&w=c.window;bool sound=false;
-  if(plan&&!scratch.private_mix&&am_arrange_playback_clip_audible&&!am_arrange_playback_clip_audible(w.clip))continue;
+  for(unsigned k=0;k<count;++k){
+  const auto&c=g->clips[scratch.candidates[k]];
+  if(scratch.private_mix&&!c.render_include)continue;
+  const auto&w=c.window;bool sound=false;
   double begin=g->looping?std::fmod(tick,double(g->length)):tick,end=begin+double(frames)*step;
   if(!plan&&end<=double(g->length)&&(double(w.start)>=end||double(w.start+w.length)<=begin))continue;
   long double precise_clip_seconds=0;if(plan&&!am_arrange_prepared_seconds(&plan->tempo,w.start,&precise_clip_seconds)){result=-1;break;}const double clip_seconds=double(precise_clip_seconds);
@@ -235,27 +277,37 @@ static int render_graph(const Graph*g,RenderScratch&scratch,double tick,double s
    }else if(am_arrange_tempo_elapsed(double(w.start),begin,&elapsed)){natural_source=double(w.first)+elapsed*c.audio->rate;natural=true;}
    if(natural){c.natural_valid=true;c.natural_frame=clock_frame;c.natural_source=natural_source;c.natural_tick=begin;c.natural_step=step;}
   }
+  // Edits are immutable for this graph. Only position and fades vary per sample.
+  const auto&e=w.edit;
+  const double ratio=e.end&&!e.warp?std::exp2(e.pitch/1200.):1.;
+  const double duration=e.end&&!e.warp?double(e.end-e.first)/(c.audio->rate*ratio):c.canonical_seconds;
+  const float base_gain=!e.end?1.f:e.gain<=-600?0.f:c.normalization*float(std::pow(10.,e.gain/200.));
   for(unsigned i=0;i<frames;++i){left[i]=right[i]=0;if(plan&&i>=span->frames)continue;double t=plan?double(exact_ticks[i]):tick+double(i)*step;if(!plan&&g->looping)t=std::fmod(t,double(g->length));if(t<w.start||t>=w.start+w.length)continue;
    double frame=plan?double(w.first)+(exact_seconds[i]-clip_seconds)*c.audio->rate:natural?natural_source+i*natural_step:double(w.first)+(t-double(w.start))*double(w.end-w.first)/double(w.length);
    if(natural&&t<begin){double elapsed;if(!am_arrange_tempo_elapsed(double(w.start),t,&elapsed))continue;frame=double(w.first)+elapsed*c.audio->rate;}
    const Audio*audio=c.audio.get();uint64_t source_first=w.first,source_end=w.end;float edit_gain=1;
-   if(w.edit.end){const auto&e=w.edit;double elapsed;
+   if(e.end){double elapsed;
     if(plan)elapsed=exact_seconds[i]-clip_seconds;
     else if(rate&&clock_frame>=0&&am_arrange_tempo_elapsed){if(!am_arrange_tempo_elapsed(double(w.start),t,&elapsed))continue;}
     else elapsed=(t-double(w.start))*c.canonical_seconds/e.span;
-    double position=c.view_seconds+elapsed,ratio=std::exp2(e.pitch/1200.);
-    double duration=e.warp?c.canonical_seconds:double(e.end-e.first)/(c.audio->rate*ratio);
+    double position=c.view_seconds+elapsed;
     if(position<0||position>=duration)continue;
     if(e.warp){audio=c.rendered.get();if(!audio)continue;source_first=0;source_end=audio->frames;frame=position*audio->rate;}
     else {source_first=e.first;source_end=e.end;double distance=position*c.audio->rate*ratio;frame=e.reverse?double(e.end-1)-distance:double(e.first)+distance;}
-    edit_gain=e.gain<=-600?0.f:c.normalization*float(std::pow(10.,e.gain/200.));
+    edit_gain=base_gain;
     if(e.fade_in)edit_gain*=fade_curve(position*44100/e.fade_in,e.curve);
     if(e.fade_out)edit_gain*=fade_curve((duration-position)*44100/e.fade_out,e.curve);
    }
    if(frame<double(source_first)||frame>=double(source_end))continue;
    uint64_t a=(uint64_t)frame,b=std::min(a+1,source_end-1);if(a>=source_end)continue;
    float f=float(frame-double(a));left[i]=(audio->pcm[a*2]*(1-f)+audio->pcm[b*2]*f)*edit_gain;right[i]=(audio->pcm[a*2+1]*(1-f)+audio->pcm[b*2+1]*f)*edit_gain;sound=true;
-   if(c.group<32){float norm=row_norm[c.group][i],gain=automatic_gain(c,t);if(row_count[c.group][i]>2)gain=norm>1e-12f?gain/std::sqrt(norm):0.f;left[i]*=gain;right[i]*=gain;}
+   if(c.group<32){
+    float gain=rows[c.group]>2&&k<cache_count?scratch.gains[k*frames+i]:automatic_gain(c,t);
+    if(rows[c.group]>2&&row_count[c.group][i]>2){
+     const float norm=row_norm[c.group][i];gain=norm>1e-12f?gain/std::sqrt(norm):0.f;
+    }
+    left[i]*=gain;right[i]*=gain;
+   }
   }
   if(!sound)continue;
   /* Row level/pan, ramped over the block from the gain applied last time; Out of the row. */

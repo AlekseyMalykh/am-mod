@@ -192,8 +192,9 @@ static void release_files(void){browser_tree_close();tree_scan=0;for(unsigned i=
 static void clear_project_confirm(void){project_confirm=0;if(project_candidate){FN(0xf0a290,void(*)(uint64_t*))(&project_candidate);project_candidate=0;}}
 static void clear_locate(void){locating=0;delete_after_locate=0;if(locate_file)FN(0xf0a290,void(*)(uint64_t*))(&locate_file);if(locate_parent)FN(0xf0a290,void(*)(uint64_t*))(&locate_parent);locate_file=locate_parent=0;}
 static void browser_say(const char*s){snprintf(browser_message,sizeof(browser_message),"%s",s);browser_message_until=now_ms()+2500;repaint(files);}
-static char last_query[PHONE_MAX_CHARS*4+1];
-static void close_search(void){if(search){phone_utf8(&query,last_query,sizeof(last_query));}search_preview_stop();search_preview_on=0;search=results=scanning=0;clear_project_confirm();release_files();atomic_store(&custom,0);atomic_fetch_add(&epoch,1);atomic_fetch_add(&palette_generation,1);repaint(files);}
+static char last_query[2][PHONE_MAX_CHARS*4+1];
+static unsigned query_bank;
+static void close_search(void){if(search){phone_utf8(&query,last_query[query_bank],sizeof(last_query[0]));}search_preview_stop();search_preview_on=0;search=results=scanning=0;clear_project_confirm();release_files();atomic_store(&custom,0);atomic_fetch_add(&epoch,1);atomic_fetch_add(&palette_generation,1);repaint(files);}
 static int sample_browser(void){return files&&FIELD(files,0x1388,int)==FILE_SAMPLES;}
 void workflow_registry_bind(void*s){
  if(!s||atomic_load(&ui_services)==(uintptr_t)s)return;
@@ -426,7 +427,10 @@ static int sd_search_root(char*out,size_t capacity){
 }
 /* Built-in MPC storage library (device log: Internal = /content/Samples). */
 static int internal_search_root(char*out,size_t capacity){
- int written=snprintf(out,capacity,"/content/%s",sample_browser()?"Samples":"Projects");
+ #ifndef WORKFLOW_CONTENT_ROOT
+#define WORKFLOW_CONTENT_ROOT "/content"
+#endif
+ int written=snprintf(out,capacity,"%s/%s",WORKFLOW_CONTENT_ROOT,sample_browser()?"Samples":"Projects");
  struct stat st;return written>0&&(size_t)written<capacity&&!stat(out,&st)&&S_ISDIR(st.st_mode);
 }
 /* search_storage: 0 open storage, 2 SD card, 3 All (Internal + SD), 4 Internal. */
@@ -491,7 +495,7 @@ static void start_search(void){search_preview_stop();search=1;results=0;selected
   * verified SD user Projects by default when starting a query there. */
  if(!sample_browser()&&!strncmp(search_origin,"/content",8)&&search_where<=WHERE_LIBRARY)search_where=WHERE_SD;
  apply_where();search_preview_on=sample_browser(); /* Preview is on by default; B3 turns it off. */
- phone_init(&query,64);phone_enable(&query,1);if(last_query[0])phone_sync(&query,last_query,strlen(last_query));/* Reopen with the previous query; Shift+Erase clears it. */memset(feedback,0,sizeof(feedback));scan_start();atomic_store(&custom,1);atomic_fetch_add(&epoch,1);atomic_fetch_add(&palette_generation,1);repaint(files);}
+ phone_init(&query,64);phone_enable(&query,1);query_bank=sample_browser()!=0;if(last_query[query_bank][0])phone_sync(&query,last_query[query_bank],strlen(last_query[query_bank]));/* Reopen with the previous query; Shift+Erase clears it. */memset(feedback,0,sizeof(feedback));scan_start();atomic_store(&custom,1);atomic_fetch_add(&epoch,1);atomic_fetch_add(&palette_generation,1);repaint(files);}
 static void scan_tick(void){
  if(tree_scan){
   /* SD libraries: stat() per entry is slow on the card. Spend up to ~8 ms
@@ -774,7 +778,7 @@ int workflow_tick(void){
  int v=visible(files);if(search&&!v)close_search();
  if(delete_confirm&&!v){delete_confirm=0;delete_dir[0]=0;atomic_store(&custom,0);}
  /* While scrolling, the native list is rebuilt asynchronously and the
-  * selection briefly reads as "no file": keep K3 Volume for 400 ms after
+  * selection briefly reads as "no file": keep K3 Volume for 1500 ms after
   * the last audio selection instead of blinking it off (device report). */
  {static uint64_t audio_seen,lost;int audio=v&&(search&&results?(sample_browser()&&match_count>0):selected_is_audio());
   uint64_t t=now_ms();if(audio)audio_seen=t;
@@ -886,6 +890,7 @@ int workflow_control(void*e,uint64_t ticket){
 #ifdef MPC_PROGRAM_IMPORT
  if(program_page)return program_control(cc,v);
 #endif
+ if(cc==0x64&&search&&(v==64||!v))return 1;
  int d=v>64?(int)v-128:(int)v;
  if(project_confirm||delete_confirm)return 1;
  if(cc==0x11&&(!search||results)&&sample_browser()&&seq_audition_active&&seq_audition_active()&&seq_audition_knob){seq_audition_knob(v);repaint(files);return 1;} /* K2: audition file Orig Note */
@@ -893,7 +898,7 @@ int workflow_control(void*e,uint64_t ticket){
  if(!search)return 0;
  if(results){if(cc==0x64||cc==0x11)selected=clamp(cc==0x64?selected+d:(int)(v*match_count/128),0,match_count?(int)match_count-1:0);}
  else if(cc==0x10)phone_enable(&query,v>=64);
- else if(cc==0x64){if(query.enabled)phone_move(&query,v>64?(int)v-128:(int)v);else change_character(d);}
+ else if(cc==0x64){if(query.enabled)phone_move(&query,d);else change_character(d);}
  else if(cc==0x11){int where=(int)(v*WHERE_COUNT/128);if(where!=search_where){search_where=where;apply_where();selected=0;scan_start();}}
  else if(cc==0x12&&!results&&sample_browser()){volume_set(v);return 1;}
  filter();search_preview_update();publish_palette();repaint(files);return 1;
@@ -1063,11 +1068,13 @@ static void storage_paint(void*p,void*g){
  FN(0xf0a290,void(*)(uint64_t*))(&directory);
 }
 static void query_view(char*out,size_t size);
-/* Stock-style K panel: small label, large value, thin position bar. */
+#include "ui_controls.h"
+/* Browser knob cells retain a position bar below the value. */
 static void search_panel(void*g,int i,const char*label,const char*value,unsigned position,unsigned count){
- int x=i==2?213:i*106,w=i==2?107:106;
- colour(g,0xff000000);rect(g,x,198,w,42);colour(g,WHITE);
- text(g,label,x,201,w,13,12);text(g,value,x,215,w,19,17);
+ int x=am_ui_x(i),w=am_ui_w(i);
+ colour(g,AM_UI_PANEL);rect(g,x+2,198,w-4,40);colour(g,AM_UI_RULE);rect(g,x+2,198,w-4,1);
+ colour(g,AM_UI_HINT);text(g,label,x+4,200,w-8,12,12);
+ colour(g,WHITE);text(g,value,x+4,211,w-8,19,16);
  if(count>1){colour(g,0xff3b3b3b);rect(g,x+7,235,w-14,2);unsigned span=(unsigned)(w-14);
   unsigned left=position*span/count,width=span/count<6?6:span/count;if(left+width>span)left=span-width;
   colour(g,WHITE);rect(g,x+7+(int)left,235,(int)width,2);}
@@ -1095,6 +1102,7 @@ static void search_paint(void*g){
  static const char*const wheres[WHERE_COUNT]={"Folder","Library","Internal","SD Card","All"};
  const char*scope=search_where==WHERE_FOLDER?"This folder":search_where==WHERE_SD?"SD card library":search_where==WHERE_INTERNAL?"Internal library":search_where==WHERE_ALL?"Internal + SD card":library_root_found?"Whole library of this folder":"This folder + subfolders";
  colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);
+ AM_UI_NATIVE_BUTTONS(g);
  if(results&&shift&&sample_browser())text(g,seq_audition_active&&seq_audition_active()?"Audition: On":"Audition",0,6,106,23,13);else text(g,"Cancel",0,6,106,23,14);
  if(results)text(g,"Query",107,6,106,23,14);
  text(g,results?(sample_browser()?(search_preview_on?"Preview On":"Preview Off"):"Open"):"Find",214,6,106,23,14);
@@ -1121,7 +1129,7 @@ static void search_paint(void*g){
  unsigned rows=5,first=(unsigned)selected<rows?0:(unsigned)selected-rows+1;
  if(!match_count){colour(g,WHITE);left_text(g,scanning?"Searching...":"No matches",14,74,298,24,16);}
  for(unsigned i=first;i<match_count&&i<first+rows;++i){int y=56+(int)(i-first)*21;int current=i==(unsigned)selected;
-  if(current){colour(g,0xff2c2c2c);rect(g,6,y,308,20);colour(g,AMBER);rect(g,6,y,3,20);}
+  AM_UI_NATIVE_ROW(g,6,y,308,19,current,0);
   ui_caption(line,sizeof(line),filename(&entries[matches[i]]),30);colour(g,WHITE);left_text(g,line,14,y,296,20,14);
  }
  if(match_count&&search_scope){const char*full=(char*)(uintptr_t)entries[matches[selected]].file;size_t rootlen=strlen(search_root),sdlen=strlen(second_root);
@@ -1254,7 +1262,7 @@ static void mono_paint(void*g){
  char line[96];colour(g,0xff000000);rect(g,0,5,320,235);
  /* Header blocks, as in Chords: B1 Cancel/Close, B2 Left, B3 Right. */
  const char*heads[3]={mono_job?(mono_progress.phase>=BATCH_JOB_DONE?"Close":"Working..."):"Cancel",mono_job?"":"Left",mono_job?"":"Right"};
- for(int i=0;i<3;++i){int x=i*106+2,w=i==2?105:102;colour(g,0xff242424);rect(g,x,2,w,26);colour(g,WHITE);text(g,heads[i],x,2,w,25,13);}
+ for(int i=0;i<3;++i){int x=am_ui_x(i)+2,w=am_ui_w(i)-4;colour(g,AM_UI_PANEL);rect(g,x,2,w,26);colour(g,WHITE);text(g,heads[i],x,2,w,25,13);}
  colour(g,WHITE);text(g,"Stereo > Mono",8,38,304,26,20);
  /* Source and target blocks; all occupied targets remain red, including source. */
  void*tp=current_program()==mono_program?FN(0x286bbe0,void*(*)(void*,int))(mono_program,(int)mono_target):NULL;
@@ -1517,7 +1525,7 @@ static void batch_paint(void*g){
  if(batch_leaving){colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);text(g,"Closing Copy...",8,92,304,30,20);return;}
  if(batch_job){batch_job_paint(g);return;}
  colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);
- colour(g,0xff242424u);rect(g,2,2,102,26);if(batch_page)rect(g,108,2,102,26);rect(g,214,2,105,26);
+ AM_UI_NATIVE_BUTTONS(g);
  colour(g,WHITE);text(g,"Cancel",2,2,102,25,13);if(batch_page)text(g,"Sources",108,2,102,25,13);
  colour(g,batch_confirm?RED:missing_targets()&&batch_page?GREY:AMBER);
  text(g,batch_confirm?"Confirm":batch_page?(missing_targets()?"No space":chop_export?"Extract":"Copy"):"Next",214,2,105,25,13);
@@ -1527,14 +1535,14 @@ static void batch_paint(void*g){
   snprintf(line,sizeof(line),"%u / 16 selected",selected_count);colour(g,AMBER);left_text(g,line,8,70,304,33,25);
   colour(g,WHITE);if(chop_export)snprintf(line,sizeof(line),"%c%02u  |  Chop %d",'A'+slice_sound/16,slice_sound%16+1,slice_focus+1);else snprintf(line,sizeof(line),"Bank %c",'A'+batch_bank);left_text(g,line,8,112,304,24,18);
   colour(g,0xff373737);rect(g,8,143,304,1);colour(g,GREY);
-  left_text(g,"White: selected source",8,151,304,18,13);
+  left_text(g,"Pads: select / deselect",8,151,304,18,13);
   ui_caption(line,sizeof(line),batch_message[0]?batch_message:chop_export?"Press DATA: play   /   Turn: select":"Unlit: free   Pads: select",38);colour(g,batch_message[0]?RED:GREY);left_text(g,line,8,177,304,18,13);
  }else{
   colour(g,GREY);left_text(g,chop_export?"CHOP":"SOURCE",8,63,80,15,12);left_text(g,"TARGET",119,63,84,15,12);left_text(g,"ASSIGN",230,63,82,15,12);
   unsigned first=(unsigned)batch_row/3*3;
   for(unsigned i=first;i<batch_count&&i<first+3;++i){char a[8],b[8];int y=84+(int)(i-first)*27,current=i==(unsigned)batch_row;
    if(chop_export)snprintf(a,sizeof(a),"C%03u",source[i]+1);else pad_name(source[i],a,sizeof(a));if(destination[i]<128)pad_name(destination[i],b,sizeof(b));else strcpy(b,"--");
-   if(current){colour(g,AMBER);rect(g,3,y,2,25);}
+   if(current){colour(g,AM_UI_PANEL);rect(g,3,y,313,25);colour(g,AMBER);rect(g,3,y,3,25);}
    colour(g,current?AMBER:WHITE);left_text(g,a,8,y,76,25,20);text(g,">",88,y,23,25,18);
    int busy=destination[i]<128&&occupied[destination[i]];colour(g,busy?RED:current?AMBER:WHITE);snprintf(line,sizeof(line),"%s%s",b,busy?" !":"");left_text(g,line,119,y,98,25,20);
    colour(g,current?AMBER:GREY);left_text(g,pinned[i]?"Manual":"Auto",230,y+3,82,21,14);
@@ -1544,9 +1552,9 @@ static void batch_paint(void*g){
   else if(batch_confirm){review(&replace);if(batch_events&&!chop_export)snprintf(line,sizeof(line),"All seqs + %u pads; overwrite %u?",batch_count,replace);else if(replace)snprintf(line,sizeof(line),"Overwrite %u pads? B3 confirms",replace);else snprintf(line,sizeof(line),"%s %u pads? B3 confirms",chop_export?"Extract":"Copy",batch_count);colour(g,RED);}
   else snprintf(line,sizeof(line),"Row %d/%u   View bank %c",batch_row+1,batch_count,'A'+batch_bank);
   left_text(g,line,8,168,304,16,13);
-  const char*hint=batch_message[0]&&!batch_confirm?batch_message:"Press DATA: play/stop   /   +/−: row";ui_caption(line,sizeof(line),hint,38);colour(g,missing?RED:GREY);left_text(g,line,8,184,304,13,12);
+  const char*hint=batch_message[0]&&!batch_confirm?batch_message:"DATA: play/stop    +/-: row";ui_caption(line,sizeof(line),hint,38);colour(g,missing?RED:GREY);left_text(g,line,8,184,304,13,12);
  }
- colour(g,0xff202020u);for(unsigned i=0;i<(batch_page?3u:1u);++i)rect(g,(int)i*106+2,198,102,40);
+ for(unsigned i=0;i<(batch_page?3u:1u);++i){colour(g,AM_UI_PANEL);rect(g,am_ui_x(i)+2,198,am_ui_w(i)-4,40);colour(g,AM_UI_RULE);rect(g,am_ui_x(i)+2,198,am_ui_w(i)-4,1);}
  colour(g,WHITE);text(g,chop_export&&!batch_page?"Page":shift&&batch_page?"Row bank":batch_page?"Auto bank":"Bank",0,201,106,13,12);
  if(chop_export&&!batch_page)snprintf(line,sizeof(line),"%d / %d",slice_page+1,(slice_count+15)/16);else snprintf(line,sizeof(line),"%c",'A'+(batch_page&&!shift?batch_auto_bank:batch_bank));text(g,line,0,216,106,20,18);
  if(batch_page){text(g,"Target",107,201,106,13,12);char b[8];if(!pinned[batch_row])strcpy(b,"Auto");else if(destination[batch_row]<128)pad_name(destination[batch_row],b,sizeof(b));else strcpy(b,"--");text(g,b,107,216,106,20,18);text(g,shift&&!chop_export?"Copy":"Auto",214,201,106,13,12);text(g,shift&&!chop_export?(batch_events?"Snd+events":"Sound only"):batch_layout==0?"First free":batch_layout==1?"Same pad":"Bank free",214,216,106,20,16);}
@@ -1576,17 +1584,18 @@ static void batch_job_paint(void*g){
 }
 
 #ifdef MPC_PROGRAM_IMPORT
+#include "ui_native_controls.inc"
 static void program_paint(void*g){
- colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);text(g,"Back",0,6,106,23,14);
- colour(g,AMBER);text(g,program_page==2?"Import":"Review",214,6,106,23,14);
+ colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);if(program_page!=3){AM_UI_NATIVE_BUTTONS(g);text(g,"Back",0,6,106,23,14);
+ colour(g,AMBER);text(g,program_page==2?"Import":"Review",214,6,106,23,14);}
  colour(g,WHITE);text(g,"Import programs / banks",8,38,304,24,19);char line[128];
  if(program_page==1){unsigned first=program_selected<5?0:program_selected-4;
   for(unsigned i=first;i<program_count&&i<first+6;++i){const char*n=strrchr(program_paths[i],'/');int y=67+(int)(i-first)*20;
-   colour(g,i==program_selected?AMBER:WHITE);text_align(g,n?n+1:program_paths[i],8,y,304,20,12,0x21);}
+   AM_UI_NATIVE_ROW(g,6,y,308,19,i==program_selected,0);colour(g,i==program_selected?AMBER:WHITE);text_align(g,n?n+1:program_paths[i],12,y,296,20,12,0x21);}
   colour(g,GREY);text(g,program_scanning?"Finding programs on this card":program_count?"PGM / XPM / XPJ | DATA: file | B3: review":"No PGM / XPM / XPJ on this card",4,194,312,18,11);
  }else if(program_page==4){
   unsigned count=program_import_program_count(),first=program_program_selected<5?0:program_program_selected-4;
-  for(unsigned i=first;i<count&&i<first+6;++i){colour(g,i==program_program_selected?AMBER:WHITE);text_align(g,program_import_program_name(i),8,67+(int)(i-first)*20,304,20,12,0x21);}
+  for(unsigned i=first;i<count&&i<first+6;++i){int y=67+(int)(i-first)*20;AM_UI_NATIVE_ROW(g,6,y,308,19,i==program_program_selected,0);colour(g,i==program_program_selected?AMBER:WHITE);text_align(g,program_import_program_name(i),12,y,296,20,12,0x21);}
   colour(g,GREY);text(g,"DATA: Drum program | B3: review banks",4,194,312,18,11);
  }else if(program_page==3){colour(g,AMBER);text(g,"Loading program samples...",8,96,304,40,15);
  }else{
@@ -1598,7 +1607,13 @@ static void program_paint(void*g){
   colour(g,valid?AMBER:RED);text(g,valid?"B3: import as one Undo operation":plan_error,4,146,312,30,12);
   colour(g,GREY);text(g,"Existing pads and MIDI map are preserved",4,181,312,18,11);
  }
- if(program_error[0]){colour(g,RED);text(g,program_error,4,204,312,18,11);}
- snprintf(line,sizeof line,program_page==2?"K1: destination %c | K2: source bank / All":"K1 / Pad Bank: destination bank %c",'A'+program_bank);colour(g,AMBER);text(g,line,4,223,312,16,12);
+ if(program_error[0]){colour(g,0xff000000);rect(g,0,191,320,21);colour(g,RED);text(g,program_error,4,191,312,20,11);}
+ if(program_page!=3){
+  snprintf(line,sizeof line,"%c",'A'+program_bank);native_k_cell(g,0,"Destination",line);
+  if(program_page==2){
+   if(program_source_bank==8)snprintf(line,sizeof line,"All");else snprintf(line,sizeof line,"%c",'A'+program_source_bank);
+   native_k_cell(g,1,"Source bank",line);
+  }
+ }
 }
 #endif

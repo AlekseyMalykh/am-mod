@@ -42,6 +42,8 @@ int main(int argc,char**argv){
  struct stat st;if(fstat(result,&st)||fstatfs(result,&fs)||fs.f_type!=magic)die("cache filesystem");
  char expected[PATH_MAX];int n=snprintf(expected,sizeof(expected),"%s/Samples/.am-mod-workspace/temp-projects-v1",save);
  if(n<0||n>=(int)sizeof(expected)||!realpath(expected,resolved)||strcmp(expected,resolved))die("cache canonical path");
+ struct stat active;
+ if(stat(expected,&active)||active.st_dev!=st.st_dev||active.st_ino!=st.st_ino)die("workspace changed");
  printf("%s\n",resolved);
  close(result);if(seed>=0)close(seed);close(original);close(samples);close(root);return 0;
 }

@@ -1,8 +1,12 @@
 #include "external_plugin_runtime.h"
+#include "arrange_playback_live.h"
+#pragma weak pt_arr_auto_plugin_values
 #include "audio_load.h"
 #include "external_plugin_wire.h"
 #include "external_plugin_skin.h"
 #include "mixer_model.h"
+#include "pattern_tools.h"
+#pragma weak pt_arr_synth_external_states
 #include "third_party/nlohmann/json.hpp"
 #include <algorithm>
 #include <atomic>
@@ -62,7 +66,8 @@ struct Snapshot {std::shared_ptr<const Base>base;std::vector<float>values;uint64
 struct Handle {
  struct ButtonEvent {unsigned parameter,kind;float value;};
  ButtonEvent buttons[64]{};std::atomic<unsigned>button_head{0},button_tail{0};
- std::vector<float>button_values,button_baseline,block_values;
+ std::vector<float>button_values,button_baseline,block_values,automation_values;
+ std::atomic<bool> automation_dirty{false};
  std::vector<unsigned char>button_override,button_held;unsigned held_buttons=0;
  const Snapshot*values_snapshot=nullptr;std::atomic<unsigned>values_serial{0};unsigned values_seen=0;
  const Snapshot*snapshot=nullptr;std::unique_ptr<Instance>instance;std::unique_ptr<Skin>skin;
@@ -121,6 +126,49 @@ const float*audio_values(Handle*h){
  }
  h->values_snapshot=h->snapshot;h->values_seen=serial;
  return h->block_values.data();
+}
+float normalized_value(const Parameter&p,float value){
+ if(p.stepped&&p.maximum>p.minimum)
+  value=(float)((std::round(p.minimum+value*(p.maximum-p.minimum))-p.minimum)/(p.maximum-p.minimum));
+ return std::max(0.f,std::min(1.f,value));
+}
+unsigned ui_automation(const Snapshot &snapshot,am_auto_plugin_value changes[AM_AUTO_PLUGIN_LANES]){
+ if(!snapshot.base->identity||!pt_arr_auto_plugin_values||!am_arrange_playback_automation_clock)return 0;
+ uint64_t epoch,lap;
+ const auto tick=am_arrange_playback_automation_clock(&epoch,&lap);
+ return tick>=0?pt_arr_auto_plugin_values(epoch,snapshot.base->identity,tick,changes):0;
+}
+float ui_parameter_value(const Snapshot &snapshot,unsigned index){
+ am_auto_plugin_value changes[AM_AUTO_PLUGIN_LANES];
+ const unsigned count=ui_automation(snapshot,changes);
+ for(unsigned i=0;i<count;++i)if(changes[i].parameter==index)
+  return normalized_value(snapshot.base->descriptor.parameters[index],changes[i].value);
+ return snapshot.values[index];
+}
+bool process_automated(Handle*h,float*pcm,unsigned frames,const Midi *midi,unsigned count,const Transport&t){
+ const float *values=audio_values(h);
+ const auto &base=*h->snapshot->base;
+ const auto size=(unsigned)h->snapshot->values.size();
+ uint64_t epoch;long double tick;
+ am_auto_plugin_value changes[AM_AUTO_PLUGIN_LANES];
+ const unsigned used=base.identity&&pt_arr_auto_plugin_values&&am_arrange_playback_automation_position&&
+     am_arrange_playback_automation_position(&epoch,&tick)?
+     pt_arr_auto_plugin_values(epoch,base.identity,tick,changes):0;
+ if(used){
+  std::copy(values,values+size,h->automation_values.begin());
+  for(unsigned i=0;i<used;++i){
+   const auto &change=changes[i];
+   if(change.parameter<size&&!base.descriptor.parameters[change.parameter].readonly)
+    h->automation_values[change.parameter]=normalized_value(base.descriptor.parameters[change.parameter],change.value);
+  }
+  values=h->automation_values.data();
+ }
+ // Keep host automation out of DSP echoes and any state chunk captured for the project.
+ const bool restoring=h->automation_dirty.load(std::memory_order_relaxed);
+ if(used)h->automation_dirty.store(true,std::memory_order_release);
+ const bool ok=h->instance->process(pcm,frames,midi,count,t,values,size,used||restoring);
+ if(!used&&restoring&&ok)h->automation_dirty.store(false,std::memory_order_release);
+ return ok;
 }
 struct InstrumentSlot {
  std::atomic<Handle*>pending{nullptr},retired{nullptr};
@@ -218,22 +266,42 @@ extern "C" int am_external_catalog_stage(unsigned index,double rate,fx_stage*out
 }
 extern "C" int am_external_snapshot_valid(uint64_t key){return resolve(key)!=nullptr;}
 extern "C" int am_external_snapshot_is_instrument(uint64_t key){auto*s=resolve(key);return s&&s->base->descriptor.instrument;}
+extern "C" uint64_t am_external_snapshot_instance(uint64_t key){
+ auto*s=resolve(key);return s?(s->base->identity?s->base->identity:s->base->key):0;
+}
 extern "C" uint32_t am_external_snapshot_id(uint64_t key){auto*s=resolve(key);return s?s->base->entry->id:0;}
 extern "C" int am_external_snapshot_same_base(uint64_t a,uint64_t b){auto*x=resolve(a);auto*y=resolve(b);return x&&y&&x->base->key==y->base->key;}
 extern "C" const void*am_external_snapshot_resolve(uint64_t key){return resolve(key);}
 extern "C" float am_external_stage_value(uint64_t key,unsigned i){auto*s=resolve(key);return s&&i<s->values.size()?s->values[i]:0;}
 extern "C" int am_external_snapshot_value_text(uint64_t key,unsigned i,char*out,unsigned capacity){
  auto*s=resolve(key);if(!s||i>=s->values.size())return 0;
- return parameter_numeric_text(s->base->descriptor.parameters[i],s->values[i],out,capacity);
+ return parameter_numeric_text(s->base->descriptor.parameters[i],ui_parameter_value(*s,i),out,capacity);
 }
 extern "C" float am_external_parameter_default(uint64_t key,unsigned i){auto*s=resolve(key);return s&&i<s->values.size()?initial(s->base->descriptor.parameters[i]):0;}
 extern "C" int am_external_stage_set(fx_stage*stage,unsigned i,float value){
  if(!stage||stage->kind!=FX_STAGE_EXTERNAL||!std::isfinite(value)||value<0||value>1)return 0;
  try{std::lock_guard<std::mutex>lock(global().mutex);auto*s=find_snapshot_locked(stage->external_state);if(!s||i>=s->values.size()||s->base->descriptor.parameters[i].readonly)return 0;
-  auto values=s->values;const auto&p=s->base->descriptor.parameters[i];
-  if(p.stepped&&p.maximum>p.minimum)value=(float)((std::round(p.minimum+value*(p.maximum-p.minimum))-p.minimum)/(p.maximum-p.minimum));
-  values[i]=std::max(0.f,std::min(1.f,value));stage->external_state=intern_locked(s->base,std::move(values))->key;return 1;
+  auto values=s->values;
+  values[i]=normalized_value(s->base->descriptor.parameters[i],value);stage->external_state=intern_locked(s->base,std::move(values))->key;return 1;
  }catch(const std::exception&e){error(e.what());return 0;}catch(...){error("Cannot update external plugin");return 0;}
+}
+extern "C" int am_external_automation_target(uint64_t key,unsigned index,float *value,float *base_value,
+                                               am_auto_plugin_target *target){
+ auto*s=resolve(key);
+ if(!s||!s->base->identity||index>=s->values.size()||!value||!base_value||!target||
+    !std::isfinite(*value)||*value<0||*value>1)return 0;
+ const auto &descriptor=s->base->descriptor;
+ const auto &parameter=descriptor.parameters[index];
+ if(parameter.readonly||parameter.maximum<=parameter.minimum)return 0;
+ *value=normalized_value(parameter,*value);
+ *base_value=s->values[index];
+ target->instance=s->base->identity;
+ target->parameter=index;
+ target->kind=AM_AUTO_EXTERNAL;
+ std::snprintf(target->label,sizeof target->label,"%.23s / %.27s",descriptor.name.c_str(),parameter.name.c_str());
+ // The hardware label must remain valid when a UTF-8 name is byte-truncated.
+ for(char *p=target->label;*p;++p)if((unsigned char)*p>=127||(unsigned char)*p<32)*p='?';
+ return 1;
 }
 extern "C" int am_external_stage_reset(fx_stage*s,unsigned i){return s&&am_external_stage_set(s,i,am_external_parameter_default(s->external_state,i));}
 extern "C" int am_external_stage_clone(fx_stage*stage){
@@ -251,6 +319,7 @@ extern "C" int am_external_stage_capture_clone(fx_stage*stage){
   auto*h=ui_handle_locked(s);if(!h||!h->instance||h->fault.load(std::memory_order_acquire))return 0;
   unsigned empty=0;if(!h->owner.compare_exchange_strong(empty,2,std::memory_order_acquire))return 0;
   struct Release{Handle*h;~Release(){h->owner.store(0,std::memory_order_release);}}release{h};
+  if(h->automation_dirty.load(std::memory_order_acquire))return 0;
   auto next=std::make_shared<Base>(*s->base);next->chunk=h->instance->save_state();next->identity=fresh_identity();
   std::lock_guard<std::mutex>lock(global().mutex);
   stage->external_state=intern_locked(intern_base_locked(std::move(next)),s->values)->key;return 1;
@@ -274,6 +343,7 @@ extern "C" int am_external_stage_feedback(fx_stage*stage){
    if(capture_ready||h->instance->control_pending()){
     unsigned empty=0;if(!h->owner.compare_exchange_strong(empty,2,std::memory_order_acquire))return 0;
     struct Release{Handle*h;~Release(){h->owner.store(0,std::memory_order_release);}}release{h};
+    if(h->automation_dirty.load(std::memory_order_acquire))return 0;
     bool restart=h->instance->service_control()!=0;
     if(capture_ready||restart){
      auto chunk=h->instance->save_state();values=h->instance->parameter_values();
@@ -290,7 +360,7 @@ extern "C" int am_external_stage_feedback(fx_stage*stage){
 }
 extern "C" void*am_external_fx_create(uint64_t key,double rate,const fx_backend*backend){
  try{auto*s=resolve(key);need(s,"External plugin state unavailable");std::unique_ptr<Handle>h(new Handle);h->snapshot=s;h->ui_snapshot=s;h->rate=rate;if(backend)h->backend=*backend;
-  h->button_values=h->button_baseline=h->block_values=s->values;h->button_override.resize(s->values.size());h->button_held.resize(s->values.size());
+  h->button_values=h->button_baseline=h->block_values=s->values;h->button_override.resize(s->values.size());h->button_held.resize(s->values.size());h->automation_values.resize(s->values.size());
   {std::lock_guard<std::mutex>lock(global().mutex);
    need(available(*s->base)||global().status.load()!=1,"External plugin catalog is still scanning");
    if(available(*s->base)){
@@ -336,7 +406,7 @@ extern "C" void am_external_fx_process(void*handle,float*pcm,size_t frames){
     std::memcpy(&t.bpm,position,8);std::memcpy(&t.numerator,position+8,4);std::memcpy(&t.denominator,position+12,4);std::memcpy(&t.sample,position+16,8);std::memcpy(&t.beat,position+40,8);t.playing=position[60]!=0;
     t.sample+=(int64_t)h->offset;t.beat+=h->offset/h->rate*t.bpm/60;
    }}
-  if(!h->instance->process(pcm,n,nullptr,0,t,audio_values(h),(unsigned)h->snapshot->values.size())){
+  if(!process_automated(h,pcm,n,nullptr,0,t)){
    audio_gaps[2].fetch_add(1,std::memory_order_relaxed);std::memcpy(pcm,h->dry,n*2*sizeof(float));h->fault.store(1,std::memory_order_release);return;}
   h->frame+=n;h->offset+=n;pcm+=n*2;frames-=n;h->processed_snapshot.store(h->snapshot,std::memory_order_release);h->rendered.fetch_add(1,std::memory_order_release);
  }
@@ -352,7 +422,19 @@ extern "C" int am_external_fx_with_ui(uint64_t key,void*user,int(*callback)(void
  // and paint the desired values rather than falling back to generic Params.
  if(auto*h=ui_handle_locked(desired)){
   if(!h->skin&&!h->instance->has_screen())ui_failure=h->skin_error.empty()?"Plugin has no author screen":h->skin_error;
-  return callback(user,h->instance.get(),h->skin.get(),desired->values.data(),(unsigned)desired->values.size());
+  am_auto_plugin_value changes[AM_AUTO_PLUGIN_LANES];
+  const unsigned count=ui_automation(*desired,changes);
+  if(!count)return callback(user,h->instance.get(),h->skin.get(),desired->values.data(),(unsigned)desired->values.size());
+  float values[AM_AUTO_PLUGIN_PARAMETERS];
+  const auto size=(unsigned)desired->values.size();
+  if(size>AM_AUTO_PLUGIN_PARAMETERS)return 0;
+  std::copy(desired->values.begin(),desired->values.end(),values);
+  for(unsigned i=0;i<count;++i){
+   const auto &change=changes[i];
+   if(change.parameter<size&&!desired->base->descriptor.parameters[change.parameter].readonly)
+    values[change.parameter]=normalized_value(desired->base->descriptor.parameters[change.parameter],change.value);
+  }
+  return callback(user,h->instance.get(),h->skin.get(),values,size);
  }
  ui_failure="Plugin processor unavailable (check chain bypass)";
  return 0;
@@ -408,6 +490,11 @@ extern "C" int am_external_instrument_render(unsigned slot,uint64_t id,float*l,f
  for(unsigned i=0;i<count;++i)if(notes[i]<128&&tokens[i]>=desired[notes[i]]){desired[notes[i]]=tokens[i];velocity[notes[i]]=std::min(127u,velocities[i]);}
  Midi events[260];unsigned used=0;
  for(unsigned note=0;note<128;++note)if(desired[note]!=h->note_tokens[note]){
+  // Releasing the most recent overlapping note must keep an older held note
+  // sounding. A genuinely new onset still retriggers the MIDI pitch.
+  if(h->note_tokens[note]&&desired[note]&&desired[note]<h->note_tokens[note]){
+   h->note_tokens[note]=desired[note];continue;
+  }
   if(h->note_tokens[note]){Midi e;e.data[0]=0x80;e.data[1]=(unsigned char)note;events[used++]=e;}
   if(desired[note]){Midi e;e.data[0]=0x90;e.data[1]=(unsigned char)note;e.data[2]=(unsigned char)velocity[note];events[used++]=e;}
   h->note_tokens[note]=desired[note];
@@ -418,7 +505,7 @@ extern "C" int am_external_instrument_render(unsigned slot,uint64_t id,float*l,f
  if(m!=h->mod){Midi e;e.data[0]=0xb0;e.data[1]=1;e.data[2]=(unsigned char)m;events[used++]=e;h->mod=m;}
  float pcm[512];unsigned at=0;bool silent=true;
  while(at<frames){unsigned n=std::min(256u,frames-at);std::fill(pcm,pcm+n*2,0.f);Transport t;t.playing=count!=0;t.sample=h->frame;t.beat=h->frame/44100.*2;
-  if(!h->instance->process(pcm,n,events,used,t,audio_values(h),(unsigned)h->snapshot->values.size())){audio_gaps[2].fetch_add(1,std::memory_order_relaxed);h->fault.store(1);return 1;}
+  if(!process_automated(h,pcm,n,events,used,t)){audio_gaps[2].fetch_add(1,std::memory_order_relaxed);h->fault.store(1);return 1;}
   for(unsigned i=0;i<n;++i){if(!std::isfinite(pcm[i*2])||!std::isfinite(pcm[i*2+1])||std::fabs(pcm[i*2])>=1e-5f||std::fabs(pcm[i*2+1])>=1e-5f)silent=false;l[at+i]+=pcm[i*2];if(r)r[at+i]+=pcm[i*2+1];}
   at+=n;h->frame+=n;h->processed_snapshot.store(h->snapshot,std::memory_order_release);h->rendered.fetch_add(1,std::memory_order_release);used=0;
  }if(!slot&&am_synth_slot_quiet)am_synth_slot_quiet(slot,frames,silent);return 1;
@@ -426,7 +513,12 @@ extern "C" int am_external_instrument_render(unsigned slot,uint64_t id,float*l,f
 extern "C" void am_external_audio_diag(uint64_t out[3]){if(out)for(unsigned i=0;i<3;++i)out[i]=audio_gaps[i].load(std::memory_order_relaxed);}
 extern "C" int am_external_project_encode(const mixer_project*project,char**output,size_t*size){
  if(!project||!output||!size)return 0;
- try{std::lock_guard<std::mutex>lock(global().mutex);std::set<uint64_t>refs;
+ try{
+  /* Do not take Store's mutex while holding the external-state mutex. */
+  uint64_t synth_refs[AM_SYNTH_CHANNELS*FX_CHAIN_MAX];
+  int synth_count=pt_arr_synth_external_states?pt_arr_synth_external_states(synth_refs,AM_SYNTH_CHANNELS*FX_CHAIN_MAX):0;
+  need(synth_count>=0,"Cannot snapshot Synth FX state");
+  std::lock_guard<std::mutex>lock(global().mutex);std::set<uint64_t>refs(synth_refs,synth_refs+synth_count);
   auto channel=[&](const mixer_channel&c){for(unsigned i=0;i<c.fx.count;++i)if(c.fx.stage[i].kind==FX_STAGE_EXTERNAL)refs.insert(c.fx.stage[i].external_state);};
   for(const auto&c:project->track)channel(c);channel(project->master);channel(project->input);for(const auto&c:project->source)channel(c);
   for(unsigned i=0;i<project->external_instrument_count;++i)refs.insert(project->external_instrument[i].state);
@@ -464,6 +556,7 @@ extern "C" int am_external_offline_capture(unsigned slot,uint64_t id,uint64_t*st
   unsigned empty=0;if(!h->owner.compare_exchange_strong(empty,2,std::memory_order_acquire))return 0;
   struct Release{Handle*h;~Release(){h->owner.store(0,std::memory_order_release);}}release{h};
   auto*snapshot=h->ui_snapshot.load(std::memory_order_acquire);if(!snapshot)return 0;
+  if(h->automation_dirty.load(std::memory_order_acquire)){*state=snapshot->key;return 1;}
   auto b=std::make_shared<Base>(*snapshot->base);b->chunk=h->instance->save_state();b->identity=fresh_identity();
   std::lock_guard<std::mutex>lock(global().mutex);
   *state=intern_locked(intern_base_locked(std::move(b)),snapshot->values)->key;return 1;

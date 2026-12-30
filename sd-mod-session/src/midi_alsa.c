@@ -13,6 +13,13 @@ extern int am_midi_voices_panic(struct am_midi_voices*,am_midi_queue,void*) __at
 #include <time.h>
 #include <sound/asequencer.h>
 #include <stdio.h>
+#ifdef MPC_PAD_MIDI_RECORDING_TRIAL
+#include "synth_midi_input.inc"
+#else
+static void synth_midi_disconnect(const void*source){(void)source;}
+static int synth_midi_receive(const void*source,unsigned port,const struct am_midi_message*m)
+{(void)source;(void)port;(void)m;return 0;}
+#endif
 /* Observe the application's existing ALSA owners, never open a competing
  * reader. The control surface is excluded by identity before decoding. */
 typedef void raw_t;
@@ -58,7 +65,10 @@ static void panic_bytes(void*u,const struct am_midi_message*m){struct stream*s=u
 static int wire_bytes(void*u,const struct am_midi_packet*p){struct stream*s=u;if(p->message.size>QUEUE_BYTES-s->used)return 0;append(s,p->message.data,p->message.size);return 1;}
 static void translated(void*u,const struct am_midi_message*m){
  struct stream*s=u;struct am_midi_message out;
- if(s->direction==AM_MIDI_IN)am_midi_observe(s->direction,s->port,m);
+ if(s->direction==AM_MIDI_IN){
+    am_midi_observe(s->direction,s->port,m);
+    if(synth_midi_receive(s,s->port,m))return;
+ }
  if(m->data[0]==0xf0)return; /* SysEx is passed byte-for-byte by feed(). */
  if(s->direction==AM_MIDI_OUT&&s->provenance.id&&am_midi_wire_send&&am_midi_wire_send(&s->voices,&s->provenance,s->port,m,wire_bytes,s))return;
  if(s->port>0&&s->port<3&&(m->data[0]&0xf0)==0xb0&&m->size==3&&(m->data[1]==120||m->data[1]==123)){
@@ -82,7 +92,10 @@ static void register_raw(raw_t*h,unsigned direction){
     struct endpoint*e=endpoints+i;memset(&e->stream,0,sizeof e->stream);e->stream.port=port;e->stream.direction=direction;atomic_flag_clear(&e->busy);atomic_store(&e->port,port);atomic_store_explicit(&e->handle,(uintptr_t)h,memory_order_release);return;}}
 }
 int snd_rawmidi_open(raw_t**in,raw_t**out,const char*name,int mode){am_midi_io_ready();if(!open_real)return -ENOSYS;int r=open_real(in,out,name,mode);if(!r){if(in)register_raw(*in,AM_MIDI_IN);if(out)register_raw(*out,AM_MIDI_OUT);}return r;}
-int snd_rawmidi_close(raw_t*h){am_midi_io_ready();struct endpoint*e=find(h);if(e)atomic_store_explicit(&e->handle,0,memory_order_release);return close_real?close_real(h):-ENOSYS;}
+int snd_rawmidi_close(raw_t*h){am_midi_io_ready();struct endpoint*e=find(h);if(e){
+ synth_midi_disconnect(&e->stream);
+ atomic_store_explicit(&e->handle,0,memory_order_release);
+ }return close_real?close_real(h):-ENOSYS;}
 static long receive(raw_t*h,struct timespec*time,void*out,size_t size,int timestamped){
  am_midi_io_ready();if(!size)return 0;struct endpoint*e=find(h);
  if(!e||atomic_load(&e->port)==AM_MIDI_SURFACE)return timestamped?(tread_real?tread_real(h,time,out,size):-ENOSYS):(read_real?read_real(h,out,size):-ENOSYS);
@@ -136,7 +149,10 @@ static void register_seq(void*h,int local,int remote,unsigned direction){
 }
 int snd_seq_connect_from(void*h,int mine,int client,int port){am_midi_io_ready();int r=connect_from?connect_from(h,mine,client,port):-ENOSYS;if(r>=0)register_seq(h,mine,client,AM_MIDI_IN);return r;}
 int snd_seq_connect_to(void*h,int mine,int client,int port){am_midi_io_ready();int r=connect_to?connect_to(h,mine,client,port):-ENOSYS;if(r>=0)register_seq(h,mine,client,AM_MIDI_OUT);return r;}
-int snd_seq_close(void*h){am_midi_io_ready();for(unsigned i=0;i<32;++i)if(atomic_load(&seq_routes[i].handle)==(uintptr_t)h)atomic_store(&seq_routes[i].handle,0);return seq_close?seq_close(h):-ENOSYS;}
+int snd_seq_close(void*h){am_midi_io_ready();for(unsigned i=0;i<32;++i)if(atomic_load(&seq_routes[i].handle)==(uintptr_t)h){
+ synth_midi_disconnect(seq_routes+i);
+ atomic_store(&seq_routes[i].handle,0);
+ }return seq_close?seq_close(h):-ENOSYS;}
 static struct seq_route*seq_find(void*h,const struct snd_seq_event*e,unsigned dir){
  for(unsigned i=0;i<32;++i){struct seq_route*r=seq_routes+i;if(atomic_load_explicit(&r->handle,memory_order_acquire)!=(uintptr_t)h||r->direction!=dir)continue;
     if(dir==AM_MIDI_IN?r->remote==e->source.client:r->local==e->source.port)return r;
@@ -175,6 +191,7 @@ int snd_seq_event_input(void*h,struct snd_seq_event**out){
     if(!from_seq(*out,&in))return result;
     am_midi_observe(AM_MIDI_IN,port,&in);
     if(!r||port==AM_MIDI_SURFACE)return result;
+    if(synth_midi_receive(r,port,&in))continue;
     if(atomic_flag_test_and_set(&r->busy))return result;
     int emit=am_midi_translate(&r->router,AM_MIDI_IN,port,&in,&m);atomic_flag_clear(&r->busy);
     if(emit){if(memcmp(&in,&m,sizeof m))to_seq(*out,&m);return result;}

@@ -22,6 +22,8 @@ int sample_record_ui_armed(void);
 void sample_record_ui_arm(int);
 int sample_record_ui_exit_requested(void);
 int sample_record_ui_start_take(void);
+void sample_record_ui_arrange_synth(unsigned shortcut,uint64_t instrument);
+unsigned sample_record_ui_synth_audio_slot(void); /* UI owner: preview destination for the selected or armed Synth. */
 int sample_record_ui_mixer_record(int stop_only); /* UI: Synth Audio -> first free pad + current Seq. */
 int sample_record_ui_mixer_capturing(void);
 const char*sample_record_ui_notice(void);

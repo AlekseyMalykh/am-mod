@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "shift_badge.h"
+#include "ui_controls.h"
 #include "step_native.h"
 #include "arrange_export_private.h"
 #ifdef MPC_ARRANGE_INDEPENDENT_TRIAL
@@ -536,6 +537,8 @@ void step_native_requested(unsigned code,unsigned down)
         return;
     }
     if (code==0x0c) {
+        /* Shift+B1 never arms sound selection, even if Shift comes up first. */
+        if(atomic_load(&ticket)&T_SHIFT)down=0;
         atomic_store(&requested_sound,!!down);
         if (down && (atomic_load(&ticket)&T_STEPS) && !(atomic_load(&ticket)&T_MENU)) atomic_fetch_or(&ticket,T_SOUND_SELECT);
         else atomic_fetch_and(&ticket,~T_SOUND_SELECT);
@@ -563,6 +566,7 @@ int step_native_button_owns(unsigned code)
     if (!(t&T_VISIBLE)) return 0;
     if(code==BUTTON_PLAY&&step_native_step_audition_requested())return 1;
     if(t&T_PIANO)return code!=0x31; /* Ordered musical Stop/Play/Record and paired releases. */
+    if(code==0x0c&&(t&T_SHIFT)&&!(t&T_MENU))return 1;
     if(code==0x00&&!(t&T_MENU))return 1;
     /* In either event view these buttons are contextual. An unavailable
      * action must not fall through and switch the native performance mode. */
@@ -1912,6 +1916,7 @@ static void read_sample_for_pad(int pad,char out[513])
 #include "pattern_tools.h"
 #include "synth_archive.h"
 #pragma weak am_synth_archive_snapshot
+#pragma weak pt_arr_audio_reserved_for_synth
 #include "synth_tracks.h"
 #pragma weak am_synth_tracks_publish
 #pragma weak am_synth_tracks_clear
@@ -1934,15 +1939,25 @@ int step_native_arrange_synth_prepare(void){
  const char*key=program?FIELD(program,0xdc8,const char*):NULL;if(!key||!key[0]||strnlen(key,128)>=128)return 0;
  uint64_t epoch=pt_epoch(),receipt=pt_serial(),generation=am_synth_archive_generation();
  if(receipt==track_synth_receipt&&pt_arr_mix_serial()==track_synth_mix_receipt&&epoch==track_synth_epoch&&generation==track_synth_generation&&program==track_synth_program)return 1;
- uint64_t reserved[2]={0};if(!pt_arr_audio_reserved(reserved))return 0;
+ uint64_t reserved[2]={0};if(!(pt_arr_audio_reserved_for_synth?pt_arr_audio_reserved_for_synth(reserved):pt_arr_audio_reserved(reserved)))return 0;
  for(int i=0;i<count;++i){unsigned old;if(am_synth_track_binding&&am_synth_track_binding(instruments[i].id,epoch,&old))reserved[old/64]&=~(UINT64_C(1)<<(old%64));}
  uint64_t source_pads[2];if(!pt_pattern_source_pads(source_pads))return 0;reserved[0]|=source_pads[0];reserved[1]|=source_pads[1];
  struct pt_arrangement song;if(!pt_arr_info(&song))return 0;
  for(unsigned i=0;i<song.tracks;++i){struct pt_arr_track t;struct pt_track_instrument v;if(pt_arr_track_at(i,&t)&&pt_arr_instrument(t.id,&v)&&!v.synth&&v.program[0])reserved[v.pad/64]|=UINT64_C(1)<<(v.pad%64);}
- struct am_synth_binding legacy;uint64_t revision;unsigned mode;if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&legacy,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN)reserved[legacy.carrier/64]|=UINT64_C(1)<<(legacy.carrier%64);
+ uint64_t native_reserved[2]={reserved[0],reserved[1]};
+ struct am_synth_binding legacy={0};uint64_t revision;unsigned mode=AM_SYNTH_ARCHIVE_LEGACY;
+ if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&legacy,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_OPAQUE)return 0;
+ if(am_synth_archive_snapshot&&am_synth_archive_snapshot(&legacy,&revision,&mode)&&mode==AM_SYNTH_ARCHIVE_KNOWN){
+  reserved[legacy.carrier/64]|=UINT64_C(1)<<(legacy.carrier%64);
+  if(legacy.seq_count&&strcmp(key,legacy.program_key))return 0;
+  for(unsigned i=0;i<legacy.seq_count;++i)reserved[legacy.seq[i].carrier/64]|=UINT64_C(1)<<(legacy.seq[i].carrier%64);
+ }
  struct am_track_synth values[8]={0};
  for(int i=0;i<count;++i){unsigned carrier=128,old=128;if(am_synth_track_binding)am_synth_track_binding(instruments[i].id,epoch,&old);
-  for(int pass=0;pass<2&&carrier==128;++pass)for(int p=pass?127:(int)old;p>=0;--p){if(p>=128){if(!pass)break;continue;}unsigned pad=(unsigned)p;if(!(reserved[pad/64]&(UINT64_C(1)<<(pad%64)))){
+  unsigned persistent=128;
+  if(mode==AM_SYNTH_ARCHIVE_KNOWN)for(unsigned j=0;j<legacy.seq_count;++j)if(legacy.seq[j].instrument==instruments[i].id)persistent=legacy.seq[j].carrier;
+  if(persistent<128){if(native_reserved[persistent/64]&(UINT64_C(1)<<(persistent%64)))return 0;old=persistent;reserved[old/64]&=~(UINT64_C(1)<<(old%64));}
+  for(int pass=0;pass<(persistent<128?1:2)&&carrier==128;++pass)for(int p=pass?127:(int)old;p>=0;--p){if(p>=128){if(!pass)break;continue;}unsigned pad=(unsigned)p;if(!(reserved[pad/64]&(UINT64_C(1)<<(pad%64)))){
    int note=FIELD(program,0x12a8+pad*4,int);void*instrument=FN(0x286bbe0,void*(*)(void*,int))(program,p);
    if(note>=0&&note<128&&FIELD(program,0x14a8+(unsigned)note*4,int)==p&&instrument&&!FN(0x2804760,int(*)(void*))(instrument)){carrier=pad;break;}}
    if(!pass)break;}
@@ -2390,7 +2405,7 @@ static void operate(void)
         else say("Select one note in Events");
         menu=0;
     } else if (menu_index==1 || menu_index==2) {
-        if (!clip_valid) {say("Clipboard empty");menu=0;return;}
+        if (!clip_valid) {say("Clipboard empty");return;}
         struct step_event e=clip;e.time=edit_tick+clip_offset;
         int src=menu_index==2 ? sound : clip_sound;
         e.data[0x20]=(unsigned char)FN(0x157f800,int(*)(void*,int))(controller,src);
@@ -2407,7 +2422,7 @@ static void operate(void)
     else {menu=0;say("Select one note in Events");}
 }
 static int choose(unsigned v,int value,int lo,int hi,int relative)
-{ int n=relative ? value+(v>64 ? (int)v-128 : (int)v) : lo+(int)((v&127)*(unsigned)(hi-lo+1)/128); return clamp(n,lo,hi); }
+{ int n=relative ? value+(v>64 ? (int)v-128 : v==64?0:(int)v) : lo+(int)((v&127)*(unsigned)(hi-lo+1)/128); return clamp(n,lo,hi); }
 int step_native_control(void *event,uint64_t t)
 {
     if (!on_ui()) return 1;
@@ -2499,7 +2514,7 @@ int step_native_control(void *event,uint64_t t)
     }
     if (menu==1) {if (rel || cc==0x12) menu_index=choose(v,menu_index,0,3,rel);repaint();return 1;}
     if (menu==2) {
-        if (cc==0x12) {
+        if (cc==0x12||(rel&&v&&v!=64)) {
             struct step_event e;
             int have=steps ? cursor/16==page && slots[cursor%16].count==1 : selected_event(&e);
             if (steps && have) e=slots[cursor%16].first;
@@ -2612,7 +2627,15 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         return 2; /* retain stock Erase modifier for Erase+pad */
     }
     int owned=0;
-    if (code==0x0d) {
+    if(code==0x0c && event_shift && !menu){
+        owned=1;
+        unsigned enable=!music_step_preview();
+        if(!music_set_step_preview(enable))say("Cannot save Step Preview");
+        else{
+            if(!enable){step_preview_pending=0;step_preview_release();}
+            say(enable?"Step Preview On":"Step Preview Off");
+        }
+    } else if (code==0x0d) {
         owned=1;
         if (menu) menu=0;
         else if (steps && event_shift) {follow=!follow;say(follow ? "Follow on" : "Hold page");}
@@ -2674,7 +2697,7 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         owned=1;
     }
     else if (code==0x6f && (steps || menu)) {
-        owned=1;if (menu==1) operate();else if (menu==2) menu=0;
+        owned=1;if (menu==1) operate();else if (menu==2) menu=0;else if(menu==3) picker_apply();
         else if(menu==4 && picker_source_count)picker_begin(picker_source_kind,&picker_sources[picker_source_index]);
         else if(steps&&!menu){cursor_visible=!cursor_visible;say(cursor_visible?"Cursor: on":"Cursor: off");}
     } else if (steps && !event_shift && (code==BUTTON_MINUS || code==BUTTON_PLUS)) {
@@ -2770,9 +2793,9 @@ static void outline(void *g,int x,int y,int w,int h)
 {rect(g,x,y,w,1);rect(g,x,y+h-1,w,1);rect(g,x,y,1,h);rect(g,x+w-1,y,1,h);}
 static void cell(void *g,int x,const char *name,const char *value,int selected,int index,int sections,int badge)
 {
-    colour(g,selected?0xff302412u:0xff202020u);rect(g,x+2,198,102,40);
-    colour(g,selected ? AMBER : WHITE);text(g,name,x+4,200,badge?84:98,12,12);text(g,value,x+4,214,98,19,16);
-    if (selected) {rect(g,x,198,106,2);rect(g,x,198,2,32);rect(g,x+104,198,2,32);}
+    int w=am_ui_w((unsigned)x/106u);colour(g,selected?AM_UI_FOCUS:AM_UI_PANEL);rect(g,x+2,198,w-4,40);
+    colour(g,AM_UI_HINT);text(g,name,x+4,200,badge?w-22:w-8,12,12);colour(g,selected ? AMBER : WHITE);text(g,value,x+4,211,w-8,19,16);
+    colour(g,selected?AM_UI_ACCENT:AM_UI_RULE);rect(g,x+2,198,w-4,1);
     if (!sections) {
         colour(g,0xff373737);rect(g,x+4,234,98,3);
         colour(g,selected ? AMBER : WHITE);rect(g,x+4,234,clamp(index,0,127)*98/127,3);
@@ -2820,7 +2843,9 @@ void step_native_paint(void *p,void *g)
     }
     if (!step_native_tick() || !showing) return;
     if(atomic_load(&piano_active)){roll_paint(g);return;}
+    const char *preview_label=music_step_preview()?"Preview On":"Preview Off";
     if (!steps) {
+        if(shift&&!menu){colour(g,0xff000000);rect(g,0,5,107,28);colour(g,AMBER);text(g,preview_label,2,6,103,22,14);}
         colour(g,0xff000000);rect(g,107,5,106,28);colour(g,WHITE);text(g,"Steps",109,6,102,22,14);
         colour(g,0xff000000);rect(g,213,5,107,28);colour(g,shift?WHITE:RED);text(g,shift ? "Copy/Paste" : "Erase",215,6,103,22,14);
         if (message[0] && milliseconds()<message_until) {
@@ -2831,9 +2856,9 @@ void step_native_paint(void *p,void *g)
         colour(g,0xff000000);rect(g,0,5,320,235);
         char bank_title[16];snprintf(bank_title,sizeof(bank_title),"Bank %c",'A'+browse_bank);
         /* Header: B1-B3 as blocks (same as Chords). */
-        const char*heads[3]={atomic_load(&requested_sound)?bank_title:"Sound",shift?"Follow":"Events","Edit"};
-        for(int i=0;i<3;++i){int x=i*106+2,w=i==2?105:102;colour(g,0xff242424);rect(g,x,2,w,26);
-            colour(g,i==0&&atomic_load(&requested_sound)?AMBER:i==1&&shift&&follow?AMBER:WHITE);text(g,heads[i],x,2,w,25,13);}
+        const char*heads[3]={shift&&!menu?preview_label:atomic_load(&requested_sound)?bank_title:"Sound",shift?"Follow":"Events","Edit"};
+        for(int i=0;i<3;++i){int x=am_ui_x(i)+2,w=am_ui_w(i)-4;colour(g,AM_UI_PANEL);rect(g,x,2,w,26);
+            colour(g,i==0&&((shift&&!menu)||atomic_load(&requested_sound))?AMBER:i==1&&shift&&follow?AMBER:WHITE);text(g,heads[i],x,2,w,25,13);}
         char s[64],name[8];pad_name(sound,name);
         /* Info: sound and sample, mode on the right; then step, positions. */
         int pad_colour=music_pad_colour((unsigned)sound);
@@ -2862,16 +2887,18 @@ void step_native_paint(void *p,void *g)
         cell(g,106,shift ? "Triplet" : "Grid",shift ? (grid>=5 ? "On" : "Off") : grid_names[grid],focus==2,shift ? grid>=5 : grid%5,shift ? 2 : 5,1);
         int vel=scan_ok && cursor/16==page && slots[cursor%16].count==1
             ? (int)lroundf(FIELD(&slots[cursor%16].first,0x10,float)*127) : velocity;
-        if(shift)cell(g,213,"Other Sounds",show_other_sounds?"On":"Off",focus==3,show_other_sounds,2,1);
-        else{snprintf(value,sizeof(value),"%d",vel);cell(g,213,"Velocity",value,focus==3,vel,0,1);}
+        if(shift)cell(g,212,"Other Sounds",show_other_sounds?"On":"Off",focus==3,show_other_sounds,2,1);
+        else{snprintf(value,sizeof(value),"%d",vel);cell(g,212,"Velocity",value,focus==3,vel,0,1);}
         shift_badge(g,94,200,shift);shift_badge(g,200,200,shift);shift_badge(g,306,200,shift);
     }
     if (menu) {
         colour(g,0xff000000);rect(g,0,5,320,235);
-        {const char*heads[3]={"Back","","Do It"};for(int i=0;i<3;++i){int x=i*106+2,w=i==2?105:102;colour(g,0xff242424);rect(g,x,2,w,26);colour(g,WHITE);text(g,heads[i],x,2,w,25,13);}}
+        AM_UI_NATIVE_BUTTONS(g);
+        text(g,menu>=3?"Cancel":"Back",2,2,102,25,13);
+        const char*action=menu==4?"Select":menu==3?"Apply":menu==2?"Done":menu_index==0?"Copy":menu_index==3?"Edit":clip_valid?"Paste":"";
+        text(g,action,214,2,104,25,13);
         if (menu==3) {
-            colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);
-            text(g,"Cancel",0,6,106,23,14);text(g,"Apply",213,6,107,23,14);
+            colour(g,WHITE);
             /* Same hierarchy for both pickers: identity, event context,
              * before/after and physical-pad selection. No duplicate pad grid. */
             char title[80],name[8];pad_name(event_pad(&detail_old),name);
@@ -2925,7 +2952,7 @@ void step_native_paint(void *p,void *g)
             colour(g,CYAN);text(g,choice,166,122,146,26,19);
             colour(g,GREY);text(g,sub,166,150,146,16,12);
             colour(g,GREY);text(g,tune?"K1 shift16 | Shift+K1 layout | K3 type":"Pads: preview | B3: apply | B1/B2: cancel",2,176,316,12,10);
-            cell(g,213,"Type",picker_chop?"Chop":level_names[picker_mode],!picker_chop&&picker_focus==3,picker_mode,picker_chop?0:10,0);
+            cell(g,212,"Type",picker_chop?"Chop":level_names[picker_mode],!picker_chop&&picker_focus==3,picker_mode,picker_chop?0:10,0);
             snprintf(choice,sizeof(choice),"%d",selected_pad+1);cell(g,106,"Choice",choice,picker_focus==2,selected_pad,16,0);
             if(picker_mode==1&&picker_degrees()){
                 struct music_sample ts={0};music_get_sample(sample_name,&ts);
@@ -2940,8 +2967,7 @@ void step_native_paint(void *p,void *g)
                 shift_badge(g,94,200,shift);
             }
         } else if(menu==4){
-            colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);
-            text(g,"Cancel",0,6,106,23,14);text(g,"Select",213,6,107,23,14);
+            colour(g,WHITE);
             text(g,picker_source_kind==15?"Choose Chop event":"Choose Levels event",4,34,312,23,16);
             unsigned first=picker_source_index/4*4;
             for(unsigned i=first;i<picker_source_count && i<first+4;++i){
@@ -2952,19 +2978,20 @@ void step_native_paint(void *p,void *g)
                 snprintf(row,sizeof(row),"%u %d.%d.%03d %s %s v%.0f%s",i+1,p.bar+1,p.beat+1,p.tick,
                          level_names[mode],value,FIELD(e,0x10,float)*127.0f,event_muted(e)?" M":"");
                 int y=65+(int)(i-first)*28;
+                AM_UI_NATIVE_ROW(g,4,y,312,26,i==picker_source_index,0);
                 colour(g,i==picker_source_index?AMBER:WHITE);
-                if(i==picker_source_index)outline(g,4,y,312,26);
                 text(g,row,8,y+2,304,22,12);
             }
             char status[48];snprintf(status,sizeof(status),"Event %u / %u",picker_source_index+1,picker_source_count);
             colour(g,GREY);text(g,status,4,182,312,18,12);
-            text(g,"Encoder / +/-: choose",4,207,312,16,12);
-            text(g,"B3 / press: open   B1: cancel",4,224,312,13,10);
+            cell(g,106,"Event",status,1,picker_source_count>1?(int)(127*picker_source_index/(picker_source_count-1)):0,0,0);
+            colour(g,AM_UI_HINT);text(g,"DATA / +/-",4,207,98,16,11);text(g,"Choose",4,223,98,13,10);
+            text(g,"Press DATA",216,207,100,16,11);text(g,"to select",216,223,100,13,10);
         } else if (menu==2) {
-            text(g,"Note Length",5,52,310,25,18);text(g,"K3: length",5,122,310,21,15);
+            text(g,"Note Length",5,52,310,25,18);
             struct step_event e;int have=steps ? cursor/16==page && slots[cursor%16].count==1 : selected_event(&e);
             if (steps && have) e=slots[cursor%16].first;
-            char value[40];snprintf(value,sizeof(value),"%lld ticks",(long long)(have ? FIELD(&e,0x28,int64_t) : 0));colour(g,AMBER);text(g,value,5,85,310,25,18);
+            char value[40];snprintf(value,sizeof(value),"%lld ticks",(long long)(have ? FIELD(&e,0x28,int64_t) : 0));colour(g,AMBER);text(g,value,5,85,310,25,18);cell(g,212,"Length",value,1,0,0,0);
         } else {
             char a[8],b[8],s[48];pad_name(sound,a);pad_name(clip_valid ? clip_sound : sound,b);
             for(int i=0;i<4;++i) {
@@ -2972,11 +2999,13 @@ void step_native_paint(void *p,void *g)
                 else if(i==1){ if(clip_valid) snprintf(s,sizeof(s),"Paste %s",b); else snprintf(s,sizeof(s),"Paste (nothing copied)"); }
                 else if(i==2) snprintf(s,sizeof(s),"Paste to %s",a);
                 else snprintf(s,sizeof(s),"Note Length");
-                colour(g,i==menu_index ? AMBER : (i==1 || i==2) && !clip_valid ? GREY : WHITE);
-                if(i==menu_index) outline(g,10,49+i*32,300,29);
+                AM_UI_NATIVE_ROW(g,10,49+i*32,300,29,i==menu_index,0);
+                colour(g,(i==1 || i==2) && !clip_valid ? GREY : i==menu_index ? AMBER : WHITE);
                 text(g,s,14,51+i*32,292,25,16);
             }
-            colour(g,GREY);text(g,"Turn: choose   Do It or Press: run",4,199,312,20,12);
+            char pos[8];snprintf(pos,sizeof pos,"%u / 4",(unsigned)menu_index%4+1);
+            cell(g,212,"Action",pos,1,menu_index,4,0);
+            colour(g,AM_UI_HINT);text(g,"DATA: browse / press to choose",4,202,204,22,11);
         }
     }
 }

@@ -2,7 +2,7 @@
  * Merely viewing the curve never initializes or changes an old project. */
 static unsigned arrange_tempo_close_hold;
 static unsigned arrange_tempo_held,arrange_tempo_open,arrange_tempo_dirty,arrange_tempo_cancel,arrange_tempo_pick;
-static uint64_t arrange_tempo_since,arrange_tempo_epoch,arrange_tempo_receipt,arrange_tempo_forward_until;
+static uint64_t arrange_tempo_since,arrange_tempo_epoch,arrange_tempo_receipt;
 static unsigned arrange_tempo_visible,arrange_tempo_field; /* 0 points, 1 K1, 2 K2, 3 K3 */
 static unsigned arrange_tempo_count,arrange_tempo_actions,arrange_tempo_action;
 static struct am_arrange_tempo_point arrange_tempo_draft[128];
@@ -24,35 +24,36 @@ static void arrange_tempo_tick(void){
 #endif
  repaint(screen);
 }
-static unsigned arrange_tempo_editable(void){
+static unsigned arrange_tempo_allowed(void){
  unsigned recording=arrange_transport_state()&4u;
 #ifdef MPC_MULTI_INPUT_STAGE4
  recording|=arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase);
 #endif
  if(recording){say("Finish recording before changing tempo");return 0;}
  if(arrange_play_state&&(!arrange_own||arrange_play_state!=2)){say("Wait for Arrange playback before changing tempo");return 0;}
+ return 1;
+}
+static unsigned arrange_tempo_editable(void){
+ if(!arrange_tempo_allowed())return 0;
  if(pt_epoch()!=arrange_tempo_epoch||pt_serial()!=arrange_tempo_receipt){arrange_tempo_cancel=1;say("Project changed: tempo edit cancelled");return 0;}
  return 1;
 }
+static void arrange_tempo_refresh_playback(void){
+#ifdef MPC_MULTI_INPUT_STAGE4
+ if(arrange_own&&arrange_play_state==2){arrange_record_content_epoch=pt_epoch();arrange_record_content_receipt=pt_serial();arrange_live_update();}
+#endif
+}
+
 static void arrange_tempo_release(void){
  if(!arrange_tempo_held)return;
- arrange_tempo_tick();arrange_tempo_held=0;
- unsigned close=arrange_tempo_close_hold;arrange_tempo_close_hold=0;
- if(close&&close!=3){repaint(screen);return;}
- if(!arrange_tempo_open){
-  if(phone_native_inject_button){arrange_tempo_forward_until=now_ms()+400;phone_native_inject_button(0x35,1);phone_native_inject_button(0x35,0);}
-  return;
- }
- /* Releasing the physical key leaves the editor open. */
+ arrange_tempo_tick();arrange_tempo_held=arrange_tempo_close_hold=0;
  repaint(screen);
 }
 static void arrange_tempo_reset(void){arrange_tempo_close_hold=0;arrange_tempo_held=arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=arrange_tempo_actions=arrange_tempo_action=0;}
 static int arrange_tempo_apply(void){
  if(arrange_tempo_dirty){
   if(!arrange_tempo_editable()||!pt_arr_tempo_set(arrange_tempo_draft,arrange_tempo_count,arrange_tempo_epoch,arrange_tempo_receipt)){say("Tempo not applied: project changed or busy");repaint(screen);return 1;}
-#ifdef MPC_MULTI_INPUT_STAGE4
-  if(arrange_own&&arrange_play_state==2){arrange_record_content_epoch=pt_epoch();arrange_record_content_receipt=pt_serial();arrange_live_update();}
-#endif
+  arrange_tempo_refresh_playback();
   say("Arrange tempo saved / one Undo");
  }
  arrange_tempo_reset();repaint(screen);return 1;
@@ -60,9 +61,8 @@ static int arrange_tempo_apply(void){
 static int arrange_tempo_button(unsigned code,int shifted){
 
  if(code==0x35){
-  if(now_ms()<arrange_tempo_forward_until){arrange_forwarded|=64u;return 0;}
   if(arrange_tempo_open){if(!arrange_tempo_held){arrange_tempo_held=arrange_tempo_close_hold=1;arrange_tempo_since=now_ms();}return 1;}
-  if(!arrange_tempo_held){arrange_tempo_close_hold=arrange_tempo_visible?3u:0u;arrange_tempo_held=1;arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=0;arrange_tempo_since=now_ms();}
+  if(!arrange_tempo_held){arrange_tempo_close_hold=arrange_tempo_visible&&!arrange_play_state?3u:0u;arrange_tempo_held=1;arrange_tempo_open=arrange_tempo_dirty=arrange_tempo_cancel=0;arrange_tempo_since=now_ms();}
   return 1;
  }
  if(!arrange_tempo_open)return -1;
@@ -70,12 +70,13 @@ static int arrange_tempo_button(unsigned code,int shifted){
  if(code==0x51||code==0x52||code==0x50)return -1;
  if(code==PLUS||code==MINUS){struct pt_arrangement a;if(pt_arr_info(&a))arrange_zoom_turn(code==PLUS?1:-1,a.length);repaint(screen);return 1;}
  if(code==0x6f){if(!arrange_tempo_actions)arrange_tempo_field=(arrange_tempo_field+(shifted?3u:1u))%4u;repaint(screen);return 1;}
- if(code==B1){if(arrange_tempo_actions)arrange_tempo_actions=0;else{arrange_tempo_reset();say("Tempo edit cancelled");}repaint(screen);return 1;}
- if(code==B2){arrange_tempo_actions^=1u;arrange_tempo_action=0;repaint(screen);return 1;}
+ if(code==B1){if(arrange_tempo_actions&&!arrange_tempo_cancel)arrange_tempo_actions=0;else{arrange_tempo_reset();say("Tempo edit cancelled");}repaint(screen);return 1;}
+ if(arrange_tempo_cancel)return 1;
+ if(code==B2){arrange_tempo_actions^=1u;repaint(screen);return 1;}
  if(code!=B3)return 1;
  if(!arrange_tempo_actions)return arrange_tempo_apply();
  if(!arrange_tempo_editable()||arrange_tempo_cancel)return 1;
- unsigned action=arrange_tempo_action;arrange_tempo_actions=0;
+ unsigned action=arrange_tempo_action;arrange_tempo_actions=arrange_tempo_action=0;
  if(action==1){
   struct pt_arr_clip clip;double bpm=0;
   if(arrange_selected&&pt_arr_clip_by_id(arrange_selected,&clip))bpm=clip.source_bpm;
@@ -111,7 +112,12 @@ static void arrange_tempo_follow_cursor(void){
 static int arrange_tempo_control(unsigned cc,unsigned value,int shifted){
  if(!arrange_tempo_open)return 0;
  int delta=value>64?(int)value-128:value==64?0:(int)value;
- if(arrange_tempo_actions){if(cc==DATA_ENCODER)arrange_tempo_action=(unsigned)arrange_clamp((int)arrange_tempo_action+delta,0,2);repaint(screen);return 1;}
+ if(arrange_tempo_cancel)return 1;
+ if(arrange_tempo_actions){
+  if(cc==DATA_ENCODER)arrange_tempo_action=(unsigned)arrange_clamp((int)arrange_tempo_action+delta,0,2);
+  else if(cc==0x10)arrange_tempo_action=(value&127)*3/128;
+  repaint(screen);return 1;
+ }
  if(cc==DATA_ENCODER&&shifted&&!arrange_tempo_field){struct pt_arrangement a;if(pt_arr_info(&a)){arrange_cursor+=delta*arrange_grid;if(arrange_cursor<0)arrange_cursor=0;if(arrange_cursor>a.length)arrange_cursor=a.length;}arrange_tempo_follow_cursor();repaint(screen);return 1;}
  if(cc==DATA_ENCODER&&!arrange_tempo_field){arrange_tempo_pick=(unsigned)arrange_clamp((int)arrange_tempo_pick+delta,0,(int)arrange_tempo_count-1);arrange_cursor=arrange_tempo_draft[arrange_tempo_pick].tick;arrange_tempo_follow_cursor();repaint(screen);return 1;}
  if(!arrange_tempo_editable()||arrange_tempo_cancel)return 1;
@@ -159,14 +165,20 @@ static void arrange_tempo_lane_paint(void*g,int y,int h){
 }
 static void arrange_tempo_focus_paint(void*g){
  colour(g,0xff000000u);rect(g,0,4,320,25);colour(g,0xffffffffu);
- text(g,arrange_tempo_actions?"Back":"Cancel",0,4,106,25,13);text(g,"Actions",107,4,106,25,13);text(g,arrange_tempo_actions?"Choose":"Apply",214,4,106,25,13);
+ AM_UI_NATIVE_BUTTONS(g);text(g,arrange_tempo_actions&&!arrange_tempo_cancel?"Back":"Cancel",0,4,106,25,13);text(g,arrange_tempo_cancel?"":arrange_tempo_actions?"Tempo":"Actions",107,4,106,25,13);text(g,arrange_tempo_cancel?"":arrange_tempo_actions?"Choose":"Apply",214,4,106,25,13);
  if(arrange_tempo_actions){const char*names[]={"Add point at cursor","Use sequence BPM","Delete selected point"};
   colour(g,0xff101010u);rect(g,72,110,240,80);
-  for(unsigned i=0;i<3;++i){int y=113+(int)i*24;colour(g,i==arrange_tempo_action?0xff3d3422u:0xff202020u);rect(g,74,y,236,23);colour(g,i==arrange_tempo_action?0xffffc247u:0xffffffffu);text(g,names[i],78,y+2,228,20,11);}
+  for(unsigned i=0;i<3;++i){int y=113+(int)i*24;AM_UI_NATIVE_ROW(g,74,y,236,23,i==arrange_tempo_action,0);colour(g,i==arrange_tempo_action?0xffffc247u:0xffffffffu);text(g,names[i],78,y+2,228,20,11);}
  }
  colour(g,0xff000000u);rect(g,0,198,320,42);colour(g,0xffaaaaaau);
- text(g,arrange_tempo_cancel?"Project changed / B1 cancels":arrange_tempo_actions?"DATA / B3: choose / B1: back":"Click DATA: field / Shift: fine / B3: apply",4,198,312,12,10);
+ text(g,arrange_tempo_cancel?"Project changed / B1 cancels":arrange_tempo_actions?"DATA / B3: choose / B1: back":arrange_tempo_field?"Press DATA: field / Shift: fine / B3: apply":"DATA: point / Shift: cursor / Press: field",4,198,312,12,10);
+ if(arrange_tempo_cancel)return;
+ if(arrange_tempo_actions){
+  const char*choices[]={"Add","Seq BPM","Delete"};
+  AM_UI_COMPACT_K(g,0,"Action",choices[arrange_tempo_action],1);
+  return;
+ }
  const char*names[]={"Point position","BPM / Shift: fine","Curve"};char value[3][32];
  arrange_bbt(arrange_tempo_draft[arrange_tempo_pick].tick,value[0],sizeof value[0]);snprintf(value[1],sizeof value[1],"%.2f",arrange_tempo_draft[arrange_tempo_pick].bpm);snprintf(value[2],sizeof value[2],"%s",arrange_tempo_draft[arrange_tempo_pick].curve==AM_TEMPO_LINEAR?"Linear":"Step");
- for(unsigned i=0;i<3;++i){int x=(int)i*107;colour(g,arrange_tempo_field==i+1?0xff3d3422u:0xff303030u);rect(g,x+1,211,104,28);colour(g,0xffffffffu);text(g,names[i],x+3,212,100,12,10);colour(g,0xffffc247u);text(g,value[i],x+3,225,100,13,11);}
+ for(unsigned i=0;i<3;++i)AM_UI_COMPACT_K(g,i,names[i],value[i],arrange_tempo_field==i+1);
 }

@@ -433,6 +433,14 @@ extern void am_arrange_executor_before_render(
 ) __attribute__((weak));
 #endif
 
+static void*final_output(void*);
+#include "performance_automation.inc"
+#include "arrange_flex_native.inc"
+static void(*pad_performance_original)(void*,void*,void*);
+static void pad_performance_process(void*effect,void*audio,void*midi){
+ if(clock_scope)am_performance_apply(effect,2);
+ pad_performance_original(effect,audio,midi);
+}
 static void engine(void*p,void*c,unsigned n)
 {
     atomic_fetch_add_explicit(&callbacks,1,memory_order_seq_cst);
@@ -521,11 +529,14 @@ static void engine(void*p,void*c,unsigned n)
     }
 #endif
 
+    int flex_owner=clock_scope&&!previous_scope&&s&&expected;
+    if(flex_owner)flex_begin(final_output(p),n,1);
     int mixed=0;
     if (!s && mixer_stems_offline_block && (caller == image + 0x18b98c0 || caller == image + 0x18b5570) &&
         mixer_stems_offline_block(p,c,n,atomic_load(&kit_vptr))) goto finished;
     if(s)mixed=mixer_live_render(s,p,c,n);else ops.engine(p,c,n);
 finished:
+    if(flex_owner)flex_end();
 #ifdef MPC_AUDIO_DSP_PROFILE
     if(profiling)profile_time[2]=render_now_ns();
 #endif
@@ -608,6 +619,7 @@ static void program(void*p,void*c,unsigned n){
 }
 extern unsigned music_fx_mode_active(void) __attribute__((weak));
 static int sum(void*i,void*s,void*d,const void*r,unsigned n){
+ int flex_result=0;if(flex_metronome_sum(i,s,d,r,n,&flex_result))return flex_result;
  uintptr_t caller=(uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0));
 #ifdef MPC_SAMPLE_LIVE_TUNER
  /* Read only the proven live Pad sum ABI. Capture the selected Sound before
@@ -652,29 +664,34 @@ int mixer_live_native_install(uintptr_t base)
         {0x2226fb0,{0xd503233f,0xa9be7bfd,0x910003fd,0xa90153f3,0xaa0003f3,0x2a0203f4},engine,NULL},
         {0x286be30,{0xd503233f,0xd10303ff,0xb00247c1,0xf941cc21,0xa9067bfd,0x910183fd},program,NULL},
         {0x2769bf0,{0xd503233f,0xa9bc7bfd,0x52800000,0x910003fd,0xa90153f3,0xaa0103f3},sum,NULL},
-        {0x276a310,{0xd503233f,0xa9bc7bfd,0xd2800604,0x910003fd,0xa90153f3,0x93407c73},stage,NULL}
+        {0x276a310,{0xd503233f,0xa9bc7bfd,0xd2800604,0x910003fd,0xa90153f3,0x93407c73},stage,NULL},
+        {0x25070d0,{0xd503233f,0xd10343ff,0xb00262e2,0xf941cc42,0xa9077bfd,0x9101c3fd},flex_process,NULL},
+        {0x2525870,{0xd503233f,0xa9ba7bfd,0xf00261e3,0xf941cc63,0x910003fd,0xa90153f3},pad_performance_process,NULL}
     };
-    for(unsigned i=0;i<4;++i)if(memcmp((void*)(base+hooks[i].offset),hooks[i].expected,24))return 0;
+    const unsigned hook_count=sizeof hooks/sizeof hooks[0];
+    for(unsigned i=0;i<hook_count;++i)if(memcmp((void*)(base+hooks[i].offset),hooks[i].expected,24))return 0;
     unsigned char*memory=mmap(NULL,4096,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     if(memory==MAP_FAILED)return 0;
-    for(unsigned i=0;i<4;++i){unsigned char*t=memory+i*128;hooks[i].original=t;
+    for(unsigned i=0;i<hook_count;++i){unsigned char*t=memory+i*128;hooks[i].original=t;
         uint32_t code[12]={0xd503245f};memcpy(code+1,hooks[i].expected,24);
         /* BTI + six stolen instructions + absolute continuation. Only the
          * Program prologue has PC-relative ADRP; relocate it via literal x1. */
         if(i==1)code[3]=0x58000161; /* ldr x1,[pc+44] -> literal at56 */
+        if(i==4)code[3]=0x58000162; /* Flex: same guard page, literal x2. */
+        if(i==5)code[3]=0x58000163; /* Pad-Controlled FX: guard page in x3. */
         code[7]=0x58000070;code[8]=0xd61f0200;code[9]=0xd503201f;
         memcpy(t,code,40);uintptr_t continuation=base+hooks[i].offset+24;
         memcpy(t+40,&continuation,8);
         uintptr_t guard_page=base+0x7164000;memcpy(t+56,&guard_page,8);
         /* ldr at28 needs literal40: encoded imm3 above. */
     }
-    __builtin___clear_cache((char*)memory,(char*)memory+512);
+    __builtin___clear_cache((char*)memory,(char*)memory+hook_count*128);
     if(mprotect(memory,4096,PROT_READ|PROT_EXEC)){munmap(memory,4096);return 0;}
     unsigned protected_count=0;
-    for(;protected_count<4;++protected_count){uintptr_t page=(base+hooks[protected_count].offset)&~(uintptr_t)4095;
+    for(;protected_count<hook_count;++protected_count){uintptr_t page=(base+hooks[protected_count].offset)&~(uintptr_t)4095;
         if(mprotect((void*)page,4096,PROT_READ|PROT_WRITE))break;
     }
-    if(protected_count!=4){
+    if(protected_count!=hook_count){
         for(unsigned i=0;i<protected_count;++i)if(mprotect((void*)((base+hooks[i].offset)&~(uintptr_t)4095),4096,PROT_READ|PROT_EXEC))_exit(121);
         munmap(memory,4096);return 0;
     }
@@ -682,14 +699,16 @@ int mixer_live_native_install(uintptr_t base)
     ops.route.render=(void(*)(void*,void*,unsigned))hooks[1].original;
     ops.route.sum=(int(*)(void*,void*,void*,const void*,unsigned))hooks[2].original;
     ops.route.stage=(void(*)(void*,void*,unsigned,unsigned))hooks[3].original;
+    flex_original=(void(*)(void*,void*))hooks[4].original;
+    pad_performance_original=(void(*)(void*,void*,void*))hooks[5].original;
     ops.route.buffer=(void*(*)(void*,unsigned long))(base+0x276abc0);
     ops.route.buffer_count=(unsigned long(*)(void*))(base+0x276abe0);
     ops.route.resolve=(void*(*)(void*,const void*))(base+0x18ccbc0);ops.final_output=final_output;
-    for(unsigned i=0;i<4;++i){uint32_t code[]={0xd503245f,0x58000070,0xd61f0200,0xd503201f};
+    for(unsigned i=0;i<hook_count;++i){uint32_t code[]={0xd503245f,0x58000070,0xd61f0200,0xd503201f};
         void*entry=(void*)(base+hooks[i].offset);memcpy(entry,code,16);memcpy((char*)entry+16,&hooks[i].callback,8);
         __builtin___clear_cache(entry,(char*)entry+24);
     }
-    for(unsigned i=0;i<4;++i)if(mprotect((void*)((base+hooks[i].offset)&~(uintptr_t)4095),4096,PROT_READ|PROT_EXEC))_exit(121);
+    for(unsigned i=0;i<hook_count;++i)if(mprotect((void*)((base+hooks[i].offset)&~(uintptr_t)4095),4096,PROT_READ|PROT_EXEC))_exit(121);
     image=base;return 1;
 }
 const struct mixer_live_ops*mixer_live_native_ops(void){return image?&ops:NULL;}

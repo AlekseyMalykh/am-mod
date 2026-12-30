@@ -8,7 +8,8 @@ struct am_dev_cpu {uint64_t total,idle,irq;double percent,irq_percent;unsigned v
 struct am_dev_info {struct am_dev_cpu cpu[AM_DEV_CPUS];unsigned count;uint64_t rss_kib,available_kib;uint64_t audio_blocks,audio_ns,audio_at,late,late_delta,peak_permille,max_ns,budget_ns;double audio_percent;unsigned audio_valid;};
 /* UI/control owner only. Never called by rendering or native audio callbacks. */
 static inline void am_dev_parse_cpu(struct am_dev_info*s,FILE*f){
- char line[512];unsigned count=0;
+ char line[512];unsigned count=0,seen=0;
+ for(unsigned i=0;i<AM_DEV_CPUS;++i)s->cpu[i].valid=0;
  while(f&&fgets(line,sizeof line,f)){
   char name[16];unsigned long long v[8]={0};
   int n=sscanf(line,"%15s %llu %llu %llu %llu %llu %llu %llu %llu",name,v,v+1,v+2,v+3,v+4,v+5,v+6,v+7);
@@ -18,8 +19,9 @@ static inline void am_dev_parse_cpu(struct am_dev_info*s,FILE*f){
   c->valid=c->total&&total>c->total&&idle>=c->idle&&idle-c->idle<=total-c->total;
   uint64_t irq=v[5]+v[6];c->irq_percent=c->valid&&irq>=c->irq?100.*(double)(irq-c->irq)/(double)(total-c->total):0.;c->irq=irq;
   c->percent=c->valid?100.*(1.-(double)(idle-c->idle)/(double)(total-c->total)):0.;c->total=total;c->idle=idle;
-  if(index+1>count)count=index+1;
+  seen|=1u<<index;if(index+1>count)count=index+1;
  }
+ for(unsigned i=0;i<AM_DEV_CPUS;++i)if(!(seen&(1u<<i)))s->cpu[i].total=0;
  s->count=count;
 }
 static inline void am_dev_read_memory(FILE*f,const char*key,uint64_t*out){

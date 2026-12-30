@@ -1,4 +1,5 @@
 #include "midi_ui.h"
+#include "ui_controls.h"
 #include "midi_tools.h"
 #include "synth.h"
 #include "note_native.h"
@@ -21,7 +22,7 @@ static _Atomic unsigned char held[112];
 static unsigned held_count;
 static uint64_t seen;
 static char notice[56];
-static const char*const menu[]={"MIDI Monitor","MIDI In Map","MIDI Out Map","MIDI Input Mode","MIDI Buttons","Synth"};
+static const char*const menu[]={"MIDI Monitor","MIDI In Map","MIDI Out Map","MIDI Input Mode","MIDI Buttons"};
 static unsigned mode_channel=1;
 /* Am MOD: the stock Input Config is replaced by the Mixer Input ROUTE tab. It is left as soon as it paints;
  * MIDI In is reached from a ROUTE row, which reopens Input Config once and hosts the MIDI In page. */
@@ -41,8 +42,15 @@ static void text(void*g,const char*s,int x,int y,int w,int h,float size,uint32_t
 }
 static void label(void*g,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c){text(g,s,x,y,w,h,(float)size,c,0x21);}
 static void centre(void*g,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c){text(g,s,x,y,w,h,(float)size,c,0x24);}
-static void heads(void*g,const char*a,const char*b,const char*c){const char*s[]={a,b,c};for(unsigned i=0;i<3;++i){int x=(int)i*106;rect(g,x+2,2,i==2?105:102,26,0xff242424);centre(g,s[i],x+4,2,98,25,13,0xffffffff);}}
-static void knob(void*g,unsigned col,const char*name,const char*value){int x=(int)col*106;rect(g,x+2,199,col==2?105:102,39,focus==col?0xff302412:0xff202020);centre(g,name,x+3,200,99,13,11,0xffaaaaaa);centre(g,value,x+3,214,99,20,14,focus==col?0xffffc247:0xffffffff);}
+static void midi_row(void*g,int y,int h,int selected,int editing){
+ struct resample_painter painter={g,rect,NULL};
+ am_ui_row(&painter,4,y,312,h,selected,editing);
+}
+static void heads(void*g,const char*a,const char*b,const char*c){const char*s[]={a,b,c};for(unsigned i=0;i<3;++i){int x=am_ui_x(i),w=am_ui_w(i);rect(g,x+2,2,w-4,26,AM_UI_PANEL);centre(g,s[i],x+4,2,w-8,25,13,0xffffffff);}rect(g,0,30,320,1,AM_UI_RULE);}
+static void knob(void*g,unsigned col,const char*name,const char*value){int x=am_ui_x(col),w=am_ui_w(col);
+ rect(g,x+2,198,w-4,40,focus==col?AM_UI_FOCUS:AM_UI_PANEL);
+ rect(g,x+2,198,w-4,1,focus==col?AM_UI_ACCENT:AM_UI_RULE);
+ centre(g,name,x+4,200,w-8,12,11,AM_UI_HINT);centre(g,value,x+4,211,w-8,19,16,focus==col?AM_UI_ACCENT:0xffffffff);}
 void am_midi_ui_pad_hit(unsigned p){
  if(p>=128||atomic_load(&page)<3||atomic_load(&page)>5)return;
  am_midi_learn_retarget(p);atomic_store(&pad_hit,p+1);
@@ -86,27 +94,6 @@ void am_midi_ui_tick(void*p){
  uint64_t revision=am_midi_log_revision();if(p&&atomic_load(&page)&&revision!=seen){seen=revision;repaint();}
 }
 static unsigned clamp(int n,unsigned hi);
-static const char*const synth_waves[]={"Sine","Saw","Square","Triangle"};
-static const char*const synth_names[]={"Wave","Cutoff","Attack","Decay","Sustain","Release","Level","MIDI channel","Mic (layer)","Fader","Direct out"};
-static unsigned synth_cursor,synth_test;
-static void synth_value(char*s,size_t n,unsigned i){unsigned v=am_synth_param_get(i);if(i==0)snprintf(s,n,"%s",synth_waves[v%4]);else if(i==7)snprintf(s,n,"%u",v+1);else if(i==8)snprintf(s,n,"%s",v?"On":"Off");else if(i==9)snprintf(s,n,"%s",v==1?"Mod":v==2?"Pitch":"Off");else if(i==10)snprintf(s,n,"%s",v?"On":"Off");else snprintf(s,n,"%u",v);}
-static void synth_paint(void*g){
- heads(g,"Back","",synth_test?"Playing":"Test C4");centre(g,"Synth",4,31,312,22,16,0xffffc247);
- unsigned top=synth_cursor>7u?synth_cursor-7u:0; /* 8 rows fit above the hint and knobs: the list scrolls with the cursor */
- for(unsigned i=top;i<11u&&i<top+8u;++i){int y=52+(int)(i-top)*15;char v[16];synth_value(v,sizeof v,i);
-  if(i==synth_cursor)rect(g,4,y,312,16,0xff302412);
-  label(g,synth_names[i],12,y,140,16,13,i==synth_cursor?0xffffc247:0xffffffff);label(g,v,170,y,140,16,13,i==synth_cursor?0xffffc247:0xffffffff);}
- label(g,"DATA: row / change   B3: hold to play",8,174,304,12,10,0xff999999);
- char a[16],b[16],c[16];
- if(music_ui_shift_active()){synth_value(a,sizeof a,2);synth_value(b,sizeof b,3);synth_value(c,sizeof c,5);knob(g,0,"Attack",a);knob(g,1,"Decay",b);knob(g,2,"Release",c);}
- else{synth_value(a,sizeof a,0);synth_value(b,sizeof b,1);synth_value(c,sizeof c,6);knob(g,0,"Wave",a);knob(g,1,"Cutoff",b);knob(g,2,"Level",c);}
-}
-static unsigned synth_scaled(unsigned index,unsigned v){return index==0?v*4/128:index==7?v*16/128:index==10?v*2/128:v;}
-static void synth_control(unsigned code,unsigned v,int delta,unsigned shift){
- static const unsigned plain[3]={0,1,6},fine[3]={2,3,5};
- if(code>=0x10&&code<=0x12){unsigned i=(shift?fine:plain)[code-0x10];am_synth_param_set(i,synth_scaled(i,v));synth_cursor=i;}
- else if(code==0x64&&delta){if(edit){int n=(int)am_synth_param_get(synth_cursor)+delta;if(synth_cursor==0)n=(n%4+4)%4;else if(synth_cursor==7)n=(n%16+16)%16;am_synth_param_set(synth_cursor,n<0?0:(unsigned)n);}else synth_cursor=clamp((int)synth_cursor+delta,11u-1);}
-}
 static int matches(const struct am_midi_record*r){
  if(direction&&r->direction!=direction-1)return 0;
  if(port&&r->port!=port)return 0;
@@ -161,10 +148,10 @@ static void mode_paint(void*g){
   char ch[12],r[12];if(m.channel)snprintf(ch,sizeof ch,"%u",m.channel);else snprintf(ch,sizeof ch,"All");snprintf(r,sizeof r,"%u",m.root);
   knob(g,0,"Channel",ch);knob(g,1,"Role","Tune");knob(g,2,"Root",r);return;
  }
- rect(g,4,53,312,16,0xff242424);label(g,"CH",12,53,40,16,11,0xff999999);label(g,"PAD",70,53,90,16,11,0xff999999);label(g,"ROLE",170,53,140,16,11,0xff999999);
+ rect(g,4,53,312,16,AM_UI_PANEL);label(g,"CH",12,53,40,16,11,0xff999999);label(g,"PAD",70,53,90,16,11,0xff999999);label(g,"ROLE",170,53,140,16,11,0xff999999);
  unsigned first=sel<3?0:sel>12?9:sel-3;
  for(unsigned r=0;r<7;++r){unsigned k=first+r;int y=70+(int)r*16;char c[8],p[8];
-  if(k==sel)rect(g,4,y,312,16,0xff302412);
+  midi_row(g,y,15,k==sel,0);
   snprintf(c,sizeof c,"%u",k+1);pad_name(p,sizeof p,m.pad[k]);
   uint32_t col=k==sel?0xffffc247:0xffffffff;
   label(g,c,12,y,40,16,13,col);label(g,m.pad[k]?p:"All pads",70,y,90,16,13,col);
@@ -210,12 +197,12 @@ static void button_paint(void*g){
  heads(g,"Back",learning||bpick?"Cancel":"Delete",learning||bpick?"":"Assign");centre(g,"MIDI Buttons",4,31,312,20,15,0xffffc247);
  label(g,bpick?"Press an MPC button or knob to assign":learning?"Move a control on your MIDI device...":"B3: assign (or press an MPC button)",8,53,304,16,11,learning||bpick?0xffffc247:0xff999999);
  unsigned shown=0,rows=learning?6:7,first=bsel>=rows?bsel-rows+1:0;
- if(learning){button_name(nm,sizeof nm,learning-1);rect(g,4,70,312,16,0xff302412);label(g,nm,12,70,120,16,13,0xffffc247);label(g,"waiting...",140,70,170,16,13,0xffffc247);++shown;}
+ if(learning){button_name(nm,sizeof nm,learning-1);midi_row(g,70,15,1,1);label(g,nm,12,70,120,16,13,0xffffc247);label(g,"waiting...",140,70,170,16,13,0xffffc247);++shown;}
  for(unsigned k=first;k<n&&shown<7;++k){struct am_midi_button b;am_midi_button_get(idx[k],&b);if(learning&&(unsigned)b.code+1u==learning)continue;
   char src[48],chan[8];int y=70+(int)shown*16;button_name(nm,sizeof nm,b.code);if(b.mkind&&b.mshift){char t[64];snprintf(t,sizeof t,"Shift+%s",nm);memcpy(nm,t,sizeof nm-1);nm[sizeof nm-1]=0;}
   if(b.channel)snprintf(chan,sizeof chan,"%u",b.channel);else snprintf(chan,sizeof chan,"All");
   if(b.mkind)snprintf(src,sizeof src,"%s %u + %s %u",b.mkind==1?"N":"CC",b.mnumber,b.kind==1?"N":"CC",b.number);else snprintf(src,sizeof src,"%s %u  ch %s  %s",b.kind==1?"Note":"CC",b.number,chan,b.port?am_midi_port_name(b.port):"Any");
-  int sel=!learning&&!bpick&&k==bsel;if(sel)rect(g,4,y,312,16,0xff302412);
+  int sel=!learning&&!bpick&&k==bsel;midi_row(g,y,15,sel,0);
   label(g,nm,12,y,110,16,13,sel?0xffffc247:0xffffffff);label(g,src,128,y,184,16,12,sel?0xffffc247:0xffaaaaaa);++shown;}
  if(!shown)label(g,"No buttons assigned",8,70,304,16,13,0xff999999);
  label(g,learning||bpick?"B2: cancel   B1: back":"DATA: scroll   B2: delete   Shift+B2: all",8,204,304,16,11,0xff999999);
@@ -227,18 +214,17 @@ static void map_paint(void*g,unsigned which){
  unsigned kind=which==3?m.in_kind:m.out_kind,p=which==3?m.in_port:m.out_port,ch=which==3?m.in_channel:m.out_channel,num=which==3?m.in_number:m.out_number;
  const char*names[]={"Action","Port scope","Channel","Number"};char values[4][24];
  snprintf(values[0],24,"%s",which==3?in_names[kind]:!enabled?"Inherit Pads":out_names[kind]);snprintf(values[1],24,"%s",p?am_midi_port_name(p):"Any active");snprintf(values[2],24,ch?"%u":which==3?"All":"Native",ch);snprintf(values[3],24,"%u",num);
- for(unsigned i=0;i<4;++i){if(field==i)rect(g,4,61+(int)i*25,312,24,edit?0xff403016:0xff262626);label(g,names[i],10,61+(int)i*25,145,24,15,0xffffffff);label(g,values[i],166,61+(int)i*25,140,24,15,field==i?0xffffc247:0xffffffff);}
+ for(unsigned i=0;i<4;++i){midi_row(g,61+(int)i*25,24,field==i,edit);label(g,names[i],10,61+(int)i*25,145,24,15,0xffffffff);label(g,values[i],166,61+(int)i*25,140,24,15,field==i?0xffffc247:0xffffffff);}
  label(g,*notice?notice:which==4?"Shift+K1: Pads / Levels (+Tune/Chop)":"Maps use the stock active MIDI port",8,166,304,25,11,*notice?0xffffc247:0xff999999);
  char sound[12];snprintf(sound,sizeof sound,"%c%02u",'A'+pad/16,pad%16+1);knob(g,0,which==4&&music_ui_shift_active()?"Layer":"Sound",which==4&&music_ui_shift_active()?(map_layer?"Levels":"Pads"):sound);knob(g,1,"Field",names[field]);knob(g,2,"Value",values[field]);
 }
 void am_midi_ui_paint(void*p,void*g){
  root=p;atomic_store(&visible,1);unsigned which=atomic_load(&page);
- if(!which){rect(g,108,2,104,26,0xff242424);centre(g,"Map / Log",110,2,100,25,13,0xffffc247);return;}
+ if(!which){rect(g,108,2,104,26,AM_UI_PANEL);centre(g,"Map / Log",110,2,100,25,13,0xffffc247);return;}
  rect(g,0,0,320,240,0xff000000);
- if(which==1){heads(g,"Back","","Open");centre(g,"MIDI Tools",4,35,312,25,19,0xffffffff);for(unsigned i=0;i<6;++i){if(row==i)rect(g,4,64+(int)i*23,312,22,0xff302412);label(g,menu[i],12,64+(int)i*23,295,22,15,row==i?0xffffc247:0xffffffff);}label(g,"DATA: select   Press / B3: open",8,206,304,22,12,0xffaaaaaa);return;}
+ if(which==1){heads(g,"Back","","Open");centre(g,"MIDI Tools",4,35,312,25,19,0xffffffff);for(unsigned i=0;i<sizeof menu/sizeof *menu;++i){midi_row(g,64+(int)i*23,22,row==i,0);label(g,menu[i],12,64+(int)i*23,295,22,15,row==i?0xffffc247:0xffffffff);}label(g,"DATA: select   Press / B3: open",8,206,304,22,12,0xffaaaaaa);return;}
  if(which==5){mode_paint(g);return;}
  if(which==6){button_paint(g);return;}
- if(which==7){synth_paint(g);return;}
  if(which>=3){map_paint(g,which);return;}
  heads(g,"Back",am_midi_log_paused()?"Resume":"Pause","Clear");centre(g,"MIDI Monitor",4,30,312,20,16,0xffffffff);
  struct am_midi_record all[AM_MIDI_LOG];uint64_t latest;unsigned n=am_midi_snapshot(all,AM_MIDI_LOG,&latest),indices[AM_MIDI_LOG],found=0;
@@ -246,7 +232,7 @@ void am_midi_ui_paint(void*p,void*g){
  unsigned finish=log_finish(all,indices,found),start=finish>7?finish-7:0;
  centre(g,"I/O",6,52,31,17,10,0xff999999);centre(g,"PORT",42,52,42,17,10,0xff999999);centre(g,"CH",89,52,25,17,10,0xff999999);label(g,"COMMAND",124,52,73,17,10,0xff999999);centre(g,"D1",203,52,43,17,10,0xff999999);centre(g,"D2",254,52,43,17,10,0xff999999);
  for(unsigned i=start;i<finish;++i)message_paint(g,all+indices[i],72+(int)(i-start)*15);
- rect(g,312,72,4,105,0xff242424);if(found){unsigned count=finish-start,h=count*105/found;if(h<8)h=8;unsigned travel=105-h,pos=found>count?start*travel/(found-count):0;rect(g,312,72+(int)pos,4,(int)h,0xffffc247);}
+ rect(g,312,72,4,105,AM_UI_PANEL);if(found){unsigned count=finish-start,h=count*105/found;if(h<8)h=8;unsigned travel=105-h,pos=found>count?start*travel/(found-count):0;rect(g,312,72+(int)pos,4,(int)h,0xffffc247);}
  if(!found)centre(g,"Waiting for matching MIDI...",8,105,304,30,14,0xff999999);
  uint64_t ms=finish?all[indices[finish-1]].ms:0;char info[96];snprintf(info,sizeof info,"%s %u drop%llu t%llu.%03us",am_midi_log_paused()?"PAUSED":scroll_anchor?"HISTORY":"LIVE",found,(unsigned long long)am_midi_log_dropped(),(unsigned long long)(ms/1000),(unsigned)(ms%1000));label(g,info,8,180,304,16,10,0xff999999);
  knob(g,0,"Direction",direction==1?"IN":direction==2?"OUT":"Both");knob(g,1,"Port",port?am_midi_port_name(port):"All");char c[20];snprintf(c,sizeof c,"%u",channel);knob(g,2,music_ui_shift_active()?"Channel":"Message",music_ui_shift_active()?(channel?c:"All"):filters[type]);
@@ -274,7 +260,7 @@ static void change_field(unsigned value,int relative){
 int am_midi_ui_control(void*e,unsigned shift){
  unsigned code=F(e,8,uint8_t),v=F(e,9,uint8_t),which=atomic_load(&page);if(!am_midi_ui_owns(code,0))return 0;
  int delta=v>64?(int)v-128:v==64?0:(int)v;focus=code>=0x10&&code<=0x12?code-0x10:focus;
- if(which==1){if(code==0x64)row=clamp((int)row+delta,5);}
+ if(which==1){if(code==0x64)row=clamp((int)row+delta,sizeof menu/sizeof *menu-1);}
  else if(which==2){if(code==0x10){direction=v*3/128;scroll_anchor=0;}else if(code==0x11){port=v*3/128;scroll_anchor=0;}else if(code==0x12){if(shift)channel=v*17/128;else type=v*8/128;scroll_anchor=0;}else if(code==0x64)scroll_by(-delta);}
  else if(which==6){
   unsigned idx[AM_MIDI_BUTTON_SLOTS],n=button_used(idx);
@@ -282,15 +268,14 @@ int am_midi_ui_control(void*e,unsigned shift){
   else if(!am_midi_button_learning()){bpick=0;am_midi_button_learn(code|0x80u,1);}
   repaint();}
  else if(which==5)mode_control(code,v,delta,shift);
- else if(which==7){synth_control(code,v,delta,shift);repaint();}
- else if(which>=3&&which!=7){if(code==0x10){if(which==4&&shift){map_layer=v*2/128;edit=0;}else pad=v;notice[0]=0;am_midi_learn(0,0);}else if(code==0x11)field=v*4/128;else if(code==0x12)change_field(v,0);else if(code==0x64){if(edit)change_field((unsigned)delta,1);else field=clamp((int)field+delta,3);}}
+ else if(which>=3){if(code==0x10){if(which==4&&shift){map_layer=v*2/128;edit=0;}else pad=v;notice[0]=0;am_midi_learn(0,0);}else if(code==0x11)field=v*4/128;else if(code==0x12)change_field(v,0);else if(code==0x64){if(edit)change_field((unsigned)delta,1);else field=clamp((int)field+delta,3);}}
  repaint();return 1;
 }
 int am_midi_ui_button(void*e){
  unsigned code=F(e,8,uint8_t),down=F(e,9,uint8_t)!=0;
  if(code>=112)return 0;
  if(input_host&&code>=0x6bu&&code<=0x6du)code-=0x5fu; /* Input Config reports B1-B3 as 0x6b-0x6d */
- if(held[code]){if(!down){if(code==0x0e&&synth_test){synth_test=0;am_synth_note(60,0,0);}held[code]=0;if(held_count)--held_count;}return 1;}
+ if(held[code]){if(!down){held[code]=0;if(held_count)--held_count;}return 1;}
  if(!atomic_load(&visible))return 0;
  unsigned which=atomic_load(&page);
  if(!am_midi_ui_owns(code,1)){
@@ -308,7 +293,6 @@ int am_midi_ui_button(void*e){
  }
  else if(which==1&&(code==0x0e||code==0x6f)){atomic_store(&page,row+2);notice[0]=0;scroll_anchor=0;}
  else if(which==2){if(code==0x0d)am_midi_log_pause(!am_midi_log_paused());else if(code==0x0e){am_midi_log_clear();scroll_anchor=0;}else if(code==0x36)scroll_by(-7);else if(code==0x37)scroll_by(7);}
- else if(which==7){if(code==0x0e){synth_test=1;am_synth_note(60,100,1);}else if(code==0x6f)edit=!edit;}
  else if(which==6){
   unsigned l=am_midi_button_learning(),idx[AM_MIDI_BUTTON_SLOTS],n=button_used(idx);
   if(bpick){bpick=0;if(code!=0x0d)blearn(code);}
@@ -321,6 +305,6 @@ int am_midi_ui_button(void*e){
   else if(code==0x0d){atomic_store(&page,3);edit=0;}
   else if(code==0x0e&&music_ui_shift_active()){atomic_store(&page,6);bpick=0;notice[0]=0;} /* Shift+B3: MIDI Buttons (Back returns here) */
   else if(code==0x0e||code==0x6f){struct am_midi_mode m;am_midi_mode_get(&m);m.mode=m.mode==AM_MIDI_MODE_DRUM?AM_MIDI_MODE_CHANNELS:m.mode==AM_MIDI_MODE_CHANNELS?AM_MIDI_MODE_SELECTED:m.mode==AM_MIDI_MODE_SELECTED?AM_MIDI_MODE_INSTRUMENT:AM_MIDI_MODE_DRUM;am_midi_mode_set(&m);}}
- else if(which>=3&&which!=7){if(code==0x0e||code==0x6f)edit=!edit;else if(code==0x0d){if(which==3)am_midi_learn(pad,!am_midi_learn_active());else if(map_layer){struct am_midi_map m;am_midi_layer_get(pad,&m,NULL);am_midi_layer_set(pad,&m,0);}else{struct am_midi_map m;am_midi_map_get(pad,&m);m.out_kind=m.out_port=m.out_channel=m.out_number=0;am_midi_map_set(pad,&m);}}else if(code==0x36||code==0x37)pad=clamp((int)pad+(code==0x36?1:-1),127);}
+ else if(which>=3){if(code==0x0e||code==0x6f)edit=!edit;else if(code==0x0d){if(which==3)am_midi_learn(pad,!am_midi_learn_active());else if(map_layer){struct am_midi_map m;am_midi_layer_get(pad,&m,NULL);am_midi_layer_set(pad,&m,0);}else{struct am_midi_map m;am_midi_map_get(pad,&m);m.out_kind=m.out_port=m.out_channel=m.out_number=0;am_midi_map_set(pad,&m);}}else if(code==0x36||code==0x37)pad=clamp((int)pad+(code==0x36?1:-1),127);}
  repaint();return 1;
 }

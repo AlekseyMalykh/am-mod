@@ -34,6 +34,70 @@ Result Arrangement::validate(const Library&library)const{
     for(unsigned i=0;i<tempo.size();++i){const auto&p=tempo[i];
         if((!i&&p.tick)||p.tick<0||p.tick>library_tick_limit||!std::isfinite(p.bpm)||p.bpm<20||p.bpm>999||p.curve>AM_TEMPO_LINEAR||(i&&p.tick<=tempo[i-1].tick))return Result::invalid;
     }
+    std::size_t automation_points = 0;
+    std::uint32_t recorded = 0;
+    for (unsigned lane = 0; lane < automation.size(); ++lane) {
+        const auto &points = automation[lane];
+        if(!points.empty())recorded|=UINT32_C(1)<<lane;
+        automation_points += points.size();
+        if (points.size() > AM_AUTO_POINT_LIMIT || automation_points > AM_AUTO_TOTAL_LIMIT)
+            return Result::limit;
+        std::int64_t previous = -1;
+        const bool pan = lane % AM_AUTO_FIELDS == AM_AUTO_PAN;
+        for (const auto &point : points) {
+            if (point.tick <= previous || point.tick > library_tick_limit ||
+                point.curve > AM_AUTO_RELEASE) return Result::invalid;
+            if (pan ? !(point.value >= -1 && point.value <= 1) :
+                !(point.value == -INFINITY || (point.value >= -60 && point.value <= 6)))
+                return Result::invalid;
+            previous = point.tick;
+        }
+    }
+    if (plugin_automation.size() > AM_AUTO_PLUGIN_LANES) return Result::limit;
+    std::set<std::tuple<unsigned,std::uint64_t,unsigned>> plugin_targets;
+    for (unsigned i=0;i<plugin_automation.size();++i) {
+        const auto &lane=plugin_automation[i];
+        if(!lane.points.empty())recorded|=UINT32_C(1)<<(AM_AUTO_MIX_LANES+i);
+        const auto &target = lane.target;
+        if (!target.instance || !am_auto_target_parameter_valid(target.kind,target.parameter) ||
+            !target.label[0] || !std::memchr(target.label, 0, sizeof target.label) ||
+            !plugin_targets.emplace(target.kind,target.instance,target.parameter).second) return Result::invalid;
+        automation_points += lane.points.size();
+        if (lane.points.size() > AM_AUTO_POINT_LIMIT || automation_points > AM_AUTO_TOTAL_LIMIT)
+            return Result::limit;
+        std::int64_t previous = -1;
+        for (const auto &point : lane.points) {
+            if (point.tick <= previous || point.tick > library_tick_limit ||
+                point.curve > AM_AUTO_RELEASE || !(point.value >= 0 && point.value <= 1))
+                return Result::invalid;
+            if(am_auto_target_step(target.kind,target.parameter)&&point.curve==AM_AUTO_LINEAR)return Result::invalid;
+            if(am_auto_target_boolean(target.kind,target.parameter)&&point.value!=0&&point.value!=1)return Result::invalid;
+            previous = point.tick;
+        }
+    }
+    for(unsigned lane=0;lane<automation_regions.size();++lane){
+        const auto &regions=automation_regions[lane];
+        if(regions.size()>AM_AUTO_REGION_LIMIT)return Result::limit;
+        if(!regions.empty()&&lane>=AM_AUTO_MIX_LANES+plugin_automation.size())return Result::invalid;
+        std::int64_t last=0;
+        for(const auto &r:regions){
+            if(lane>=AM_AUTO_MIX_LANES&&am_auto_target_step(plugin_automation[lane-AM_AUTO_MIX_LANES].target.kind,plugin_automation[lane-AM_AUTO_MIX_LANES].target.parameter)&&r.kind==AM_AUTO_REGION_LFO)return Result::invalid;
+            if(r.start<last||r.end<=r.start||r.end>library_tick_limit||r.kind>AM_AUTO_REGION_LFO||r.muted>1)
+                return Result::invalid;
+            if(r.kind==AM_AUTO_REGION_LFO&&(r.period<16||r.period>15360||r.phase>127||
+               r.offset>=r.period||r.centre>127||r.depth>127||r.shape>=AM_AUTO_SHAPES))
+                return Result::invalid;
+            last=r.end;
+        }
+        if(!regions.empty())recorded|=UINT32_C(1)<<lane;
+    }
+    if((automation_muted|automation_curve_muted)&~recorded)return Result::invalid;
+    std::set<std::pair<Id,unsigned>> ordered_rows;
+    for(const auto &key:row_order){
+        if((key.track?(key.track>=next||key.lane):(key.lane>=automation_regions.size()))||
+           !ordered_rows.emplace(key.track,key.lane).second)return Result::invalid;
+    }
+    if(row_order.size()>AM_ARRANGE_ROW_LIMIT)return Result::limit;
     std::set<Id>ids,track_ids,pattern_ids;
     for(const auto&e:library.entries)if(!e.pattern.id()||!pattern_ids.insert(e.pattern.id()).second)return Result::invalid;
     for(const auto&t:tracks){

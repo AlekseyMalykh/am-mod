@@ -1,4 +1,8 @@
+#include "fx_capture.h"
 #include "mixer_buses.h"
+#include "arrange_automation.h"
+#include "arrange_playback_live.h"
+#pragma weak pt_arr_auto_target_values
 #include "fx_slot_profile.h"
 #include "fx_own.h"
 #include <math.h>
@@ -10,6 +14,8 @@
 #endif
 
 struct mixer_bus_update {
+    unsigned chain_bypass[9];
+    struct mixer_mix base_mix[MIXER_TRACKS];
     uint64_t revision;
     unsigned flush; /* rebuild every FX program in place (double Stop), same revision */
     double rate;
@@ -24,6 +30,12 @@ struct mixer_bus_update {
 };
 
 struct mixer_buses {
+    unsigned chain_bypass[9],auto_busmask;
+    struct mixer_mix base_mix[MIXER_TRACKS];
+    unsigned automation, previous_automation;
+    float auto_gain[MIXER_TRACKS][2], previous_auto_gain[MIXER_TRACKS][2];
+    unsigned switch_active,auto_solos,previous_switch_active,previous_auto_solos;
+    float auto_gate[MIXER_TRACKS],previous_auto_gate[MIXER_TRACKS];
     unsigned max_frames,frames,state,solo,pad_mask,previous_pad_mask;
     unsigned track_solos,source_solos,source_targets,previous_track_solos,previous_source_solos,previous_source_targets;
     unsigned synth_solo,synth_previous,synth_position,synth_total;
@@ -44,13 +56,13 @@ struct mixer_buses {
     _Atomic uint64_t applied_revision;
     _Atomic(struct mixer_bus_update*) pending,retired;
     float *pcm,*scratch,*keys,*returns;
+    unsigned key_frames;
     uint32_t return_mask;
     float return_peak[MIXER_TRACKS];
     const struct mixer_buses*key_source;
-    _Atomic unsigned monitor,monitor_ready;
-    unsigned monitor_key,monitor_frames,monitor_offset;
-    const float *monitor_detector;
-    struct mixer_fx_monitor collecting,monitor_packet;
+    _Atomic unsigned monitor;
+    unsigned monitor_key;
+    struct fx_capture capture;
 };
 static void result(enum mixer_bus_result*out,enum mixer_bus_result value){if(out)*out=value;}
 static float*channel(const struct mixer_buses*b,unsigned bus,unsigned ch){return b->pcm+(bus*2u+ch)*b->max_frames;}
@@ -93,7 +105,7 @@ struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t par
     }
     struct mixer_buses*b=calloc(1,sizeof(*b));if(!b){result(error,MIXER_BUS_RESOURCE);return NULL;}
     b->max_frames=max_frames;b->rate=rate;
-    atomic_init(&b->monitor,0);atomic_init(&b->monitor_ready,0);
+    atomic_init(&b->monitor,0);atomic_init(&b->capture.monitor_ready,0);
     atomic_init(&b->pending,NULL);atomic_init(&b->retired,NULL);atomic_init(&b->applied_revision,0);
     /* Ten stereo planar buses plus one shared stereo interleaved FX block. */
     b->pcm=calloc((size_t)max_frames*(22+FX_SIDECHAIN_KEYS+2*MIXER_TRACKS),sizeof(float));
@@ -104,6 +116,7 @@ struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t par
     memcpy(b->output,p->output,sizeof(b->output));
     memcpy(b->send_to,p->send_to,sizeof(b->send_to));
     mixer_send_order(b->send_to,b->order);
+    memcpy(b->base_mix,mix,sizeof b->base_mix);
     for(unsigned i=0;i<MIXER_TRACKS;++i)b->send[i]=mix[i].send;
     for(unsigned i=0;i<MIXER_TRACKS;++i)if(mix[i].solo){b->solo=1;b->track_solos|=1u<<i;}
     unsigned source_solo=source_solo_destinations(p);b->source_targets=source_solo;b->source_solos=source_solo_inputs(p);
@@ -115,7 +128,8 @@ struct mixer_buses*mixer_buses_prepare(const struct mixer_project*p,uint64_t par
         gains(b->gain[i],m,i==MIXER_TRACKS||!m->mute||m->solo); /* Solo overrides Mute */
         if(i<MIXER_TRACKS)b->output_gate[i]=source_solo?m->solo||(source_solo&(1u<<i)):!b->solo||m->solo;
         b->fx[i]=fx_exchange_create();if(!b->fx[i]){mixer_buses_destroy(b);result(error,MIXER_BUS_RESOURCE);return NULL;}
-        if(!c->fx_bypass&&c->fx.count){
+        b->chain_bypass[i]=c->fx_bypass;
+        if(c->fx.count){
             b->config[i]=c->fx;
             struct fx_program *fx=fx_program_prepare(&c->fx,rate,backend);
             if(!fx){mixer_buses_destroy(b);result(error,MIXER_BUS_FX_ERROR);return NULL;}
@@ -154,6 +168,8 @@ static void accept_update(struct mixer_buses*b)
     u=atomic_exchange_explicit(&b->pending,NULL,memory_order_acquire);
     if(!u)return;
     if(u->flush||u->revision>b->target_revision){
+        memcpy(b->chain_bypass,u->chain_bypass,sizeof b->chain_bypass);
+        memcpy(b->base_mix,u->base_mix,sizeof b->base_mix);
         memcpy(b->previous_output,b->output,sizeof(b->output));memcpy(b->output,u->output,sizeof(b->output));
         memcpy(b->previous_gain,b->gain,sizeof(b->gain));memcpy(b->gain,u->gain,sizeof(b->gain));
         for(unsigned i=0;i<MIXER_TRACKS;++i)
@@ -188,7 +204,13 @@ enum mixer_bus_result mixer_buses_begin(struct mixer_buses*b,unsigned frames)
 {
     if(!b||!frames||frames>b->max_frames)return MIXER_BUS_INVALID;
     if(b->state==1)return MIXER_BUS_STATE;
+    if(b->frames!=frames||b->state!=2)b->key_frames=0;
     accept_update(b);
+    b->previous_automation=b->automation;
+    b->previous_switch_active=b->switch_active;b->previous_auto_solos=b->auto_solos;
+    memcpy(b->previous_auto_gate,b->auto_gate,sizeof b->auto_gate);b->switch_active=0;
+    memcpy(b->previous_auto_gain,b->auto_gain,sizeof b->auto_gain);
+    b->automation=0;
     b->frames=frames;b->state=1;b->fault=MIXER_BUS_OK;b->synth_solo=b->synth_previous=0;b->input_mask=0;
     /* MIX-OPT1: clear only the current frame span of each plane. */
     if(frames==b->max_frames){
@@ -199,6 +221,13 @@ enum mixer_bus_result mixer_buses_begin(struct mixer_buses*b,unsigned frames)
                    (size_t)frames*sizeof(float));
     }
     return MIXER_BUS_OK;
+}
+int mixer_buses_previous_keys(const struct mixer_buses*b,unsigned frames,const float*keys[FX_SIDECHAIN_KEYS]){
+    if(!keys)return 0;
+    for(unsigned i=0;i<FX_SIDECHAIN_KEYS;++i)keys[i]=NULL;
+    if(!b||b->state!=1||b->fault!=MIXER_BUS_OK||b->key_frames!=frames||!frames)return 0;
+    for(unsigned i=0;i<FX_SIDECHAIN_KEYS;++i)keys[i]=b->keys+(size_t)i*b->max_frames;
+    return 1;
 }
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*left,const float*right,unsigned channels,unsigned clear)
 {
@@ -212,7 +241,8 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
     b->input_mask|=(1u<<bus)|(1u<<old);
     if(channels==1)right=left;
     for(unsigned i=0;i<b->frames;++i){
-        float gate=(b->pad_mask&(1u<<bus))?1:0;
+        unsigned pad_mask=b->switch_active&&b->source_solos?b->auto_solos:b->pad_mask;
+        float gate=(pad_mask&(1u<<bus))?1:0;
         if(b->transition){float before=(b->previous_pad_mask&(1u<<old))?1:0;gate=before+blend(b,i)*(gate-before);}
         float a=left[i]*gate,c=right[i]*gate;
         float wet=old==bus?1:blend(b,i),dry=1-wet;
@@ -224,6 +254,7 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
     return MIXER_BUS_OK;
 }
 static float synth_blend(const struct mixer_buses*b,unsigned frame){return b->synth_total?fminf(1.f,(float)(b->synth_position+frame+1)/b->synth_total):1;}
+static unsigned track_solos(const struct mixer_buses*b){return b->switch_active?b->auto_solos:b->track_solos;}
 static float solo_policy(unsigned tracks,unsigned sources,unsigned targets,unsigned synth,unsigned bit,unsigned kind,unsigned own){
  if(kind==0){unsigned all=targets|synth;return all?!!((tracks|all)&bit):tracks?!!(tracks&bit):1;}
  if(kind==1)return sources||synth?(own||!!(tracks&bit)):1; /* independent Synth */
@@ -232,8 +263,8 @@ static float solo_policy(unsigned tracks,unsigned sources,unsigned targets,unsig
 static float common_gate(const struct mixer_buses*b,unsigned kind,unsigned own,unsigned destination,unsigned frame){
  if(!b||destination>8||frame>=b->frames)return 0;
  unsigned bit=1u<<(destination?destination-1:8);float t=synth_blend(b,frame),native=b->transition?blend(b,frame):1;
- float a=solo_policy(b->track_solos,b->source_solos,b->source_targets,b->synth_previous,bit,kind,own),
-       z=solo_policy(b->track_solos,b->source_solos,b->source_targets,b->synth_solo,bit,kind,own);
+ float a=solo_policy(track_solos(b),b->source_solos,b->source_targets,b->synth_previous,bit,kind,own),
+       z=solo_policy(track_solos(b),b->source_solos,b->source_targets,b->synth_solo,bit,kind,own);
  float now=a+t*(z-a);if(!b->transition)return now;
  a=solo_policy(b->previous_track_solos,b->previous_source_solos,b->previous_source_targets,b->synth_previous,bit,kind,own);
  z=solo_policy(b->previous_track_solos,b->previous_source_solos,b->previous_source_targets,b->synth_solo,bit,kind,own);
@@ -245,7 +276,7 @@ static float common_gate(const struct mixer_buses*b,unsigned kind,unsigned own,u
 float mixer_buses_synth_gate(const struct mixer_buses*b,unsigned solo,unsigned destination,unsigned frame,unsigned previous){
  if(!b||destination>8||frame>=b->frames)return 0;
  unsigned bit=1u<<(destination?destination-1:8),mask=previous?b->synth_previous:b->synth_solo;
- float now=solo_policy(b->track_solos,b->source_solos,b->source_targets,mask,bit,1,solo!=0);
+ float now=solo_policy(track_solos(b),b->source_solos,b->source_targets,mask,bit,1,solo!=0);
  if(!b->transition)return now;
  float old=solo_policy(b->previous_track_solos,b->previous_source_solos,b->previous_source_targets,mask,bit,1,solo!=0);
  return old+blend(b,frame)*(now-old);
@@ -265,7 +296,7 @@ int mixer_buses_synth_solo(struct mixer_buses*b,unsigned current,unsigned previo
  if(!current&&!previous)return 1;
  for(unsigned bus=0;bus<=MIXER_METER_DIRECT;++bus)for(unsigned frame=0;frame<b->frames;++frame){
   float t=synth_blend(b,frame);unsigned bit=1u<<bus;
-  float now=previous?!!(b->track_solos&bit):1,to=current?!!(b->track_solos&bit):1;now+=t*(to-now);
+  float now=previous?!!(track_solos(b)&bit):1,to=current?!!(track_solos(b)&bit):1;now+=t*(to-now);
   if(b->transition){float old=previous?!!(b->previous_track_solos&bit):1,end=current?!!(b->previous_track_solos&bit):1;old+=t*(end-old);now=old+blend(b,frame)*(now-old);}
   channel(b,bus,0)[frame]*=now;channel(b,bus,1)[frame]*=now;
  }
@@ -289,50 +320,50 @@ void mixer_buses_monitor(struct mixer_buses*b,unsigned channel,unsigned slot)
 }
 int mixer_buses_take_monitor(struct mixer_buses*b,struct mixer_fx_monitor*out)
 {
-    if(!atomic_load_explicit(&b->monitor_ready,memory_order_acquire))return 0;
-    *out=b->monitor_packet;
-    atomic_store_explicit(&b->monitor_ready,0,memory_order_release);
+    if(!atomic_load_explicit(&b->capture.monitor_ready,memory_order_acquire))return 0;
+    *out=b->capture.monitor_packet;
+    atomic_store_explicit(&b->capture.monitor_ready,0,memory_order_release);
     return 1;
 }
-static void monitor_stage(void*user,const float*pcm,size_t frames,int after,float minimum_gain)
+void mixer_buses_enable_fx_automation(struct mixer_buses*b,int master)
 {
-    struct mixer_buses*b=user;
-    if(!after)fx_own_meter_reset();
-    else {float bands[3];b->collecting.processor_id=fx_own_meter(bands);
-        for(unsigned i=0;i<3;++i)b->collecting.band_reduction_db[i]=fmaxf(b->collecting.band_reduction_db[i],bands[i]);}
-    unsigned n=MIXER_FX_MONITOR_FRAMES-b->monitor_frames;
-    if(frames<n)n=(unsigned)frames;
-    float peak=0;
-    for(unsigned i=0;i<n;++i){
-        float l=pcm[i*2],r=pcm[i*2+1];
-        peak=fmaxf(peak,fmaxf(fabsf(l),fabsf(r)));
-        float *wave=after?b->collecting.pcm:b->collecting.input_pcm;
-        wave[b->monitor_frames+i]=.5f*l+.5f*r;
-        float *right=after?b->collecting.output_right:b->collecting.input_right;
-        right[b->monitor_frames+i]=r;b->collecting.stereo=1;
-        if(!after&&b->monitor_detector)
-            b->collecting.key_peak=fmaxf(b->collecting.key_peak,b->monitor_detector[b->monitor_offset+i]);
-    }
-    if(!after){b->collecting.input_peak=fmaxf(b->collecting.input_peak,peak);return;}
-    b->collecting.output_peak=fmaxf(b->collecting.output_peak,peak);
-    if(minimum_gain<1){
-        float reduction=-20.f*log10f(fmaxf(minimum_gain,1e-6f));
-        b->collecting.gain_reduction_db=fmaxf(b->collecting.gain_reduction_db,reduction);
-    }
-    b->monitor_offset+=(unsigned)frames;
-    b->monitor_frames+=n;
-    if(b->monitor_frames!=MIXER_FX_MONITOR_FRAMES)return;
-    if(!atomic_load_explicit(&b->monitor_ready,memory_order_acquire)){
-        b->monitor_packet=b->collecting;
-        atomic_store_explicit(&b->monitor_ready,1,memory_order_release);
-    }
-    b->monitor_frames=0;
-    b->collecting.input_peak=b->collecting.output_peak=b->collecting.key_peak=0;
-    b->collecting.gain_reduction_db=0;
-    memset(b->collecting.band_reduction_db,0,sizeof b->collecting.band_reduction_db);
+    b->auto_busmask=master?1u<<8:255u;
+    if(master)fx_exchange_set_automation_bus(b->fx[MIXER_TRACKS],9);
+    else for(unsigned i=0;i<MIXER_TRACKS;++i)fx_exchange_set_automation_bus(b->fx[i],i+1);
 }
+void mixer_buses_automation(struct mixer_buses *b, const struct am_auto_mix *values)
+{
+    struct mixer_mix resolved[MIXER_TRACKS];unsigned solos=0;
+    for(unsigned i=0;i<MIXER_TRACKS;++i){
+        resolved[i]=b->base_mix[i];
+        if(values[i].switch_mask&1u)resolved[i].mute=values[i].mute;
+        if(values[i].switch_mask&2u)resolved[i].solo=values[i].solo;
+        b->switch_active|=values[i].switch_mask!=0;
+        if(resolved[i].solo)solos|=1u<<i;
+    }
+    b->auto_solos=solos;
+    for (unsigned bus=0;bus<MIXER_TRACKS;++bus) {
+        const unsigned mask=values[bus].mask;
+        b->auto_gate[bus]=b->source_targets?resolved[bus].solo||!!(b->source_targets&(1u<<bus)):!solos||resolved[bus].solo;
+        if (!mask&&!values[bus].switch_mask) continue;
+        struct mixer_mix mix=resolved[bus];
+        if (mask&(1u<<AM_AUTO_LEVEL)) mix.level_db=values[bus].value[AM_AUTO_LEVEL];
+        if (mask&(1u<<AM_AUTO_PAN)) mix.pan=values[bus].value[AM_AUTO_PAN];
+        gains(b->auto_gain[bus],&mix,!mix.mute||mix.solo);
+        b->automation|=1u<<bus;
+    }
+}
+
 static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
 {
+    unsigned bypass=b->chain_bypass[fx];
+    if((b->auto_busmask&(1u<<fx))&&pt_arr_auto_target_values&&am_arrange_playback_automation_position){
+        uint64_t epoch;long double tick;struct am_auto_plugin_value values[AM_AUTO_PLUGIN_LANES];
+        if(am_arrange_playback_automation_position(&epoch,&tick)){
+            unsigned n=pt_arr_auto_target_values(epoch,AM_AUTO_MIX_SWITCH,fx+1,tick,values);
+            for(unsigned i=0;i<n;++i)if(values[i].parameter==2)bypass=values[i].value>=.5f;
+        }
+    }
     float*l=channel(b,bus,0),*r=channel(b,bus,1);
     /* MIX-OPT3: avoid PCM conversion for stable empty FX. */
     unsigned key=atomic_load_explicit(&b->monitor,memory_order_relaxed);
@@ -340,7 +371,8 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
 
     if(!key)b->monitor_key=0;
 
-    if(b->fx[fx]&&
+    if(bypass)fx_exchange_bypass_audio(b->fx[fx]);
+    else if(b->fx[fx]&&
        (monitored||!fx_exchange_empty_audio(b->fx[fx]))){
         /* Even a zero input can produce tails or autonomous plugin output. */
         b->input_mask|=1u<<bus;
@@ -355,26 +387,26 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
         if(monitored){
             unsigned slot=(key-1)%FX_CHAIN_MAX;
             if(key!=b->monitor_key){
-                b->monitor_key=key;b->monitor_frames=0;
-                b->collecting.processor_id=0;memset(b->collecting.band_reduction_db,0,sizeof b->collecting.band_reduction_db);
-                b->collecting.input_peak=b->collecting.output_peak=b->collecting.key_peak=0;
-                b->collecting.gain_reduction_db=0;
-                b->collecting.channel=fx;b->collecting.slot=slot;
+                b->monitor_key=key;b->capture.monitor_frames=0;
+                b->capture.collecting.processor_id=0;memset(b->capture.collecting.band_reduction_db,0,sizeof b->capture.collecting.band_reduction_db);
+                b->capture.collecting.input_peak=b->capture.collecting.output_peak=b->capture.collecting.key_peak=0;
+                b->capture.collecting.gain_reduction_db=0;
+                b->capture.collecting.channel=fx;b->capture.collecting.slot=slot;
             }
-            b->monitor_detector=NULL;
-            b->monitor_offset=0;
+            b->capture.monitor_detector=NULL;
+            b->capture.monitor_offset=0;
             if(slot<b->config[fx].count){
                 const struct fx_stage*stage=b->config[fx].stage+slot;
                 if(stage->kind==FX_STAGE_SIDECHAIN){
                     unsigned detector=(unsigned)fx_sidechain_value(0,stage->parameter[0]);
-                    if(detector)b->monitor_detector=keys[detector-1];
+                    if(detector)b->capture.monitor_detector=keys[detector-1];
                 }
             }
             if(slot>=b->config[fx].count){
-                monitor_stage(b,b->scratch,b->frames,0,1);
+                monitor_stage(&b->capture,b->scratch,b->frames,0,1);
                 fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,0,NULL,NULL,keys);
-                monitor_stage(b,b->scratch,b->frames,1,1);
-            }else fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,slot,monitor_stage,b,keys);
+                monitor_stage(&b->capture,b->scratch,b->frames,1,1);
+            }else fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,slot,monitor_stage,&b->capture,keys);
         }else{
             if(!key)b->monitor_key=0;
             fx_exchange_process_keyed(b->fx[fx],b->scratch,b->frames,0,NULL,NULL,keys);
@@ -389,6 +421,18 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
     if(bus<MIXER_TRACKS&&!(b->input_mask&(1u<<bus)))return 1;
     /* MIX-OPT5: fixed gains are a block property. Unity leaves PCM intact,
      * so one finite-input check suffices; ramps retain the original path. */
+    if(fx<MIXER_TRACKS&&((b->automation|b->previous_automation)&(1u<<fx))){
+        const unsigned bit=1u<<fx;
+        const float *from=(b->previous_automation&bit)?b->previous_auto_gain[fx]:b->gain[fx];
+        const float *to=(b->automation&bit)?b->auto_gain[fx]:b->gain[fx];
+        for(unsigned i=0;i<b->frames;++i){
+            const float t=(float)(i+1)/b->frames;
+            l[i]*=from[0]+t*(to[0]-from[0]);
+            r[i]*=from[1]+t*(to[1]-from[1]);
+            if(!isfinite(l[i])||!isfinite(r[i]))return 0;
+        }
+        return 1;
+    }
     if(!b->transition){
         const float gain_l=b->gain[fx][0],gain_r=b->gain[fx][1];
         if(gain_l==1.f&&gain_r==1.f){
@@ -461,17 +505,20 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
              * send stays available to a soloed destination, including through
              * intermediate tracks. Explicit Mute still cuts the send. */
             if(b->synth_solo||b->synth_previous){for(unsigned frame=0;frame<b->frames;++frame){float gate=common_gate(b,0,0,i+1,frame);channel(b,i,0)[frame]*=gate;channel(b,i,1)[frame]*=gate;}continue;}
-            float gate=b->output_gate[i],before=b->transition?b->previous_output_gate[i]:gate;
+            float gate=b->switch_active?b->auto_gate[i]:b->output_gate[i];
+            float before=b->previous_switch_active?b->previous_auto_gate[i]:b->transition?b->previous_output_gate[i]:b->output_gate[i];
             if(gate==1&&before==1)continue;
             for(unsigned ch=0;ch<2;++ch){
                 float *output=channel(b,i,ch);
                 if(gate==0&&before==0)memset(output,0,b->frames*sizeof(float));
                 else for(unsigned frame=0;frame<b->frames;++frame)
-                    output[frame]*=before+blend(b,frame)*(gate-before);
+                    output[frame]*=before+(b->switch_active||b->previous_switch_active?(float)(frame+1)/b->frames:blend(b,frame))*(gate-before);
             }
         }
+        /* Direct is already zero when no producer touched it. */
+        if(b->input_mask&(1u<<MIXER_METER_DIRECT))
         for(unsigned ch=0;ch<2;++ch){float*direct=channel(b,MIXER_METER_DIRECT,ch);
-            for(unsigned i=0;i<b->frames;++i){if(b->synth_solo||b->synth_previous){direct[i]*=common_gate(b,0,0,0,i);continue;}float gate=b->solo?0:1;
+            for(unsigned i=0;i<b->frames;++i){if(b->synth_solo||b->synth_previous){direct[i]*=common_gate(b,0,0,0,i);continue;}float gate=b->switch_active?(b->source_targets?!!(b->source_targets&(1u<<8)):!b->auto_solos):b->solo?0:1;
                 if(b->transition){float before=b->previous_solo?0:1;gate=before+blend(b,i)*(gate-before);}
                 direct[i]*=gate;}}
     }
@@ -486,15 +533,23 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
     }
     struct mixer_meter_input taps[MIXER_METER_BUSES]={0};
     if(b->fault==MIXER_BUS_OK){
-        for(unsigned bus=0;bus<MIXER_METER_BUSES;++bus){taps[bus].channels=2;taps[bus].channel[0]=channel(b,bus,0);taps[bus].channel[1]=channel(b,bus,1);}
-        b->state=2;
+        /* Keep valid silence and meter decay without scanning empty PCM.
+         * process() marks FX (including autonomous output) and return paths
+         * above. Master is summed directly, independently of input_mask. */
+        for(unsigned bus=0;bus<MIXER_METER_BUSES;++bus){
+            taps[bus].channels=2;
+            taps[bus].clear=bus!=MIXER_METER_MASTER&&!(b->input_mask&(1u<<bus));
+            taps[bus].channel[0]=channel(b,bus,0);
+            taps[bus].channel[1]=channel(b,bus,1);
+        }
+        b->state=2;b->key_frames=b->frames;
         if(b->transition){
             b->ramp_position+=b->frames;
             if(b->ramp_position>=b->ramp_total){int ready=1;
                 for(unsigned i=0;i<9;++i)if(fx_exchange_transitioning_audio(b->fx[i]))ready=0;
                 if(ready){b->transition=0;atomic_store_explicit(&b->applied_revision,b->target_revision,memory_order_release);}}
         }
-    }else {memset(b->pcm,0,(size_t)b->max_frames*20*sizeof(float));b->state=3;}
+    }else {memset(b->pcm,0,(size_t)b->max_frames*20*sizeof(float));b->state=3;b->key_frames=0;}
     /* Failure publishes unavailable taps, not stale peaks from a former block.
      * A full queue is telemetry backpressure only, never an audio error. */
     if(meters&&epoch)mixer_meters_push_returns(meters,epoch,b->frames,taps,b->state==2?b->return_mask:0,b->return_peak);
@@ -531,9 +586,10 @@ struct mixer_bus_update*mixer_buses_update_prepare_delta(const struct mixer_proj
         const struct mixer_mix*m=i<8?mix+i:&p->master.mix;
         if(i==8&&m->send){result(error,MIXER_BUS_UNSUPPORTED);goto fail;}
         if(!fx_chain_valid(&c->fx,rate))goto fail;
+        if(i<MIXER_TRACKS)u->base_mix[i]=*m;
         gains(u->gain[i],m,i==MIXER_TRACKS||!m->mute||m->solo);
         if(i<MIXER_TRACKS)u->output_gate[i]=source_solo?m->solo||(source_solo&(1u<<i)):!u->solo||m->solo;
-        if(!c->fx_bypass)u->config[i]=c->fx;
+        u->chain_bypass[i]=c->fx_bypass;u->config[i]=c->fx;
         if(!previous||!same_fx(previous+i,u->config+i)){
             u->fx[i]=fx_program_prepare_delta(u->config+i,rate,backend,previous?previous+i:NULL);
             if(!u->fx[i]){result(error,MIXER_BUS_FX_ERROR);goto fail;}

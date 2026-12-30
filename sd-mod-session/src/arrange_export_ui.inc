@@ -89,7 +89,7 @@ static void arrange_export_continue(void){
 }
 static void arrange_export_paint(void*g){
  if(!atomic_load(&arrange_export_busy))return;
- colour(g,0xff171d25u);rect(g,0,27,320,205);colour(g,0xffffffffu);
+ colour(g,AM_UI_PANEL);rect(g,0,31,320,201);AM_UI_NATIVE_BUTTONS(g);text(g,"Cancel",2,2,102,25,13);
  text(g,"Export arrangement",8,39,304,30,20);text(g,arrange_export_message,8,89,304,42,15);
  char line[80];snprintf(line,sizeof line,"%u%% / B1 or Stop: cancel",arrange_export_percent);text(g,line,8,151,304,25,14);
 }

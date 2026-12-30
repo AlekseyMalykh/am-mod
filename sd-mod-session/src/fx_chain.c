@@ -3,6 +3,11 @@
 #include "fx_own.h"
 #include "fx_addon.h"
 #include "external_plugin_runtime.h"
+#include "arrange_playback_live.h"
+#include "fx_automation.h"
+#include "synth_automation.h"
+#include <limits.h>
+#pragma weak pt_arr_auto_target_values
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -11,12 +16,18 @@ struct sidechain {
     unsigned source;
     float threshold,slope,attack,release,mix,gain;
 };
-struct fx_instance { unsigned kind,bypass; struct fx_eq eq; struct sidechain duck; void *native; void *own; void *external; const void *external_snapshot; };
-struct fx_program { unsigned delta,reuse; struct fx_chain_config config; unsigned count; double rate; struct fx_backend backend; struct fx_instance stage[FX_CHAIN_MAX]; };
+struct fx_instance {
+    unsigned kind,bypass;
+    struct fx_eq eq;struct sidechain duck;
+    void *native,*own,*external;const void *external_snapshot;
+    unsigned automated_count;
+    struct am_auto_plugin_value automated[AM_AUTO_PLUGIN_LANES];
+};
+struct fx_program { unsigned delta,reuse,automation_bus,automation_offline;uint64_t automation_synth; struct fx_chain_config config; unsigned count; double rate; struct fx_backend backend; struct fx_instance stage[FX_CHAIN_MAX]; };
 struct fx_exchange {
     _Atomic(struct fx_program*) pending,retired;
     struct fx_program *active,*fading;
-    unsigned fade_left,fade_total,stage_fade;
+    unsigned fade_left,fade_total,stage_fade,automation_bus;
     float old_buffer[512];
 };
 float fx_sidechain_value(unsigned index,float value)
@@ -162,6 +173,7 @@ static int adopt_delta(struct fx_program*p,struct fx_program*old)
         const void*external_snapshot=p->stage[i].external_snapshot;
         p->stage[i]=old->stage[i];memset(old->stage+i,0,sizeof(old->stage[i]));
         const struct fx_stage*s=p->config.stage+i;
+        if(p->stage[i].automated_count)p->stage[i].automated_count=UINT_MAX;
         if(s->kind==FX_STAGE_EXTERNAL){p->stage[i].bypass=s->bypass;p->stage[i].external_snapshot=external_snapshot;
             if(am_external_fx_update_audio)am_external_fx_update_audio(p->stage[i].external,external_snapshot);}
         if(s->kind==FX_STAGE_EQ){struct fx_eq_config c=s->eq;c.bypass|=s->bypass;fx_eq_update(&p->stage[i].eq,&c);}
@@ -176,10 +188,52 @@ void fx_program_destroy(struct fx_program *p)
     for(unsigned i=0;i<p->count;++i){if(p->stage[i].external){if(am_external_fx_destroy)am_external_fx_destroy(p->stage[i].external);}else if(p->stage[i].own)fx_own_destroy(p->stage[i].own);else if(p->stage[i].native)p->backend.destroy(p->backend.user,p->stage[i].native);}
     free(p);
 }
+static void apply_automation(struct fx_program*p,struct fx_instance*s)
+{
+    if(!p->automation_bus&&!p->automation_synth)return;
+    const unsigned slot=(unsigned)(s-p->stage);
+    const struct fx_stage*base=p->config.stage+slot;
+    struct am_auto_plugin_value values[AM_AUTO_PLUGIN_LANES];
+    uint64_t epoch;long double tick;
+    unsigned count=0,bypass=base->bypass;
+    if(!p->automation_offline&&pt_arr_auto_target_values&&am_arrange_playback_automation_position&&
+       am_arrange_playback_automation_position(&epoch,&tick)){
+        if(p->automation_bus){
+            unsigned n=pt_arr_auto_target_values(epoch,AM_AUTO_FX_SWITCH,am_auto_fx_address(p->automation_bus,slot,fx_auto_effect(base)),tick,values);
+            for(unsigned i=0;i<n;++i)if(values[i].parameter==0)bypass=values[i].value>=.5f;
+        }
+        unsigned found=pt_arr_auto_target_values(epoch,p->automation_synth?AM_AUTO_SYNTH_FX:AM_AUTO_BUILTIN_FX,
+            p->automation_synth?p->automation_synth:am_auto_fx_address(p->automation_bus,slot,fx_auto_effect(base)),tick,values);
+        for(unsigned i=0;i<found;++i){
+            unsigned field=values[i].parameter;
+            if(p->automation_synth&&!am_synth_fx_field(base,slot,values[i].parameter,&field))continue;
+            if(fx_auto_parameter(base,field)){values[i].parameter=field;values[count++]=values[i];}
+        }
+    }
+    unsigned bypass_changed=s->bypass!=bypass;s->bypass=bypass;
+    if(!bypass_changed&&s->automated_count==count&&(!count||!memcmp(s->automated,values,count*sizeof *values)))return;
+    if(s->kind==FX_STAGE_EQ){
+        struct fx_eq_config eq=base->eq;eq.bypass|=bypass;
+        for(unsigned i=0;i<count;++i)fx_auto_eq_set(&eq,values[i].parameter,values[i].value,p->rate);
+        if(!fx_eq_update(&s->eq,&eq))return;
+    }else if(s->own||s->kind==FX_STAGE_SIDECHAIN){
+        float parameters[FX_CHAIN_PARAMETERS];
+        memcpy(parameters,base->parameter,sizeof parameters);
+        for(unsigned i=0;i<count;++i)parameters[values[i].parameter]=values[i].value;
+        if(s->kind==FX_STAGE_SIDECHAIN){
+            float gain=s->duck.gain;
+            sidechain_init(&s->duck,parameters,p->rate);
+            s->duck.gain=gain;
+        }else fx_own_update(s->own,parameters);
+    }
+    if(count)memcpy(s->automated,values,count*sizeof *values);
+    s->automated_count=count;
+}
 static float instance_process_impl(struct fx_program*p,struct fx_instance*s,float*samples,size_t frames,
                               const float*const*keys,size_t offset,int monitored)
 {
     if(!s->kind)return 1;
+    apply_automation(p,s);
     if(s->kind==FX_STAGE_EQ){fx_eq_process(&s->eq,samples,frames);return 1;}
     if(s->bypass){
         /* Author screens may queue audio-side changes even while bypassed. */
@@ -246,6 +300,17 @@ static void transition_stages(struct fx_exchange*e,float*out,size_t n,unsigned s
         if(monitored)tap(user,out,n,1,gain);
     }
 }
+void fx_program_set_synth_automation(struct fx_program*p,uint64_t id){if(p)p->automation_synth=id;}
+void fx_program_process_synth(struct fx_program*p,float*samples,size_t frames,int offline){
+    fx_program_process_synth_keyed(p,samples,frames,offline,NULL);
+}
+void fx_program_process_synth_keyed(struct fx_program*p,float*samples,size_t frames,int offline,const float*const keys[FX_SIDECHAIN_KEYS]){
+    if(!p)return;
+    p->automation_offline=offline!=0;program_process(p,samples,frames,0,NULL,NULL,keys,0);p->automation_offline=0;
+}
+void fx_program_monitor_synth(struct fx_program*p,float*pcm,size_t n,const float*const*keys,unsigned slot,fx_stage_tap tap,void*user){
+    program_process(p,pcm,n,slot,tap,user,keys,0);
+}
 void fx_program_process(struct fx_program *p,float *samples,size_t frames)
 {
     program_process(p,samples,frames,0,NULL,NULL,NULL,0);
@@ -256,6 +321,10 @@ struct fx_exchange *fx_exchange_create(void)
     atomic_init(&e->pending,NULL);atomic_init(&e->retired,NULL);
     if(!atomic_is_lock_free(&e->pending)||!atomic_is_lock_free(&e->retired)){free(e);return NULL;}
     return e;
+}
+void fx_exchange_set_automation_bus(struct fx_exchange*e,unsigned bus)
+{
+    if(e)e->automation_bus=bus;
 }
 enum fx_result fx_exchange_publish(struct fx_exchange *e,struct fx_program *p)
 {
@@ -281,6 +350,26 @@ void fx_exchange_collect(struct fx_exchange *e)
 {
     if(e)fx_program_destroy(atomic_exchange_explicit(&e->retired,NULL,memory_order_acquire));
 }
+/* A bypassed bus is dry, but its graph must still acknowledge updates.
+ * No processing or destruction on this path. The retired slot is collected
+ * by the control owner just like a completed crossfade. */
+void fx_exchange_bypass_audio(struct fx_exchange *e)
+{
+    if(!e||atomic_load_explicit(&e->retired,memory_order_acquire))return;
+    if(e->fade_left){
+        e->fade_left=e->stage_fade=0;
+        struct fx_program *old=e->fading;e->fading=NULL;
+        atomic_store_explicit(&e->retired,old,memory_order_release);
+        return;
+    }
+    if(!atomic_load_explicit(&e->pending,memory_order_acquire))return;
+    struct fx_program *p=atomic_exchange_explicit(&e->pending,NULL,memory_order_acquire);
+    if(!p)return;
+    struct fx_program *old=e->active;
+    if(p->delta&&old)adopt_delta(p,old);
+    p->delta=0;p->automation_bus=e->automation_bus;e->active=p;
+    atomic_store_explicit(&e->retired,old,memory_order_release);
+}
 void fx_exchange_process_keyed(struct fx_exchange *e,float *data,size_t frames,unsigned slot,fx_stage_tap tap,void *user,
                                const float *const keys[FX_SIDECHAIN_KEYS])
 {
@@ -296,6 +385,8 @@ void fx_exchange_process_keyed(struct fx_exchange *e,float *data,size_t frames,u
         }else if(p){p->delta=0;e->fading=e->active;e->active=p;e->stage_fade=0;
             e->fade_total=e->fade_left=(unsigned)(p->rate*.005);}
     }
+    if(e->active)e->active->automation_bus=e->automation_bus;
+    if(e->fading)e->fading->automation_bus=e->automation_bus;
     size_t position=0;
     while(position<frames){
         size_t n=frames-position;if(n>256)n=256;

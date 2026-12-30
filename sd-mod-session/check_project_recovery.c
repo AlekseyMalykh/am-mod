@@ -87,7 +87,7 @@ static void text(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int l
 static void set_string(void*p,const char*s){uint64_t value=0;N(0xf535c0,void(*)(uint64_t*,const char*))(&value,s);N(0xf1c6f0,void(*)(void*,const uint64_t*))(p,&value);N(0xf0a290,void(*)(uint64_t*))(&value);}
 static const char*string_at(void*p){return F(p,0,const char*);}
 static void init_property(void*p){memset(p,0,0x58);F(p,8,void*)=F(p,16,void*)=(char*)p+8;N(0xf1c620,void(*)(void*))((char*)p+0x50);}
-static void write_field(void*archive,const char*key,const void*view){assert(archive==services);++field_count;const char*data=F(view,0,const char*);size_t size=F(view,8,size_t);if(!strcmp(key,"mpcSampleModRecoveryV1")){assert(size<sizeof(saved_payload));memcpy(saved_payload,data,size);saved_payload[size]=0;}else if(!strcmp(key,"mpcSampleModSettingsV1")){assert(size<sizeof(saved_settings));memcpy(saved_settings,data,size);saved_settings[size]=0;}else assert(!strcmp(key,"mpcSampleModV1"));}
+static void write_field(void*archive,const char*key,const void*view){assert(archive==services);++field_count;const char*data=F(view,0,const char*);size_t size=F(view,8,size_t);if(!strcmp(key,"mpcSampleModRecoveryV1")){assert(size<sizeof(saved_payload));memcpy(saved_payload,data,size);saved_payload[size]=0;}else if(!strcmp(key,"mpcSampleModSettingsV1")){assert(size<sizeof(saved_settings));memcpy(saved_settings,data,size);saved_settings[size]=0;}else if(!strcmp(key,"amModMetronomeV1")){assert(size==4&&data[3]==10&&data[0]>=48&&data[0]<=49&&data[1]>=48&&data[1]<=57&&data[2]>=48&&data[2]<=57&&memcmp(data,"100",3)<=0);}else assert(!strcmp(key,"mpcSampleModV1"));}
 static void save_original(void*p,void*a){assert(p==things&&a==services);}
 static void load_original(void*p,void*a){(void)p;(void)a;}
 static unsigned char archive_layers[5][0x180],frame[0x38],member[96],serial_data[0x80];static int read_ok=1;static const char*settings_input;
@@ -135,8 +135,8 @@ int main(int argc,char**argv){
  set_string(things+0x9b0,"/data/TempProjects/Temp-Project.xpj");
  project_recovery_capture(base,saver);project_recovery_begin_copy();assert(!strcmp(project_recovery_copy_payload(),encoded));project_recovery_end_copy();
  set_string(things+0x9b0,original);
- project_recovery_capture(base,saver);assert(!project_recovery_copy_payload());project_recovery_begin_copy();field_count=0;music_archive_save(things,services,save_original);assert(field_count==3&&!strcmp(saved_payload,encoded));project_recovery_end_copy();
- field_count=0;saved_payload[0]=0;music_archive_save(things,services,save_original);assert(field_count==2&&!saved_payload[0]);
+ project_recovery_capture(base,saver);assert(!project_recovery_copy_payload());project_recovery_begin_copy();field_count=0;music_archive_save(things,services,save_original);assert(field_count==4&&!strcmp(saved_payload,encoded));project_recovery_end_copy();
+ field_count=0;saved_payload[0]=0;music_archive_save(things,services,save_original);assert(field_count==3&&!saved_payload[0]);
  project_recovery_begin_copy();pthread_t writer;assert(!pthread_create(&writer,NULL,async_copy_serializer,NULL));assert(!pthread_join(writer,NULL));assert(!strcmp(saved_payload,encoded));project_recovery_end_copy();assert(!project_recovery_copy_payload());
  puts("PASS recovery metadata added only to exit-copy serialization; ordinary Save stays a normal project, bounded relative paths reject malformed/traversal inputs");
  set_string(things+0x9b0,recovery);load_metadata(encoded,1);

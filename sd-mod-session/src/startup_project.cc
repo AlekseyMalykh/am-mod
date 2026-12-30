@@ -230,9 +230,17 @@ void scan(const char*folder,unsigned depth,time_t&best){
  while(auto*e=readdir(d)){
   if(e->d_name[0]=='.'||!std::strncmp(e->d_name,"Mod-Exit-saving-",16)||!std::strcmp(e->d_name,"Mod-Exit-Last-old"))continue;
   char path[PATH_MAX];if(std::snprintf(path,sizeof(path),"%s/%s",folder,e->d_name)>=(int)sizeof(path))continue;
+  size_t n=std::strlen(e->d_name);
+  bool xpj=n>=5&&!std::strcmp(e->d_name+n-4,".xpj");
+  if(!xpj&&(!depth||(e->d_type!=DT_DIR&&e->d_type!=DT_UNKNOWN)))continue;
   struct stat st;if(lstat(path,&st))continue;
-  if(depth&&S_ISDIR(st.st_mode)){scan(path,depth-1,best);continue;}
-  size_t n=std::strlen(e->d_name);if(n<5||std::strcmp(e->d_name+n-4,".xpj")||!regular(path,st))continue;
+  if(depth&&S_ISDIR(st.st_mode)){
+   size_t len=std::strlen(e->d_name);
+   if(len<14||std::strcmp(e->d_name+len-14,"_[ProjectData]"))scan(path,depth-1,best);
+   continue;
+  }
+  if(!xpj||!S_ISREG(st.st_mode)||st.st_size<=0)continue;
+  char canonical[PATH_MAX];if(!realpath(path,canonical)||std::strcmp(path,canonical))continue;
   /* Stable tie break; never depend on filesystem enumeration order. */
   if(!selected[0]||st.st_mtime>best||(st.st_mtime==best&&std::strcmp(path,selected)>0)){
    best=st.st_mtime;std::snprintf(selected,sizeof(selected),"%s",path);
@@ -240,7 +248,19 @@ void scan(const char*folder,unsigned depth,time_t&best){
  }
  closedir(d);
 }
-bool resume_picked;
+bool resume_picked,stock_pending;
+bool pending_stock(){
+ char file[PATH_MAX];struct stat st;
+ int n=std::snprintf(file,sizeof file,"%s/.am-stock-pending",STARTUP_TEMP_ROOT);
+ return n>0&&n<(int)sizeof file&&regular(file,st)&&regular(STARTUP_AUTOSAVE_PATH,st);
+}
+void acknowledge_stock(){
+ int dir=open(STARTUP_TEMP_ROOT,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+ if(dir<0)return;
+ if(renameat(dir,".am-stock-pending",dir,".am-stock-loaded")||fsync(dir))
+  std::fprintf(stderr,"STARTUP_PROJECT stock acknowledgement failed errno=%d\n",errno);
+ close(dir);
+}
 void choose_sd(){
  char root[PATH_MAX],canonical[PATH_MAX];
  if(!card_root(root))return;
@@ -257,12 +277,14 @@ void choose_sd(){
    std::snprintf(selected,sizeof(selected),"%s",path);std::fprintf(stderr,"STARTUP_PROJECT USB_RESUME_SELECTED\n");resume_picked=true;return;
   }
  }
+ if((stock_pending=pending_stock()))return;
  char projects[PATH_MAX];if(std::snprintf(projects,sizeof(projects),"%s/Projects",root)>=(int)sizeof(projects))return;
  if(!realpath(projects,canonical)||std::strcmp(projects,canonical))return;
  time_t best=0;scan(projects,1,best);
 }
 void choose(){
- selected[0]=0;choose_sd();
+ resume_picked=stock_pending=false;selected[0]=0;choose_sd();
+ if(stock_pending){std::fprintf(stderr,"STARTUP_PROJECT PICK stock_snapshot\n");return;}
  if(resume_picked)return;
  /* The newest project wins regardless of which firmware saved it. Stock and
   * SampQOL keep projects on the real flash (visible read-only below our
@@ -291,6 +313,7 @@ Errors load(void*saver,const uint64_t*file){
  std::fprintf(stderr,"STARTUP_PROJECT FIRST_NATIVE_LOAD path=%s selected=%u\n",incoming?incoming:"(null)",boot&&selected[0]);
  if(!boot||!selected[0]){
   Errors result=native_load(saver,file);phase.store(3);
+  if(boot&&stock_pending&&result.begin==result.end)acknowledge_stock();
   std::fprintf(stderr,"STARTUP_PROJECT NATIVE_LOAD_FINISHED sd=0 errors=%u\n",result.begin!=result.end);return result;
  }
  File chosen(selected);

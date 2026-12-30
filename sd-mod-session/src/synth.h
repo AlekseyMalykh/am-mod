@@ -84,6 +84,7 @@ int am_synth_instance_preview_reset(unsigned);
 int am_synth_instance_owned_off(unsigned,struct am_synth_handle);
 int am_synth_instance_owned_reset(unsigned);
 int am_synth_instance_clear(unsigned);
+int am_synth_project_clear(void);
 #endif
 #ifdef __cplusplus
 }

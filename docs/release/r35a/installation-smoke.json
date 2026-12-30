@@ -1,0 +1,20 @@
+[
+  {
+    "mode": "direct",
+    "package": "am-mod-r35a_1.4.zip",
+    "files_verified": 99,
+    "project_preserved": true
+  },
+  {
+    "mode": "sampleboot",
+    "package": "am-mod-r35a_1.4.zip",
+    "files_verified": 99,
+    "project_preserved": true
+  },
+  {
+    "mode": "sampleboot",
+    "package": "sampleboot-r35a-Atlas5_1.4.zip",
+    "files_verified": 99,
+    "project_preserved": true
+  }
+]

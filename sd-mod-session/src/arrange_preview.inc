@@ -61,16 +61,37 @@ static const unsigned char*arrange_wave_for(uint64_t clip){
     if(pthread_create(&thread,&attr,arrange_wave_worker,free_slot))atomic_store(&free_slot->state,3);
     pthread_attr_destroy(&attr);return NULL;
 }
-static void arrange_draw_wave(void*g,const struct pt_arr_clip*c,int x,int end,int y,int bh,uint32_t rgb){
+static float arrange_audio_envelope(const struct pt_audio_edit *edit,double position,double duration){
+ double gain=1;
+ for(unsigned out=0;out<2;++out){uint32_t frames=out?edit->fade_out:edit->fade_in;if(!frames)continue;double x=(out?duration-position:position)*44100/frames;if(x<0)x=0;if(x>1)x=1;
+  gain*=edit->curve==1?sin(x*1.5707963267948966):edit->curve==2?x*x*(3-2*x):x;
+ }return (float)gain;
+}
+static void arrange_draw_wave(void*g,const struct pt_arr_clip*c,int x,int end,int y,int bh,uint32_t rgb,
+    const struct pt_audio_edit *draft,double bpm){
     const unsigned char*peak=arrange_wave_for(c->id);if(!peak||c->audio_ticks<=0||bh<6)return;
     int x0=arrange_x(c->start),x1=arrange_x(c->start+c->length);if(x1<=x0)return;
     int mid=y+bh/2,half=bh/2-2;if(half<1)return;
-    struct pt_audio_edit edit={0};int edited=pt_arr_audio_parameters&&pt_arr_audio_parameters(c->id,&edit)&&edit.end&&edit.span>0;
+    struct pt_audio_edit edit={0};
+    int edited=0;
+    if(draft){edit=*draft;edited=edit.end&&edit.span>0;}
+    else edited=pt_arr_audio_parameters&&pt_arr_audio_parameters(c->id,&edit)&&edit.end&&edit.span>0;
+    const int64_t length=draft&&edited?edit.span:c->audio_ticks;
+    const double duration=draft&&edited?(edit.warp?edit.span/(bpm*16.):
+        (edit.end-edit.first)/(c->audio_rate*exp2(edit.pitch/1200.))):0.;
+    const double gain=draft?pow(10.,edit.gain/200.):1.;
     uint32_t ink=0xff000000u|(((rgb>>16&255)*3/4+64)<<16)|(((rgb>>8&255)*3/4+64)<<8)|((rgb&255)*3/4+64);colour(g,ink);
-    for(int px=x;px<end;++px){int64_t t=c->offset+(int64_t)(px-x0)*c->length/(x1-x0);if(t<0||t>=c->audio_ticks)continue;
-        unsigned b=(unsigned)(t*ARRANGE_WAVE_BUCKETS/c->audio_ticks);
+    for(int px=x;px<end;++px){int64_t t=c->offset+(int64_t)(px-x0)*c->length/(x1-x0);if(t<0||t>=length)continue;
+        unsigned b=(unsigned)(t*ARRANGE_WAVE_BUCKETS/length);
         if(edited&&c->audio_frames){uint64_t source=(uint64_t)((__int128)t*(edit.end-edit.first)/edit.span);source=edit.reverse?edit.end-1-source:edit.first+source;b=(unsigned)(source*ARRANGE_WAVE_BUCKETS/c->audio_frames);}
-        int a=peak[b<ARRANGE_WAVE_BUCKETS?b:ARRANGE_WAVE_BUCKETS-1]*half/255;if(a<1)a=1;rect(g,px,mid-a,1,2*a);}
+        double amplitude=peak[b<ARRANGE_WAVE_BUCKETS?b:ARRANGE_WAVE_BUCKETS-1]*half/255.;
+        if(draft&&edited){
+            double phase=(double)t/length;
+            if(edit.reverse)phase=1-phase;
+            amplitude*=gain*arrange_audio_envelope(&edit,phase*duration,duration);
+        }
+        int a=(int)amplitude;if(a<1)a=1;if(a>half)a=half;
+        rect(g,px,mid-a,1,2*a);}
 }
 /* Synth thumbnails use decoded pitch/gate; pad parts retain their pad rows.
  * Include project generation and binding mode in cache identity. */

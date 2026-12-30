@@ -22,6 +22,7 @@ struct sample_record_config {
  unsigned loop_count,loop_wait_wrap;
  int64_t loop_ticks;double loop_bpm;
  unsigned loop_pads[SAMPLE_RECORD_LOOP_PASSES][3];
+ uint64_t synth_id,synth_epoch; /* Optional isolated instrument on the Synth source row. */
 };
 struct sample_record_segment {unsigned pass,count,pads[3];uint64_t frames;int64_t ticks;char paths[3][1100];};
 /* UI/worker owner: immutable, closed and durable full-loop WAVs. */
@@ -57,6 +58,8 @@ void sample_record_audio_bind(const void*destination);
 int sample_record_audio_matches(const void*destination);
 void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gain_l,float gain_r);
 void sample_record_audio_track(unsigned output,const float*l,const float*r);
+unsigned sample_record_audio_synth_taps(uint64_t epoch,uint64_t id);
+void sample_record_audio_synth(uint64_t epoch,uint64_t id,unsigned tap,const float*l,const float*r);
 void sample_record_audio_timing(double bpm,double ppq);
 /* Independent Arrange owns this block even while preparing/counting in.
  * An empty span must not fall through to a stopped native clock. */

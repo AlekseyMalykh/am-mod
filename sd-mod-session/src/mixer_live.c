@@ -1,4 +1,7 @@
 #include "mixer_live.h"
+#ifdef MPC_MULTI_INPUT_STAGE3
+#include "sample_record.h"
+#endif
 #include "pad_freeze_native.h"
 #pragma weak am_pad_freeze_native_active
 #pragma weak am_pad_freeze_native_mix
@@ -18,8 +21,7 @@
 #include <math.h>
 #include <string.h>
 #ifdef MPC_ARRANGE_PCM_TRIAL
-#include "arrange_audio_player.h"
-extern int am_arrange_playback_audio(unsigned,unsigned,arrange_audio_emit,void*) __attribute__((weak));
+#include "arrange_playback_live.h"
 #pragma weak arrange_audio_player_render_at
 #pragma weak arrange_audio_player_render_offline_at
 #include "arrange_pcm_clock.h"
@@ -28,7 +30,6 @@ extern int am_arrange_playback_audio(unsigned,unsigned,arrange_audio_emit,void*)
 #include "synth_mixer.h"
 #include "pattern_tools.h"
 #pragma weak pt_arr_synth_channels
-#pragma weak pt_arr_input_synth
 #pragma weak pt_arr_set_synth_channel
 #endif
 #pragma weak am_synth_tracks_render_at
@@ -92,7 +93,8 @@ static _Thread_local struct mixer_live*live_scope;
 static _Thread_local struct mixer_live*shared_synth_scope;
 int am_shared_synth_audio(uint64_t id,const float*l,const float*r,unsigned n){
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
- if(!shared_synth_scope||!am_synth_track_follows_input(id))return 0;
+ (void)id;
+ if(!shared_synth_scope)return 0;
  return source_mixer_shared_add(shared_synth_scope->source,l,r,n)?1:-1;
 #else
  (void)id;(void)l;(void)r;(void)n;return 0;
@@ -136,7 +138,7 @@ static void destroy_update(struct live_update*u)
 static void fx_configs(const struct mixer_project*p,struct fx_chain_config out[9])
 {
     for(unsigned i=0;i<9;++i){const struct mixer_channel*c=i<8?p->track+i:&p->master;
-        memset(out+i,0,sizeof(*out));if(!c->fx_bypass)out[i]=c->fx;}
+        out[i]=c->fx; /* bypass leaves the prepared program installed */}
 }
 static void commit(void*user)
 {
@@ -168,6 +170,9 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
             own=am_arrange_playback_audio(frames,(unsigned)s->rate,arrange_emit,destination);
             am_dsp_end(AM_DSP_ARRANGE_PCM,start);
             if(own<0){am_dsp_stage_failure(AM_DSP_ARRANGE_PCM);return 0;}
+            struct am_auto_mix automation[AM_AUTO_TRACKS];
+            if(own&&am_arrange_playback_mix_automation&&am_arrange_playback_mix_automation(automation))
+                mixer_buses_automation(destination,automation);
         }
         if(!own){_Alignas(8) unsigned char position[88];int have=0;uint64_t block=0;
         if(offline_kit_vptr&&arrange_offline_position){memcpy(position,arrange_offline_position,88);have=1;}
@@ -203,14 +208,22 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     /* Audio blocks belong to the same program content as captured pads.
      * Gate them BEFORE adding selected Sources/Synths, including explicit Out. */
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
+    /* Independent instrument Solo gates pads and Arrange in live and offline mixes. */
     if(!mixer_buses_synth_solo(destination,solo,previous,position,total))return 0;
 #endif
-    /* Merge all common Synth MIDI with the live keyboard before ONE Source
-     * FX chain and Mixer gain/output. Legacy instruments retain their channels. */
+    /* Mix the shared input sound and the independent instrument channels. */
+    int recording=0;
+#ifdef MPC_MULTI_INPUT_STAGE3
+    if(!offline_kit_vptr){
+        recording=sample_record_audio_begin(frames,(unsigned)s->rate);
+        if(recording)sample_record_audio_bind(destination);
+    }
+#endif
     source_mixer_shared_begin(s->source,frames);shared_synth_scope=s;
 #ifdef MPC_ARRANGE_PCM_TRIAL
 #ifdef MPC_SYNTH_CHANNELS_TRIAL
-    if(!am_synth_mixer_render_gated(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination,synth_solo_gate,destination)){shared_synth_scope=NULL;return 0;}
+    const float*keys[FX_SIDECHAIN_KEYS]={0};mixer_buses_previous_keys(destination,frames,keys);
+    if(!am_synth_mixer_render_gated_keyed(s->synth,frames,offline_kit_vptr!=0,synth_emit,destination,synth_solo_gate,destination,keys)){shared_synth_scope=NULL;return 0;}
 #else
     if(am_synth_tracks_render_at&&!am_synth_tracks_render_at(frames,offline_kit_vptr!=0,synth_emit,destination))return 0;
 #endif
@@ -218,8 +231,8 @@ static int render_sources(void*user,struct mixer_buses*destination,unsigned fram
     shared_synth_scope=NULL;
     uint64_t source_start=offline_kit_vptr?0:am_dsp_begin();
 
-    s->source_rendered=(unsigned)source_mixer_render(
-        s->source,destination,frames,!offline_kit_vptr);
+    s->source_rendered=(unsigned)source_mixer_render_recording(
+        s->source,destination,frames,!offline_kit_vptr,recording);
 
     am_dsp_end(AM_DSP_SOURCE,source_start);
 
@@ -234,8 +247,6 @@ static int synth_refresh(struct mixer_live*s,int reset){
  struct am_synth_channel channels[AM_SYNTH_CHANNELS];uint64_t epoch=0;
  int count=pt_arr_synth_channels?pt_arr_synth_channels(channels,AM_SYNTH_CHANNELS,&epoch):0;
  if(count<0)return 0;
- struct pt_track_instrument common;
- if(pt_arr_input_synth&&pt_arr_input_synth(&common)){int used=0;for(int n=0;n<count;++n)if(channels[n].id!=common.id)channels[used++]=channels[n];count=used;}
  return am_synth_mixer_update(s->synth,channels,(unsigned)count,epoch?epoch:s->epoch,reset);
 }
 #endif
@@ -269,6 +280,13 @@ int mixer_live_synth_channels_ready(const struct mixer_live*s){
  (void)s;return 1;
 #endif
 }
+int mixer_live_synth_peak(const struct mixer_live*s,uint64_t id,uint64_t epoch,float*out){
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+ return s&&am_synth_mixer_peak(s->synth,id,epoch,out);
+#else
+ (void)s;(void)id;(void)epoch;(void)out;return 0;
+#endif
+}
 struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,double rate,unsigned capacity,uint64_t epoch,
     void*engine,void*program,const struct mixer_live_ops*ops,const struct fx_backend*backend,enum mixer_bus_result*error)
 {
@@ -281,6 +299,8 @@ struct mixer_live*mixer_live_prepare(const struct mixer_project*p,uint64_t part,
     s->track=mixer_route_prepare(&t,part,rate,capacity,backend,&ops->route,error);
     if(!s->track)goto fail;
     s->master=mixer_buses_prepare(&m,0,rate,capacity,backend,error);if(!s->master)goto fail;
+    mixer_buses_enable_fx_automation(mixer_route_buses(s->track),0);
+    mixer_buses_enable_fx_automation(s->master,1);
     s->meters=mixer_meters_create(rate);if(!s->meters){if(error)*error=MIXER_BUS_RESOURCE;goto fail;}
 #ifdef MPC_MULTI_INPUT_STAGE2
     s->source=source_mixer_prepare(p,rate,capacity,backend,error);if(!s->source)goto fail;
@@ -373,6 +393,11 @@ uint64_t mixer_live_applied_revision(const struct mixer_live*s)
 }
 void mixer_live_rebind(struct mixer_live*s,void*engine,void*program){if(s){s->engine=engine;s->program=program;}}
 int mixer_live_bus_view(const struct mixer_live*s,unsigned bus,struct mixer_pcm_view*out){return s&&mixer_route_view(s->track,bus,out);}
+#ifdef MPC_SYNTH_CHANNELS_TRIAL
+int mixer_live_synth_monitor(struct mixer_live*s,uint64_t id,uint64_t epoch,unsigned slot,struct mixer_fx_monitor*out){
+    return am_synth_mixer_monitor(s->synth,id,epoch,slot,out);
+}
+#endif
 int mixer_live_fx_monitor(struct mixer_live*s,unsigned channel,unsigned slot,struct mixer_fx_monitor*out)
 {
 #ifdef MPC_MULTI_INPUT_STAGE2
@@ -451,6 +476,7 @@ static unsigned integer(void*p,unsigned offset){unsigned v;memcpy(&v,(char*)p+of
  * consume the output of its own callback, never the latest live callback. */
 _Thread_local const float *mixer_live_out_l,*mixer_live_out_r;
 _Thread_local unsigned mixer_live_out_frames;
+extern void am_arrange_flex_music(float*,float*,unsigned,unsigned*) __attribute__((weak));
 int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames)
 {
     if(!s||!engine)return 0;
@@ -488,6 +514,7 @@ int mixer_live_render(struct mixer_live*s,void*engine,void*clock,unsigned frames
 #endif
             if(offline_kit_vptr&&am_pad_freeze_native_mix)am_pad_freeze_native_mix(pcm[0],pcm[1],frames,(int)clear,s->block_result==MIXER_ROUTE_APPLIED);
             if(offline_kit_vptr&&am_arrange_export_private_mix)am_arrange_export_private_mix(pcm[0],pcm[1],frames,(int)clear,s->block_result==MIXER_ROUTE_APPLIED);
+            if(!offline_kit_vptr&&am_arrange_flex_music)am_arrange_flex_music(pcm[0],pcm[1],frames,&clear);
             mixer_buses_key_source(s->master,s->block_result==MIXER_ROUTE_APPLIED?mixer_route_buses(s->track):NULL);
 #ifdef MPC_PCM_CONTINUITY
             if(!offline_kit_vptr)am_pcm_continuity_note(AM_PCM_PRE_MASTER,pcm[0],pcm[1],frames,clear);

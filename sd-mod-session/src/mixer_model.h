@@ -56,7 +56,26 @@ struct mixer_scene {
     unsigned char fields[MIXER_TRACKS];
     struct mixer_mix track[MIXER_TRACKS];
 };
+#define MIXER_QUICK_SLOTS 6u
+enum mixer_quick_kind { MIXER_QUICK_EMPTY, MIXER_QUICK_LEVEL, MIXER_QUICK_PAN, MIXER_QUICK_EFFECT, MIXER_QUICK_INSTRUMENT };
+#define MIXER_QUICK_SYNTH_BUS 9u
+struct mixer_quick_binding {
+    uint8_t kind,bus,slot; /* bus 0–7 = A–H, 8 = Master, 9 = stable Synth */
+    uint16_t parameter;
+    uint32_t effect;
+    uint64_t instance; /* stable VST identity; zero for built-in effects */
+    uint64_t instrument; /* bus 9: stable project ID, 0 = Synth Input */
+};
+#define MIXER_SYNTH_SHORTCUTS 3u
+enum mixer_synth_shortcut_kind { MIXER_SYNTH_EMPTY, MIXER_SYNTH_INPUT, MIXER_SYNTH_INSTRUMENT };
+struct mixer_synth_shortcut {
+    uint8_t kind;
+    uint64_t instrument;
+};
 struct mixer_project {
+    struct mixer_synth_shortcut synth_shortcut[MIXER_SYNTH_SHORTCUTS];
+    uint8_t synth_midi_channel[MIXER_SYNTH_SHORTCUTS]; /* 1-16, 0 = Off */
+    struct mixer_quick_binding quick[MIXER_QUICK_SLOTS];
     /* Stable instrument IDs, never transient synth runtime slots. ID 0 is
      * the legacy input instrument; other IDs belong to Arrange instruments. */
     unsigned external_instrument_count;
@@ -71,6 +90,7 @@ struct mixer_project {
     struct mixer_scene scene[MIXER_MAX_SCENES];
 };
 void mixer_defaults(struct mixer_project*);
+int mixer_synth_midi_channel_set(struct mixer_project*,unsigned slot,unsigned channel);
 /* Optional UI palette uses the existing AM Mod hues. Persist actual RGB,
  * including older/custom values; palette indices are never stored. */
 uint32_t mixer_colour_at(unsigned index);

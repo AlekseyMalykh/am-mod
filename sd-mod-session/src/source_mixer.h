@@ -17,6 +17,7 @@ enum mixer_bus_result source_mixer_publish(struct source_mixer*,struct source_mi
 void source_mixer_shared_begin(struct source_mixer*,unsigned frames);
 int source_mixer_shared_add(struct source_mixer*,const float*,const float*,unsigned frames);
 int source_mixer_render(struct source_mixer*,struct mixer_buses*destination,unsigned frames,int live);
+int source_mixer_render_recording(struct source_mixer*,struct mixer_buses*,unsigned frames,int live,int recording);
 void source_mixer_collect(struct source_mixer*);
 uint64_t source_mixer_applied_revision(const struct source_mixer*);
 int source_mixer_fx_monitor(struct source_mixer*,unsigned source,unsigned slot,struct mixer_fx_monitor*);

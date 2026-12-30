@@ -1,6 +1,11 @@
 #ifndef MPC_MOD_FX_CATALOG_H
 #define MPC_MOD_FX_CATALOG_H
 #include "fx_chain.h"
+#include "fx_own.h"
+static inline int fx_has_level_graph(uint32_t id){
+    return id==FX_OWN_OPTO || id==FX_OWN_MULTIBAND || id==FX_OWN_DEESSER ||
+           id==0x4143564au || id==0x61464c6du;
+}
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -37,6 +42,18 @@ unsigned fx_catalog_page_count(const struct fx_catalog_entry*);
 const char *fx_catalog_page_name(const struct fx_catalog_entry*,unsigned page);
 const char *fx_catalog_parameter_label(const struct fx_catalog_entry*,unsigned index);
 int fx_catalog_parameter_index(const struct fx_catalog_entry*,unsigned position);
+/* Compact named controls in display order. Ignore unused native cells. */
+struct fx_grid_map {unsigned count,index[FX_CHAIN_PARAMETERS+1],page[FX_CHAIN_PARAMETERS+1];};
+static inline void fx_grid_map_build(const struct fx_catalog_entry*e,struct fx_grid_map*m){
+    m->count=0;
+    if(!e)return;
+    unsigned slots=6*fx_catalog_page_count(e);
+    for(unsigned i=0;i<slots&&m->count<FX_CHAIN_PARAMETERS+1;i++){
+        int k=fx_catalog_parameter_index(e,i);
+        if(k<0||k>FX_CONTROL_AMP_MODEL)continue;
+        m->index[m->count]=(unsigned)k;m->page[m->count++]=i/6;
+    }
+}
 /* 1 when the Shift layer of this page holds at least one parameter; otherwise Shift keeps the normal layer. */
 /* Parameters that are lists of named choices in the stock firmware (Amp Sim "Cab Model"): the number
  * of choices (0 = plain 0..100%) and the name for a normalized value. */

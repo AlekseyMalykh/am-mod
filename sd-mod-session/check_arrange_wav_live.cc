@@ -2,6 +2,8 @@
 #include "src/arrange_playback_plan.h"
 #include "src/arrange_music_owner.h"
 #include "src/arrange_audio_asset.h"
+#include "src/arrange_audio_render_file.h"
+#include "src/arrange_audio_render_job.h"
 #include "src/pattern_tools.h"
 #include "src/synth_tracks.h"
 #include <cassert>
@@ -58,6 +60,45 @@ static void exercise(bool loop,long long at,bool step,long long left=960){
  if(loop)assert(am_arrange_playback_state()==2);else assert(!am_arrange_playback_state());
  assert(check_pad_native_ons()==before&&pt_serial()==receipt);drain();
 }
+static void check_audio_combine(){
+ auto first=setup();
+ pt_arr_clip clip{};
+ assert(pt_arr_clip_by_id(first,&clip)&&pt_arr_track_mix(clip.track,0,0,0));
+ uint64_t second=0;
+ assert(pt_arr_copy(first,clip.track,960,&second));
+ const am_arrange_tempo_point tempo{0,120,AM_TEMPO_STEP};
+ const uint64_t epoch=pt_epoch();
+ assert(pt_arr_tempo_set(&tempo,1,epoch,pt_serial()));
+ const uint64_t ids[]={first,second};
+ uint64_t receipt=0;
+ arrange_audio_window windows[8];
+ assert(pt_arr_audio_windows_all(0,0,windows,8,&receipt)==2&&pt_arr_audio_join_validate(ids,2,epoch,receipt));
+ assert(am_arrange_playback_start(0,0,480,0,120)==1);ready();
+ std::vector<float> live;
+ for(unsigned i=0;i<98;++i){auto out=block();live.insert(live.end(),out.l,out.l+128);}
+ drain();
+ const char files[][128]={"take.wav","take.wav"};
+ const std::string path=std::string(AM_ARRANGE_AUDIO_DIRECTORY)+"/inline-combine.wav";
+ std::remove(path.c_str());
+ std::atomic<bool>cancel{false};
+ std::atomic<unsigned>progress{0};
+ const auto frames=am_arrange_audio_render_file(windows,files,2,&tempo,1,480,2880,
+     AM_ARRANGE_AUDIO_DIRECTORY,path.c_str(),epoch,cancel,progress,ids,2);
+ assert(frames==55125&&progress.load()==100);
+ std::ifstream rendered(path,std::ios::binary);rendered.seekg(44);
+ for(float value:live){
+     float pair[2];rendered.read(reinterpret_cast<char*>(pair),sizeof pair);
+     assert(rendered&&std::fabs(value-pair[0])<2e-4f);
+ }
+ pt_arr_audio_take result{};result.length=2400;result.start=480;result.frames=frames;
+ result.rate=44100;result.sources=1;result.bpm=120;std::strcpy(result.asset,"inline-combine.wav");
+ uint64_t id=0;
+ assert(pt_arr_audio_join_commit(ids,2,&result,epoch,receipt,pt_arr_mix_serial(),&id));
+ assert(pt_arr_clip_by_id(id,&clip)&&clip.start==480&&clip.length==2400&&clip.audio_frames==frames);
+ assert(pt_history(-1)&&pt_arr_clip_by_id(first,&clip)&&pt_arr_clip_by_id(second,&clip));
+ std::remove(path.c_str());
+ puts("PASS Combine: rendered WAV matches live PCM before and through the crossfade, one Undo restores sources");
+}
 int main(int argc,char**argv){
  assert(argc==2);wav();check_pad_native_init(argv[1],&image,&program);am_arrange_playback_bind(image);pt_init(0x100000);
  {auto id=setup(true);pt_audio_edit edit{};assert(pt_arr_audio_parameters(id,&edit));edit.first=4410;edit.end=22050;edit.span=960;unsigned before=check_pad_native_ons();uint64_t receipt=pt_serial();
@@ -106,6 +147,7 @@ int main(int argc,char**argv){
  {std::ofstream f(std::string(AM_ARRANGE_AUDIO_DIRECTORY)+"/bad.wav");f<<"broken";}setup(false,"bad.wav");assert(am_arrange_playback_start(0,0,0,1,120)==1);for(unsigned i=0;i<2000&&am_arrange_playback_state()==4;++i){am_arrange_playback_collect();std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(!am_arrange_playback_state()&&am_arrange_playback_fault());
  setup();assert(am_arrange_playback_start(0,0,0,1,120)==1);ready();block(128,true,false);block();drain();assert(am_arrange_playback_fault());
  setup(true);unsigned before=check_pad_native_ons();assert(am_arrange_playback_start(0,0,0,1,120)==1);ready();double energy=0;for(unsigned i=0;i<300;++i){auto o=block();for(float x:o.l)energy+=std::fabs(x);}assert(energy>0&&check_pad_native_ons()>before);drain();
+ check_audio_combine();
  arrange_audio_player_collect(pt_epoch(),0);
  puts("PASS independent WAV: real decoder/PCM through live C Start, six Stop/Play, analytic sample-by-sample Linear/Step, Continue and nonzero full Loop, pre-loop clip source offset, short natural tail, trim, async cancel/stale/corrupt/missing, missing Mixer fault, Pads+Synth+WAV; no WAV pad trigger or Seq128");
  return 0;

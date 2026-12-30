@@ -23,7 +23,7 @@ void rear_native_monitor_on(void);
 int rear_native_monitor_set(unsigned value);
 int rear_native_use_synth(void);                /* Synth as Input source: off Resample, then Synth mode; 0 while recording */
 int rear_native_source_set(int source);      /* stock Input Config Source: 0 Mic, 1 Rear, 2 Rear L, 3 Rear R, 4 Resample, 5 USB, 6 USB L, 7 USB R */
-int rear_native_threshold_set(float db);     /* stock Input Config Threshold, clamped -60..0 dB */
+int rear_native_threshold_set(float db);     /* stock Input Config Threshold, -96 Off, otherwise clamped -60..0 dB */
 void rear_native_stop(void);
 unsigned rear_native_occupied(void);
 unsigned rear_native_bank_occupied(unsigned bank);

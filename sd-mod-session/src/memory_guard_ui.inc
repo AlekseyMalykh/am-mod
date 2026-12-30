@@ -36,7 +36,8 @@ void music_ui_memory_tick(void){
 }
 static void memory_guard_paint(void*g){
  if(!atomic_load(&memory_notice))return;
- colour(g,0xff12151bu);rect(g,10,53,300,142);colour(g,0xffff5d50u);rect(g,10,53,300,3);
+ AM_UI_NATIVE_BUTTONS(g);text(g,"Close",214,2,104,25,13);
+ colour(g,AM_UI_PANEL);rect(g,10,53,300,142);colour(g,0xffff5d50u);rect(g,10,53,300,3);
  text(g,"LOW MEMORY",22,65,276,24,19);
  colour(g,0xffffffffu);text(g,"Playback stopped. Project stays open.",22,94,276,20,12);
  text(g,"Save project; unload samples or FX.",22,117,276,20,12);

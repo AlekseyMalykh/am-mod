@@ -39,7 +39,7 @@ struct Temp {
  explicit Temp(const std::string&root){std::string pattern=root+"/.probe-XXXXXX";std::vector<char>text(pattern.begin(),pattern.end());text.push_back(0);auto*p=mkdtemp(text.data());need(p,"Cannot create plugin probe workspace");directory=p;}
  ~Temp(){unlink((directory+"/result").c_str());unlink((directory+"/hash").c_str());unlink((directory+"/bundle").c_str());rmdir(directory.c_str());}
 };
-bool run(const std::vector<std::string>&command,const std::string&output,unsigned timeout){
+bool run(const std::vector<std::string>&command,const std::string&output,unsigned timeout,unsigned poll_ms=5){
  need(!command.empty()&&!command[0].empty(),"Missing plugin probe executable");
  std::vector<char*>args;for(const auto&s:command)args.push_back(const_cast<char*>(s.c_str()));args.push_back(nullptr);
  std::vector<char*>env;
@@ -56,17 +56,21 @@ bool run(const std::vector<std::string>&command,const std::string&output,unsigne
  int status=0;
  for(;;){auto waited=waitpid(pid,&status,WNOHANG);if(waited==pid)return WIFEXITED(status)&&WEXITSTATUS(status)==0;if(waited<0&&errno!=EINTR)return false;
   if(std::chrono::steady_clock::now()>=deadline){kill(-pid,SIGKILL);while(waitpid(pid,&status,0)<0&&errno==EINTR){}return false;}
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  std::this_thread::sleep_for(std::chrono::milliseconds(poll_ms));
  }
 }
 std::string hash(const std::string&path,Temp&temp){
- need(run({"/usr/bin/sha256sum","--",path},temp.directory+"/hash",10000),"Cannot fingerprint plugin file");
+ need(run({"/usr/bin/sha256sum","--",path},temp.directory+"/hash",10000,1),"Cannot fingerprint plugin file");
  std::ifstream file(temp.directory+"/hash");std::string value;file>>value;
  need(value.size()==64&&value.find_first_not_of("0123456789abcdef")==std::string::npos,"Invalid plugin fingerprint");return value;
 }
-std::vector<unsigned char>read_file(const std::string&path,std::size_t limit){
+std::size_t checked_size(const std::string&path,std::size_t limit){
  struct stat st{};need(!lstat(path.c_str(),&st)&&S_ISREG(st.st_mode)&&st.st_size>=0&&(std::uint64_t)st.st_size<=limit,"Unsupported plugin file size/type");
- std::ifstream file(path,std::ios::binary);need((bool)file,"Cannot read plugin file");std::vector<unsigned char>data((std::size_t)st.st_size);
+ return (std::size_t)st.st_size;
+}
+std::vector<unsigned char>read_file(const std::string&path,std::size_t limit){
+ auto size=checked_size(path,limit);
+ std::ifstream file(path,std::ios::binary);need((bool)file,"Cannot read plugin file");std::vector<unsigned char>data(size);
  if(!data.empty()){file.read((char*)data.data(),data.size());need((bool)file,"Plugin file changed during scan");}return data;
 }
 template<class T>bool get(const std::vector<unsigned char>&b,std::uint64_t at,T&out){if(at>b.size()||sizeof(T)>b.size()-at)return false;std::memcpy(&out,b.data()+at,sizeof(T));return true;}
@@ -104,12 +108,12 @@ std::string resource_root(const std::string&path,const std::string&root){
  if(result!=root&&(name=="vst"||name=="vst2"||name=="clap"||name=="bin"))result=parent(result);
  return result;
 }
-std::string cache_bundle(const std::string&path,const std::string&root,const std::string&cache,Temp&temp,std::string&fingerprint,std::size_t&budget){
+std::string cache_bundle(const std::string&path,const std::string&root,const std::string&cache,Temp&temp,std::string&fingerprint,std::size_t&budget,const std::string&binary_hash,const std::vector<unsigned char>&primary){
  auto package=resource_root(path,root);std::vector<std::string>files;walk(root,package,0,files);
  std::map<std::string,std::string>code;std::size_t bytes=0;
  std::string manifest;
  for(const auto&file:files){std::ifstream in(file,std::ios::binary);char magic[4]{};in.read(magic,4);
-  if(!std::memcmp(magic,ELFMAG,4)){auto data=read_file(file,file_limit);need(bytes<=cache_limit-data.size(),"Plugin executable bundle exceeds RAM budget");bytes+=data.size();auto digest=hash(file,temp);code[file]=digest;manifest+=file.substr(package.size()+1)+" "+digest+"\n";}
+  if(!std::memcmp(magic,ELFMAG,4)){auto size=checked_size(file,file_limit);need(bytes<=cache_limit-size,"Plugin executable bundle exceeds RAM budget");bytes+=size;auto digest=file==path?binary_hash:hash(file,temp);code[file]=digest;manifest+=file.substr(package.size()+1)+" "+digest+"\n";}
  }
  need(code.count(path),"Plugin binary disappeared");
  {std::ofstream file(temp.directory+"/bundle",std::ios::binary);file<<manifest;need((bool)file,"Cannot fingerprint plugin bundle");}
@@ -119,7 +123,10 @@ std::string cache_bundle(const std::string&path,const std::string&root,const std
  for(const auto&file:files){auto destination=directory+"/"+file.substr(package.size()+1);make_directory(parent(destination));struct stat existing{};bool exists=!lstat(destination.c_str(),&existing);
   if(code.count(file)){
    if(exists){need(S_ISREG(existing.st_mode)&&hash(destination,temp)==code[file],"Plugin RAM cache identity mismatch");continue;}
-   auto data=read_file(file,file_limit);need(hash(file,temp)==code[file],"Plugin changed during RAM copy");
+   std::vector<unsigned char> dependency;
+   if(file!=path)dependency=read_file(file,file_limit);
+   const auto&data=file==path?primary:dependency;
+   need(hash(file,temp)==code[file],"Plugin changed during RAM copy");
    std::ofstream out(destination,std::ios::binary);out.write((const char*)data.data(),data.size());out.close();need((bool)out&&hash(destination,temp)==code[file],"Plugin RAM copy mismatch");chmod(destination.c_str(),0500);
   }else if(!exists)need(!symlink(file.c_str(),destination.c_str()),"Cannot link plugin resources");
   else{char target[PATH_MAX];auto n=readlink(destination.c_str(),target,sizeof(target)-1);need(S_ISLNK(existing.st_mode)&&n>=0,"Plugin resource cache identity mismatch");target[n]=0;need(file==target,"Plugin resource target changed");}
@@ -143,7 +150,7 @@ std::vector<CatalogEntry>scan_catalog(const CatalogOptions&options,std::string&e
    CatalogEntry item;item.relative_path=path.substr(root.size()+1);
    try{auto data=read_file(path,file_limit);Format format;if(!exported_format(data,format))continue;
     need(result.size()<128,"Too many plugin binaries");item.binary_sha256=hash(path,temp);
-    item.cache_path=cache_bundle(path,root,cache,temp,item.bundle_sha256,budget);
+    item.cache_path=cache_bundle(path,root,cache,temp,item.bundle_sha256,budget,item.binary_sha256,data);
     std::vector<std::string>command=options.probe;command.push_back(format==Format::Vst2?"vst2":"clap");command.push_back(item.cache_path);command.push_back(temp.directory+"/result");
     unlink((temp.directory+"/result").c_str());
     need(run(command,"/dev/null",options.timeout_ms),"Plugin probe failed or timed out");

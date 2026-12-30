@@ -14,6 +14,10 @@ void sample_live_tuner_push(uintptr_t program,unsigned pad,const float *left,
                             const float *right,unsigned frames,unsigned rate);
 /* UI: only fresh pitch of the currently requested Sound is returned. */
 int sample_live_tuner_info(float *hz,unsigned *pad);
+/* UI thread. Pass a new session to clear the analysis. Result 0..11 major,
+ * 12..23 minor, -1 insufficient evidence, -2 ambiguous. */
+void sample_live_tuner_key_session(unsigned session);
+int sample_live_tuner_key(unsigned *frames);
 #ifdef __cplusplus
 }
 #endif

@@ -13,6 +13,9 @@ int am_synth_archive_snapshot(struct am_synth_binding*,uint64_t*revision,unsigne
 enum am_synth_archive_edit am_synth_archive_replace(const struct am_synth_binding*,uint64_t revision);
 uint64_t am_synth_archive_generation(void);
 int am_synth_archive_loading(void);
+/* Lock-free retention query for the Pattern Store; no archive mutex nesting. */
+int am_synth_seq_instrument_retained(uint64_t instrument);
+int am_synth_seq_reserved(uint64_t mask[2]); /* Input and Seq carriers, independent of DSP readiness. */
 /* MIDI is the default for new/legacy projects. Getter is lock-free for input routing;
  * setter is UI-only and participates in the project archive transaction. */
 enum am_synth_record_mode {AM_SYNTH_RECORD_MIDI,AM_SYNTH_RECORD_AUDIO};

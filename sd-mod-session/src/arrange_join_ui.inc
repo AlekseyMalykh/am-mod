@@ -14,11 +14,32 @@ static void arrange_name_begin(int,uint64_t,const char*);
 static void arrange_render_name_save(const char*);
 static void arrange_render_finish(uint64_t id,const char*message){
  arrange_render_busy=0;arrange_menu=0;atomic_store(&arrange_audio_modal,0);
- if(id){arrange_selected=id;arrange_multi_count=arrange_range=0;pt_arr_mix_sync();}
+ if(id){
+  struct pt_arr_clip clip;
+  if(arrange_clip(id,&clip)){arrange_cursor=clip.start;arrange_row=arrange_track_index(clip.track);}
+  arrange_selected=id;arrange_multi_count=arrange_range=0;pt_arr_mix_sync();
+ }
  say(message);repaint(screen);
 }
 static void arrange_render_bounds(void){arrange_render_from=INT64_MAX;arrange_render_to=0;
  for(unsigned n=0;n<arrange_join_count;++n){struct pt_arr_clip c;if(arrange_clip(arrange_join_ids[n],&c)){if(c.start<arrange_render_from)arrange_render_from=c.start;if(c.start+c.length>arrange_render_to)arrange_render_to=c.start+c.length;}}
+}
+static int arrange_audio_group(void){
+ if(arrange_multi_count<2||arrange_auto_item_count)return 0;
+ uint64_t track=0;
+ for(unsigned i=0;i<arrange_multi_count;++i){
+  struct pt_arr_clip clip;
+  if(!arrange_clip(arrange_multi[i],&clip)||!clip.audio||(track&&clip.track!=track))return 0;
+  track=clip.track;
+ }
+ return 1;
+}
+static int arrange_join_member(uint64_t id){
+ for(unsigned i=0;i<arrange_join_count;++i)if(arrange_join_ids[i]==id)return 1;
+ return 0;
+}
+static int arrange_join_inline(void){
+ return arrange_menu==20&&arrange_join_audio&&!arrange_render_mode;
 }
 static void arrange_join_open(void){
  arrange_join_count=0;arrange_render_mode=0;struct pt_arr_clip clip;
@@ -31,6 +52,9 @@ static void arrange_join_open(void){
  if(arrange_join_count<2){say("No next block / select several blocks");return;}
  if(!arrange_clip(arrange_join_ids[0],&clip))return;
  arrange_join_audio=clip.audio;
+ if(arrange_join_audio&&arrange_multi_count>1&&!arrange_audio_group()){
+  say("Combine audio blocks on the same track");return;
+ }
  arrange_join_epoch=pt_epoch();arrange_join_receipt=pt_serial();arrange_render_bounds();arrange_menu=20;
  say(arrange_join_audio?"Render selection at original timeline positions":"Join MIDI blocks / B3 confirms / one Undo");atomic_store(&arrange_audio_modal,20);
 }
@@ -70,7 +94,7 @@ static int arrange_render_control(unsigned cc,unsigned value){
  if(arrange_render_busy||arrange_render_mode!=2)return 1;
  if(cc==K1)arrange_render_pad=(value*8/128)*16+arrange_render_pad%16;
  else if(cc==0x11)arrange_render_pad=arrange_render_pad/16*16+value*16/128;
- else if(cc==DATA_ENCODER){int n=(int)arrange_render_pad+(value>64?(int)value-128:(int)value);arrange_render_pad=(unsigned)(n<0?0:n>127?127:n);}
+ else if(cc==DATA_ENCODER){int n=(int)arrange_render_pad+(value>64?(int)value-128:value==64?0:(int)value);arrange_render_pad=(unsigned)(n<0?0:n>127?127:n);}
  repaint(screen);return 1;
 }
 static int arrange_join_button(unsigned code){
@@ -86,7 +110,7 @@ static int arrange_join_button(unsigned code){
  repaint(screen);return 1;
 }
 static void arrange_join_paint(void*g){
- colour(g,0xff111820u);rect(g,0,0,320,240);colour(g,0xffffffffu);text(g,"Cancel",0,4,106,25,13);text(g,"",107,4,106,25,13);text(g,arrange_render_busy?"Rendering":arrange_render_mode==2?"To pad":"Combine",214,4,106,25,13);
+ colour(g,0xff111820u);rect(g,0,0,320,240);colour(g,0xffffffffu);AM_UI_NATIVE_BUTTONS(g);text(g,"Cancel",0,4,106,25,13);text(g,"",107,4,106,25,13);text(g,arrange_render_busy?"Rendering":arrange_render_mode==2?"To pad":"Combine",214,4,106,25,13);
  char line[96];snprintf(line,sizeof line,arrange_render_mode==2?"Audio to pad %c%02u":"%u selected audio/MIDI blocks",arrange_render_mode==2?'A'+arrange_render_pad/16:arrange_join_count,arrange_render_pad%16+1);text(g,line,8,52,304,28,18);
  if(arrange_render_busy){if(arrange_render_busy==2)snprintf(line,sizeof line,"Assigning sample to native pad...");else snprintf(line,sizeof line,"Rendering %u%% / B1 Cancel",arrange_render_percent);text(g,line,8,94,304,22,14);colour(g,0xff344657u);rect(g,10,128,300,12);colour(g,0xffffc247u);rect(g,10,128,(int)arrange_render_percent*3,12);colour(g,0xffffffffu);}
  else {char first[24],last[24];arrange_bbt(arrange_render_from,first,sizeof first);arrange_bbt(arrange_render_to,last,sizeof last);snprintf(line,sizeof line,"Timeline %s to %s",first,last);text(g,line,8,94,304,22,13);

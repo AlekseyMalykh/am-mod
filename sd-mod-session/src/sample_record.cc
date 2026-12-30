@@ -100,6 +100,7 @@ extern "C" unsigned sample_record_groups(const sample_record_config*c,unsigned p
  unsigned count=0,seen=0;
  for(const auto&r:c->row){if(r.enabled>1||r.source>=4||r.output>8||r.pad>=128)return 0;if(!r.enabled)continue;if(seen&(1u<<r.source))return 0;seen|=1u<<r.source;unsigned g=0;while(g<count&&pads[g]!=r.pad)++g;if(g==count)pads[count++]=r.pad;}
  if((seen&2)&&(seen&12))return 0;
+ if((!c->synth_id!=!c->synth_epoch)||(c->synth_id&&(!(seen&1)||c->tap==SAMPLE_RECORD_TRACK_FX)))return 0;
  return count;
 }
 extern "C" int sample_record_begin(const char*directory,const sample_record_config*c){
@@ -167,7 +168,8 @@ static int context_audio_begin(unsigned frames,unsigned rate){
 static void context_audio_bind(const void*destination){if(block_frames&&!block_destination)block_destination=destination;}
 static int context_audio_matches(const void*destination){return block_frames&&block_destination==destination;}
 static void context_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gl,float gr){
- if(!block_frames||tap!=rec.config.tap||tap==SAMPLE_RECORD_TRACK_FX)return;
+ if(!block_frames||tap!=rec.config.tap||tap==SAMPLE_RECORD_TRACK_FX||
+    (source==0&&rec.config.synth_id))return;
  for(unsigned i=0;i<3;++i)if(rec.config.row[i].enabled&&rec.config.row[i].source==source)add(rec.group[i],l,r,gl,gr);
 }
 static void context_audio_track(unsigned output,const float*l,const float*r){
@@ -213,6 +215,20 @@ extern "C" int sample_record_audio_begin(unsigned frames,unsigned rate){
 extern "C" void sample_record_audio_bind(const void*destination){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_bind(destination);context=prior;}
 extern "C" int sample_record_audio_matches(const void*destination){unsigned prior=context;int matched=0;for(context=0;context<4;++context)if((audio_mask&(1u<<context))&&context_audio_matches(destination))matched=1;context=prior;return matched;}
 extern "C" void sample_record_audio_source(unsigned source,unsigned tap,const float*l,const float*r,float gl,float gr){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_source(source,tap,l,r,gl,gr);context=prior;}
+extern "C" unsigned sample_record_audio_synth_taps(uint64_t epoch,uint64_t id){
+ if(!audio_mask||!id)return 0;
+ unsigned prior=context,taps=0;
+ for(context=0;context<4;++context)if((audio_mask&(1u<<context))&&block_frames&&id&&
+    rec.config.synth_id==id&&rec.config.synth_epoch==epoch)taps|=1u<<rec.config.tap;
+ context=prior;return taps;
+}
+extern "C" void sample_record_audio_synth(uint64_t epoch,uint64_t id,unsigned tap,const float*l,const float*r){
+ unsigned prior=context;
+ for(context=0;context<4;++context)if((audio_mask&(1u<<context))&&block_frames&&id&&
+    rec.config.synth_id==id&&rec.config.synth_epoch==epoch&&rec.config.tap==tap)
+     for(unsigned i=0;i<3;++i)if(rec.config.row[i].enabled&&rec.config.row[i].source==0)add(rec.group[i],l,r,1,1);
+ context=prior;
+}
 extern "C" void sample_record_audio_track(unsigned output,const float*l,const float*r){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_track(output,l,r);context=prior;}
 extern "C" void sample_record_audio_timing(double bpm,double ppq){unsigned prior=context;for(context=0;context<4;++context)if(audio_mask&(1u<<context))context_audio_timing(bpm,ppq);context=prior;}
 extern "C" void sample_record_audio_timeline(const am_arrange_capture_span*s){if(!s)return;unsigned prior=context;for(context=0;context<4;++context)if((audio_mask&(1u<<context))&&rec.config.to_arrange){blocks[context].timeline=*s;blocks[context].own=true;}context=prior;}

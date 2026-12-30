@@ -43,8 +43,8 @@ static void fxv_filter(const struct resample_painter*p,const struct fx_stage*sta
     rect(p,FXV_X,fxv_db_y(0),FXV_W,1,LINE);
     rect(p,FXV_X,fxv_db_y(-24),FXV_W,1,DARK);
     if(m){
-        fx_spectrum(p,m->input_pcm,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff2a4a5au);
-        fx_spectrum(p,m->pcm,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff3a2c10u);
+        fx_stereo_spectrum(p,m->input_pcm,m->input_right,m->stereo,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff2a4a5au);
+        fx_stereo_spectrum(p,m->pcm,m->output_right,m->stereo,rate,FXV_X,FXV_Y+10,FXV_W,FXV_H-28,0xff3a2c10u);
     }
     int previous=fxv_db_y(fxv_filter_db(kind,20.0,cutoff,res));
     for(int x=0;x<FXV_W;x+=2){
@@ -78,6 +78,14 @@ static void fxv_filter(const struct resample_painter*p,const struct fx_stage*sta
 /* ---- Dynamics: rolling level history, kept only while the screen is painted. ---- */
 #define FXV_HIST 148u
 static unsigned fxv_history_bypass;
+/* Convert peaks once per 40 ms sample, not once per column per repaint.
+ * Keep headroom until drawing so bypass fading starts at the real level. */
+static float fxv_history_level(float peak){
+    if(!(peak>0))return 0;
+    float db=mixer_meter_dbfs(peak);
+    return isfinite(db)?fmaxf(0,(db+60)/60):0;
+}
+static int fxv_history_height(float level,int h){return (int)lroundf(h*fminf(1,level));}
 static struct {uint32_t identity;uint64_t last_ms,fade_ms;unsigned head,count;
     float in[FXV_HIST],out[FXV_HIST],key[FXV_HIST],gr[FXV_HIST];} fxv_hist;
 static void fxv_history_push(uint32_t identity,uint64_t now_ms,const struct mixer_fx_monitor*m)
@@ -87,15 +95,21 @@ static void fxv_history_push(uint32_t identity,uint64_t now_ms,const struct mixe
     }
     if(fxv_history_bypass&&now_ms>fxv_hist.fade_ms){
         uint64_t dt=now_ms-fxv_hist.fade_ms;float decay=expf(-(float)(dt>2000?2000:dt)/250.f);
-        for(unsigned i=0;i<FXV_HIST;++i){fxv_hist.in[i]*=decay;fxv_hist.out[i]*=decay;fxv_hist.key[i]*=decay;fxv_hist.gr[i]*=decay;}
+        float drop=(float)(dt>2000?2000:dt)*(8.68588964f/(250.f*60.f));
+        for(unsigned i=0;i<fxv_hist.count;++i){
+            fxv_hist.in[i]=fmaxf(0,fxv_hist.in[i]-drop);
+            fxv_hist.out[i]=fmaxf(0,fxv_hist.out[i]-drop);
+            fxv_hist.key[i]=fmaxf(0,fxv_hist.key[i]-drop);
+            fxv_hist.gr[i]*=decay;
+        }
     }
     fxv_hist.fade_ms=now_ms;
     uint64_t elapsed=(now_ms-fxv_hist.last_ms)/40;if(!elapsed)return;
     fxv_hist.last_ms+=elapsed*40;
     unsigned steps=elapsed>FXV_HIST?FXV_HIST:(unsigned)elapsed;
     for(unsigned step=0;step<steps;++step){unsigned i=fxv_hist.head;int current=step+1==steps&&m&&!fxv_history_bypass;
-        fxv_hist.in[i]=current?m->input_peak:0;fxv_hist.out[i]=current?m->output_peak:0;
-        fxv_hist.key[i]=current?m->key_peak:0;fxv_hist.gr[i]=current?m->gain_reduction_db:0;
+        fxv_hist.in[i]=current?fxv_history_level(m->input_peak):0;fxv_hist.out[i]=current?fxv_history_level(m->output_peak):0;
+        fxv_hist.key[i]=current?fxv_history_level(m->key_peak):0;fxv_hist.gr[i]=current?m->gain_reduction_db:0;
         fxv_hist.head=(i+1)%FXV_HIST;if(fxv_hist.count<FXV_HIST)++fxv_hist.count;
     }
 }
@@ -118,14 +132,14 @@ static void fxv_strip(const struct resample_painter*p,int x,int y,int w,int h,in
         int age=cols-1-c;if((unsigned)age>=n)continue;
         unsigned i=(fxv_hist.head+FXV_HIST-1-(unsigned)age)%FXV_HIST;
         int px=x+w-2-age*2;
-        if(show_in){int hi=fxv_level_h(fxv_hist.in[i],ph);if(hi)rect(p,px,y+ph-hi,2,1,BLUE);}
+        if(show_in){int hi=fxv_history_height(fxv_hist.in[i],ph);if(hi)rect(p,px,y+ph-hi,2,1,BLUE);}
         if(show_key){
-            int hk=fxv_level_h(fxv_hist.key[i],ph);if(hk)rect(p,px,y+ph-hk,2,hk,0xff4a1414u); /* key: filled area */
-            int ho=fxv_level_h(fxv_hist.out[i],ph);if(ho)rect(p,px,y+ph-ho,2,2,AMBER);       /* output: line only */
+            int hk=fxv_history_height(fxv_hist.key[i],ph);if(hk)rect(p,px,y+ph-hk,2,hk,0xff4a1414u); /* key: filled area */
+            int ho=fxv_history_height(fxv_hist.out[i],ph);if(ho)rect(p,px,y+ph-ho,2,2,AMBER);       /* output: line only */
             int hg=(int)lroundf(gr_h*fminf(24.f,fmaxf(0.f,fxv_hist.gr[i]))/24.f);
             if(hg)rect(p,px,y+ph+1,2,hg,0xff9a6bffu);
         }else{
-            int ho=fxv_level_h(fxv_hist.out[i],h);if(ho)rect(p,px,y+h-ho,2,ho,0xff5a4419u);
+            int ho=fxv_history_height(fxv_hist.out[i],h);if(ho)rect(p,px,y+h-ho,2,ho,0xff5a4419u);
             if(ho)rect(p,px,y+h-ho,2,2,AMBER);
             int hg=(int)lroundf(h*fminf(24.f,fmaxf(0.f,fxv_hist.gr[i]))/24.f);
             if(hg)rect(p,px,y,2,hg,0xffff6a3cu);
@@ -136,7 +150,7 @@ static void fxv_strip(const struct resample_painter*p,int x,int y,int w,int h,in
         for(int c=0;c<cols;++c){
             int age=cols-1-c;if((unsigned)age>=n)continue;
             unsigned i=(fxv_hist.head+FXV_HIST-1-(unsigned)age)%FXV_HIST;
-            int py=y+ph-fxv_level_h(fxv_hist.key[i],ph),px=x+w-2-age*2;
+            int py=y+ph-fxv_history_height(fxv_hist.key[i],ph),px=x+w-2-age*2;
             if(prev<0)prev=py;
             int top=py<prev?py:prev;rect(p,px,top,2,abs(py-prev)+2,0xffff2a2au);prev=py;
         }
@@ -156,6 +170,64 @@ static void fxv_gr_text(const struct resample_painter*p,const struct mixer_fx_mo
 }
 static void fxv_title(const struct resample_painter*p,const char*s,int x,int y,int w){text(p,s,x,y,w,12,10,GREY,0);}
 
+/* The stock controls use discrete buckets. Checked against 1001 native
+ * display values per parameter, including both endpoints. */
+static int bus_setting(unsigned index,float v){
+    int n=index==0?51:index==13?20:31;
+    return (int)fminf(n-1,floorf(fmaxf(0,v)*n))+(index==0?-50:index==13?1:-6);
+}
+static int has_transfer(uint32_t id){
+    return id==FX_OWN_OPTO||id==0x4143564au;
+}
+struct fx_transfer {float threshold,ratio,knee,gain;};
+static struct fx_transfer transfer_settings(const struct fx_stage*st){
+    const float*v=st->parameter;
+    if(st->native_id==FX_OWN_OPTO)
+        return (struct fx_transfer){-48+48*v[0],1+7*v[1],12*v[5],-6+12*v[2]};
+    return (struct fx_transfer){bus_setting(0,v[0]),bus_setting(13,v[13]),0,bus_setting(5,v[5])};
+}
+static float transfer_output(struct fx_transfer c,float in){
+    float over=in-c.threshold,half=.5f*c.knee,slope=1-1/c.ratio;
+    float gr=over<=-half?0:over>=half?slope*over:slope*(over+half)*(over+half)/(2*c.knee);
+    return in-gr+c.gain;
+}
+static int transfer_pos(float db){return (int)lroundf(92*fminf(1,fmaxf(0,(db+60)/60)));}
+static void transfer_plot(const struct resample_painter*p,const struct fx_stage*st,int live){
+    struct fx_transfer c=transfer_settings(st);
+    const int x=217,y=90,n=92;
+    rect(p,x,y,n+1,n+1,WELL);
+    int threshold=transfer_pos(c.threshold);
+    if(c.knee>0){
+        int left=transfer_pos(c.threshold-.5f*c.knee),right=transfer_pos(c.threshold+.5f*c.knee);
+        rect(p,x+left,y,right-left+1,n+1,0xff524026u);
+    }
+    for(int i=1;i<3;i++){
+        rect(p,x+n*i/3,y,1,n+1,0xff37444du);
+        rect(p,x,y+n*i/3,n+1,1,0xff37444du);
+    }
+    for(int i=0;i<n;i+=3)rect(p,x+i,y+n-i,2,1,0xff8493a0u);
+    rect(p,x+threshold,y,1,n+1,0xff65daceu);
+    /* Measured peak pairs, not detector samples. Dynamics and mix can
+     * move these points away from the static wet curve. */
+    if(live)for(unsigned j=0;j<fxv_hist.count;j+=3){
+        unsigned i=(fxv_hist.head+FXV_HIST-1-j)%FXV_HIST;
+        if(fxv_hist.in[i]<=0||fxv_hist.out[i]<=0)continue;
+        rect(p,x+fxv_history_height(fxv_hist.in[i],n-1),y+n-1-fxv_history_height(fxv_hist.out[i],n-1),2,2,0xff527896u);
+    }
+    for(int i=0;i<=n;++i){
+        float out=transfer_output(c,-60+60.f*i/n);
+        rect(p,x+i,y+n-transfer_pos(out),1,2,AMBER);
+    }
+    if(live&&fxv_hist.count){
+        unsigned i=(fxv_hist.head+FXV_HIST-1)%FXV_HIST;
+        if(fxv_hist.in[i]>0&&fxv_hist.out[i]>0)
+            rect(p,x+fxv_history_height(fxv_hist.in[i],n-3),y+n-3-fxv_history_height(fxv_hist.out[i],n-3),4,4,WHITE);
+    }
+    char info[48];
+    if(st->native_id==0x4143564au)snprintf(info,sizeof info,"Target  %.0f:1",(double)c.ratio);
+    else snprintf(info,sizeof info,"Wet  K %.1f dB",(double)c.knee);
+    text(p,info,x-4,186,101,11,9,AMBER,1);
+}
 /* Bus Compressor: transfer curve with a live dot, history to the right. */
 static void fxv_bus_comp(const struct resample_painter*p,const struct fx_stage*stage,const struct mixer_fx_monitor*m)
 {
@@ -163,22 +235,22 @@ static void fxv_bus_comp(const struct resample_painter*p,const struct fx_stage*s
     const int gx=FXV_X+6,gy=FXV_Y+14,gs=72;
     rect(p,gx,gy,gs,gs,WELL);
     rect(p,gx,gy+gs/2,gs,1,DARK);rect(p,gx+gs/2,gy,1,gs,DARK);
-    double thr=-36.0+36.0*fmax(0.0,fmin(1.0,(double)stage->parameter[0]));      /* display model */
-    double ratio=1.5+18.5*pow(fmax(0.0,fmin(1.0,(double)stage->parameter[13])),1.5);
+    struct fx_transfer c=transfer_settings(stage);
+    double thr=c.threshold,ratio=c.ratio;
     for(int x=0;x<gs;++x){
-        double in=-60.0+60.0*x/(gs-1),out=in<=thr?in:thr+(in-thr)/ratio;
-        int y=gy+gs-1-(int)lround((fmax(-60.0,out)+60.0)*(gs-1)/60.0);
+        double in=-60.0+60.0*x/(gs-1),out=transfer_output(c,(float)in);
+        int y=gy+gs-1-(int)lround((fmin(0.,fmax(-60.0,out))+60.0)*(gs-1)/60.0);
         rect(p,gx+x,y,1,2,AMBER);
     }
     rect(p,gx+(int)lround((thr+60.0)*(gs-1)/60.0),gy,1,gs,LINE);
     if(m){
         float di=mixer_meter_dbfs(m->input_peak),dout=mixer_meter_dbfs(m->output_peak);
         if(isfinite(di)&&isfinite(dout)){
-            int dx=gx+(int)lround((fmax(-60.f,di)+60.f)*(gs-1)/60.f),dy=gy+gs-1-(int)lround((fmax(-60.f,dout)+60.f)*(gs-1)/60.f);
+            int dx=gx+(int)lround((fmin(0.,fmax(-60.f,di))+60.f)*(gs-1)/60.f),dy=gy+gs-1-(int)lround((fmin(0.,fmax(-60.f,dout))+60.f)*(gs-1)/60.f);
             rect(p,dx-2,dy-2,5,5,WHITE);
         }
     }
-    fxv_title(p,"Transfer",gx,FXV_Y+1,72);
+    fxv_title(p,"Target",gx,FXV_Y+1,72);
     fxv_title(p,"Level history  (red: reduction)",FXV_X+92,FXV_Y+1,200);
     fxv_strip(p,FXV_X+92,FXV_Y+14,FXV_W-98,FXV_H-34,1,0,NAN);
     fxv_gr_text(p,m,FXV_X+92,FXV_Y+FXV_H-18,120);
@@ -270,8 +342,8 @@ static void fxv_sidechain(const struct resample_painter*p,const struct fx_stage*
     unsigned source=(unsigned)fx_sidechain_value(0,stage->parameter[0]);
     float threshold=fx_sidechain_value(1,stage->parameter[1]);
     char buf[64];
-    if(source)snprintf(buf,sizeof(buf),"Key %c (red)  Out (amber)  Threshold (white)",'A'+(int)source-1);
-    else snprintf(buf,sizeof(buf),"Key off  Out (amber)  Threshold (white)");
+    if(source)snprintf(buf,sizeof(buf),"Key %c   /   Out   /   Threshold",'A'+(int)source-1);
+    else snprintf(buf,sizeof(buf),"Key off   /   Out   /   Threshold");
     fxv_title(p,buf,FXV_X+4,FXV_Y+1,290);
     fxv_strip(p,FXV_X+4,FXV_Y+14,FXV_W-8,FXV_H-34,0,1,threshold);
     fxv_gr_text(p,m,FXV_X+4,FXV_Y+FXV_H-18,120);
@@ -407,18 +479,13 @@ static double fxv_tape_phase(uint64_t ms,double time,double wow)
 }
 extern unsigned step_native_transport_state(void) __attribute__((weak));
 static struct {uint32_t identity;uint64_t last_ms,phase_ms;double angle;int initialized,running;} fxv_delay_transport;
+#include "fx_deck.inc"
+#include "fx_rack.inc"
+static int fxv_rack(const struct resample_painter*,const struct fx_stage*,const struct mixer_fx_monitor*,double,double);
+extern int am_deck_blit(void*,const uint32_t*) __attribute__((weak));
+static int fxv_draw_deck(const struct resample_painter*,double,float,float,unsigned);
 static void fxv_tape_delay(const struct resample_painter*p,const struct fx_stage*stage,const struct mixer_fx_monitor*m,uint32_t identity,uint64_t now_ms)
 {
-    const uint32_t TAPE=0xff5a3923u,STEEL=0xffa9b2bcu;
-    rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,0xff5d3a24u);
-    for(int k=0;k<5;++k){rect(p,FXV_X+2+k*3,FXV_Y+2,1,FXV_H-4,0xff805334u);
-        rect(p,FXV_X+FXV_W-15+k*3,FXV_Y+2,1,FXV_H-4,0xff805334u);}
-    rect(p,FXV_X+17,FXV_Y+1,FXV_W-34,FXV_H-2,0xff9ca5adu);
-    rect(p,FXV_X+18,FXV_Y+2,FXV_W-36,FXV_H-4,0xff303940u);
-    rect(p,FXV_X+19,FXV_Y+3,FXV_W-38,1,0xff697680u);
-    for(int row=0;row<5;++row)rect(p,FXV_X+116,FXV_Y+15+row*2,64,1,0xff171e24u);
-    text(p,"AM MOD",FXV_X+109,FXV_Y+3,78,9,8,0xffd9d3b8u,1);
-    int lx=FXV_X+65,rx=FXV_X+231,cy=FXV_Y+35;
     if(!fxv_delay_transport.initialized||fxv_delay_transport.identity!=identity||now_ms<fxv_delay_transport.last_ms){
         memset(&fxv_delay_transport,0,sizeof fxv_delay_transport);fxv_delay_transport.initialized=1;fxv_delay_transport.identity=identity;fxv_delay_transport.last_ms=now_ms;
     }
@@ -430,6 +497,21 @@ static void fxv_tape_delay(const struct resample_painter*p,const struct fx_stage
         fxv_delay_transport.phase_ms+=elapsed;
     }
     double angle=fxv_delay_transport.angle;
+    if(p->user&&am_deck_blit){
+        unsigned leds=0;
+        for(unsigned k=0;k<4;k++)if(fxv_p(stage,13-4*k)>.5)leds|=1u<<k;
+        if(fxv_draw_deck(p,angle,fxv_vu_value(m?m->input_peak:0),fxv_vu_value(m?m->output_peak:0),leds))return;
+    }
+    const uint32_t TAPE=0xff5a3923u,STEEL=0xffa9b2bcu;
+    rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,0xff5d3a24u);
+    for(int k=0;k<5;++k){rect(p,FXV_X+2+k*3,FXV_Y+2,1,FXV_H-4,0xff805334u);
+        rect(p,FXV_X+FXV_W-15+k*3,FXV_Y+2,1,FXV_H-4,0xff805334u);}
+    rect(p,FXV_X+17,FXV_Y+1,FXV_W-34,FXV_H-2,0xff9ca5adu);
+    rect(p,FXV_X+18,FXV_Y+2,FXV_W-36,FXV_H-4,0xff303940u);
+    rect(p,FXV_X+19,FXV_Y+3,FXV_W-38,1,0xff697680u);
+    for(int row=0;row<5;++row)rect(p,FXV_X+116,FXV_Y+15+row*2,64,1,0xff171e24u);
+    text(p,"AM MOD",FXV_X+109,FXV_Y+3,78,9,8,0xffd9d3b8u,1);
+    int lx=FXV_X+65,rx=FXV_X+231,cy=FXV_Y+35;
     fxv_vu(p,FXV_X+108,FXV_Y+28,38,29,fxv_vu_value(m?m->input_peak:0),"IN");
     fxv_vu(p,FXV_X+150,FXV_Y+28,38,29,fxv_vu_value(m?m->output_peak:0),"OUT");
     double ax,ay,bx,by;int py=FXV_Y+73,pl=FXV_X+99,pr=FXV_X+197;
@@ -453,7 +535,7 @@ static void fxv_sample_delay(const struct resample_painter*p,const struct fx_sta
 {
     rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,0xff12161au);
     rect(p,FXV_X+70,FXV_Y+4,156,13,0xff2f3a45u);
-    text(p,"AM MOD  SAMPLE DELAY",FXV_X+72,FXV_Y+4,152,13,9,0xffd8dde4u,1);
+    text(p,"STEREO OFFSET",FXV_X+72,FXV_Y+4,152,13,9,0xffd8dde4u,1);
     for(int lane=0;lane<2;++lane){
         int base=FXV_Y+(lane?76:52);uint32_t col=lane?CYAN:AMBER;
         float off=fxv_p(stage,lane);int step=6+(int)lround(26*off);
@@ -499,6 +581,7 @@ static void fxv_vinyl(const struct resample_painter*p,const struct fx_stage*stag
     unsigned transport=step_native_transport_state?step_native_transport_state():0;
     fxv_vinyl_state.running=!fxv_idle&&(transport&3u)==3u;
     if(fxv_vinyl_state.running)fxv_vinyl_state.angle=fmod(fxv_vinyl_state.angle+elapsed*.0035*(1+(fxv_p(stage,2)-.5)*.3),6.283185307);
+    if(fxv_rack(p,stage,NULL,fxv_vinyl_state.angle,0))return;
     const int TW=188,x0=FXV_X+(FXV_W-TW)/2;
     fxv_shelf(p,FXV_X,x0-FXV_X-2,7u);fxv_shelf(p,x0+TW+2,FXV_X+FXV_W-(x0+TW+2),19u);
     rect(p,x0,FXV_Y,TW,FXV_H,0xffc3c7cdu);
@@ -550,14 +633,7 @@ static void fxv_vinyl(const struct resample_painter*p,const struct fx_stage*stag
 static struct {double ang,needle;uint64_t last_ms,hold_ms;} fxv_tape_state;
 static void fxv_tape_emu(const struct resample_painter*p,const struct fx_stage*stage,const struct mixer_fx_monitor*m)
 {
-    rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,0xff1d2126u);
-    int bx=FXV_X+74,by=FXV_Y+1,bw=148,bh=92;double wow=fxv_p(stage,0);
-    rect(p,bx,by,bw,bh,0xffe6dcc0u);rect(p,bx,by,bw,2,0xfffff4d8u);rect(p,bx,by+bh-2,bw,2,0xffb8ad90u);
-    rect(p,bx+6,by+4,bw-12,22,0xffc23a2eu);
-    text(p,"AM MOD  C-60",bx+10,by+5,100,12,9,0xfff6eedcu,0);
-    text(p,"SIDE A",bx+10,by+16,40,9,7,0xfff6eedcu,0);text(p,"NR",bx+bw-30,by+16,20,9,7,0xfff6eedcu,0);
-    int wx=bx+20,wy=by+30,ww=108,wh=32;
-    rect(p,wx,wy,ww,wh,0xff0d1013u);
+    double wow=fxv_p(stage,0);
     float level=!fxv_idle&&m?m->output_peak:0.f;
     if(level>.004f)fxv_tape_state.hold_ms=fxv_now;
     int playing=!fxv_idle&&fxv_now-fxv_tape_state.hold_ms<350;
@@ -568,6 +644,15 @@ static void fxv_tape_emu(const struct resample_painter*p,const struct fx_stage*s
     double target=0;if(level>0){double db=mixer_meter_dbfs(level);target=fmax(0.0,fmin(1.0,(db+40.0)/40.0));}
     if(fxv_idle)fxv_tape_state.needle=0;
     else fxv_tape_state.needle+=(target-fxv_tape_state.needle)*(target>fxv_tape_state.needle?.5:.12);
+    if(fxv_rack(p,stage,m,ang,0))return;
+    rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,0xff1d2126u);
+    int bx=FXV_X+74,by=FXV_Y+1,bw=148,bh=92;
+    rect(p,bx,by,bw,bh,0xffe6dcc0u);rect(p,bx,by,bw,2,0xfffff4d8u);rect(p,bx,by+bh-2,bw,2,0xffb8ad90u);
+    rect(p,bx+6,by+4,bw-12,22,0xffc23a2eu);
+    text(p,"AM MOD  C-60",bx+10,by+5,100,12,9,0xfff6eedcu,0);
+    text(p,"SIDE A",bx+10,by+16,40,9,7,0xfff6eedcu,0);text(p,"NR",bx+bw-30,by+16,20,9,7,0xfff6eedcu,0);
+    int wx=bx+20,wy=by+30,ww=108,wh=32;
+    rect(p,wx,wy,ww,wh,0xff0d1013u);
     int lcx=wx+24,rcx=wx+ww-24,cy=wy+wh/2;
     fxv_disc_clip(p,lcx,cy,21,wy+1,wy+wh-1,0xff4a3524u);
     fxv_disc_clip(p,rcx,cy,11,wy+1,wy+wh-1,0xff4a3524u);
@@ -861,88 +946,44 @@ static void fxv_auto_pan(const struct resample_painter*p,const struct fx_stage*s
 }
 
 /* ---- Am MOD's own effects (fx_own.c). Parameters are normalized 0..1 as in the DSP. ---- */
-/* OptoCat: the Sample compressor's cat (same sprites and motion as Shift+Pad 5), scaled into the art area,
- * with the real-unit transfer curve and the level history next to it. */
+/* Preserve the Pad 5 sprites, including the sleeping bypass pose. */
 static struct comp_animation fxv_cat;static int fxv_cat_ready;
 static uint32_t fxv_cat_frame[320*164];
-#define FXV_CAT_W 99
-#define FXV_CAT_H 90
-static void fxv_cat_scene(const struct resample_painter*p,const struct comp_config*c,float input_db,float reduction,int x0,int y0)
+static int fxv_blit_frame(const struct resample_painter*p);
+static void fxv_opto_draw(const struct resample_painter*p,const struct comp_config*c,float input_db,float reduction)
 {
     if(!fxv_cat_ready){compressor_animation_init(&fxv_cat);fxv_cat_ready=1;}
-    fxv_cat.reduction=fmaxf(0.f,reduction);
-    compressor_animation_frame(&fxv_cat,fxv_cat_frame,(double)fxv_now/1000.0,input_db,c,0);
-    rect(p,x0,y0,FXV_CAT_W,FXV_CAT_H,BLACK);
-    /* Source window 164x150 at (92,12) -> 99x90, box-averaged, 6 grey levels, runs merged per row. */
-    const int sx0=92,sy0=12;const double scale=164.0/FXV_CAT_W;
-    for(int y=0;y<FXV_CAT_H;++y){
-        int ya=sy0+(int)(y*scale),yb=sy0+(int)((y+1)*scale);if(yb<=ya)yb=ya+1;if(yb>164)yb=164;
-        int run_start=0,run_level=0;
-        for(int x=0;x<=FXV_CAT_W;++x){
-            int level=0;
-            if(x<FXV_CAT_W){
-                int xa=sx0+(int)(x*scale),xb=sx0+(int)((x+1)*scale);if(xb<=xa)xb=xa+1;if(xb>320)xb=320;
-                unsigned sum=0,n=0;
-                for(int yy=ya;yy<yb;++yy)for(int xx=xa;xx<xb;++xx){sum+=fxv_cat_frame[yy*320+xx]&255;++n;}
-                unsigned v=n?sum/n:0;
-                level=v<70?0:v<105?1:v<140?2:v<180?3:v<220?4:5;
-            }
-            if(level!=run_level||x==FXV_CAT_W){
-                if(run_level){
-                    static const uint32_t shade[6]={0,0xff40454au,0xff6a7075u,0xff9aa0a6u,0xffc8ccd2u,0xfff2f4f6u};
-                    rect(p,x0+run_start,y0+y,x-run_start,1,shade[run_level]);
-                }
-                run_start=x;run_level=level;
-            }
+    struct comp_config pose=*c;pose.bypass|=fxv_idle;
+    fxv_cat.reduction=pose.bypass?0:fmaxf(0.f,reduction);
+    compressor_animation_frame(&fxv_cat,fxv_cat_frame,(double)fxv_now/1000.0,input_db,&pose,0);
+    /* Area sample the original monochrome image. Keep the string and whiskers. */
+    for(int y=0;y<94;y++)for(int x=0;x<296;x++){
+        int sx=160+(x-148)*8/5,sy=13+y*8/5;
+        unsigned v=0;
+        if(sx>=0&&sx<319){
+            const uint32_t*a=fxv_cat_frame+sy*320+sx;
+            v=((a[0]&255)+(a[1]&255)+(a[320]&255)+(a[321]&255)+2)/4;
+            if(v>12)v+=v*(255-v)/500;
+        }
+        deck_frame[y][x]=0xff000000u|v*0x010101u;
+    }
+    if(!am_deck_blit||!fxv_blit_frame(p)){
+        for(int y=0;y<94;y++)for(int x=0;x<296;){
+            int end=x+1;
+            while(end<296&&deck_frame[y][end]==deck_frame[y][x])++end;
+            rect(p,FXV_X+x,FXV_Y+y,end-x,1,deck_frame[y][x]);x=end;
         }
     }
-}
-static void fxv_opto_draw(const struct resample_painter*p,const struct comp_config*c,float input_db,float reduction,
-                          const struct mixer_fx_monitor*m)
-{
-    rect(p,FXV_X,FXV_Y,FXV_W,FXV_H,PANEL);
-    fxv_cat_scene(p,c,input_db,reduction,FXV_X+3,FXV_Y+2);
-    const int gx=FXV_X+108,gy=FXV_Y+14,gs=64;
-    rect(p,gx,gy,gs,gs,WELL);
-    rect(p,gx,gy+gs/2,gs,1,DARK);rect(p,gx+gs/2,gy,1,gs,DARK);
-    double slope=1.0-1.0/c->ratio,half=c->knee*.5;
-    if(c->knee>0){ /* knee band: the region where the curve bends, wider as Knee grows */
-        int k0=(int)lround((fmax(-60.0,c->threshold-half)+60.0)*(gs-1)/60.0),k1=(int)lround((fmin(0.0,c->threshold+half)+60.0)*(gs-1)/60.0);
-        if(k1>=k0)rect(p,gx+k0,gy,k1-k0+1,gs,0xff2b2a20u);
-    }
-    for(int x=0;x<gs;++x){ /* 1:1 reference diagonal, so Ratio shows as the bend away from it */
-        int y=gy+gs-1-x;if(y>=gy)rect(p,gx+x,y,1,1,0xff3a4048u);
-    }
-    for(int x=0;x<gs;++x){
-        double in=-60.0+60.0*x/(gs-1),over=in-c->threshold,gr;
-        gr=over<=-half?0:over>=half?slope*over:c->knee>0?slope*(over+half)*(over+half)/(2*c->knee):0;
-        double out=in-gr+c->gain;
-        if(out<-60)out=-60;
-        if(out>0)out=0;
-        rect(p,gx+x,gy+gs-1-(int)lround((out+60.0)*(gs-1)/60.0),1,2,AMBER);
-    }
-    rect(p,gx+(int)lround((c->threshold+60.0)*(gs-1)/60.0),gy,1,gs,LINE);
-    if(m){
-        float di=mixer_meter_dbfs(m->input_peak),dout=mixer_meter_dbfs(m->output_peak);
-        if(isfinite(di)&&isfinite(dout)){
-            int dx=gx+(int)lround((fmax(-60.f,di)+60.f)*(gs-1)/60.f),dy=gy+gs-1-(int)lround((fmax(-60.f,dout)+60.f)*(gs-1)/60.f);
-            rect(p,dx-2,dy-2,5,5,WHITE);
-        }
-    }
-    fxv_title(p,"Transfer",gx,FXV_Y+1,64);
-    fxv_title(p,"Level history",FXV_X+180,FXV_Y+1,112);
-    fxv_strip(p,FXV_X+180,FXV_Y+14,FXV_W-184,FXV_H-34,1,0,NAN);
-    char buf[48];
-    snprintf(buf,sizeof(buf),reduction>0?"GR -%.1f dB":"GR 0.0 dB",(double)reduction);
-    text(p,buf,gx,FXV_Y+FXV_H-18,70,12,10,0xffff9a7cu,0);
-    snprintf(buf,sizeof(buf),"%.0f dB  %.1f:1  K%.0f%s",(double)c->threshold,(double)c->ratio,(double)c->knee,c->warm?" W":"");
-    text(p,buf,FXV_X+180,FXV_Y+FXV_H-18,FXV_W-184,12,10,WHITE,0);
+    text(p,"OptoCat",FXV_X+6,FXV_Y+4,74,18,14,WHITE,0);
+    if(c->warm)text(p,"Warm",FXV_X+6,FXV_Y+23,58,14,11,AMBER,0);
+    char buf[32];snprintf(buf,sizeof buf,"GR %.1f dB",(double)fxv_cat.reduction);
+    text(p,buf,FXV_X+6,FXV_Y+74,76,16,11,GREY,0);
 }
 static void fxv_opto(const struct resample_painter*p,const struct fx_stage*stage,const struct mixer_fx_monitor*m)
 {
     struct comp_config c;fx_own_opto_config(stage->parameter,&c);c.bypass=stage->bypass;
     float di=m?mixer_meter_dbfs(m->input_peak):-60.f;if(!isfinite(di))di=-60.f;
-    fxv_opto_draw(p,&c,di,m?m->gain_reduction_db:0.f,m);
+    fxv_opto_draw(p,&c,di,m?m->gain_reduction_db:0.f);
 }
 static void fxv_shimmer(const struct resample_painter*p,const struct fx_stage*stage,const struct mixer_fx_monitor*m)
 {
@@ -1211,7 +1252,7 @@ static void fxv_hs_heat(const struct resample_painter*p,const struct fx_stage*st
     for(int x=0;x<60;++x){int y=by+7-(int)lround(5*fxv_heat_wave(wv,x/60.0*2));rect(p,FXV_X+40+x,y,1,2,cm);}
     rect(p,FXV_X+40+(int)((fxv_now/40)%60),by,1,14,0xff3a4650U);
     char line[40];snprintf(line,sizeof(line),"DIRT %d  MIX %d%%",(int)lround(fxv_p(stage,6)*127.0),(int)lround(fxv_p(stage,16)*100.0));
-    text(p,line,FXV_X+120,by,120,14,10,0xffa0a8b0U,0);
+    text(p,line,FXV_X+103,by,113,14,9,0xffa0a8b0U,0);
     fxv_hs_credit(p);
 }
 /* Crossover line on a log axis; the bar left of it is the bass level, Mono Bass shades it. */
@@ -1238,7 +1279,24 @@ static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct
     if(stage->kind==FX_STAGE_SIDECHAIN){fxv_history_push(identity,now_ms,m);fxv_sidechain(p,stage,m);return 1;}
     if(stage->kind!=FX_STAGE_NATIVE)return 0;
     if(fx_advanced_is(e->id)){fxv_advanced(p,stage,m,rate,identity,now_ms);return 1;}
-    if(fx_guitar_is(e->id)){fxv_history_push(identity,now_ms,m);fxv_guitar(p,e,stage,m);return 1;}
+    if(fx_guitar_is(e->id)){fxv_guitar(p,e,stage,m);return 1;}
+    if(e->id==FX_OWN_DRUM_COLOR){
+        rect(p,FXV_X,FXV_Y,296,94,0xff292b2cu);
+        rect(p,18,80,284,1,0xff98968du);
+        text(p,"AM   /   DRUM COLOR",22,85,138,16,12,0xfff8e5c4u,1);
+        rect(p,23,105,135,25,0xff141615u);
+        char lcd[40];snprintf(lcd,sizeof lcd,"%d BIT   %.1f kHz",fxv_p(stage,0)<.25?8:fxv_p(stage,0)<.75?12:16,8+36.1*fxv_p(stage,3));
+        text(p,lcd,23,108,135,19,12,0xffffa43du,1);
+        fxv_vu(p,174,86,57,44,fxv_vu_value(m?m->input_peak:0),"IN");
+        fxv_vu(p,239,86,57,44,fxv_vu_value(m?m->output_peak:0),"OUT");
+        const uint32_t pads[]={0xffd85635u,0xffed942cu,0xffedcf66u,0xffded8c4u};
+        for(int k=0;k<16;k++){
+            int x=22+17*k+2*(k/4);
+            rect(p,x-1,138,16,23,0xff141515u);rect(p,x,139,14,18,pads[k/4]);
+            rect(p,x,139,14,1,0xfff2dcbau);rect(p,x+4,143,6,3,0xff382921u);
+        }
+        return 1;
+    }
     if(e->id==FX_OWN_RADIO){fxv_radio(p,stage,m);return 1;}
     switch(e->id){
     case 0x41435663:fxv_filter(p,stage,0,m,rate);return 1; /* HP Filter */
@@ -1266,7 +1324,7 @@ static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct
     case 0x41435671:fxv_auto_pan(p,stage);return 1;     /* Auto Pan */
     case 0x56456678:fxv_vinyl(p,stage,identity,now_ms);return 1; /* Vinyl */
     case 0x54456678:fxv_tape_emu(p,stage,m);return 1;     /* Tape */
-    case FX_OWN_OPTO:fxv_history_push(identity,now_ms,m);fxv_opto(p,stage,m);return 1;
+    case FX_OWN_OPTO:fxv_opto(p,stage,m);return 1;
     case FX_OWN_SHIMMER:fxv_shimmer(p,stage,m);return 1;
     case FX_OWN_PITCH:fxv_pitch(p,stage);return 1;
     case FX_OWN_REVERSE:fxv_reverse(p,stage);return 1;
@@ -1281,6 +1339,29 @@ static int fx_visual_dispatch_inner(const struct resample_painter*p,const struct
     }
 }
 
+static uint32_t fxv_dimmed(uint32_t c)
+{
+    unsigned r=c>>16&255,g=c>>8&255,b=c&255,mx=r>g?(r>b?r:b):(g>b?g:b);
+    unsigned grey=(54*r+183*g+19*b)/256;if(mx>=0x50)grey=grey*45/100;
+    return (c&0xff000000u)|grey*0x010101u;
+}
+static void fxv_dim_rect(void*user,int x,int y,int w,int h,uint32_t c)
+{const struct resample_painter*b=user;b->rect(b->user,x,y,w,h,fxv_dimmed(c));}
+static void fxv_dim_text(void*user,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre)
+{const struct resample_painter*b=user;b->text(b->user,s,x,y,w,h,size,fxv_dimmed(c),centre);}
+/* The dim painter stores another painter in user, never a native Graphics.
+ * Dim the fresh frame only. Keep the cached plate intact for reactivation. */
+static int fxv_blit_frame(const struct resample_painter*p)
+{
+    int dim=p->rect==fxv_dim_rect && p->text==fxv_dim_text;
+    if(dim)p=(const struct resample_painter*)p->user;
+    if(!p||!p->user||p->rect==fxv_dim_rect||p->text==fxv_dim_text||dim!=!!fxv_idle)return 0;
+    const uint32_t*pixels=&deck_frame[0][0];
+    if(dim)for(unsigned y=0;y<DECK_H;++y)for(unsigned x=0;x<DECK_W;++x)
+        deck_frame[y][x]=fxv_dimmed(deck_frame[y][x]);
+    return am_deck_blit(p->user,pixels);
+}
+#include "fx_print_panel.inc"
 /* Small stylised AM MOD plate in the category colour, top right of the picture. */
 static int fx_visual_dispatch(const struct resample_painter*p,const struct fx_catalog_entry*e,
                            const struct fx_stage*stage,const struct mixer_fx_monitor*m,double rate,
@@ -1299,6 +1380,17 @@ static int fx_visual_dispatch(const struct resample_painter*p,const struct fx_ca
     case FX_OWN_RING:label="RING MOD";col=LO;break;case FX_OWN_CRUSH:label="BIT CRUSH";col=LO;break;
     default:break;}
     fxv_acc=col?col:0xffffc247u;
+    if(stage->kind==FX_STAGE_NATIVE&&stage->native_id==0x61464153u&&amp_face(p,stage,m))return 1;
+    if(stage->kind==FX_STAGE_NATIVE&&pedal_printed_face(p,e,stage,m))return 1;
+    if(stage->kind==FX_STAGE_NATIVE&&e->id!=0x56456678&&e->id!=0x54456678&&
+       fxv_rack(p,stage,m,fxv_idle?0:(now_ms%10000)*.018,rate))return 1;
+    int print=fx_print_index(e->id);
+    if(print>=0&&fx_print_panel(p,(unsigned)print,e->name,fx_catalog_page_count(e))){
+        struct fx_screen display={p,FXV_H};
+        struct resample_painter plot={&display,fx_screen_rect,fx_screen_text};
+        fxv_acc=fx_print_ink((unsigned)print);
+        return fx_visual_dispatch_inner(&plot,e,stage,m,rate,identity,now_ms);
+    }
     int ok=fx_visual_dispatch_inner(p,e,stage,m,rate,identity,now_ms);
     if(!ok||!label)return ok;
     int w=(int)strlen(label)*6+30,py=(e->id==0x41435671||e->id==0x61464153)?FXV_Y+FXV_H-13:FXV_Y+2;
@@ -1309,16 +1401,54 @@ static int fx_visual_dispatch(const struct resample_painter*p,const struct fx_ca
 }
 
 /* Only Bypass disables animation. Silence advances the real UI timeline. */
-static uint32_t fxv_dimmed(uint32_t c)
+static int fxv_draw_deck(const struct resample_painter*p,double angle,float in,float out,unsigned leds)
 {
-    unsigned r=c>>16&255,g=c>>8&255,b=c&255,mx=r>g?(r>b?r:b):(g>b?g:b);
-    unsigned grey=(54*r+183*g+19*b)/256;if(mx>=0x50)grey=grey*45/100;
-    return (c&0xff000000u)|grey*0x010101u;
+    deck_render(angle,in,out,leds);return fxv_blit_frame(p);
 }
-static void fxv_dim_rect(void*user,int x,int y,int w,int h,uint32_t c)
-{const struct resample_painter*b=user;b->rect(b->user,x,y,w,h,fxv_dimmed(c));}
-static void fxv_dim_text(void*user,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre)
-{const struct resample_painter*b=user;b->text(b->user,s,x,y,w,h,size,fxv_dimmed(c),centre);}
+static int fxv_rack(const struct resample_painter*p,const struct fx_stage*st,const struct mixer_fx_monitor*m,double angle,double rate)
+{
+    if(!am_deck_blit||!p->user)return 0;
+    enum rack_type kind=rack_type_for(st->native_id);if(!kind)return 0;
+    float v[6];for(unsigned i=0;i<6;i++)v[i]=fxv_p(st,i);
+    if(kind==RACK_RADIO)kind=fx_radio_mode(v[0])==0?RACK_PHONE:fx_radio_mode(v[0])==1?RACK_WALKIE:RACK_RADIO;
+    rack_render(kind,v,fxv_vu_value(m?m->input_peak:0),fxv_vu_value(m?m->output_peak:0),angle);
+    if(!fxv_blit_frame(p))return 0;
+    const uint32_t cream=0xffece1c9u,ink=0xff292118u,fire=0xffffad4bu;
+#define RACK_LABEL(str,x,y,w,sz,col) text(p,str,FXV_X+(x),FXV_Y+(y),w,(sz)+3,sz,col,1)
+    switch(kind){
+    case RACK_VINYL:
+        RACK_LABEL("VINYL",214,10,60,12,ink);RACK_LABEL("33 1/3",214,24,60,9,ink);break;
+    case RACK_TAPE:
+        RACK_LABEL("A    /    AM   TAPE    C-60",39,12,130,9,ink);
+        RACK_LABEL("OUTPUT",200,63,74,9,cream);break;
+    case RACK_PHONE:
+        RACK_LABEL("TELEPHONE",52,4,91,10,cream);RACK_LABEL("AM",219,40,25,10,ink);break;
+    case RACK_WALKIE:
+        RACK_LABEL("WALKIE",18,37,77,11,cream);RACK_LABEL("CH   01",118,29,70,14,ink);break;
+    case RACK_RADIO:{
+        const char*bands[]={"88","92","96","100","104","108"};
+        const char*keys[]={"TEL","TX","FM"};
+        for(int i=0;i<6;i++)RACK_LABEL(bands[i],98+i*25,18,24,9,ink);
+        for(int i=0;i<3;i++)RACK_LABEL(keys[i],102+i*38,66,34,9,ink);
+        RACK_LABEL("RADIO",23,37,66,12,cream);break;
+    }
+    case RACK_DRUM:{
+        char lcd[40];snprintf(lcd,sizeof lcd,"%d BIT  %.1f kHz",v[0]<.25?8:v[0]<.75?12:16,fmin(rate*.001,8.+36.1*v[3]));
+        RACK_LABEL(lcd,26,19,116,12,fire);RACK_LABEL("DRUM COLOR",25,46,116,8,cream);
+        RACK_LABEL("DRIVE",152,45,40,8,cream);RACK_LABEL("TONE",193,45,40,8,cream);RACK_LABEL("MIX",234,45,40,8,cream);break;
+    }
+    case RACK_SHIMMER:RACK_LABEL("SHIMMER",24,65,65,10,cream);break;
+    case RACK_SPACE:RACK_LABEL("SPACE VERB",25,12,75,10,cream);break;
+    case RACK_COIL:RACK_LABEL("COIL",218,72,48,10,cream);break;
+    case RACK_SPRING:RACK_LABEL("AM   /   SPRING REVERB",44,70,208,11,cream);break;
+    case RACK_COMP:RACK_LABEL("BUS COMPRESSOR",65,72,165,10,cream);RACK_LABEL("IN",82,15,52,8,cream);RACK_LABEL("OUT",161,15,52,8,cream);break;
+    default:
+        RACK_LABEL("REVERB",102,16,110,11,cream);
+        RACK_LABEL("DECAY",225,60,53,8,cream);break;
+    }
+#undef RACK_LABEL
+    return 1;
+}
 static int fx_visual_paint(const struct resample_painter*p,const struct fx_catalog_entry*e,
                            const struct fx_stage*stage,const struct mixer_fx_monitor*m,double rate,
                            uint32_t identity,uint64_t now_ms)

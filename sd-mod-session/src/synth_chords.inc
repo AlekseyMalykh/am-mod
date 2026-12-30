@@ -1,7 +1,7 @@
 /* UI owner. Physical roots own press-time notes; the existing MIDI input
  * ledger records each sounding chord tone. No native Sample/Tune objects. */
 static struct chord_voices synth_chord_roots;
-static struct {unsigned used,pitch,audio;struct am_synth_handle handle;} synth_chord_slots[16];
+static struct {unsigned used,pitch,audio,owner;struct am_synth_handle handle;} synth_chord_slots[16];
 static int synth_chord_pool[16],synth_chord_count,synth_chord_base=48,synth_chord_arp;
 static uint64_t synth_chord_session;
 static float synth_chord_velocity=1;
@@ -11,11 +11,19 @@ int workflow_synth_chords_error(void){return (int)atomic_load(&synth_chord_error
 static int synth_chord_emit(int relative,int on,float velocity){
  int note=synth_chord_base+relative;if(note<0||note>127)return 0;
  unsigned slot=0;while(slot<16&&(!synth_chord_slots[slot].used||synth_chord_slots[slot].pitch!=(unsigned)note))++slot;
- if(!on){if(slot==16)return 1;if(synth_chord_slots[slot].audio){if(!am_synth_owned_off(synth_chord_slots[slot].handle)){atomic_store(&synth_chord_cancel,1);return 0;}}else workflow_synth_pad(slot,(unsigned)note,0,0);synth_chord_slots[slot].used=0;return 1;}
+ if(!on){if(slot==16)return 1;if(synth_chord_slots[slot].audio){unsigned owner=synth_chord_slots[slot].owner;
+   int released=owner?am_synth_instance_owned_off(owner,synth_chord_slots[slot].handle):am_synth_owned_off(synth_chord_slots[slot].handle);
+   if(!released){atomic_store(&synth_chord_cancel,1);return 0;}}else workflow_synth_pad(slot,(unsigned)note,0,0);synth_chord_slots[slot].used=0;return 1;}
  if(slot<16)return 1;
  for(slot=0;slot<16&&synth_chord_slots[slot].used;++slot){}if(slot==16){atomic_store(&synth_chord_error,1);return 0;}
  unsigned value=(unsigned)lroundf(fmaxf(1.f,fminf(127.f,velocity*127.f))),audio=!workflow_synth_input_midi();
- int ok=audio?am_synth_owned_on((unsigned)note,value,&synth_chord_slots[slot].handle):workflow_synth_record_ensure()>0&&workflow_synth_pad(slot,(unsigned)note,value,1);
+ unsigned owner=audio?synth_performance_audio_target():0;
+ int ok;
+ if(!audio)ok=workflow_synth_record_ensure()>0&&workflow_synth_pad(slot,(unsigned)note,value,1);
+ else if(!owner)ok=am_synth_owned_on((unsigned)note,value,&synth_chord_slots[slot].handle);
+ else ok=owner<AM_SYNTH_INSTANCES&&am_synth_instance_preview_on&&am_synth_instance_owned_off&&
+     am_synth_instance_preview_on(owner,(unsigned)note,value,&synth_chord_slots[slot].handle);
+ if(ok)synth_chord_slots[slot].owner=owner;
  if(ok){synth_chord_slots[slot].used=1;synth_chord_slots[slot].pitch=(unsigned)note;synth_chord_slots[slot].audio=audio;}return ok;
 }
 static void synth_chord_silence(void){for(unsigned n=0;n<16;++n)if(synth_chord_slots[n].used)synth_chord_emit((int)synth_chord_slots[n].pitch-synth_chord_base,0,1);}

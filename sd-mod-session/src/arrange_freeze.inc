@@ -195,14 +195,15 @@ extern "C" int pt_freeze_begin(const uint64_t*ids,unsigned count,double bpm,cons
  for(unsigned n=0;n<count;++n){if(!seen.insert(ids[n]).second)throw std::runtime_error("Duplicate Freeze selection");
   auto c=std::find_if(s->song.clips.begin(),s->song.clips.end(),[&](const ArrangementClip&v){return v.id==ids[n];});if(c==s->song.clips.end()||!c->audio_asset.empty())throw std::runtime_error("Select MIDI blocks to Freeze");
   for(const auto&a:s->song.clips)if(a.frozen_from==c->id)throw std::runtime_error("Block is already frozen");
-  const auto&binding=s->routing.blocks.at(c->id);
+  const auto binding=playback_block_binding(s->routing,c->id);
   FreezePart p;p.id=c->id;p.instrument=binding.synth;p.start=c->start;p.length=c->length;
   if(binding.synth){
   const auto*i=find_synth(*s,binding.synth);if(!i)throw std::runtime_error("Freeze instrument missing");
   // Independent rendering cannot reproduce two simultaneous parts through one nonlinear instrument/FX.
   for(const auto&other:s->song.clips)if(other.id!=c->id&&!other.muted&&other.audio_asset.empty()&&s->routing.blocks.at(other.id).synth==binding.synth&&other.start<c->start+c->length&&c->start<other.start+other.length)throw std::runtime_error("Shared synth overlaps: render together first");
   std::copy(i->sound.parameters.begin(),i->sound.parameters.end(),p.parameters);if(!i->fx_bypass)p.fx=i->fx;
-  unsigned slot=0;if(!am_synth_track_slot||!am_synth_track_slot(binding.synth,j->epoch,&slot))throw std::runtime_error("Freeze instrument is not prepared");
+  unsigned slot=0;
+  if(!am_synth_track_slot||!am_synth_track_slot(binding.synth,j->epoch,&slot))throw std::runtime_error("Freeze instrument is not prepared");
   uint64_t owner=binding.synth;
   if(i->follow_input){
    if(!am_synth_instance_param_get)throw std::runtime_error("Current Synth unavailable");

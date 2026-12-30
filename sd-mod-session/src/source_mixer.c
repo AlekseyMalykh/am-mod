@@ -29,7 +29,7 @@ struct source_mixer {
 static void rack_project(const struct mixer_project*p,struct mixer_project*out){
  mixer_defaults(out);for(unsigned i=0;i<MIXER_SOURCES;++i){out->track[i].fx=p->source[i].fx;out->track[i].fx_bypass=p->source[i].fx_bypass;out->output[i]=(unsigned char)(i+1);}
 }
-void source_mixer_configs(const struct mixer_project*p,struct fx_chain_config out[9]){memset(out,0,9*sizeof(*out));for(unsigned i=0;i<MIXER_SOURCES;++i)if(!p->source[i].fx_bypass)out[i]=p->source[i].fx;}
+void source_mixer_configs(const struct mixer_project*p,struct fx_chain_config out[9]){memset(out,0,9*sizeof(*out));for(unsigned i=0;i<MIXER_SOURCES;++i)out[i]=p->source[i].fx;}
 static void configuration(const struct mixer_project*p,struct source_mixer_update*u){
  u->split=p->source_split;memcpy(u->output,p->source_output,sizeof u->output);
  int solo=0;for(unsigned i=0;i<MIXER_SOURCES;++i)if((i==SOURCE_SYNTH||(p->source_split?i>=SOURCE_REAR_L:i==SOURCE_REAR_STEREO))&&p->source[i].mix.solo)solo=1;
@@ -86,11 +86,15 @@ int source_mixer_shared_add(struct source_mixer*s,const float*l,const float*r,un
  for(unsigned n=0;n<frames;++n)if(!isfinite(l[n])||!isfinite(r[n])||!isfinite(a[n]+l[n])||!isfinite(b[n]+r[n]))return 0;
  for(unsigned n=0;n<frames;++n){a[n]+=l[n];b[n]+=r[n];}s->shared_added=1;return 1;
 }
-int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,unsigned frames,int live){
+int source_mixer_render_recording(struct source_mixer*s,struct mixer_buses*destination,unsigned frames,int live,int recording){
  if(!s||!destination||!frames||frames>s->capacity||!adopt(s)||mixer_buses_begin(s->fx,frames)!=MIXER_BUS_OK)return 0;
 #ifdef MPC_MULTI_INPUT_STAGE3
- int recording=live&&sample_record_audio_begin(frames,s->rate);
- if(recording)sample_record_audio_bind(destination);
+ if(recording<0){
+  recording=live&&sample_record_audio_begin(frames,s->rate);
+  if(recording)sample_record_audio_bind(destination);
+ }
+#else
+ (void)recording;
 #endif
  for(unsigned i=0;i<MIXER_SOURCES;++i){const float*l=NULL,*r=NULL;int active=i==SOURCE_SYNTH||(s->split?i>=SOURCE_REAR_L:i==SOURCE_REAR_STEREO)||(s->position<s->total&&(s->previous[i][0]!=0||s->previous[i][1]!=0));
   if(live&&active&&source_monitor_input(i,frames,&l,&r)&&mixer_buses_accumulate(s->fx,i,l,r,2,0)!=MIXER_BUS_OK)return 0;
@@ -141,6 +145,9 @@ int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,uns
  if(s->position<s->total){s->position+=frames;if(s->position>s->total)s->position=s->total;}
  if(s->position>=s->total&&mixer_buses_applied_revision(s->fx)==s->target)atomic_store_explicit(&s->applied,s->target,memory_order_release);
  return 1;
+}
+int source_mixer_render(struct source_mixer*s,struct mixer_buses*destination,unsigned frames,int live){
+ return source_mixer_render_recording(s,destination,frames,live,-1);
 }
 void source_mixer_collect(struct source_mixer*s){if(s){mixer_buses_collect(s->fx);source_mixer_update_destroy(atomic_exchange_explicit(&s->retired,NULL,memory_order_acquire));}}
 uint64_t source_mixer_applied_revision(const struct source_mixer*s){return s?atomic_load_explicit(&s->applied,memory_order_acquire):0;}

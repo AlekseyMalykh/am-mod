@@ -1,5 +1,10 @@
 #include "src/mixer_control.h"
 #include "src/fx_catalog.h"
+#include "src/arrange_playback_live.h"
+#include "src/fx_automation.h"
+#include "src/synth_automation.h"
+#include "src/pattern_tools.h"
+#include "src/synth_values.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -7,6 +12,25 @@
 static struct mixer_project accepted;
 static uint64_t revision=1,epoch=10;
 static unsigned submissions,busy;
+static unsigned audition_on,audition_off,audition_note;
+static int audition_chords;
+int chords_active(void){return audition_chords;}
+int chords_ui_enable(int on){audition_chords=on;return 1;}
+void am_synth_note(unsigned note,unsigned velocity,int on){
+    (void)velocity;
+    if(on){++audition_on;audition_note=note;}else ++audition_off;
+}
+static unsigned permanent_slot_fixture;
+static uint64_t selected_slot_fixture,preview_fixture;
+int pt_synth_slots_initialized(void){return permanent_slot_fixture!=0;}
+int pt_synth_slots(uint64_t owners[3],uint64_t*generation,uint64_t*receipt){
+    if(!permanent_slot_fixture)return 0;
+    owners[0]=73;owners[1]=74;owners[2]=75;*generation=24;*receipt=6;return 1;
+}
+unsigned workflow_synth_live_slot(void){return permanent_slot_fixture?1:0;}
+uint64_t am_synth_track_slot_id(unsigned slot){return permanent_slot_fixture&&slot?72+slot:0;}
+int workflow_synth_seq_select(uint64_t id){selected_slot_fixture=id;return 1;}
+int workflow_synth_preview_target(uint64_t id,uint64_t generation){preview_fixture=id;(void)generation;return 1;}
 static unsigned rear_values[2][6],rear_source=1,rear_busy;
 unsigned rear_setting(unsigned ch,unsigned field){return rear_values[ch][field];}
 int rear_set_setting(unsigned ch,unsigned field,unsigned value){if(field==4&&rear_busy)return 0;rear_values[ch][field]=value;return 1;}
@@ -56,6 +80,23 @@ static void fx_slots(void)
     cc(c,0x14,115);ack(c);
     assert(accepted.track[0].mix.level_db==3&&view(c).fx_slot==0);
     button(c,MIXER_SELECT);assert(view(c).fx_catalog);
+    unsigned categories=fx_mixer_category_count();
+    for(unsigned mode=0;mode<3;mode++){
+        mixer_control_takeover(c,mode,mode,mode);
+        cc(c,0x12,0);
+        unsigned previous=0;
+        for(unsigned v=1;v<128;v++){
+            cc(c,0x12,v);unsigned current=view(c).catalog_filter;
+            assert(current>=previous&&current<=previous+1);
+            if(current!=previous){cc(c,0x12,v-1);assert(view(c).catalog_filter==current);cc(c,0x12,v);}
+            previous=current;
+        }
+        assert(previous==categories-1);
+        for(int v=126;v>=0;--v)cc(c,0x12,(unsigned)v);
+        assert(view(c).catalog_filter==0);
+    }
+    cc(c,0x12,127);assert(view(c).catalog_filter==categories-1);
+    assert(mixer_control_reset(c,0x12,0,mixer_control_ticket(c))&&view(c).catalog_filter==0);
     cc(c,0x14,127);ack(c);
     assert(accepted.track[0].mix.level_db==6&&view(c).fx_catalog);
     button(c,MIXER_SELECT);ack(c);
@@ -370,10 +411,370 @@ static void routing_controls(void)
     mixer_control_destroy(c);
     puts("PASS Routing sends isolate active rows, reject loops, restore defaults and create detector-only Sidechain links with FX editor access");
 }
+static void quick_fx_controls(void){
+    mixer_defaults(&accepted);
+    ++revision;++epoch;
+    struct mixer_control_ops ops={NULL,submit};
+    struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    uint64_t t=mixer_control_ticket(c);
+    mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_KNOB);
+    mixer_control_button(c,MIXER_SHIFT,0,t);
+    assert(view(c).quick.open);
+    button(c,MIXER_B2);assert(view(c).quick.step==4&&view(c).quick.list_count==6);
+    unsigned untouched=submissions;cc(c,0x10,127);assert(view(c).quick.slot==0&&submissions==untouched);
+    cc(c,0x11,40);assert(view(c).quick.slot==1&&!accepted.quick[1].kind&&submissions==untouched);
+    cc(c,0x10,40);button(c,MIXER_B1);assert(!view(c).quick.step&&view(c).quick.open&&!view(c).pending);
+    button(c,MIXER_B2);assert(view(c).quick.step==4);
+    button(c,MIXER_SELECT);assert(view(c).quick.step==1&&view(c).quick.list_count==4);
+    cc(c,0x64,1);button(c,MIXER_B2);
+    cc(c,0x64,1);button(c,MIXER_B2);ack(c);
+    assert(accepted.quick[0].kind==MIXER_QUICK_PAN&&accepted.quick[0].bus==1);
+    cc(c,0x64,3);button(c,MIXER_B2);button(c,MIXER_SELECT);cc(c,0x64,2);button(c,MIXER_B2);
+    button(c,MIXER_B2);ack(c);
+    assert(accepted.quick[3].kind==MIXER_QUICK_LEVEL&&accepted.quick[3].bus==2);
+    cc(c,0x10,64);cc(c,0x10,127);ack(c);assert(view(c).quick.slot==0);
+    assert(accepted.track[1].mix.pan>.9f&&accepted.track[2].mix.pan==0);
+    mixer_control_button(c,MIXER_SHIFT,1,t);
+    cc(c,0x10,0);cc(c,0x10,127);ack(c);
+    mixer_control_button(c,MIXER_SHIFT,0,t);
+    assert(accepted.track[2].mix.level_db>5.f&&accepted.track[1].mix.level_db==0.f);
+    char payload[MIXER_PAYLOAD_BYTES];size_t len=0;struct mixer_project decoded;
+    assert(mixer_encode(&accepted,payload,sizeof payload,&len)==MIXER_OK);
+    assert(mixer_decode(payload,len,&decoded)==MIXER_OK);
+    assert(decoded.quick[0].kind==MIXER_QUICK_PAN&&decoded.quick[0].bus==1);
+    assert(decoded.quick[3].kind==MIXER_QUICK_LEVEL&&decoded.quick[3].bus==2);
+    button(c,MIXER_B3);ack(c);
+    assert(!accepted.quick[3].kind&&accepted.quick[0].kind==MIXER_QUICK_PAN);
+    button(c,MIXER_B1);assert(!view(c).quick.open);
+    mixer_control_destroy(c);
+    puts("PASS Quick FX maps both knob layers independently and persists in the project");
+}
+#ifdef MPC_MULTI_INPUT_STAGE2
+#include "src/synth_channel.h"
+static struct am_synth_channel instrument={.id=73,.name="Keys"};
+static struct am_synth_channel second_instrument={.id=74,.name="Second"};
+static unsigned two_instruments,plugin_choices;
+static uint64_t feedback_source,feedback_result;
+int am_external_stage_feedback(struct fx_stage*s){if(!feedback_source||s->external_state!=feedback_source)return 0;s->external_state=feedback_result;feedback_source=0;return 1;}
+static unsigned copy_fail,copy_calls;
+int am_external_stage_capture_clone(struct fx_stage*s){assert(s->external_state==1000);if(copy_fail)return 0;s->external_state=2000;return 1;}
+int pt_arr_new_synth_track(const char*name,const struct pt_track_instrument*sound,const struct am_synth_channel*channel,uint64_t generation,uint64_t receipt,uint64_t*out){
+    assert(!strcmp(name,"Synth 2")&&sound->synth&&!sound->id&&!sound->follow_input&&generation==24&&receipt==6&&!channel->shared_source);
+    if(copy_fail)return 0;
+    ++copy_calls;*out=75;return 1;
+}
+unsigned am_external_instrument_count(void){return two_instruments?2:0;}
+uint64_t am_external_instrument_state(unsigned index){assert(two_instruments&&index<2);++plugin_choices;return 1000+index;}
+static unsigned synth_update_blocked,synth_updates;
+static unsigned char named_parameters[36];
+static unsigned create_synth_fail,created_synths;
+int pt_arr_add_instrument_track(const char*name,const struct pt_track_instrument*sound,uint64_t*out){
+    assert(!strcmp(name,"Synth 3")&&sound->synth&&!sound->follow_input&&!sound->id);
+    for(unsigned i=0;i<36;++i)assert(sound->parameters[i]==am_synth_parameter_default(i));
+    if(create_synth_fail)return 0;
+    ++created_synths;*out=912;return 1;
+}
+int pt_arr_instrument(uint64_t row,struct pt_track_instrument*out){
+    assert(row==912&&created_synths);memset(out,0,sizeof *out);out->synth=1;out->id=74;return 1;
+}
+uint64_t pt_epoch(void){return 24;}
+int pt_arr_synth_by_id(uint64_t id,struct pt_track_instrument*out,char*name,unsigned capacity){
+    if(two_instruments&&id==second_instrument.id){memset(out,0,sizeof *out);out->id=id;out->synth=1;out->follow_input=second_instrument.shared_source;return 1;}
+    if(id!=instrument.id)return 0;
+    memset(out,0,sizeof *out);out->id=id;out->synth=1;out->follow_input=instrument.shared_source;
+    memcpy(out->parameters,named_parameters,sizeof named_parameters);
+    if(name&&capacity)snprintf(name,capacity,"%s",instrument.name);
+    return 1;
+}
+int mixer_runtime_synth_parameter_set(uint64_t id,unsigned parameter,unsigned value,uint64_t generation,uint64_t serial){
+    assert(id==instrument.id&&generation==24&&serial==6&&am_synth_value_valid(parameter,value));
+    if(synth_update_blocked)return 0;
+    named_parameters[parameter]=(unsigned char)value;return 1;
+}
+uint64_t pt_serial(void){return 6;}
+int pt_arr_synth_channels(struct am_synth_channel*rows,unsigned capacity,uint64_t*generation){
+    assert(capacity>=AM_SYNTH_CHANNELS);
+    rows[0]=instrument;*generation=24;if(two_instruments){rows[1]=second_instrument;return 2;}return 1;
+}
+int mixer_runtime_synth_channel_set(const struct am_synth_channel*value,uint64_t generation,uint64_t serial){
+    assert(value->id==instrument.id&&generation==24&&serial==6);
+    assert(am_synth_channel_valid(value));
+    if(synth_update_blocked)return 0;
+    ++synth_updates;
+    instrument=*value;return 1;
+}
+int mixer_runtime_synth_peak(uint64_t id,uint64_t generation,float*out){
+    assert((id==instrument.id||(two_instruments&&id==second_instrument.id))&&generation==24);*out=.375f;return 1;
+}
+static void synth_plugin_isolation(void){
+    two_instruments=1;plugin_choices=0;
+    instrument=(struct am_synth_channel){.id=73,.name="First"};
+    mixer_defaults(&accepted);++revision;++epoch;
+    accepted.synth_shortcut[0]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INSTRUMENT,.instrument=73};
+    accepted.synth_shortcut[1]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INSTRUMENT,.instrument=74};
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    pad(c,8,1);pad(c,8,0);button(c,MIXER_B2);
+    assert(view(c).synth_instrument==73);
+    unsigned old_updates=synth_updates;
+    button(c,MIXER_B3);assert(view(c).synth_solo&&instrument.solo&&!second_instrument.solo&&view(c).synth_instrument==73);
+    button(c,MIXER_B3);assert(!view(c).synth_solo&&!instrument.solo&&!second_instrument.solo);
+    assert(synth_updates==old_updates+2);
+    puts("PASS instrument B3 solo isolated, reversible and stays in editor");
+    uint64_t ticket=mixer_control_ticket(c);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_SELECT);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    cc(c,0x64,1);button(c,MIXER_SELECT);ack(c);
+    assert(accepted.external_instrument_count==1&&accepted.external_instrument[0].id==73&&accepted.external_instrument[0].state==1000);
+    button(c,MIXER_B1);cc(c,0x64,1);button(c,MIXER_B2);assert(view(c).synth_instrument==74);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_SELECT);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    cc(c,0x64,2);button(c,MIXER_SELECT);ack(c);
+    assert(plugin_choices==2&&accepted.external_instrument_count==2);
+    assert(accepted.external_instrument[0].id==73&&accepted.external_instrument[0].state==1000);
+    assert(accepted.external_instrument[1].id==74&&accepted.external_instrument[1].state==1001);
+    button(c,MIXER_B1);cc(c,0x64,127);permanent_slot_fixture=1;
+    button(c,MIXER_LEVELS);assert(view(c).synth_shortcuts&&preview_fixture==73);
+    unsigned before_off=audition_off;pad(c,13,1);button(c,MIXER_CHORDS);
+    assert(audition_off==before_off+1&&audition_chords);pad(c,13,0);
+    cc(c,0x64,1);assert(audition_chords&&view(c).synth_audition&&preview_fixture==74&&selected_slot_fixture==74);
+    button(c,MIXER_CHORDS);pad(c,9,1);
+    cc(c,0x64,127);pad(c,9,0);
+    assert(audition_off==before_off+2&&preview_fixture==73&&selected_slot_fixture==73);
+    button(c,MIXER_B3);assert(view(c).synth_audition&&preview_fixture==73);
+    button(c,MIXER_B1);assert(view(c).synth_shortcuts&&view(c).synth_audition);
+    button(c,MIXER_LEVELS);assert(!preview_fixture);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B3);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    pad(c,12,1);pad(c,12,0);pad(c,0,1);pad(c,0,0);
+    assert(view(c).synth_shortcut_midi&&view(c).synth_shortcuts);
+    button(c,MIXER_B1);assert(!view(c).synth_shortcut_midi);
+    button(c,MIXER_B1);assert(!view(c).synth_shortcuts&&view(c).selected);
+    button(c,MIXER_KNOB);assert(view(c).page==MIXER_KNOB_FX);
+    pad(c,8,1);pad(c,8,0);assert(view(c).synth_shortcuts&&view(c).page==MIXER_OVERVIEW);
+    puts("PASS Pad9 channel to FX: keys and chords follow selected ID, release held key once");
+    button(c,MIXER_B2);assert(view(c).synth_instrument==73&&selected_slot_fixture==73);
+    button(c,MIXER_B1);cc(c,0x64,1);button(c,MIXER_B2);
+    assert(view(c).synth_instrument==74&&selected_slot_fixture==74);
+    permanent_slot_fixture=0;
+    puts("PASS permanent Pad9 target switch: stale live Synth1 cannot replace Synth2 editor/recorder selection");
+    button(c,MIXER_B1);cc(c,0x64,127);button(c,MIXER_B2);
+    assert(view(c).synth_instrument==73&&view(c).synth_external==1000);
+    button(c,MIXER_B1);cc(c,0x64,1);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    cc(c,0x64,127);button(c,MIXER_B2);
+    assert(view(c).synth_shortcut_assign&&strstr(mixer_control_message(c),"Already used"));
+    assert(accepted.synth_shortcut[1].instrument==74&&plugin_choices==2);
+    button(c,MIXER_B1);
+    /* A legacy project with duplicate IDs must still load, but editing an
+     * alias must never replace the first strip's plugin. */
+    accepted.synth_shortcut[1].instrument=73;++revision;
+    assert(mixer_control_confirm(c,&accepted,revision,epoch));button(c,MIXER_B2);
+    assert(view(c).synth_shortcuts&&!view(c).synth_page&&strstr(mixer_control_message(c),"Shared Synth"));
+    assert(accepted.external_instrument[0].state==1000&&plugin_choices==2);
+    button(c,MIXER_B1);
+    /* Real-card regression: Synth1 is Input and Synth2 has a DIFFERENT ID
+     * with follow_input=1. Comparing the IDs alone misses the shared owner. */
+    second_instrument.shared_source=1;
+    accepted.synth_shortcut[0]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INPUT};
+    accepted.synth_shortcut[1].instrument=74;++revision;
+    assert(mixer_control_confirm(c,&accepted,revision,epoch));button(c,MIXER_B2);
+    assert(view(c).synth_shortcuts&&!view(c).synth_page&&strstr(mixer_control_message(c),"Shared Synth"));
+    assert(accepted.external_instrument[0].state==1000&&plugin_choices==2);
+    button(c,MIXER_B1);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    button(c,MIXER_B2);
+    assert(view(c).synth_shortcut_assign&&strstr(mixer_control_message(c),"Already used"));
+    /* Copy the real shared Input source, including a distinct external
+     * identity. Neither the old row nor its external state is retargeted. */
+    button(c,MIXER_B1);
+    accepted.external_instrument_count=1;accepted.external_instrument[0].id=0;accepted.external_instrument[0].state=1000;++revision;
+    assert(mixer_control_confirm(c,&accepted,revision,epoch));button(c,MIXER_B2);
+    assert(view(c).synth_shortcut_assign&&view(c).synth_shortcut_copy);
+    copy_fail=1;button(c,MIXER_B3);assert(!copy_calls&&accepted.synth_shortcut[1].instrument==74&&view(c).synth_shortcut_assign);
+    copy_fail=0;button(c,MIXER_B3);ack(c);
+    assert(copy_calls==1&&accepted.synth_shortcut[1].instrument==75&&!view(c).synth_shortcut_assign);
+    assert(accepted.external_instrument_count==2&&accepted.external_instrument[0].id==0&&accepted.external_instrument[0].state==1000);
+    assert(accepted.external_instrument[1].id==75&&accepted.external_instrument[1].state==2000);
+    second_instrument.shared_source=0;
+    mixer_control_destroy(c);two_instruments=0;instrument=(struct am_synth_channel){.id=73,.name="Keys"};
+    puts("PASS PAD9 B2 Edit/Shift+DATA: selecting a different plugin for Synth2 preserves Synth1 state and editor target");
+}
+static void synth_shortcut_controls(void){
+    mixer_defaults(&accepted);
+    ++revision;++epoch;
+    struct mixer_control_ops ops={NULL,submit};
+    struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    mixer_control_set_fx_editing(c,1);
+    for(unsigned track=0;track<8;++track){
+        pad(c,track,1);pad(c,track,0);button(c,MIXER_KNOB);
+        assert(view(c).page==MIXER_KNOB_FX);
+        pad(c,8,1);pad(c,8,0);
+        assert(view(c).synth_shortcuts&&!view(c).source_page&&!view(c).fx_parameters&&!view(c).fx_catalog);
+        button(c,MIXER_B1);assert(!view(c).synth_shortcuts&&view(c).page==MIXER_OVERVIEW);
+    }
+    pad(c,8,1);pad(c,8,0);
+    assert(view(c).synth_shortcuts&&view(c).synth_strip[0].kind==MIXER_SYNTH_INPUT);
+    assert(view(c).synth_strip[1].kind==MIXER_SYNTH_EMPTY);
+    assert(view(c).synth_strip[0].midi_channel==5&&view(c).synth_strip[1].midi_channel==6);
+    uint64_t midi_ticket=mixer_control_ticket(c);
+    mixer_control_button(c,MIXER_SHIFT,1,midi_ticket);button(c,MIXER_B3);
+    mixer_control_button(c,MIXER_SHIFT,0,midi_ticket);
+    cc(c,0x64,1);button(c,MIXER_B3);
+    assert(view(c).synth_shortcut_midi&&accepted.synth_midi_channel[0]==5);
+    cc(c,0x64,6);button(c,MIXER_B3);ack(c);
+    assert(!view(c).synth_shortcut_midi&&accepted.synth_midi_channel[0]==12);
+    cc(c,0x64,1);
+    uint64_t ticket=mixer_control_ticket(c);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);
+    mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    cc(c,0x64,2);button(c,MIXER_B2);ack(c);
+    assert(accepted.synth_shortcut[1].instrument==73);
+    assert(!strcmp(view(c).synth_strip[1].name,"Keys"));
+    assert(view(c).synth_strip[1].peak==.375f&&!view(c).synth_strip[1].shared_meter);
+    named_parameters[0]=1;named_parameters[1]=80;
+    button(c,MIXER_B2);
+    assert(view(c).synth_page&&!view(c).synth_shortcuts&&view(c).synth_instrument==73);
+    assert(view(c).synth_parameters[0]==1&&view(c).synth_parameters[1]==80);
+    cc(c,0x10,127);assert(named_parameters[0]==3);
+    synth_update_blocked=1;cc(c,0x10,0);assert(named_parameters[0]==3);
+    synth_update_blocked=0;
+    assert(mixer_control_reset(c,0x10,0,mixer_control_ticket(c))&&named_parameters[0]==0);
+    button(c,MIXER_B1);assert(view(c).synth_shortcuts&&!view(c).synth_instrument&&view(c).synth_shortcut_row==1);
+    cc(c,0x10,127);cc(c,0x11,127);
+    assert(instrument.pan==50&&instrument.output==8&&accepted.source[0].mix.pan==0);
+    instrument.level=-120;
+    assert(mixer_control_reset(c,0x10,0,ticket)&&mixer_control_reset(c,0x11,0,ticket)&&mixer_control_reset(c,0x14,0,ticket));
+    assert(!instrument.pan&&!instrument.output&&!instrument.level&&accepted.source[0].mix.pan==0&&accepted.source[0].mix.level_db==0);
+    cc(c,0x10,127);cc(c,0x11,127);
+    char payload[MIXER_PAYLOAD_BYTES];size_t len=0;struct mixer_project decoded;
+    assert(mixer_encode(&accepted,payload,sizeof payload,&len)==MIXER_OK);
+    assert(mixer_decode(payload,len,&decoded)==MIXER_OK);
+    assert(decoded.synth_shortcut[1].kind==MIXER_SYNTH_INSTRUMENT&&decoded.synth_shortcut[1].instrument==73);
+    assert(decoded.synth_midi_channel[0]==12&&decoded.synth_midi_channel[1]==6&&decoded.synth_midi_channel[2]==7);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);
+    mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    cc(c,0x64,126);button(c,MIXER_B2);ack(c);
+    assert(accepted.synth_shortcut[1].kind==MIXER_SYNTH_EMPTY&&instrument.id==73&&instrument.pan==50);
+    cc(c,0x64,1);mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);
+    mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    create_synth_fail=1;button(c,MIXER_B3);
+    assert(view(c).synth_shortcut_assign&&!created_synths&&accepted.synth_shortcut[2].kind==MIXER_SYNTH_EMPTY);
+    create_synth_fail=0;button(c,MIXER_B3);ack(c);
+    assert(created_synths==1&&!view(c).synth_shortcut_assign&&accepted.synth_shortcut[2].instrument==74&&instrument.id==73);
+    button(c,MIXER_B1);
+    assert(!view(c).synth_shortcuts);
+    mixer_control_destroy(c);
+    puts("PASS Pad 9 selects, edits, persists and clears stable Synth shortcuts");
+}
+static void synth_external_feedback(void){
+    mixer_defaults(&accepted);++revision;++epoch;
+    instrument=(struct am_synth_channel){.id=73,.name="External FX"};instrument.fx.count=1;
+    instrument.fx.stage[0]=(struct fx_stage){.kind=FX_STAGE_EXTERNAL,.native_id=0x58000001,.external_state=3000};
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    feedback_source=3000;feedback_result=3001;synth_update_blocked=1;mixer_control_tick(c);
+    assert(!feedback_source&&instrument.fx.stage[0].external_state==3000);
+    synth_update_blocked=0;mixer_control_tick(c);assert(instrument.fx.stage[0].external_state==3001);
+    feedback_source=3001;feedback_result=3002;synth_update_blocked=1;mixer_control_tick(c);
+    instrument.fx.stage[0].external_state=3010;synth_update_blocked=0;mixer_control_tick(c);
+    assert(instrument.fx.stage[0].external_state==3010);
+    mixer_control_destroy(c);instrument=(struct am_synth_channel){.id=73,.name="Keys"};
+    puts("PASS independent Synth FX preset feedback survives busy DSP commit and cannot overwrite a newer explicit edit");
+}
+static void synth_hs_reset(void){
+    mixer_defaults(&accepted);++revision;++epoch;
+    instrument=(struct am_synth_channel){.id=73,.name="Keys"};
+    unsigned idx=0;while(idx<fx_mixer_catalog_count()&&strcmp(fx_mixer_catalog_at(idx)->name,"HS Heat"))++idx;
+    assert(idx<fx_mixer_catalog_count()&&fx_mixer_catalog_stage(idx,44100,&instrument.fx.stage[0]));
+    instrument.fx.count=1;
+    struct fx_stage defaults=instrument.fx.stage[0];
+    accepted.synth_shortcut[1]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INSTRUMENT,.instrument=73};
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    pad(c,8,1);pad(c,8,0);cc(c,0x64,1);button(c,MIXER_B3);button(c,MIXER_SELECT);
+    assert(view(c).synth_fx_channel&&view(c).fx_parameters);
+    for(unsigned page=0;page<3;page++){
+        for(int shift=0;shift<2;shift++){
+            uint64_t t=mixer_control_ticket(c);
+            if(shift)mixer_control_button(c,MIXER_SHIFT,1,t);
+            unsigned index=fx_catalog_parameter_index(fx_mixer_catalog_at(idx),page*6+shift*3+1);
+            cc(c,0x11,defaults.parameter[index]>.5f?0:127);
+            assert(instrument.fx.stage[0].parameter[index]!=defaults.parameter[index]);
+            mixer_control_button(c,MIXER_BANK,1,t);
+            assert(view(c).parameter_page==page&&mixer_control_reset(c,0x11,shift,t));
+            mixer_control_button(c,MIXER_BANK,0,t);
+            assert(view(c).parameter_page==page&&instrument.fx.stage[0].parameter[index]==defaults.parameter[index]);
+            if(shift)mixer_control_button(c,MIXER_SHIFT,0,t);
+        }
+        button(c,MIXER_BANK_NEXT);
+    }
+    assert(view(c).parameter_page==0);
+    mixer_control_destroy(c);
+    puts("PASS HS Heat Synth FX: PAD BANK resets both layers on all three pages without navigating");
+}
+static void synth_insert_controls(void){
+    mixer_defaults(&accepted);++revision;++epoch;
+    instrument=(struct am_synth_channel){.id=73,.name="Keys"};
+    accepted.synth_shortcut[1]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INSTRUMENT,.instrument=73};
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    assert(mixer_control_source_set(c,1,0,-3.f));mixer_control_tick(c);assert(view(c).pending);
+    pad(c,8,1);pad(c,8,0);cc(c,0x64,1);button(c,MIXER_B3);
+    assert(view(c).synth_fx_channel&&!view(c).synth_shortcuts&&view(c).page==MIXER_KNOB_FX);
+    ack(c);assert(view(c).synth_fx_channel&&!view(c).pending&&accepted.source[1].mix.level_db==-3.f);
+    unsigned before=submissions;
+    button(c,MIXER_SELECT);assert(view(c).fx_catalog);
+    unsigned keys=0,on=audition_on,off=audition_off;
+    button(c,MIXER_LEVELS);
+    assert(mixer_control_synth_state(c,&keys,NULL)&&keys&&selected_slot_fixture==73);
+    pad(c,15,1);assert(audition_on==on+1&&audition_note==75&&view(c).fx_catalog);
+    button(c,MIXER_SELECT);pad(c,15,0);assert(audition_off==off+1);
+    assert(instrument.fx.count==1&&instrument.fx.stage[0].kind==FX_STAGE_EQ&&instrument.fx.stage[0].eq.count==1);
+    button(c,MIXER_SELECT);assert(view(c).fx_parameters);
+    button(c,MIXER_CHORDS);assert(audition_chords&&view(c).fx_parameters);
+    button(c,MIXER_CHORDS);assert(!audition_chords);
+    pad(c,8,1);assert(audition_on==on+2&&audition_note==68);
+    cc(c,0x11,127);assert(instrument.fx.stage[0].eq.band[0].gain_db>17);
+    button(c,MIXER_LEVELS);pad(c,8,0);assert(audition_off==off+2&&!view(c).synth_audition);
+    synth_update_blocked=1;cc(c,0x11,0);
+    assert(instrument.fx.stage[0].eq.band[0].gain_db>17&&strstr(mixer_control_message(c),"not applied"));
+    synth_update_blocked=0;
+    assert(mixer_control_reset(c,0x11,0,mixer_control_ticket(c)));
+    assert(instrument.fx.stage[0].eq.band[0].gain_db==0);
+    button(c,MIXER_B1);assert(!view(c).fx_parameters&&view(c).synth_fx_channel);
+    button(c,MIXER_B2);assert(instrument.fx.stage[0].bypass);
+    uint64_t ticket=mixer_control_ticket(c);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);button(c,MIXER_B2);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    assert(instrument.fx_bypass);
+    button(c,MIXER_B3);assert(instrument.solo);button(c,MIXER_MUTE);assert(instrument.mute);
+    pad(c,0,1);pad(c,0,0);assert(!view(c).synth_fx_channel&&!view(c).synth_shortcuts&&!accepted.track[0].mix.mute);
+    pad(c,8,1);pad(c,8,0);button(c,MIXER_B3);assert(view(c).synth_fx_channel);
+    button(c,MIXER_ERASE);assert(view(c).fx_delete==MIXER_DELETE_EFFECT);button(c,MIXER_B3);
+    assert(!instrument.fx.count&&!view(c).fx_delete);
+    mixer_control_tick(c);assert(submissions==before&&!accepted.source[0].fx.count&&!accepted.track[0].fx.count);
+    button(c,MIXER_B1);assert(view(c).synth_shortcuts&&view(c).page==MIXER_OVERVIEW&&view(c).synth_fx_channel);
+    instrument.shared_source=1;
+    assert(view(c).synth_strip[1].shared_meter==2);
+    button(c,MIXER_B3);assert(view(c).synth_fx_shared&&view(c).source_page==1&&!view(c).synth_fx_channel);
+    button(c,MIXER_SELECT);button(c,MIXER_SELECT);ack(c);
+    assert(accepted.source[0].fx.count==1&&!instrument.fx.count&&!accepted.track[0].fx.count);
+    button(c,MIXER_B1);assert(view(c).synth_shortcuts);
+    instrument.shared_source=0;button(c,MIXER_B3);assert(view(c).synth_fx_channel);
+    instrument.id=74;
+    assert(view(c).synth_shortcuts&&!view(c).synth_fx_channel&&strstr(mixer_control_message(c),"changed"));
+    instrument.id=73;
+    mixer_control_close(c);assert(mixer_control_open(c,1,0)&&!view(c).synth_fx_channel);
+    mixer_control_destroy(c);
+    puts("PASS Synth inserts: full EQ add/edit/reset/bypass/delete, Solo/Mute, failed DSP update rollback, isolated project channels, shared Input FX, Back and retired identity");
+}
+#endif
 static void input_controls(void){
  mixer_defaults(&accepted);accepted.master.mix.level_db=-3;++revision;++epoch;struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);assert(c);
  assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
  uint64_t t=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,t);button(c,MIXER_KNOB);mixer_control_button(c,MIXER_SHIFT,0,t);
+ assert(view(c).quick.open&&view(c).master!=2);
+ button(c,MIXER_B1);assert(!view(c).quick.open);
+ assert(mixer_control_show_input(c,1));
  assert(view(c).master==2&&view(c).page==MIXER_KNOB_FX&&view(c).input_tab==1);
  cc(c,0x14,127);ack(c);assert(accepted.input.mix.level_db>5);mixer_control_reset(c,0x14,0,t);ack(c);assert(accepted.input.mix.level_db==0);
  button(c,MIXER_MUTE);ack(c);assert(accepted.input.mix.mute);button(c,MIXER_MUTE);ack(c);assert(!accepted.input.mix.mute);
@@ -397,7 +798,7 @@ static void input_controls(void){
  pad(c,14,1);pad(c,14,0);assert(view(c).master==2&&view(c).page==MIXER_KNOB_FX);
  pad(c,0,1);pad(c,0,0);assert(!view(c).master&&!accepted.track[0].fx.count);
  mixer_control_close(c);assert(mixer_control_open(c,1,0));assert(view(c).master!=2);
- mixer_control_destroy(c);puts("PASS Input FX entry by Shift+Knob/Pad15, editing and chain bypass isolated from Track/Master; fader/reset safe; navigation exits cleanly");
+ mixer_control_destroy(c);puts("PASS Input FX entry from Sources/Pad15, editing and chain bypass isolated from Track/Master; fader/reset safe; navigation exits cleanly");
 }
 static void takeover_controls(void){
  mixer_defaults(&accepted);++revision;++epoch;
@@ -495,8 +896,266 @@ static void plugin_insert_controls(void){
     for(int kind=0;kind<3;++kind)for(unsigned i=0;i<mixer_view_input_rows(kind);++i)assert(mixer_view_input_row(i,kind)!=8);
     mixer_control_destroy(c);puts("PASS insert before selected slot preserves successors, full-chain refusal, Undo/Redo, Shift+Track H from FX, Amp Sim Guitar/Drive and no MIDI Config row");
 }
+static unsigned automation_armed, automation_events, automation_field, automation_tracks, automation_playing;
+static float automation_play_value;
+static unsigned automation_publish;
+static float automation_value;
+int pt_arr_auto_armed(void){return automation_armed;}
+int64_t am_arrange_playback_automation_clock(uint64_t *generation,uint64_t *lap)
+{*generation=42;*lap=3;return automation_playing?960:-1;}
+int pt_arr_auto_mix(uint64_t generation,long double tick,struct am_auto_mix mix[AM_AUTO_TRACKS])
+{
+    assert(generation==42&&tick==960);
+    if(!automation_playing||!automation_publish)return 0;
+    memset(mix,0,sizeof(*mix)*AM_AUTO_TRACKS);
+    mix[0].mask=(1u<<AM_AUTO_LEVEL)|(1u<<AM_AUTO_PAN);
+    mix[0].value[AM_AUTO_LEVEL]=automation_play_value;
+    mix[0].value[AM_AUTO_PAN]=.5f;
+    return 1;
+}
+int pt_arr_auto_record(unsigned field,unsigned tracks,const float values[AM_AUTO_TRACKS],
+                       uint64_t generation,int64_t tick,uint64_t lap)
+{
+    assert(generation==42&&tick==960&&lap==3);
+    ++automation_events;automation_field=field;automation_tracks=tracks;
+    automation_value=values[0];
+    return 1;
+}
+static struct am_auto_plugin_target builtin_target,learned_target;
+static unsigned automation_learning;
+int pt_arr_auto_learning(void){return automation_learning;}
+int pt_arr_auto_learn_target(const struct am_auto_plugin_target*target){
+    learned_target=*target;
+    automation_learning=0;
+    return 1;
+}
+static float builtin_value;
+static unsigned switch_test,switch_count;
+static struct am_auto_plugin_target switch_targets[16];
+static float switch_values[16];
+unsigned pt_arr_auto_target_values(uint64_t generation,unsigned kind,uint64_t instance,long double tick,struct am_auto_plugin_value out[AM_AUTO_PLUGIN_LANES]){
+    (void)generation;(void)tick;unsigned n=0;if(!switch_test)return 0;
+    for(unsigned i=0;i<switch_count;++i)if(switch_targets[i].kind==kind&&switch_targets[i].instance==instance)
+        out[n++]=(struct am_auto_plugin_value){switch_targets[i].parameter,switch_values[i]};
+    return n;
+}
+int pt_arr_auto_plugin_record(const struct am_auto_plugin_target*target,float value,
+                             uint64_t generation,int64_t tick,uint64_t lap)
+{
+    if(switch_test){
+        assert(generation==42&&(tick==0||tick==960)&&lap==3);
+        unsigned i=0;while(i<switch_count&&(switch_targets[i].kind!=target->kind||switch_targets[i].instance!=target->instance||switch_targets[i].parameter!=target->parameter))++i;
+        assert(i<16);if(i==switch_count)++switch_count;switch_targets[i]=*target;switch_values[i]=value;return 1;
+    }
+    assert(generation==42&&tick==960&&lap==3);
+    builtin_target=*target;builtin_value=value;
+    return 1;
+}
+static void switch_control_automation(void){
+    mixer_defaults(&accepted);++revision;++epoch;
+    accepted.track[0].fx.count=1;accepted.track[0].fx.stage[0].kind=FX_STAGE_EQ;fx_eq_default(&accepted.track[0].fx.stage[0].eq);
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
+    assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    unsigned before=submissions;switch_test=1;switch_count=0;automation_armed=automation_playing=1;
+    button(c,MIXER_MUTE);assert(switch_count==1&&switch_targets[0].kind==AM_AUTO_MIX_SWITCH&&switch_values[0]==1);
+    button(c,MIXER_MUTE);assert(switch_values[0]==0); /* Uses automated state; saved base is still zero. */
+    button(c,MIXER_B3);assert(switch_count==2&&switch_targets[1].parameter==1&&switch_values[1]==1);
+    mixer_control_set_fx_editing(c,1);button(c,MIXER_KNOB);button(c,MIXER_B2);
+    assert(switch_count==3&&switch_targets[2].kind==AM_AUTO_FX_SWITCH&&switch_values[2]==1);
+    mixer_control_button(c,MIXER_SHIFT,1,mixer_control_ticket(c));button(c,MIXER_B2);
+    mixer_control_button(c,MIXER_SHIFT,0,mixer_control_ticket(c));
+    assert(switch_count==4&&switch_targets[3].kind==AM_AUTO_MIX_SWITCH&&switch_targets[3].parameter==2&&switch_values[3]==1);
+    mixer_control_tick(c);assert(submissions==before);
+    struct mixer_project base;int pending=0;assert(mixer_control_source_snapshot(c,&base,&pending));
+    assert(!pending&&!base.track[0].mix.mute&&!base.track[0].mix.solo&&!base.track[0].fx_bypass&&!base.track[0].fx.stage[0].bypass);
+    automation_armed=automation_playing=switch_test=0;mixer_control_destroy(c);
+    puts("PASS switch controls: paired Mute/Solo and stage/chain Bypass record actual toggles, use current automation state and preserve the saved Mixer base");
+}
+static void quick_fx_automation(void)
+{
+    mixer_defaults(&accepted);++revision;++epoch;
+    struct fx_stage stage={.kind=FX_STAGE_EQ};
+    fx_eq_default(&stage.eq);
+    stage.eq.count=1;
+    stage.eq.band[0]=(struct fx_eq_band){1000,0,.7,FX_EQ_BELL,1};
+    accepted.track[1].fx.count=1;accepted.track[1].fx.stage[0]=stage;
+    struct mixer_control_ops ops={NULL,submit};
+    struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
+    assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    assert(mixer_control_quick_open(c,0));
+    button(c,MIXER_B2);button(c,MIXER_SELECT);cc(c,0x64,1);button(c,MIXER_B2);
+    cc(c,0x64,2);button(c,MIXER_B2);cc(c,0x64,1);button(c,MIXER_B2);ack(c);
+    assert(accepted.quick[0].kind==MIXER_QUICK_EFFECT&&accepted.quick[0].bus==1);
+    assert(accepted.quick[0].parameter==FX_AUTO_GAIN);
+    unsigned before=submissions;
+    automation_armed=automation_playing=1;
+    cc(c,0x10,127);mixer_control_tick(c);
+    assert(builtin_target.kind==AM_AUTO_BUILTIN_FX&&builtin_target.instance==am_auto_fx_address(2,0,0));
+    assert(builtin_target.parameter==FX_AUTO_GAIN&&builtin_value==1);
+    assert(submissions==before&&accepted.track[1].fx.stage[0].eq.band[0].gain_db==0);
+    automation_armed=automation_playing=0;
+    mixer_control_destroy(c);
+    puts("PASS Quick FX records the selected cross-channel EQ parameter into Arrange");
+}
+
+#ifdef MPC_MULTI_INPUT_STAGE2
+static void quick_synth_controls(void){
+    mixer_defaults(&accepted);++revision;++epoch;
+    instrument=(struct am_synth_channel){.id=73,.name="Keys"};
+    for(unsigned i=0;i<36;++i)named_parameters[i]=(unsigned char)am_synth_parameter_default(i);
+    instrument.fx.count=1;instrument.fx.stage[0].kind=FX_STAGE_EQ;fx_eq_default(&instrument.fx.stage[0].eq);
+    instrument.fx.stage[0].eq.count=1;instrument.fx.stage[0].eq.band[0]=(struct fx_eq_band){1000,0,1,FX_EQ_BELL,1};
+    accepted.synth_shortcut[1]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INSTRUMENT,.instrument=73};
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,44100);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0)&&mixer_control_quick_open(c,0));
+    button(c,MIXER_B2);button(c,MIXER_SELECT);cc(c,0x64,10);button(c,MIXER_B2);cc(c,0x64,2);button(c,MIXER_B2);
+    cc(c,0x64,6);button(c,MIXER_B2);ack(c);
+    assert(accepted.quick[0].kind==MIXER_QUICK_INSTRUMENT&&accepted.quick[0].instrument==73&&accepted.quick[0].parameter==6);
+    cc(c,0x10,64);assert(named_parameters[6]==64);
+    cc(c,0x64,1);button(c,MIXER_B2);button(c,MIXER_SELECT);cc(c,0x64,10);button(c,MIXER_B2);cc(c,0x64,3);button(c,MIXER_B2);
+    cc(c,0x64,1);button(c,MIXER_B2);ack(c);
+    assert(accepted.quick[1].kind==MIXER_QUICK_EFFECT&&accepted.quick[1].instrument==73);
+    cc(c,0x11,127);assert(instrument.fx.stage[0].eq.band[0].gain_db==18&&!accepted.source[0].fx.count);
+    cc(c,0x64,2);button(c,MIXER_B2);button(c,MIXER_SELECT);cc(c,0x64,10);button(c,MIXER_B2);cc(c,0x64,1);button(c,MIXER_B2);ack(c);
+    uint64_t ticket=mixer_control_ticket(c);mixer_control_button(c,MIXER_SHIFT,1,ticket);
+    cc(c,0x10,127);mixer_control_button(c,MIXER_SHIFT,0,ticket);assert(instrument.pan==50);
+    char payload[MIXER_PAYLOAD_BYTES];size_t size=0;struct mixer_project decoded;
+    assert(mixer_encode(&accepted,payload,sizeof payload,&size)==MIXER_OK&&mixer_decode(payload,size,&decoded)==MIXER_OK);
+    assert(decoded.quick[0].instrument==73&&decoded.quick[1].instrument==73&&decoded.quick[3].instrument==73);
+    accepted.synth_shortcut[1]=(struct mixer_synth_shortcut){.kind=MIXER_SYNTH_INPUT};
+    ++revision;assert(mixer_control_confirm(c,&accepted,revision,epoch));
+    unsigned before=submissions;cc(c,0x10,100);mixer_control_tick(c);
+    assert(named_parameters[6]==100&&submissions==before);
+    automation_armed=automation_playing=1;cc(c,0x10,127);
+    assert(builtin_target.kind==AM_AUTO_SYNTH_INSTANCE&&builtin_target.instance==73&&builtin_target.parameter==6&&builtin_value==1);
+    assert(named_parameters[6]==100);
+    cc(c,0x11,0);
+    assert(builtin_target.kind==AM_AUTO_SYNTH_FX&&builtin_target.instance==73&&builtin_target.parameter==FX_AUTO_GAIN&&builtin_value==0&&instrument.fx.stage[0].eq.band[0].gain_db==18);
+    mixer_control_button(c,MIXER_SHIFT,1,ticket);cc(c,0x10,0);mixer_control_button(c,MIXER_SHIFT,0,ticket);
+    assert(builtin_target.kind==AM_AUTO_SYNTH_MIX&&builtin_target.instance==73&&builtin_target.parameter==AM_AUTO_PAN&&builtin_value==0&&instrument.pan==50);
+    automation_armed=automation_playing=0;
+    synth_update_blocked=1;cc(c,0x10,10);assert(named_parameters[6]==100&&strstr(mixer_control_message(c),"not applied"));synth_update_blocked=0;
+    instrument.id=74;cc(c,0x10,20);assert(named_parameters[6]==100&&strstr(mixer_control_message(c),"changed"));instrument.id=73;
+    mixer_control_destroy(c);
+    puts("PASS Quick Synth stable instrument/parameter/FX/Pan bindings, both layers, codec v11, slot reassignment, named automation, failed update and retired identity");
+}
+#endif
+static void builtin_automation_controls(void)
+{
+    mixer_defaults(&accepted);++revision;++epoch;
+    struct fx_stage stage={.kind=FX_STAGE_EQ};
+    fx_eq_default(&stage.eq);
+    stage.eq.count=1;
+    stage.eq.band[0]=(struct fx_eq_band){1000,0,.7,FX_EQ_BELL,1};
+    accepted.track[0].fx.count=1;accepted.track[0].fx.stage[0]=stage;
+    struct mixer_control_ops ops={NULL,submit};
+    struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
+    assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    mixer_control_set_fx_editing(c,1);
+    button(c,MIXER_KNOB);
+    if(!view(c).fx_parameters)button(c,MIXER_SELECT);
+    assert(view(c).fx_parameters);
+    unsigned before=submissions;
+    automation_armed=automation_playing=1;
+    cc(c,0x11,127);mixer_control_tick(c);
+    assert(submissions==before&&accepted.track[0].fx.stage[0].eq.band[0].gain_db==0);
+    assert(builtin_target.kind==AM_AUTO_BUILTIN_FX&&builtin_target.instance==am_auto_fx_address(1,0,0)&&
+           builtin_target.parameter==FX_AUTO_GAIN&&builtin_value==1);
+    automation_armed=automation_playing=0;
+    automation_learning=1;
+    cc(c,0x11,0);mixer_control_tick(c);
+    assert(!automation_learning&&learned_target.instance==builtin_target.instance&&learned_target.parameter==FX_AUTO_GAIN);
+    assert(submissions==before&&accepted.track[0].fx.stage[0].eq.band[0].gain_db==0);
+    cc(c,0x11,127);ack(c);
+    assert(submissions==before+1&&accepted.track[0].fx.stage[0].eq.band[0].gain_db==18);
+    mixer_control_destroy(c);
+    puts("PASS built-in Mixer FX knob records EQ automation and preserves base settings");
+}
+static void automation_controls(void)
+{
+    mixer_defaults(&accepted);++revision;++epoch;
+    struct mixer_control_ops ops={NULL,submit};
+    struct mixer_control *c=mixer_control_create(&ops,48000);assert(c);
+    assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    const unsigned before=submissions;
+    automation_armed=automation_playing=1;
+    mixer_control_takeover(c,0,2,2);
+    cc(c,0x10,0);cc(c,0x10,16);
+    assert(!automation_events); /* Pickup did not cross the previous value. */
+    cc(c,0x10,127);
+    assert(automation_events==1&&automation_field==AM_AUTO_PAN&&automation_tracks==1&&automation_value==1);
+    cc(c,0x14,0);
+    assert(automation_events==2&&automation_field==AM_AUTO_LEVEL&&automation_tracks==1&&automation_value==-INFINITY);
+    mixer_control_tick(c);
+    assert(submissions==before&&accepted.track[0].mix.pan==0&&accepted.track[0].mix.level_db==0);
+    automation_armed=0;
+    automation_publish=1;automation_play_value=-30;
+    struct mixer_view_state painted=view(c);
+    assert(painted.automation[0].mask==3&&painted.automation[0].value[AM_AUTO_LEVEL]==-30&&painted.automation[0].value[AM_AUTO_PAN]==.5f);
+    assert(painted.project->track[0].mix.level_db==0&&painted.project->track[0].mix.pan==0);
+    automation_play_value=-12;painted=view(c);assert(painted.automation[0].value[AM_AUTO_LEVEL]==-12);
+    automation_playing=automation_publish=0;painted=view(c);assert(!painted.automation[0].mask&&!painted.automation_armed);
+    mixer_control_takeover(c,2,2,2);
+    cc(c,0x10,127);ack(c);
+    assert(submissions==before+1&&accepted.track[0].mix.pan==1&&automation_events==2);
+    mixer_control_destroy(c);
+    puts("PASS Mixer automation input after takeover leaves base mix and transaction untouched");
+}
+static unsigned external_reset_calls;
+int am_external_automation_target(uint64_t ref,unsigned index,float *value,float *base,struct am_auto_plugin_target *target){
+    if((ref!=42&&ref!=43)||index!=2)return 0;
+    (void)value;*base=.5f;target->instance=99;target->parameter=index;target->kind=AM_AUTO_EXTERNAL;return 1;
+}
+int am_external_stage_reset(struct fx_stage*stage,unsigned index){
+    if(stage->external_state!=42||index!=2)return 0;
+    stage->external_state=43;++external_reset_calls;return 1;
+}
+static unsigned reset_synth_index,reset_synth_value;
+void am_synth_param_set(unsigned index,unsigned value){reset_synth_index=index;reset_synth_value=value;}
+static void automation_defaults(void)
+{
+    mixer_defaults(&accepted);++revision;++epoch;
+    accepted.track[0].mix.level_db=-24;accepted.track[1].mix.pan=.6f;
+    accepted.track[0].mix.pan=.3f;accepted.track[1].mix.level_db=-9;
+    struct fx_stage eq={.kind=FX_STAGE_EQ};fx_eq_default(&eq.eq);eq.eq.count=1;
+    eq.eq.band[0]=(struct fx_eq_band){2000,9,.7,FX_EQ_BELL,1};
+    accepted.track[2].fx.count=1;accepted.track[2].fx.stage[0]=eq;
+    accepted.track[3].fx.count=1;accepted.track[3].fx.stage[0]=(struct fx_stage){.kind=FX_STAGE_EXTERNAL,.native_id=0x58000001,.external_state=42};
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);
+    assert(mixer_control_confirm(c,&accepted,revision,epoch));
+    assert(mixer_control_automation_reset(c,0,NULL)&&mixer_control_automation_reset(c,3,NULL));
+    struct am_auto_plugin_target target={.instance=am_auto_fx_address(3,0,0),.parameter=FX_AUTO_GAIN,.kind=AM_AUTO_BUILTIN_FX};
+    assert(mixer_control_automation_reset(c,AM_AUTO_MIX_LANES,&target));
+    target.instance=1;target.kind=AM_AUTO_SYNTH;target.parameter=6;
+    assert(mixer_control_automation_reset(c,AM_AUTO_MIX_LANES,&target)&&reset_synth_index==6&&reset_synth_value==100);
+    target.instance=99;target.kind=AM_AUTO_EXTERNAL;target.parameter=2;
+    assert(mixer_control_automation_reset(c,AM_AUTO_MIX_LANES,&target)&&external_reset_calls==1);
+    ack(c);
+    assert(accepted.track[3].fx.stage[0].external_state==43);
+    assert(accepted.track[0].mix.level_db==0&&accepted.track[1].mix.pan==0);
+    assert(accepted.track[0].mix.pan==.3f&&accepted.track[1].mix.level_db==-9);
+    assert(accepted.track[2].fx.stage[0].eq.band[0].gain_db==0&&accepted.track[2].fx.stage[0].eq.band[0].hz==2000);
+    mixer_control_destroy(c);puts("PASS automation clear resets the actual Mixer, EQ and Synth parameters to Pad Bank defaults");
+}
 int main(void)
 {
+#ifdef MPC_MULTI_INPUT_STAGE2
+    synth_plugin_isolation();
+    synth_shortcut_controls();
+    synth_external_feedback();
+    synth_insert_controls();
+    synth_hs_reset();
+#endif
+    quick_fx_controls();
+    quick_fx_automation();
+    switch_control_automation();
+#ifdef MPC_MULTI_INPUT_STAGE2
+    quick_synth_controls();
+    return 0; /* Other tests target the legacy pre-Stage 2 pad layout. */
+#endif
+    automation_defaults();
+    automation_controls();
+    builtin_automation_controls();
     plugin_insert_controls();
     takeover_controls();routing_omits_self();routing_omits_cycles();
     group_fader_limits();

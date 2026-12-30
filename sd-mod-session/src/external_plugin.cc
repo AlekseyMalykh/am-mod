@@ -31,6 +31,7 @@ struct Instance::Impl {
  int64_t steady_time=0;
  const sample_screen_t*screen=nullptr;const melodee_screen_t*legacy_screen=nullptr;
  std::atomic<unsigned>redraw{1};
+ std::atomic<bool> suppress_feedback{false};
  std::unique_ptr<std::atomic<float>[]>feedback,applied;
  unsigned dialect=CLAP_NOTE_DIALECT_MIDI;
  std::atomic<unsigned>requests{0};
@@ -48,7 +49,7 @@ struct Instance::Impl {
  static thread_local Impl*processing;
  struct AudioScope {Impl*old;explicit AudioScope(Impl*s):old(processing){processing=s;}~AudioScope(){processing=old;}};
  void changed_parameter(unsigned index,double value){
-  if(feedback&&index<desc.parameters.size()&&std::isfinite(value))feedback[index].store((float)normalized(value),std::memory_order_release);
+  if(!suppress_feedback.load(std::memory_order_relaxed)&&feedback&&index<desc.parameters.size()&&std::isfinite(value))feedback[index].store((float)normalized(value),std::memory_order_release);
  }
  static VstIntPtr vst_host(AEffect*p,VstInt32 op,VstInt32 index,VstIntPtr value,void*data,float opt){
   auto*s=p?static_cast<Impl*>(p->user):opening;
@@ -216,7 +217,13 @@ std::unique_ptr<Instance>Instance::open(const char*path,Format format,const char
   error.clear();return std::unique_ptr<Instance>(new Instance(std::move(p)));
  }catch(const std::exception&e){error=e.what();return nullptr;}catch(...){error="Plugin creation failed";return nullptr;}
 }
-bool Instance::process(float*pcm,unsigned frames,const Midi*midi,unsigned count,const Transport&t,const float*parameters,unsigned n) noexcept {
+bool Instance::process(float*pcm,unsigned frames,const Midi*midi,unsigned count,const Transport&t,const float*parameters,unsigned n,
+                       bool suppress_feedback) noexcept {
+ struct FeedbackScope {
+  std::atomic<bool> &flag;
+  ~FeedbackScope(){flag.store(false,std::memory_order_release);}
+ } feedback{p_->suppress_feedback};
+ p_->suppress_feedback.store(suppress_feedback,std::memory_order_release);
  auto&s=*p_;if(!pcm||!frames||frames>s.capacity||count>max_midi||(count&&!midi)||n>s.last.size()||(n&&!parameters)||!std::isfinite(t.bpm)||t.bpm<20||t.bpm>999||!std::isfinite(t.beat))return false;
  for(unsigned i=0;i<count;++i)if(midi[i].offset>=frames||(i&&midi[i].offset<midi[i-1].offset)||midi[i].data[1]>127||midi[i].data[2]>127)return false;
  for(unsigned i=0;i<n;++i)if(!std::isfinite(parameters[i])||parameters[i]<0||parameters[i]>1)return false;

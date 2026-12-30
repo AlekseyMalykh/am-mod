@@ -7,7 +7,17 @@
 #undef SONG_UI_PROOF_MAIN
 static char pattern_library_root[1024];
 int am_midi_file_root(char*out,size_t size){return pattern_library_root[0]&&snprintf(out,size,"%s",pattern_library_root)>0&&strlen(pattern_library_root)<size;}
-static unsigned mixer_requests;
+static unsigned automation_reset_calls,automation_reset_lane,automation_reset_refuse;
+static struct am_auto_plugin_target automation_reset_target;
+int am_automation_reset_parameter(unsigned lane,const struct am_auto_plugin_target*target){
+    ++automation_reset_calls;automation_reset_lane=lane;
+    if(target)automation_reset_target=*target;
+    return !automation_reset_refuse;
+}
+static unsigned mixer_requests,mixer_arrange_fixture;
+static unsigned quick_paints;
+void phone_native_quick_paint(void*g){assert(g==(void*)0x10);++quick_paints;}
+int phone_native_arrange_mixer(void){return mixer_arrange_fixture;}
 void phone_native_open_mixer(void){++mixer_requests;}
 static int empty_sequence_fixture;
 static int colour_sequence_fixture;
@@ -33,7 +43,8 @@ unsigned am_arrange_playback_state(void){return own_status;}
 int64_t am_arrange_playback_clock(uint64_t*serial,unsigned*running){if(serial)*serial=7;if(running)*running=own_status==2;return own_tick;}
 void am_arrange_playback_collect(void){}
 int step_native_browser_bank(int bank){static int selected=0;if(bank>=0)selected=bank;return selected;}
-static unsigned transport_state=2;
+static unsigned transport_state=2,native_stop_requests;
+void phone_native_transport_stop(void){++native_stop_requests;}
 static unsigned export_render_calls,export_audio_mode;
 static int export_render_result=-1,private_export_state;
 static unsigned private_export_submits;
@@ -83,21 +94,30 @@ static unsigned preview_note_probe,preview_note_count;static int preview_note_y[
 static unsigned missing_labels;
 static unsigned title_probe,title_count,audio_paint_probe,audio_footer_count,audio_envelope_count,audio_saved_count;
 static unsigned track_mute_red,track_solo_green;
-static char b_labels[3][40];
+static char b_labels[3][40],curve_k_labels[3][40],curve_k_values[3][40];
+static int curve_wave_probe,curve_wave_left;
+static unsigned inline_neighbor_probe,inline_neighbors;
 static unsigned loop_probe,loop_fills;static unsigned char loop_boundaries[320];
 static void ink(void*g,uint32_t c){(void)g;trace_ink=c;}
-static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(audio_paint_probe&&trace_ink==0xffffc247u&&w==1&&h==1&&y>=66&&y<=170)++audio_envelope_count;if(loop_probe){if(trace_ink==0xff70c8dfu&&w==2&&y==47&&h==150)loop_boundaries[x]=1;if(trace_ink==0xff172c36u||trace_ink==0xff293c46u)++loop_fills;}if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
+static void box(void*g,int x,int y,int w,int h){(void)g;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);if(curve_wave_probe&&trace_ink==0xff6ecfeau&&w==1&&x<curve_wave_left)curve_wave_left=x;if(audio_paint_probe&&trace_ink==0xffffc247u&&w==1&&h==1&&y>=66&&y<=170)++audio_envelope_count;if(loop_probe){if(trace_ink==0xff70c8dfu&&w==2&&y==47&&h==150)loop_boundaries[x]=1;if(trace_ink==0xff172c36u||trace_ink==0xff293c46u)++loop_fills;}if(swatch_probe&&w==12&&h==12&&x==12)++swatches_drawn;if(preview_note_probe){assert(preview_note_count<16);preview_note_y[preview_note_count]=y;preview_note_w[preview_note_count++]=w;}if(grid_probe&&w==1&&x>=72&&x<312){grid_positions[x]=1;++grid_lines_seen;}if(x==314&&trace_ink==0xffffc247u){thumb_y=y;thumb_h=h;}if(draw_trace)fprintf(draw_trace,"R %d %d %d %d %08x\n",x,y,w,h,trace_ink);}
 static void font_make(uint64_t*f,int face,float size){(void)face;*f=0;trace_size=size;}
 static void label(void*g,const uint64_t*s,int x,int y,int w,int h,int flags,int lines,float scale){
     (void)g;(void)s;(void)lines;(void)scale;if(!strcmp(drawn,"No audio"))++missing_labels;assert(x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);
-    if(audio_paint_probe&&y==209&&strstr(drawn,"K"))++audio_footer_count; if(audio_paint_probe&&strstr(drawn,"SAVED"))++audio_saved_count;
-    if(x<30&&y>=62&&y<196&&!strcmp(drawn,"M")&&trace_ink==0xffff4747u)++track_mute_red;
+    if(audio_paint_probe&&y==213&&h==11&&drawn[0]=='K')++audio_footer_count;
+    if(audio_paint_probe&&strstr(drawn,"SAVED"))++audio_saved_count;
+    if(x>=40&&x+w<=67&&y>=62&&y<196&&!strcmp(drawn,"M")&&trace_ink==0xffff4747u)++track_mute_red;
 
-    if(x<30&&y>=62&&y<196&&!strcmp(drawn,"S")&&trace_ink==0xff40d070u)++track_solo_green;
-    if(title_probe&&(!strcmp(drawn,"Guitar phrase")||!strcmp(drawn,"Audio"))){assert(flags==0x24&&h==11&&x>=74);++title_count;}
+    if(x>=40&&x+w<=67&&y>=62&&y<196&&!strcmp(drawn,"S")&&trace_ink==0xff40d070u)++track_solo_green;
+    if(title_probe&&x>=72&&(!strcmp(drawn,"Guitar phrase")||!strcmp(drawn,"Audio"))){assert(flags==0x24&&h==11&&x>=74);++title_count;}
+    if(inline_neighbor_probe&&!strncmp(drawn,"Other",5))++inline_neighbors;
     if(y==4&&h==25&&(x==0||x==107||x==214))snprintf(b_labels[x==0?0:x==107?1:2],40,"%.39s",drawn);
+    if((x==4||x==110||x==216)&&w==(x==216?100:98)){
+        unsigned knob=(unsigned)(x-4)/106;
+        if(y==213)snprintf(curve_k_labels[knob],40,"%.39s",drawn);
+        if(y==225)snprintf(curve_k_values[knob],40,"%.39s",drawn);
+    }
     if((x==11||x==25)&&y>=62&&y<194&&h==22)++drawn_menu_rows;
-    if(x==110&&y==226&&!strcmp(drawn,"0.25 beat"))grid_value_seen=1;
+    if(x==110&&y==225&&!strcmp(drawn,"0.25 beat"))grid_value_seen=1;
     if(draw_trace)fprintf(draw_trace,"T %d %d %d %d %08x %.1f @%x %s\n",x,y,w,h,trace_ink,trace_size,flags,drawn);
 }
 static void press(unsigned code,int shifted){
@@ -111,10 +131,10 @@ static void action(unsigned id){
     press(B3,0);assert(arrange_menu==1);
     unsigned order=0;while(order<(unsigned)ARRANGE_ORDER_COUNT&&arrange_order[order]!=(int)id)++order;
     assert(order<(unsigned)ARRANGE_ORDER_COUNT);
-    unsigned group=0;while(group<3&&order>=(unsigned)arrange_group_from[group+1])++group;
-    int rows[ARRANGE_ORDER_COUNT+4],n=arrange_action_rows(rows),pick=-1;
+    unsigned group=0;while(group<ARRANGE_GROUP_COUNT-1&&order>=(unsigned)arrange_group_from[group+1])++group;
+    int rows[ARRANGE_ORDER_COUNT+ARRANGE_GROUP_COUNT],n=arrange_action_rows(rows),pick=-1;
     if(!(arrange_groups_open&(1u<<group))){for(int i=0;i<n;++i)if(rows[i]==-1-(int)group)pick=i;
-        assert(pick>=0);turn(DATA_ENCODER,(unsigned)pick,0);press(B3,0);assert(arrange_menu==1);}
+        assert(pick>=0);turn(DATA_ENCODER,(unsigned)(pick-arrange_pick)&127,0);press(B3,0);assert(arrange_menu==1);}
     n=arrange_action_rows(rows);pick=-1;for(int i=0;i<n;++i)if(rows[i]==(int)order)pick=i;
     assert(pick>=0);turn(DATA_ENCODER,(unsigned)(pick-arrange_pick)&127,0);press(B3,0);
 }
@@ -139,11 +159,609 @@ static void check_track_instrument(void){
  puts("PASS track instrument UI: grouped action, cancel, encoder bounds, apply, Undo/Redo, stale dialog and running transport refusal; painter bounded");
 }
 static void shot(void){paint(screen_obj,(void*)0x10);}
+static void check_automation_editor(void){
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();
+    arrange_cursor=0;
+    action(32);assert(arrange_menu==ARRANGE_AUTO_MENU);
+    shot();assert(!strcmp(b_labels[1],"Add point")&&!strcmp(b_labels[2],"LFO setup")&&!strcmp(b_labels[0],"Back"));
+    uint64_t serial=pt_serial();
+    press(B2,0);turn(0x11,127,0);turn(0x12,127,0);
+    turn(DATA_ENCODER,1,1);press(B2,0);turn(0x11,0,0);
+    assert(pt_serial()==serial&&arrange_auto_editor.count==2);
+    shot();
+    turn(K1,16,0);assert(arrange_auto_editor.lane==0&&arrange_auto_editor.dirty);
+    press(B1,0);assert(!arrange_menu&&pt_serial()==serial+1&&!arrange_auto_editor.dirty);
+    struct am_auto_point points[4];unsigned count;uint64_t generation,receipt;
+    assert(pt_arr_auto_points(0,points,4,&count,&generation,&receipt)&&count==2&&
+           points[0].value==6&&points[0].curve==AM_AUTO_STEP&&points[1].value==-INFINITY);
+    action(32);turn(DATA_ENCODER,1,0);press(0x6f,0);turn(DATA_ENCODER,1,1);
+    assert(arrange_auto_editor.points[1].tick==points[1].tick+1);
+    press(0x09,0);assert(arrange_auto_editor.count==1);press(B1,1);
+    assert(pt_serial()==serial+1&&pt_arr_auto_points(0,points,4,&count,&generation,&receipt)&&count==2);
+    action(32);press(B1,0);assert(!arrange_menu&&pt_serial()==serial+1);
+    action(32);press(B2,0);turn(0x11,1,0);
+    --arrange_auto_editor.receipt;press(B1,0);
+    assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_auto_editor.dirty&&pt_serial()==serial+1);
+    press(B1,1);assert(!arrange_menu&&pt_serial()==serial+1);
+    press(MINUS,1);assert(pt_arr_auto_points(0,points,4,&count,&generation,&receipt)&&!count);
+    press(PLUS,1);assert(pt_arr_auto_points(0,points,4,&count,&generation,&receipt)&&count==2);
+    action(32);turn(K1,127,0);assert(arrange_auto_editor.lane==15);
+    press(B2,0);turn(0x11,127,0);press(B1,0);
+    assert(pt_arr_auto_points(15,points,4,&count,&generation,&receipt)&&count==1&&points[0].value==1);
+    assert(!arrange_menu);
+    struct am_auto_plugin_target target={10,0,"AM Grain / Mix",AM_AUTO_EXTERNAL};
+    assert(pt_arr_auto_arm()&&pt_arr_auto_plugin_record(&target,.5f,pt_epoch(),0,0)==1&&pt_arr_auto_finish()==1);
+    action(32);turn(K1,127,0);assert(arrange_auto_editor.lane==AM_AUTO_MIX_LANES);
+    shot();turn(0x11,127,0);press(B1,0);
+    assert(pt_arr_auto_points(AM_AUTO_MIX_LANES,points,4,&count,&generation,&receipt)&&
+           count==1&&points[0].value==1);
+    assert(!arrange_menu);
+    struct am_auto_plugin_target builtin={1,6,"AM Synth / Level",AM_AUTO_SYNTH};
+    assert(pt_arr_auto_arm()&&pt_arr_auto_plugin_record(&builtin,.75f,pt_epoch(),0,0)==1&&pt_arr_auto_finish()==1);
+    action(32);turn(K1,127,0);
+    assert(arrange_auto_editor.lane==AM_AUTO_MIX_LANES+1&&arrange_auto_editor.plugin.kind==AM_AUTO_SYNTH);
+    shot();turn(0x11,0,0);press(B1,0);
+    assert(pt_arr_auto_points(AM_AUTO_MIX_LANES+1,points,4,&count,&generation,&receipt)&&
+           count==1&&points[0].value==0);
+    assert(!arrange_menu);
+    /* The visibility action leaves Blocks/Tracks and the record arm independent. */
+    assert(!arrange_auto_visible&&!arrange_track_focus);
+    press(0x50,1);assert(pt_arr_auto_armed());shot();
+    unsigned led;assert(song_ui_button_light(0x50,&led));
+    float mix[AM_AUTO_TRACKS]={0};mix[1]=-.5f;
+    assert(pt_arr_auto_record(AM_AUTO_PAN,2,mix,pt_epoch(),960,0)==1);
+    mix[1]=.5f;assert(pt_arr_auto_record(AM_AUTO_PAN,2,mix,pt_epoch(),3840,0)==1);
+    struct am_auto_plugin_target live={11,0,"AM Grain / Size",AM_AUTO_EXTERNAL};
+    assert(pt_arr_auto_plugin_record(&live,.4f,pt_epoch(),960,0)==1);
+    const unsigned lane=AM_AUTO_MIX_LANES+2;
+    uint32_t recorded=pt_arr_auto_recorded_lanes();
+    assert((recorded&(UINT32_C(1)<<lane))&&(recorded&(UINT32_C(1)<<(2+AM_AUTO_PAN))));
+    assert(pt_arr_auto_plugin_count()==3&&pt_arr_auto_points(lane,points,4,&count,&generation,&receipt)&&count==1);
+    press(0x50,1);assert(!pt_arr_auto_armed()&&!arrange_auto_visible&&arrange_auto_lane==lane);
+    uint64_t track;
+    assert(pt_arr_add_track("Test track",&track));
+    serial=pt_serial();
+    action(34);assert(arrange_auto_visible);shot();
+    assert(!strcmp(b_labels[0],"Tracks")&&!strcmp(b_labels[2],"Actions"));
+    turn(0x14,0,0);assert(arrange_top>0&&arrange_auto_selected==lane+1);shot();
+    arrange_cursor=960;
+    press(0x6f,0);assert(!arrange_menu&&arrange_auto_single);
+    press(0x6f,0);assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_inline_editor&&arrange_auto_editor.lane==lane);
+    press(B1,0);assert(!arrange_menu&&arrange_auto_selected==lane+1);
+    struct am_auto_plugin_value values[AM_AUTO_PLUGIN_LANES];
+    assert(pt_arr_auto_plugin_values(pt_epoch(),live.instance,960,values)==1);
+    press(0x2b,0);assert(pt_arr_auto_muted_curves()==(UINT32_C(1)<<lane)&&!pt_arr_auto_muted_lanes());
+    assert(pt_arr_auto_plugin_values(pt_epoch(),live.instance,960,values)==0);
+    assert(pt_arr_auto_points(lane,points,4,&count,&generation,&receipt)&&count==1);
+    unsigned resets_before_erase=automation_reset_calls;
+    serial=pt_serial();
+    unsigned char erase[16]={0};erase[8]=0x09;erase[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x09,0,1)&&song_ui_button(erase,0));
+    assert(song_ui_owns(PHONE_BUTTON,0x09,0,1)&&song_ui_button(erase,0));
+    erase[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x09,0,0)&&song_ui_button(erase,0));
+    assert(pt_serial()==serial+1&&!arrange_auto_selected&&automation_reset_calls==resets_before_erase);
+    struct pt_arr_track kept;assert(pt_arr_track_at(0,&kept)&&kept.id==track);
+    assert(!(pt_arr_auto_recorded_lanes()&(UINT32_C(1)<<lane))&&!pt_arr_auto_muted_lanes());
+    assert(pt_arr_auto_points(lane,points,4,&count,&generation,&receipt)&&!count);
+    assert(pt_arr_auto_plugin_values(pt_epoch(),live.instance,960,values)==0);
+    press(MINUS,1);
+    assert(pt_arr_auto_muted_curves()==(UINT32_C(1)<<lane)&&!pt_arr_auto_muted_lanes());
+    assert(pt_arr_auto_points(lane,points,4,&count,&generation,&receipt)&&count==1);
+    turn(0x14,0,0);assert(arrange_auto_selected==lane+1);
+    press(0x2b,0);assert(!pt_arr_auto_muted_curves()&&pt_arr_auto_plugin_values(pt_epoch(),live.instance,960,values)==1);
+    serial=pt_serial();
+    turn(0x14,127,0);assert(!arrange_auto_selected&&!arrange_row);
+    press(B1,0);assert(arrange_track_focus);shot();
+    assert(!strcmp(b_labels[0],"Blocks")&&!strcmp(b_labels[2],"Actions"));
+    turn(DATA_ENCODER,127,0);assert(!arrange_auto_selected&&!arrange_row);
+    turn(DATA_ENCODER,1,0);assert(arrange_auto_selected==1);
+    press(0x6f,0);assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_auto_editor.lane==0);
+    press(B1,0);turn(0x14,127,0);
+    press(B1,0);assert(!arrange_track_focus);
+    turn(0x14,0,0);assert(arrange_auto_selected==lane+1);
+    turn(0x14,127,0);assert(!arrange_auto_selected);
+    arrange_auto_lane=lane;
+    action(33);assert(arrange_menu==ARRANGE_AUTO_PICKER);shot();
+    unsigned pick=0;while(pick<arrange_auto_picker_count&&arrange_auto_picker_lanes[pick]!=AM_AUTO_MIX_LANES)++pick;
+    assert(pick<arrange_auto_picker_count&&arrange_auto_picker_points[AM_AUTO_MIX_LANES]==1);
+    turn(DATA_ENCODER,(unsigned)(pick-arrange_auto_picker_index)&127,0);shot();
+    assert(arrange_auto_lane==lane&&pt_serial()==serial);
+    press(B3,0);assert(!arrange_menu&&arrange_auto_visible&&arrange_auto_lane==AM_AUTO_MIX_LANES&&pt_serial()==serial);
+    action(32);assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_auto_editor.lane==AM_AUTO_MIX_LANES);
+    press(B1,0);action(33);assert(arrange_menu==ARRANGE_AUTO_PICKER);
+    assert(arrange_auto_picker_lanes[arrange_auto_picker_index]==AM_AUTO_MIX_LANES);
+    automation_reset_refuse=1;press(0x09,0);
+    assert(pt_serial()==serial&&pt_arr_auto_points(AM_AUTO_MIX_LANES,points,4,&count,&generation,&receipt)&&count==1);
+    automation_reset_refuse=0;unsigned resets=automation_reset_calls;
+    press(0x09,0);assert(pt_arr_auto_points(AM_AUTO_MIX_LANES,points,4,&count,&generation,&receipt)&&!count);
+    assert(automation_reset_calls==resets+1&&automation_reset_lane==AM_AUTO_MIX_LANES&&automation_reset_target.instance==10);shot();
+    press(B1,0);press(MINUS,1);assert(pt_arr_auto_points(AM_AUTO_MIX_LANES,points,4,&count,&generation,&receipt)&&count==1);
+    action(32);assert(arrange_menu==ARRANGE_AUTO_MENU);turn(DATA_ENCODER,1,0);press(0x09,0);press(B1,0);
+    assert(automation_reset_calls==resets+1&&pt_arr_auto_points(AM_AUTO_MIX_LANES,points,4,&count,&generation,&receipt)&&!count);
+    assert(!arrange_menu);press(MINUS,1);assert(pt_arr_auto_points(AM_AUTO_MIX_LANES,points,4,&count,&generation,&receipt)&&count==1);
+    serial=pt_serial();
+    mixer_arrange_fixture=1;atomic_store(&arrange_return_available,1);atomic_store(&shown,0);
+    press(0x50,1);assert(pt_arr_auto_armed());
+    press(0x50,0);assert(pt_arr_auto_armed());
+#ifdef MPC_MULTI_INPUT_STAGE4
+    assert(!sample_record_ui_armed());
+#endif
+    press(0x50,1);assert(!pt_arr_auto_armed());
+    atomic_store(&shown,1);atomic_store(&arrange_return_available,0);mixer_arrange_fixture=0;
+    action(25);shot();action(34);assert(!arrange_auto_visible&&pt_serial()==serial);action(25);
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    puts("PASS automation lane: live plugin points, Actions visibility, Blocks/Tracks, exact FX selection and editing");
+    puts("PASS automation editor UI: grouped action, graph, add/select/move/delete, lane guard, Back saves and exits, Shift+Back discard, failed Save and Undo/Redo");
+}
+static int parameter_browser_fixture;
+static const struct fx_catalog_entry test_instrument={.id=0x58000001,.name="Test Synth",.category="Instrument"};
+const struct fx_catalog_entry *fx_catalog_find(uint32_t id){return id==test_instrument.id?&test_instrument:NULL;}
+uint32_t am_external_snapshot_id(uint64_t state){return state==101||state==102?test_instrument.id:0;}
+unsigned am_external_parameter_count(uint32_t id){return id==test_instrument.id?1:0;}
+int am_external_automation_target(uint64_t state,unsigned index,float *value,float *base,struct am_auto_plugin_target *target){
+    if(!am_external_snapshot_id(state)||index||!isfinite(*value))return 0;
+    *base=.5f;*target=(struct am_auto_plugin_target){.instance=state,.parameter=index,.kind=AM_AUTO_EXTERNAL};
+    snprintf(target->label,sizeof target->label,"Test Synth / Cutoff");return 1;
+}
+
+int sample_record_mix_snapshot(struct mixer_project *project,int *pending)
+{
+    if(!parameter_browser_fixture)return 0;
+    memset(project,0,sizeof *project);
+    *pending=0;
+    project->track[1].fx.count=3;
+    project->track[1].fx.stage[0].kind=FX_STAGE_EQ;
+    project->track[1].fx.stage[0].eq.count=1;
+    project->track[1].fx.stage[2].kind=FX_STAGE_EQ;
+    project->track[1].fx.stage[2].eq.count=2;
+    if(parameter_browser_fixture==2){
+        project->external_instrument_count=2;
+        project->external_instrument[0].id=1;project->external_instrument[0].state=101;
+        project->external_instrument[1].id=0;project->external_instrument[1].state=102;
+    }
+    return 1;
+}
+
+static void browser_source(unsigned id)
+{
+    assert(arrange_targets.page==ARRANGE_TARGET_SOURCES);
+    unsigned i=0;
+    while(i<arrange_targets.count&&arrange_targets.items[i].parameter!=id)++i;
+    assert(i<arrange_targets.count);
+    turn(DATA_ENCODER,(unsigned)((int)i-(int)arrange_targets.index)&127,0);
+    press(B3,0);
+}
+
+static void check_curve_tools(void){
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();arrange_grid=240;
+    struct am_auto_point points[AM_AUTO_POINT_LIMIT]={{0,-.5f,AM_AUTO_LINEAR},
+        {240,0,AM_AUTO_LINEAR},{480,.5f,AM_AUTO_LINEAR},{1920,1,AM_AUTO_STEP}};
+    unsigned lane=AM_AUTO_PAN;
+    assert(pt_arr_auto_set(lane,points,4,pt_epoch(),pt_serial()));
+    action(34);turn(0x14,0,0);assert(arrange_auto_selected==lane+1);
+    arrange_cursor=0;press(0x6f,1);turn(DATA_ENCODER,2,0);press(0x6f,1);
+    assert(arrange_curve_timeline.active&&arrange_curve_last(arrange_curve_timeline)==480);
+    press(0x09,1);
+    arrange_cursor=960;press(B2,1);
+    unsigned count;uint64_t epoch,receipt;
+    assert(pt_arr_auto_points(lane,points,AM_AUTO_POINT_LIMIT,&count,&epoch,&receipt)&&count==7&&points[3].tick==960);
+    unsigned char repeat[16]={0};repeat[8]=0x0b;repeat[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(repeat,0));
+    turn(DATA_ENCODER,1,0);
+    assert(pt_serial()==receipt);
+    repeat[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(repeat,0));
+    assert(pt_arr_auto_points(lane,points,AM_AUTO_POINT_LIMIT,&count,&epoch,&receipt)&&points[3].tick==1200);
+    arrange_cursor=1320;press(0x4b,0);
+    assert(pt_arr_auto_points(lane,points,AM_AUTO_POINT_LIMIT,&count,&epoch,&receipt)&&count==8&&points[4].tick==1320&&points[4].value==-.25f);
+    press(B2,0);assert(arrange_menu==ARRANGE_AUTO_MENU);
+    press(0x09,1);assert(arrange_curve_clipboard.count==3);
+    turn(DATA_ENCODER,3,1);press(B2,1);
+    assert(arrange_auto_editor.dirty&&arrange_auto_editor.count>8&&pt_serial()==receipt);
+    press(B1,1);assert(!arrange_menu&&pt_serial()==receipt);
+    parameter_browser_fixture=1;
+    action(37);assert(arrange_menu==ARRANGE_AUTO_TARGETS&&arrange_targets.page==ARRANGE_TARGET_SOURCES);
+    browser_source(1);
+    assert(arrange_targets.page==ARRANGE_TARGET_SLOTS&&arrange_targets.count==3&&
+        arrange_targets.items[0].parameter==0&&arrange_targets.items[1].parameter==1&&arrange_targets.items[2].parameter==3);
+    turn(DATA_ENCODER,2,0);press(B3,0);
+    assert(arrange_targets.page==ARRANGE_TARGET_PARAMETERS&&arrange_targets.slot==3&&arrange_targets.count==12);
+    assert(arrange_targets.items[11].kind==AM_AUTO_FX_SWITCH&&!strcmp(arrange_targets.items[11].label,"B FX3 Bypass"));
+    assert(!strcmp(arrange_targets.items[0].label,"B FX3 EQ / B1 Frequency"));
+    turn(K1,127,0);assert(arrange_targets.index==0&&arrange_targets.slot==3);
+    shot();press(B1,0);
+    assert(arrange_targets.page==ARRANGE_TARGET_SLOTS&&arrange_targets.index==2);
+    press(B2,0);browser_source(ARRANGE_TARGET_SYNTH);
+    assert(arrange_targets.source==ARRANGE_TARGET_SYNTH&&arrange_targets.count>4);
+    press(B1,0);press(B1,0);
+    action(37);browser_source(ARRANGE_TARGET_FLEX);
+    assert(arrange_targets.page==ARRANGE_TARGET_PARAMETERS&&arrange_targets.count==50&&
+        arrange_targets.items[0].kind==AM_AUTO_PERFORMANCE&&arrange_targets.items[0].instance==1&&
+        !strcmp(arrange_targets.items[0].label,"Flex Beat Mix")&&arrange_targets.items[49].parameter==50);
+    press(B1,0);assert(arrange_targets.page==ARRANGE_TARGET_SOURCES);press(B1,0);
+    action(37);browser_source(ARRANGE_TARGET_PADFX);
+    assert(arrange_targets.page==ARRANGE_TARGET_PARAMETERS&&arrange_targets.count==80&&
+        arrange_targets.items[0].instance==2&&arrange_targets.items[0].parameter==128&&
+        am_auto_target_boolean(arrange_targets.items[1].kind,arrange_targets.items[1].parameter));
+    press(B1,0);assert(arrange_targets.page==ARRANGE_TARGET_SOURCES);press(B1,0);
+    parameter_browser_fixture=2;
+    action(37);assert(arrange_targets.page==ARRANGE_TARGET_SOURCES);
+    unsigned instruments=0;
+    for(unsigned i=0;i<arrange_targets.count;++i)if(strstr(arrange_targets.items[i].label,"Instrument")){
+        ++instruments;assert(!strcmp(arrange_targets.items[i].label,"Instrument / Test Synth"));
+    }
+    assert(instruments==1);
+    browser_source(ARRANGE_TARGET_SYNTH);
+    assert(arrange_targets.page==ARRANGE_TARGET_PARAMETERS&&arrange_targets.count==1&&arrange_targets.items[0].instance==102);
+    press(B1,0);press(B1,0);
+    parameter_browser_fixture=0;
+    arrange_auto_lane=3;action(32);
+    press(B3,1);assert(arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_TARGETS);
+    assert(arrange_targets.items[arrange_targets.index].parameter==1);
+    press(B3,0);press(B3,0);
+    assert(arrange_targets.items[arrange_targets.index].parameter==3);
+    press(B3,0);assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_lfo.lane==3);
+    turn(K1,32,1);turn(K1,64,0);turn(0x11,64,0);
+    const int64_t initial_end=arrange_lfo.region.end;
+    turn(DATA_ENCODER,1,0);assert(arrange_lfo.region.end==initial_end+240);
+    turn(DATA_ENCODER,1,1);assert(arrange_lfo.region.end==initial_end+241);
+    turn(DATA_ENCODER,127,1);
+    assert(arrange_lfo.region.shape==AM_AUTO_SQUARE&&arrange_lfo.region.phase==32);
+    press(B1,0);assert(arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_TARGETS&&pt_serial()==receipt);
+    shot();press(B3,0);
+    assert(arrange_lfo.region.shape==AM_AUTO_SQUARE&&arrange_lfo.region.end==initial_end+240);
+    press(B2,1);assert(arrange_menu==ARRANGE_AUTO_TARGETS&&pt_serial()==receipt);
+    press(B3,0);shot();
+    press(B3,0);assert(!arrange_lfo.active&&!arrange_auto_editor.dirty&&pt_serial()==receipt+1);
+    struct am_auto_region regions[AM_AUTO_REGION_LIMIT];
+    unsigned size;
+    assert(pt_arr_auto_points(3,points,AM_AUTO_POINT_LIMIT,&count,&epoch,&receipt)&&!count);
+    assert(pt_arr_auto_regions(3,regions,&size,epoch,receipt)&&size==1&&regions[0].phase==32);
+    struct am_auto_mix mix[AM_AUTO_TRACKS];
+    assert(pt_arr_auto_mix(epoch,regions[0].start,mix)&&(mix[1].mask&2)&&mix[1].value[1]>.49f);
+    press(B3,1);assert(arrange_menu==ARRANGE_AUTO_TARGETS);
+    press(B3,0);press(B3,0);press(B3,0);assert(arrange_lfo.region.phase==32);
+    turn(K1,64,1);press(B3,0);
+    assert(pt_arr_auto_mix(epoch,regions[0].start,mix)&&mix[1].value[1]<-.49f);
+    press(B1,0);
+    turn(0x14,0,0);assert(arrange_auto_selected==4);
+    arrange_cursor=regions[0].start+240;press(0x4b,0);
+    assert(pt_arr_auto_regions(3,regions,&size,epoch,pt_serial())&&size==2&&regions[1].offset==240);
+    action(39);assert(pt_arr_auto_regions(3,regions,&size,epoch,pt_serial())&&size==3);
+    const int64_t end=regions[2].end;
+    arrange_cursor=regions[2].start;
+    repeat[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(repeat,0));
+    turn(DATA_ENCODER,1,0);
+    repeat[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(repeat,0));
+    assert(pt_arr_auto_regions(3,regions,&size,epoch,pt_serial())&&regions[2].end==end+240);
+    const int64_t copied_lfo=regions[2].start;
+    press(0x09,1);assert(arrange_curve_clipboard.block);
+    arrange_cursor=regions[2].end+240;press(B2,1);
+    assert(pt_arr_auto_regions(3,regions,&size,epoch,pt_serial())&&size==4&&regions[3].kind==AM_AUTO_REGION_LFO);
+    arrange_cursor=copied_lfo;
+    action(40);
+    assert(pt_arr_auto_points(3,points,AM_AUTO_POINT_LIMIT,&count,&epoch,&receipt)&&count>1);
+    assert(pt_arr_auto_regions(3,regions,&size,epoch,receipt)&&regions[2].kind==AM_AUTO_REGION_POINTS);
+    action(36);assert(pt_arr_auto_learning());
+    struct am_auto_plugin_target target={17,5,"Plugin / Rate",AM_AUTO_EXTERNAL};
+    assert(pt_arr_auto_learn_target(&target)&&!pt_arr_auto_learning());
+    arrange_tick();assert(arrange_auto_lane==AM_AUTO_MIX_LANES);
+    action(35);assert(arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_TARGETS);
+    press(B3,0);assert(arrange_targets.items[arrange_targets.index].instance==17);
+    press(B3,0);press(B3,0);
+    assert(!arrange_menu&&pt_arr_auto_regions(AM_AUTO_MIX_LANES,regions,&size,epoch,pt_serial())&&size==1);
+
+    const unsigned bulk=5;
+    points[0]=(struct am_auto_point){10,-.5f,AM_AUTO_LINEAR};
+    points[1]=(struct am_auto_point){230,0,AM_AUTO_LINEAR};
+    points[2]=(struct am_auto_point){470,.5f,AM_AUTO_LINEAR};
+    assert(pt_arr_auto_set(bulk,points,3,epoch,pt_serial()));
+    arrange_auto_lane=bulk;arrange_cursor=0;action(32);
+    press(0x6f,1);turn(DATA_ENCODER,2,1);press(0x6f,1);
+    turn(0x11,127,0);
+    assert(arrange_auto_editor.points[0].value==0&&arrange_auto_editor.points[2].value==1);
+    press(0x4b,1);
+    assert(arrange_auto_editor.points[0].tick==0&&arrange_auto_editor.points[2].tick==480);
+    repeat[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,1,1)&&song_ui_button(repeat,1));
+    turn(DATA_ENCODER,2,0);
+    repeat[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(repeat,0));
+    assert(arrange_auto_editor.points[1].tick==480&&arrange_auto_editor.points[2].tick==960);
+    press(B1,0);assert(!arrange_menu);
+    arrange_auto_selected=bulk+1;action(38);
+    assert(pt_arr_auto_regions(bulk,regions,&size,epoch,pt_serial())&&size==1&&regions[0].end==961);
+    const uint64_t before_lfo=pt_serial();
+    action(35);browser_source(ARRANGE_TARGET_SYNTH);press(B3,0);
+    assert(arrange_lfo.lane==ARRANGE_LFO_NEW_LANE&&pt_arr_auto_plugin_count()==1);
+    press(B1,0);press(B2,0);press(B1,0);
+    assert(arrange_menu==1&&!arrange_lfo.active&&pt_serial()==before_lfo);
+    press(B1,0);
+    action(35);browser_source(ARRANGE_TARGET_SYNTH);press(B3,0);press(B3,0);
+    assert(!arrange_menu&&pt_serial()==before_lfo+1&&pt_arr_auto_plugin_count()==2);
+    assert(pt_arr_auto_regions(AM_AUTO_MIX_LANES+1,regions,&size,epoch,pt_serial())&&size==1);
+    assert(pt_history(-1)&&pt_arr_auto_plugin_count()==1);
+    action(37);browser_source(ARRANGE_TARGET_SYNTH);press(B3,0);
+    assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_auto_editor.plugin.kind==AM_AUTO_SYNTH);
+    press(B1,0);arrange_close();pt_reset();pt_expect_epoch(0);
+    puts("PASS automation blocks, guided LFO with Back and single Save LFO, parameter browser, range trim, snap and stretch");
+
+}
+static void check_lfo_editor_controls(void)
+{
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();arrange_grid=240;
+    const unsigned lane=AM_AUTO_PAN;
+    const struct am_auto_region lfo={0,960,AM_AUTO_REGION_LFO,AM_AUTO_SINE,960,0,0,64,64,0};
+    const uint64_t epoch=pt_epoch();
+    assert(pt_arr_auto_edit(lane,NULL,0,&lfo,1,epoch,pt_serial()));
+    action(34);turn(0x14,0,0);assert(arrange_auto_selected==lane+1);
+    press(B2,0);assert(arrange_menu==ARRANGE_AUTO_MENU);
+    song_ui_shift_event(0);shot();
+    assert(!strcmp(b_labels[1],"Length")&&!strcmp(curve_k_labels[0],"K1 Shape")&&
+        !strcmp(curve_k_values[1],"50%")&&!strcmp(curve_k_values[2],"1/4"));
+    song_ui_shift_event(1);shot();
+    assert(!strcmp(b_labels[1],"Paste")&&!strcmp(b_labels[2],"LFO setup")&&
+        !strcmp(curve_k_labels[0],"K1 Phase")&&!strcmp(curve_k_labels[2],"K3 Length"));
+    song_ui_shift_event(0);
+
+    const uint64_t receipt=pt_serial();
+    turn(K1,64,0);turn(0x11,40,0);turn(0x12,20,0);
+    assert(arrange_auto_editor.regions[0].shape==AM_AUTO_SQUARE&&
+        arrange_auto_editor.regions[0].depth==40&&arrange_auto_editor.regions[0].period==480);
+    press(B2,0);assert(arrange_auto_editor.resize);shot();assert(!strcmp(b_labels[1],"Cursor")&&!strcmp(b_labels[2],"LFO setup"));
+    turn(DATA_ENCODER,1,0);turn(DATA_ENCODER,1,1);
+    assert(arrange_auto_editor.regions[0].end==1201);
+    press(B2,0);assert(!arrange_auto_editor.resize&&pt_serial()==receipt);
+
+    arrange_auto_editor.span=3840;
+    curve_wave_probe=1;curve_wave_left=320;shot();
+    const int original_x=curve_wave_left;
+    unsigned char repeat[16]={0};repeat[8]=0x0b;repeat[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(repeat,0));
+    turn(DATA_ENCODER,4,0);
+    curve_wave_left=320;shot();
+    const int preview_x=curve_wave_left;
+    assert(preview_x>original_x&&preview_x<320&&arrange_auto_editor.regions[0].start==0&&pt_serial()==receipt);
+    repeat[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(repeat,0));
+    curve_wave_left=320;shot();curve_wave_probe=0;
+    assert(curve_wave_left==preview_x&&arrange_auto_editor.regions[0].start==960&&pt_serial()==receipt);
+    press(0x09,1);assert(arrange_curve_clipboard.block);
+    turn(DATA_ENCODER,8,1);press(B2,1);
+    assert(arrange_auto_editor.region_count==2&&arrange_auto_editor.regions[1].start==2880&&
+        arrange_auto_editor.regions[1].end==4081&&arrange_auto_editor.regions[1].period==480);
+    press(B3,1);assert(arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_TARGETS&&pt_serial()==receipt+1);
+    /* Both editor changes and the chosen lane survive entering and leaving setup. */
+    press(B1,0);assert(!arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_MENU&&!arrange_auto_editor.dirty);
+    press(B3,0);assert(arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_TARGETS&&pt_serial()==receipt+1);
+    press(B1,0);assert(!arrange_lfo.active&&arrange_menu==ARRANGE_AUTO_MENU);
+    press(B1,0);
+    struct am_auto_region regions[AM_AUTO_REGION_LIMIT];
+    unsigned count=0;
+    assert(pt_serial()==receipt+1&&pt_arr_auto_regions(lane,regions,&count,epoch,pt_serial())&&count==2);
+    assert(!arrange_menu);arrange_close();pt_reset();pt_expect_epoch(0);
+    puts("PASS LFO block editor: Shift labels, shape, rate, length by grid and tick, synchronous wave preview, copy and paste");
+}
+
+static void check_inline_block_editing(void)
+{
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();
+    arrange_tempo_visible=0;arrange_grid=960;
+    uint64_t row;
+    const struct am_arrange_tempo_point tempo={0,120,AM_TEMPO_STEP};
+    assert(pt_arr_tempo_set(&tempo,1,pt_epoch(),pt_serial()));
+    assert(pt_arr_add_track("Audio",&row));
+    for(unsigned i=0;i<8;++i){
+        char name[16];snprintf(name,sizeof name,"Other%u",i);
+        assert(pt_arr_add_track(name,&row));
+    }
+    struct pt_arrangement song;
+    struct pt_arr_audio_take audio={.track=0,.length=3840,.frames=88200,.rate=44100,.sources=1};
+    snprintf(audio.asset,sizeof audio.asset,"inline-audio.wav");
+    uint64_t id;
+    assert(pt_arr_info(&song)&&pt_arr_import_audio(&audio,pt_epoch(),song.revision,&id));
+    arrange_cursor=arrange_left=arrange_row=arrange_top=0;
+    arrange_selected=id;
+    turn(0x14,0,1);assert(arrange_rows==10);
+    inline_neighbor_probe=1;inline_neighbors=0;shot();
+    assert(inline_neighbors==8&&!strcmp(b_labels[1],"Edit"));
+    press(B2,0);
+    assert(arrange_inline_editor&&arrange_menu==19);
+    inline_neighbors=0;shot();assert(inline_neighbors==8&&!strcmp(b_labels[1],"Tab >"));
+    turn(0x14,127,1);assert(arrange_rows==1&&arrange_inline_editor&&arrange_menu==19);
+    inline_neighbors=0;shot();assert(inline_neighbors==0);
+    turn(0x14,113,1);assert(arrange_rows==2);
+    inline_neighbors=0;shot();assert(inline_neighbors==1);
+    turn(0x14,0,1);assert(arrange_rows==10);
+    press(B2,0);assert(audio_edit_tab==1);
+    turn(DATA_ENCODER,2,0);assert(audio_edit_draft.fade_in==882);
+    press(B3,0);
+    struct pt_audio_edit saved;
+    assert(!arrange_menu&&!arrange_inline_editor&&pt_arr_audio_parameters(id,&saved)&&saved.fade_in==882);
+
+    const unsigned lane=AM_AUTO_PAN;
+    const struct am_auto_point point={0,0,AM_AUTO_STEP};
+    const struct am_auto_region lfo={3840,5760,AM_AUTO_REGION_LFO,AM_AUTO_SINE,960,0,0,64,64,0};
+    assert(pt_arr_auto_edit(lane,&point,1,&lfo,1,pt_epoch(),pt_serial()));
+    action(34);turn(0x14,0,0);
+    assert(arrange_auto_selected==lane+1);
+    arrange_cursor=0;
+    press(B2,0);assert(!arrange_inline_editor&&arrange_menu==ARRANGE_AUTO_MENU);
+    press(B1,0);
+    press(0x6f,0);assert(!arrange_menu&&arrange_auto_single);
+    press(0x6f,0);assert(arrange_inline_editor&&arrange_menu==ARRANGE_AUTO_MENU);
+    inline_neighbors=0;shot();
+    assert(inline_neighbors==8&&!strcmp(curve_k_labels[0],"K1 Zoom")&&!strcmp(b_labels[1],"Add point"));
+    turn(0x14,127,1);assert(arrange_rows==1&&arrange_inline_editor);
+    inline_neighbors=0;shot();assert(inline_neighbors==0);
+    turn(0x14,0,1);assert(arrange_rows==10);
+    turn(0x11,127,0);
+    assert(arrange_auto_editor.dirty&&arrange_auto_editor.points[0].value==1.f);
+    turn(DATA_ENCODER,4,1);
+    inline_neighbors=0;shot();
+    assert(inline_neighbors==8&&!strcmp(curve_k_labels[0],"K1 Shape")&&!strcmp(b_labels[1],"Length"));
+    turn(K1,64,0);assert(arrange_auto_editor.regions[0].shape==AM_AUTO_SQUARE);
+    press(B2,0);turn(DATA_ENCODER,1,0);press(B1,0);
+    assert(!arrange_menu&&!arrange_inline_editor&&!arrange_auto_editor.dirty);
+    struct am_auto_region regions[AM_AUTO_REGION_LIMIT];
+    struct am_auto_point points[AM_AUTO_POINT_LIMIT];
+    uint64_t epoch,receipt;unsigned count;
+    assert(pt_arr_auto_points(lane,points,AM_AUTO_POINT_LIMIT,&count,&epoch,&receipt)&&count==1&&points[0].value==1.f);
+    assert(pt_arr_auto_regions(lane,regions,&count,epoch,receipt)&&count==1&&
+        regions[0].shape==AM_AUTO_SQUARE&&regions[0].end==6720);
+    assert(!arrange_menu&&!arrange_inline_editor);
+    arrange_cursor=3840;press(0x6f,0);
+    assert(!arrange_menu&&arrange_auto_item_count==1&&arrange_auto_items[0].kind);
+    arrange_cursor=0;turn(0x14,127,0);press(0x6f,1);
+    assert(arrange_multi_count==1&&arrange_multi[0]==id&&arrange_auto_item_count==1);
+    turn(0x14,0,0);arrange_cursor=3840;press(0x6f,1);
+    assert(!arrange_auto_item_count&&arrange_multi_count==1);
+    press(0x6f,1);assert(arrange_auto_item_count==1&&arrange_multi_count==1);
+    turn(0x14,127,0);arrange_cursor=0;press(0x6f,0);assert(!arrange_auto_item_count&&arrange_selected==id);
+    turn(0x14,0,0);arrange_cursor=3840;press(0x6f,1);
+    assert(arrange_auto_item_count==1&&arrange_multi_count==1);
+    /* DATA hold works in both directions across automation and ordinary rows. */
+    unsigned char data[16]={0};data[8]=0x6f;data[9]=1;
+    arrange_cursor=3840;
+    assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(data,0));
+    turn(DATA_ENCODER,1,0);assert(arrange_range&&arrange_data_held);
+    data[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,0)&&song_ui_button(data,0));
+    assert(arrange_auto_item_count==1&&!arrange_multi_count&&arrange_auto_items[0].kind);
+    arrange_cursor=3840;data[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(data,0));
+    turn(DATA_ENCODER,124,0);turn(0x14,127,0);assert(arrange_range&&arrange_data_held);
+    data[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,0)&&song_ui_button(data,0));
+    assert(arrange_multi_count==1&&arrange_multi[0]==id&&arrange_auto_item_count==2);
+    arrange_cursor=0;data[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x6f,0,1)&&song_ui_button(data,0));
+    turn(DATA_ENCODER,4,0);turn(0x14,0,0);assert(arrange_range&&arrange_data_held);
+    data[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,0)&&song_ui_button(data,0));
+    assert(arrange_multi_count==1&&arrange_auto_item_count==2);
+    inline_neighbor_probe=0;arrange_close();pt_reset();pt_expect_epoch(0);
+    puts("PASS Blocks inline edit: zoom 1-10 rows, neighboring tracks, audio tabs, points and LFO draft and save, mixed rectangle in both directions");
+}
+
+static void check_inline_audio_placement(void)
+{
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();
+    arrange_grid=240;arrange_rows=4;arrange_tempo_visible=0;
+    const struct am_arrange_tempo_point tempo={0,120,AM_TEMPO_STEP};
+    assert(pt_arr_tempo_set(&tempo,1,pt_epoch(),pt_serial()));
+    uint64_t track,neighbor,first,second;
+    assert(pt_arr_add_track("Audio",&track)&&pt_arr_add_track("Other",&neighbor));
+    struct pt_arrangement song;
+    struct pt_arr_audio_take take={.track=0,.length=3840,.frames=88200,.rate=44100,.sources=1};
+    snprintf(take.asset,sizeof take.asset,"position-a.wav");
+    assert(pt_arr_info(&song)&&pt_arr_import_audio(&take,pt_epoch(),song.revision,&first));
+    assert(pt_arr_info(&song)&&pt_arr_edit_audio_clip(first,track,480,1920,480,song.revision));
+    take.start=3000;
+    snprintf(take.asset,sizeof take.asset,"position-b.wav");
+    assert(pt_arr_info(&song)&&pt_arr_import_audio(&take,pt_epoch(),song.revision,&second));
+    arrange_cursor=480;arrange_row=0;arrange_selected=first;
+    press(B2,0);assert(arrange_inline_editor&&audio_edit_offset==480);
+    press(B1,0);assert(audio_edit_tab==AUDIO_POSITION_TAB);
+    const uint64_t receipt=pt_serial();
+    turn(DATA_ENCODER,5,0);turn(DATA_ENCODER,1,1);
+    press(0x6f,0);turn(DATA_ENCODER,1,0);
+    assert(audio_edit_start==1681&&audio_edit_offset==720&&audio_edit_length==1920&&pt_serial()==receipt);
+    inline_neighbor_probe=1;inline_neighbors=0;shot();assert(inline_neighbors==1);
+    press(B3,0);
+    struct pt_arr_clip clip;
+    assert(pt_serial()==receipt+1&&pt_arr_clip_by_id(first,&clip)&&clip.start==1681&&clip.offset==720&&clip.length==1920);
+    press(MINUS,1);
+    assert(pt_arr_clip_by_id(first,&clip)&&clip.start==480&&clip.offset==480&&clip.length==1920);
+    press(PLUS,1);
+    arrange_cursor=3100;press(0x6f,0);
+    assert(arrange_overlap_inline&&arrange_menu==21&&arrange_overlap_count==2);
+    turn(DATA_ENCODER,1,0);inline_neighbors=0;shot();assert(inline_neighbors==1);
+    press(B2,0);assert(arrange_menu==19&&arrange_inline_editor&&audio_edit_clip.id==second);
+    press(B3,0);
+    const uint64_t selection_receipt=pt_serial();
+    arrange_multi[0]=first;arrange_multi[1]=second;arrange_multi_count=2;
+    press(B3,1);assert(arrange_join_inline()&&arrange_join_count==2&&arrange_render_from==1681);
+    inline_neighbors=0;shot();assert(inline_neighbors==1&&!strcmp(b_labels[2],"Combine"));
+    press(B1,0);assert(!arrange_menu&&pt_serial()==selection_receipt);
+    inline_neighbor_probe=0;arrange_close();pt_reset();pt_expect_epoch(0);
+    puts("PASS inline audio placement: grid and fine move, fixed-length slip, Undo, layer selection and Combine on the timeline");
+}
+
+static void check_row_and_point_gestures(void)
+{
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();arrange_grid=240;
+    uint64_t first,second,epoch=pt_epoch();
+    assert(pt_arr_add_track("First",&first)&&pt_arr_add_track("Second",&second));
+    const unsigned lane=AM_AUTO_PAN;
+    const struct am_auto_point curve[]={{0,0,AM_AUTO_LINEAR},{240,.3f,AM_AUTO_LINEAR},{480,.5f,AM_AUTO_STEP}};
+    const struct am_auto_region blocks[]={
+        {960,1440,AM_AUTO_REGION_LFO,AM_AUTO_SQUARE,240,0,0,64,64,0},
+        {1920,2400,AM_AUTO_REGION_LFO,AM_AUTO_SINE,240,0,0,64,64,0}
+    };
+    assert(pt_arr_auto_edit(lane,curve,3,blocks,2,epoch,pt_serial()));
+    action(34);turn(0x14,0,0);assert(arrange_auto_selected==lane+1);
+    arrange_cursor=960;press(0x2b,0);
+    struct am_auto_region saved[AM_AUTO_REGION_LIMIT];
+    unsigned count=0;
+    assert(pt_arr_auto_regions(lane,saved,&count,epoch,pt_serial())&&count==2&&saved[0].muted&&!saved[1].muted);
+    struct am_auto_mix output[AM_AUTO_TRACKS];
+    assert(pt_arr_auto_mix(epoch,1000,output)&&!output[0].mask);
+    assert(pt_arr_auto_mix(epoch,2000,output)&&(output[0].mask&(1u<<AM_AUTO_PAN)));
+    press(0x09,0);
+    assert(pt_arr_auto_regions(lane,saved,&count,epoch,pt_serial())&&count==1&&saved[0].start==1920);
+
+    press(B1,0);assert(arrange_track_focus&&arrange_auto_selected==lane+1);
+    unsigned char repeat[16]={0};repeat[8]=0x0b;repeat[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(repeat,0));
+    turn(DATA_ENCODER,127,0);
+    repeat[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(repeat,0));
+    int rows[AM_ARRANGE_ROW_LIMIT+3];
+    assert(arrange_row_list(rows,2,2)==3&&rows[0]==0&&rows[1]==~(int)lane&&rows[2]==1);
+    press(0x2b,0);assert(pt_arr_auto_muted_lanes()&(UINT32_C(1)<<lane));
+    press(0x2b,0);assert(!pt_arr_auto_muted_lanes());
+    press(0x09,0);assert(!pt_arr_auto_recorded_lanes());
+    press(MINUS,1);assert(pt_arr_auto_recorded_lanes()&(UINT32_C(1)<<lane));
+    assert(arrange_row_list(rows,2,2)==3&&rows[1]==~(int)lane);
+    press(B1,0);assert(!arrange_track_focus);
+    arrange_select_row(1,2);arrange_cursor=0;press(B2,0);
+    assert(arrange_menu==ARRANGE_AUTO_MENU);
+    unsigned char data[16]={0};data[8]=0x6f;data[9]=1;
+    assert(song_ui_owns(PHONE_BUTTON,0x6f,1,1)&&song_ui_button(data,1));
+    turn(DATA_ENCODER,1,1);
+    data[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x6f,0,0)&&song_ui_button(data,0));
+    assert(arrange_auto_editor.range.active&&!arrange_auto_editor.range.extending);
+    assert(arrange_curve_first(arrange_auto_editor.range)==0&&arrange_curve_last(arrange_auto_editor.range)==240);
+    press(0x09,1);assert(arrange_curve_clipboard.count==2);
+    repeat[9]=1;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,1)&&song_ui_button(repeat,0));
+    turn(DATA_ENCODER,1,1);
+    repeat[9]=0;assert(song_ui_owns(PHONE_BUTTON,0x0b,0,0)&&song_ui_button(repeat,0));
+    assert(arrange_auto_editor.points[0].tick==1&&arrange_auto_editor.points[1].tick==241);
+    press(0x09,0);assert(arrange_auto_editor.count==1&&arrange_auto_editor.points[0].tick==480);
+    press(B1,0);assert(!arrange_menu);
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    puts("PASS automation row ordering, Blocks versus Tracks mute and erase, held DATA point selection, copy, move and delete");
+}
+
 #include "check_arrange_pitch_preview.inc"
 #include "check_arrange_track_focus.inc"
 int main(int argc,char**argv){
-    assert(argc==3);assert(!sequential_main(2,argv));
+    char row_text[48];
+    arrange_row_title("Pads MIDI 32",50,row_text);assert(!strcmp(row_text,"Pads"));
+    arrange_row_title("Басовый",29,row_text);assert(!strcmp(row_text,"Бас"));
+    arrange_row_title("Bass 02",50,row_text);assert(!strcmp(row_text,"Bass 02"));
+    struct pt_arr_track test_row={.synth_slot=2};
+    arrange_row_source(&test_row,row_text,sizeof row_text);assert(!strcmp(row_text,"Synth 2"));
+    arrange_stack_count=2;arrange_stack_clips[0].audio=1;arrange_stack_clips[1].audio=0;
+    arrange_row_source(&test_row,row_text,sizeof row_text);assert(!strcmp(row_text,"Audio + MIDI"));
+    arrange_stack_count=0;arrange_stack_clips[0].audio=0;
+    assert(argc==3||argc==4);assert(!sequential_main(2,argv));
     screen=screen_obj;atomic_store(&shown,1);pt_init(elf_image);
+    if(argc==4&&!strcmp(argv[3],"--automation-only")){
+        stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
+        draw_trace=fopen(argv[2],"w");assert(draw_trace);
+        check_automation_editor();check_curve_tools();check_lfo_editor_controls();check_inline_block_editing();check_inline_audio_placement();check_row_and_point_gestures();
+        fclose(draw_trace);return 0;
+    }
     /* No native model commands, DSP preparation or forwarded input on entry/cancel. */
     arrange_open();int export_before=ops;uint64_t export_serial=pt_serial();
     press(B1,1);
@@ -174,25 +792,41 @@ int main(int argc,char**argv){
     assert(pt_capture(notes,2,7680,1,"song-ui-program",mapping,outputs,0)&&pt_count()==1);
     int original_ops=ops,original_steps=step_count;unsigned char source[sizeof steps];memcpy(source,steps,sizeof steps);
     phase="Arrange navigation while native Sample/Seq transport runs";
-    transport_state=3;paint(screen_obj,(void*)0x10);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));
+    transport_state=3;unsigned quick_before=quick_paints;uint64_t quick_serial=pt_serial();paint(screen_obj,(void*)0x10);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active));
+    assert(quick_paints==quick_before+1&&song_ui_quick_available());
+    arrange_menu=1;assert(!song_ui_quick_available());arrange_menu=0;
+    atomic_store(&arrangement_editor,1);assert(!song_ui_quick_available());atomic_store(&arrangement_editor,0);
+    atomic_store(&arrange_naming,1);assert(!song_ui_quick_available());atomic_store(&arrange_naming,0);
+    atomic_store(&arrange_source_picking,1);assert(!song_ui_quick_available());atomic_store(&arrange_source_picking,0);
+    assert(song_ui_quick_available()&&transport_state==3&&pt_serial()==quick_serial);
     assert(!arrange_play_state&&!arrange_own&&transport_state==3&&ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
     arrange_close();transport_state=3;press(B3,0);assert(atomic_load(&arrangement_active)&&arrange_menu==1&&!arrange_play_state&&!arrange_own&&transport_state==3);press(B1,0);
     arrange_close();transport_state=3;song_ui_tick();assert(atomic_load(&arrangement_active)&&transport_state==3&&!arrange_play_state&&!arrange_own);
     arrange_close();transport_state=7;paint(screen_obj,(void*)0x10);assert(!atomic_load(&arrangement_active));press(B3,0);assert(!atomic_load(&arrangement_active)&&transport_state==7);
     transport_state=2;song_ui_tick();paint(screen_obj,(void*)0x10);assert(atomic_load(&arrangement_active)&&!atomic_load(&export_menu_active)&&song_menu_items()==export_items());
     puts("PASS native Sample/Seq Play enters Arrange via paint/button/tick without Stop or Song edits; native recording still guarded; Arrange transport not started");
-    phase="Native source stays owner until explicit Stop then Arrange Play";
-    unsigned native_calls=own_calls;uint64_t native_receipt=pt_serial();transport_state=3;
-    press(0x52,0);press(0x52,1);song_ui_tick();
-    assert(transport_state==3&&!arrange_play_state&&!arrange_own&&!arrange_switch_kind&&!atomic_load(&arrange_transport_claim)&&own_calls==native_calls&&pt_serial()==native_receipt);
-    screen=NULL;song_ui_tick();assert(transport_state==3&&atomic_load(&arrangement_active)&&!atomic_load(&shown)&&!arrange_switch_kind&&!arrange_play_state);
-    screen=screen_obj;song_ui_tick();assert(transport_state==3&&atomic_load(&shown)&&!arrange_play_state&&!arrange_own);
-    // Native Stop acknowledged by its real state interface; only the next
-    // physical Play is allowed to create the Arrange playback request.
-    transport_state=2;own_test=1;press(0x52,0);assert(own_calls==native_calls+1&&arrange_own&&arrange_play_state);
-    arrange_own=0;arrange_play_state=0;own_status=own_test=0;own_calls=native_calls;atomic_store(&arrange_transport_claim,0);
-    assert(ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
-    puts("PASS explicit transport ownership: native Play survives Arrange entry/exit and Play presses; no deferred handoff; Stop acknowledgement plus a new Play starts Arrange");
+    phase="Arrange Play requests an asynchronous takeover from Seq";
+    unsigned native_calls=own_calls,stops=native_stop_requests;
+    uint64_t native_receipt=pt_serial();own_test=1;transport_state=7;
+    press(0x52,0);assert(native_stop_requests==stops&&!arrange_switch_kind&&own_calls==native_calls);
+    transport_state=3;arrange_cursor=960;press(0x52,1);
+    assert(native_stop_requests==stops+1&&arrange_switch_kind==ARRANGE_SWITCH_TO_ARRANGE);
+    press(0x52,0);song_ui_tick();
+    assert(native_stop_requests==stops+1&&!arrange_play_state&&!arrange_own&&own_calls==native_calls);
+    transport_state=0;song_ui_tick();assert(arrange_switch_kind==ARRANGE_SWITCH_TO_ARRANGE&&own_calls==native_calls);
+    transport_state=2;arrange_cursor=1920;song_ui_tick();
+    assert(own_calls==native_calls+1&&arrange_own&&arrange_play_state&&own_at==960&&!arrange_switch_kind);
+    arrange_own=0;arrange_play_state=0;own_status=0;
+    transport_state=3;press(0x52,0);press(0x51,0);transport_state=2;song_ui_tick();
+    assert(native_stop_requests==stops+2&&!arrange_switch_kind&&own_calls==native_calls+1);
+    transport_state=3;press(0x52,0);screen=NULL;song_ui_tick();
+    assert(!arrange_switch_kind&&atomic_load(&arrangement_active));
+    transport_state=2;screen=screen_obj;song_ui_tick();assert(own_calls==native_calls+1&&!arrange_play_state);
+    transport_state=3;press(0x52,0);transport_state=2;song_ui_tick();
+    assert(native_stop_requests==stops+4&&own_calls==native_calls+2&&own_at==0);
+    arrange_cursor=0;arrange_own=0;arrange_play_state=0;own_status=own_test=0;own_calls=native_calls;atomic_store(&arrange_transport_claim,0);
+    assert(pt_serial()==native_receipt&&ops==original_ops&&step_count==original_steps&&!memcmp(source,steps,sizeof steps));
+    puts("PASS Seq to Arrange handoff: Play and Shift+Play wait for confirmed Stop, no duplicate requests, native recording protected, Stop and navigation cancel");
 
     stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
     draw_trace=fopen(argv[2],"w");assert(draw_trace);shot();
@@ -202,7 +836,7 @@ int main(int argc,char**argv){
     puts("PASS Song B buttons: Mixer/Follow/Actions, Shift Export/Range/New block, menu Shift+B1 cancels without exporting");
 
     action(0);struct pt_arrangement a;assert(pt_arr_info(&a)&&a.tracks==1);
-    action(1);assert(arrange_menu==11);press(B2,0);assert(arrange_menu==12);turn(DATA_ENCODER,4,0);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
+    action(1);assert(arrange_menu==11);press(B2,0);assert(arrange_menu==12);turn(DATA_ENCODER,LIB_LINK,0);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1&&arrange_selected);shot();
     phase="Chop inside pinned block, paired edges, shared history";
     turn(DATA_ENCODER,3,0);assert(arrange_cursor==2880);shot();press(0x4b,0);assert(pt_arr_info(&a)&&a.clips==2);shot();
     struct pt_arr_clip right,left;assert(arrange_clip(arrange_selected,&right)&&right.start==2880&&right.offset==2880&&right.length==4800);
@@ -230,14 +864,14 @@ int main(int argc,char**argv){
     uint64_t revision=a.revision;action(3);assert(pt_arr_info(&a)&&a.revision==revision&&a.clips==2);press(B1,0);
     action(8);struct pt_arr_track t;assert(pt_arr_track_at(1,&t)&&t.muted);action(9);assert(pt_arr_track_at(1,&t)&&t.solo);
     phase="Zoom/scroll, boundary Chop refused, delete requires confirmation";
-    int64_t before_span=arrange_span;turn(DATA_ENCODER,1,1);assert(arrange_span<before_span);turn(0x14,127,1);assert(arrange_rows==3);
+    int64_t before_span=arrange_span;turn(DATA_ENCODER,1,1);assert(arrange_span<before_span);turn(0x14,127,1);assert(arrange_rows==1);
     turn(0x12,127,0);shot();press(0x4b,0);assert(pt_arr_info(&a)&&a.clips==2);
     action(10);assert(arrange_menu==3);press(B1,0);assert(pt_arr_info(&a)&&a.clips==2);
     action(10);press(B3,0);assert(pt_arr_info(&a)&&a.clips==1);press(MINUS,1);assert(pt_arr_info(&a)&&a.clips==2);
     phase="Fader follows screen direction; six filled menu rows and visible scrollbar endpoints";
     turn(0x14,127,0);assert(arrange_row==0);turn(0x14,0,0);assert(arrange_row==1);
-    turn(0x14,0,1);assert(arrange_rows==6);turn(0x14,127,1);assert(arrange_rows==3);
-    turn(K1,0,1);assert(arrange_rows==6);turn(K1,127,1);assert(arrange_rows==3);
+    turn(0x14,0,1);assert(arrange_rows==10);turn(0x14,127,1);assert(arrange_rows==1);
+    turn(K1,0,1);assert(arrange_rows==10);turn(K1,113,1);assert(arrange_rows==2);turn(K1,127,1);assert(arrange_rows==1);shot();
     turn(0x12,0,1);assert(arrange_span==960);turn(0x12,127,1);assert(arrange_span==a.length);
     phase="Grid changes visible subdivisions, cursor step and K2 value";
     int64_t saved_span=arrange_span,saved_left=arrange_left,saved_cursor=arrange_cursor;
@@ -459,7 +1093,7 @@ int main(int argc,char**argv){
     struct pt_arr_audio_take overlap_take={.track=0,.pad=5,.sources=1,.rate=44100,.frames=44100,.length=1920,.bpm=120};snprintf(overlap_take.asset,sizeof overlap_take.asset,"first-ui.wav");uint64_t overlap_ids[2];
     assert(pt_arr_import_audio(&overlap_take,pt_epoch(),overlap_a.revision,&overlap_ids[0]));overlap_take.start=960;snprintf(overlap_take.asset,sizeof overlap_take.asset,"second-ui.wav");assert(pt_arr_info(&overlap_a)&&pt_arr_import_audio(&overlap_take,pt_epoch(),overlap_a.revision,&overlap_ids[1]));
     screen=screen_obj;arrange_epoch=pt_epoch();atomic_store(&shown,1);atomic_store(&arrangement_active,1);arrange_menu=arrange_selected=arrange_multi_count=arrange_track_focus=arrange_play_state=arrange_own=0;transport_state=2;arrange_row=arrange_top=0;arrange_rows=4;arrange_cursor=960;arrange_left=0;arrange_span=7680;
-    uint64_t overlap_serial=pt_serial();arrange_stack_prepare(overlap_track,50);assert(arrange_stack_lanes==2&&arrange_stack_slot(overlap_ids[0])!=arrange_stack_slot(overlap_ids[1]));
+    uint64_t overlap_serial=pt_serial();arrange_stack_prepare(overlap_track,50,NULL,arrange_selected);assert(arrange_stack_lanes==2&&arrange_stack_slot(overlap_ids[0])!=arrange_stack_slot(overlap_ids[1]));
     press(0x6f,0);assert(arrange_menu==21&&arrange_overlap_count==2&&pt_serial()==overlap_serial);turn(DATA_ENCODER,1,0);assert(arrange_overlap_pick==1);shot();press(B3,0);assert(!arrange_menu&&arrange_selected==overlap_ids[1]);
     press(0x6f,0);assert(arrange_menu==21);press(B3,1);assert(!arrange_menu&&arrange_multi_count==1&&arrange_is_multi(overlap_ids[1]));
     press(0x6f,0);assert(arrange_menu==21&&arrange_multi_count==1);turn(DATA_ENCODER,127,0);press(B3,1);assert(arrange_multi_count==2&&arrange_is_multi(overlap_ids[0])&&arrange_is_multi(overlap_ids[1]));
@@ -467,6 +1101,7 @@ int main(int argc,char**argv){
     action(29);assert(arrange_menu==7&&arrange_name_kind==5);turn(0x12,0,0);assert(!arrange_export_external);turn(0x12,127,0);assert(arrange_export_external);press(B1,0);assert(!arrange_menu&&pt_serial()==overlap_serial);
     action(30);assert(arrange_menu==20&&arrange_render_mode==2);turn(K1,127,0);turn(0x11,127,0);assert(arrange_render_pad==127);turn(DATA_ENCODER,127,0);assert(arrange_render_pad==126);shot();press(B1,0);assert(!arrange_menu&&pt_serial()==overlap_serial);
     puts("PASS overlap/sample UI: separate visual layers, picker selects each overlapping block, Shift+B3 additive selection, Cancel restores selection; save sample Internal/SD naming and empty-pad bank/pad/DATA destinations; no Store changes on Cancel");
+    check_automation_editor();check_curve_tools();check_lfo_editor_controls();check_inline_block_editing();check_inline_audio_placement();check_row_and_point_gestures();
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

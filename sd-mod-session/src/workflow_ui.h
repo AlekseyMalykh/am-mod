@@ -55,8 +55,11 @@ int workflow_synth_chords_arp_notes(int*,unsigned,float*);
 int workflow_synth_chords_arp_emit(int,int,float);
 void workflow_synth_chords_arp_gate(int,int);
 unsigned workflow_synth_live_slot(void); /* UI: last accepted live Synth voice owner, not a row ID. */
+int workflow_synth_preview_target(uint64_t instrument,uint64_t epoch); /* UI-only editor audition, never redirects an armed recorder. */
 void workflow_synth_record_stop(void);
 void workflow_synth_record_tick(void);
+int workflow_synth_seq_select(uint64_t instrument); /* UI: 0 Synth Input; freezes while recording. */
+int workflow_synth_seq_recording(void); /* UI mode setter: prepared/recording Synth Seq take */
 #endif
 int workflow_tick(void);
 #ifdef MPC_PAD_MIDI_RECORDING_TRIAL

@@ -40,6 +40,9 @@ unsigned am_external_parameter_count(uint32_t) AM_EXTERNAL_WEAK;
 int am_external_catalog_stage(unsigned,double,struct fx_stage*) AM_EXTERNAL_WEAK;
 float am_external_stage_value(uint64_t,unsigned) AM_EXTERNAL_WEAK;
 int am_external_snapshot_value_text(uint64_t,unsigned,char*,unsigned) AM_EXTERNAL_WEAK;
+struct am_auto_plugin_target;
+int am_external_automation_target(uint64_t,unsigned,float *value,float *base,
+                                  struct am_auto_plugin_target*) AM_EXTERNAL_WEAK;
 int am_external_stage_set(struct fx_stage*,unsigned,float) AM_EXTERNAL_WEAK;
 int am_external_stage_reset(struct fx_stage*,unsigned) AM_EXTERNAL_WEAK;
 int am_external_stage_clone(struct fx_stage*) AM_EXTERNAL_WEAK;
@@ -54,6 +57,7 @@ int am_external_stage_available(uint64_t) AM_EXTERNAL_WEAK;
 int am_external_snapshot_valid(uint64_t) AM_EXTERNAL_WEAK;
 int am_external_snapshot_is_instrument(uint64_t) AM_EXTERNAL_WEAK;
 uint32_t am_external_snapshot_id(uint64_t) AM_EXTERNAL_WEAK;
+uint64_t am_external_snapshot_instance(uint64_t) AM_EXTERNAL_WEAK;
 int am_external_snapshot_same_base(uint64_t,uint64_t) AM_EXTERNAL_WEAK;
 const void*am_external_snapshot_resolve(uint64_t) AM_EXTERNAL_WEAK;
 void*am_external_fx_create(uint64_t,double,const struct fx_backend*) AM_EXTERNAL_WEAK;

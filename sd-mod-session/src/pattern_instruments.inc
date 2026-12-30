@@ -2,6 +2,11 @@
 SynthInstrument*find_synth(State&s,Id id){for(auto&i:s.routing.instruments)if(i.id==id)return &i;return nullptr;}
 const SynthInstrument*find_synth(const State&s,Id id){for(const auto&i:s.routing.instruments)if(i.id==id)return &i;return nullptr;}
 Id source_synth(const State&s,Id row){auto i=s.routing.sources.find(row);return i==s.routing.sources.end()?0:i->second;}
+bool synth_source_output(const State&s,const SynthInstrument&i){
+    if(!i.follow_input||i.direct_output)return false;
+    for(const auto&t:s.song.tracks)if(t.out>0&&t.out<9&&source_synth(s,t.id)==i.id)return false;
+    return true;
+}
 void set_source_instrument(State&s,Id row,const TrackInstrument&sound,Id requested=0){
     auto t=std::find_if(s.song.tracks.begin(),s.song.tracks.end(),[&](const ArrangementTrack&t){return t.id==row;});
     if(t==s.song.tracks.end())throw std::runtime_error("Recording row changed");
@@ -30,6 +35,7 @@ void settle_instruments(State&s){
         }
         if(auto i=find_synth(s,source_synth(s,t.id)))t.instrument=i->sound;}
     for(auto i=s.routing.sources.begin();i!=s.routing.sources.end();)if(!rows.count(i->first))i=s.routing.sources.erase(i);else ++i;
+    for(auto i=s.routing.synth_outputs.begin();i!=s.routing.synth_outputs.end();)if(!rows.count(i->first))i=s.routing.synth_outputs.erase(i);else ++i;
     for(const auto&c:s.song.clips){clips.insert(c.id);if(s.routing.blocks.count(c.id))continue;BlockInstrument b;
         for(const auto&t:s.song.tracks)if(t.id==c.track){if(!c.audio_asset.empty())b.audio_mix=InstrumentMix(t.out,t.level,t.pan);
             else {b.synth=source_synth(s,t.id);if(!b.synth&&!t.instrument.synth){b.program_key=t.instrument.program_key;b.pad=t.instrument.pad;}}break;}
@@ -45,9 +51,9 @@ void paste_block_binding(State&s,const pt_arr_clip&source,Id to){
 }
 TrackInstrument block_sound(const State&s,Id clip,Id*id=nullptr){
     auto b=s.routing.blocks.find(clip);if(b==s.routing.blocks.end())throw std::runtime_error("Block instrument changed");
-    TrackInstrument v;if(id)*id=b->second.synth;
-    if(b->second.synth){auto i=find_synth(s,b->second.synth);if(!i)throw std::runtime_error("Instrument missing");v=i->sound;v.output=i->mix.output;}
-    else {v.program_key=b->second.program_key;v.pad=b->second.pad;}return v;
+    auto binding=playback_block_binding(s.routing,clip);TrackInstrument v;if(id)*id=binding.synth;
+    if(binding.synth){auto i=find_synth(s,binding.synth);if(!i)throw std::runtime_error("Instrument missing");v=i->sound;v.output=i->mix.output;}
+    else {for(const auto&c:s.song.clips)if(c.id==clip&&c.audio_asset.empty()&&s.routing.synth_outputs.count(c.track))throw std::runtime_error("Selected Synth slot is empty");v.program_key=binding.program_key;v.pad=binding.pad;}return v;
 }
 void instrument_value(const TrackInstrument&v,Id id,pt_track_instrument&out){out={};std::snprintf(out.program,sizeof out.program,"%s",v.program_key.c_str());out.pad=v.pad;out.synth=v.synth;out.output=v.output;out.id=id;std::copy(v.parameters.begin(),v.parameters.end(),out.parameters);}
 Arrangement portable_block_setup(const State&s,const ArrangementClip&c){

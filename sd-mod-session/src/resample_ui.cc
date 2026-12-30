@@ -151,7 +151,7 @@ extern "C" int resample_ui_control(void*event,uint64_t generation){
     if(!active.load(std::memory_order_acquire))return generation!=resample_ui_ticket();
     if(generation!=resample_ui_ticket()||!runtime)return 1;
     if(session_binding&&session_binding->dead.load(std::memory_order_acquire))return 1;
-    if(remove_confirm)return 1;
+    if(remove_confirm||(cc==0x64&&value==64))return 1;
     if(eq_editor==2){
         int delta=cc==0x64?(value>64?(int)value-128:(int)value):0;
         if(cc==0x10)catalog_index=value*fx_catalog_count()/128;

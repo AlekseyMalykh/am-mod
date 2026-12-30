@@ -1,28 +1,14 @@
-# Am MOD r34c
+# Am MOD r35a Atlas5
 
-Mixer, effects, synths, recording and an independent Arrange timeline for **Akai MPC Sample**. Starts from SD and runs the application in RAM without flashing the MPC. Separate packages for **1.3.0.12** and **1.4.0.8 Legacy**.
+Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[English](README.md) В· [Р СѓСЃСЃРєРёР№](README.ru.md) В· [EspaГ±ol](README.es.md)
+**[Download r35a Atlas5 for FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/am-mod-r35a_1.4.zip)** · [SampleBoot](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/sampleboot-r35a-Atlas5_1.4.zip) · [Windows installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/MPC-Sample-Mod-Installer.exe) · [Release notes](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
-## Download
+Use your own local Akai 1.3.0.12 application for Legacy mode. Back up your projects first. Software tests passed. Physical boot and sustained load on MPC are pending. For firmware 1.3.0.12 use [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-**[Windows installer 1.7.2](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/MPC-Sample-Mod-Installer.exe)** В· **[Release and all downloads](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c)**
+[AM Grain 0.1.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/AM-Grain-0.1.1-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [PDF RU](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-RU.pdf) · [PDF EN](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-EN.pdf) · [PDF ES](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-ES.pdf)
 
-[AM Grain 0.1.0 (VST2 for MPC Sample)](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/AM-Grain-0.1.0-mpc-arm64.zip) · [Installation (RU / EN)](docs/AM-Grain-INSTALL.md)
-
-| Your MPC firmware | Universal ZIP for the installer | Optional SampleBoot-only ZIP |
-|---|---|---|
-| **1.3.0.12** | **[Download for 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/am-mod-r34c_1.3.zip)** | [SampleBoot 1.3](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/sampleboot-r34c_1.3.zip) |
-| **1.4.0.8 Legacy** | **[Download for 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/am-mod-r34c_1.4.zip)** | [SampleBoot 1.4](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/sampleboot-r34c_1.4.zip) |
-
-[Python installer](https://github.com/AlekseyMalykh/am-mod/releases/download/installer-1.7.2/mpc_mod_installer.py) В· [Complete kit, with all packages](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/r34c-release-kit.zip) В· [SHA-256](https://github.com/AlekseyMalykh/am-mod/releases/download/r34c/SHA256SUMS)
-
-Download the installer and the ZIP matching your firmware, then select that local ZIP. Firmware 1.4 requires your own verified local Akai 1.3.0.12 application, supplied through the installer. No Akai application/firmware, factory content or external plugin collection is distributed.
-
-**r34c.** Software checks passed. Physical boot, sustained load, full device import and DAW recording tests remain pending. [Release notes](docs/RELEASE_NOTES-r34c.md) · [Русский](docs/RELEASE_NOTES-r34c.ru.md)
-
-
-**[Windows installation: EXE, local Akai 1.3 file, completion and backups](docs/INSTALL-r34-rc3.md)**
+Arrange has clearer track labels and faster WAV playback at loop boundaries. In Events and Steps, Shift + B1 toggles step preview. In Sample, press Stop + Chop and then B2 to estimate the key of a phrase.
 
 ## Arrange and audio
 
@@ -65,11 +51,11 @@ AвЂ“H/Master, routing, sends, four FX slots, built-in effects and permitted 
 
 ## Boot menus and installation
 
-Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/INSTALL-r34c.ru.md)
+Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, D.S.B Boot and mpc-boot-thingy**, preserving the menu and other modules and backing up replaced files. SampleBoot gets a separate release folder. The additional SampleBoot ZIP is only for that menu. Do not manually overwrite another loader's root with the universal ZIP. [Installation](docs/release/r35a/INSTALL.ru.md)
 
 ## Verification, limits and plans
 
-Two byte-identical 179-unit builds, 23 regression groups, full UI on FW 1.3 and 1.4 and ten synthetic-card installations passed. [Evidence](docs/RELEASE_VERIFICATION-r34c.json) · [Build guide](docs/BUILD-r34c.md).
+[Atlas5 · QEMU / ARM](docs/release/r35a/RELEASE_NOTES-r35a.md) · [Build](docs/release/r35a/BUILD.md)
 
 Audio is decoded entirely within a 256 MiB Arrange budget; streaming is unfinished. Firmware 1.4 runs the compatible 1.3 application, not a native 1.4 port. Physical firmware 1.4 USB channel names remain open.
 

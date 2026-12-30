@@ -30,6 +30,8 @@ int pt_capture(const struct pr_note*,unsigned,int64_t,uint64_t,const char*,const
 int pt_extract(unsigned,int64_t,int64_t);
 int pt_variation(unsigned);
 int pt_remove(unsigned);
+int pt_remove_checked(unsigned,uint64_t);
+int pt_extract_checked(unsigned,int64_t,int64_t,uint64_t);
 /* Library actions use the displayed Store receipt; all edits are one Undo. */
 struct pt_library_item {struct pt_entry entry;unsigned uses,keep,cleanup;};
 int pt_library_info(unsigned,struct pt_library_item*);
@@ -58,7 +60,9 @@ int pt_commit_clip(unsigned,const struct pr_plan*,uint64_t clip,uint64_t receipt
 int pt_clip_notes(uint64_t clip,struct pr_note*,unsigned,unsigned char loaded[128]);
 int pt_clip_row_toggle(uint64_t clip,uint64_t pattern,uint64_t revision,uint64_t receipt,unsigned pad,int *muted);
 struct pt_arrangement {uint64_t revision;int64_t length;unsigned tracks,clips,read_only;};
-struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;};
+struct pt_arr_track {uint64_t id;char name[32];unsigned muted,solo;unsigned out;int level,pan;unsigned through_source;unsigned synth_slot;unsigned missing_instrument;};
+/* UI preflight: 1 active MIDI uses Synth, 0 none, -1 unavailable. */
+int pt_arr_requires_synth(void);
 struct pt_arr_clip {uint64_t id,track,pattern;int64_t start,length,offset;unsigned muted,audio,frozen;int64_t audio_ticks;uint64_t audio_frames;
     /* Clipboard-owned route survives deleting its source block, within this project. */
     uint64_t instrument,epoch;unsigned bound,pad;char program[128];double source_bpm;unsigned audio_rate;};
@@ -84,6 +88,7 @@ int pt_freeze_status(struct pt_freeze_view*);
 void pt_freeze_cancel(void);
 const char*pt_freeze_error(void);
 int pt_arr_audio_reserved(uint64_t mask[2]);
+int pt_arr_audio_reserved_for_synth(uint64_t mask[2]); /* allocator adds its own persistent Synth reservations */
 int pt_arr_add_audio(const struct pt_arr_audio_take*,unsigned,uint64_t epoch,uint64_t revision,uint64_t*first_clip,unsigned resolved_tracks[3]);
 int pt_arr_info(struct pt_arrangement*);
 int pt_arr_track_at(unsigned,struct pt_arr_track*);
@@ -106,6 +111,7 @@ int pt_arr_resize(uint64_t,int64_t);
 int pt_arr_edit_audio_clip(uint64_t,uint64_t,int64_t start,int64_t length,int64_t offset,uint64_t revision);
 int pt_arr_audio_parameters(uint64_t,struct pt_audio_edit*);
 int pt_arr_set_audio_parameters(uint64_t,const struct pt_audio_edit*,int64_t offset,int64_t length,double source_bpm,uint64_t revision);
+int pt_arr_set_audio_placement(uint64_t,const struct pt_audio_edit*,int64_t start,int64_t offset,int64_t length,double source_bpm,uint64_t revision);
 int pt_arr_cut(uint64_t,int64_t,uint64_t*);
 int pt_arr_join(uint64_t,uint64_t);
 /* Entire adjacent selection: one atomic Undo, including failure on a later pair. */
@@ -128,25 +134,54 @@ uint64_t pt_arr_mix_serial(void); /* Separate from edit/record receipt. */
 struct pt_track_instrument {char program[128];unsigned pad,synth,output;unsigned char parameters[36];uint64_t id;unsigned follow_input;};
 int pt_arr_add_instrument_track(const char*,const struct pt_track_instrument*,uint64_t*); /* Atomic empty track + optional Synth instrument. */
 struct pt_track_synth {uint64_t id;unsigned output;int level,pan;unsigned char parameters[36];unsigned follow_input;};
-/* Only instruments referenced by blocks or row sources are prepared for DSP. */
+/* Permanent project slots, blocks and row/Seq sources retain DSP definitions. */
 int pt_arr_synths(struct pt_track_synth*,unsigned capacity);
 /* Read-only preflight: stale unreferenced definitions can be reclaimed on
  * the eventual take commit, in its existing Undo transaction. 1/0/-1. */
 int pt_arr_synth_room(void);
 int pt_arr_input_synth(struct pt_track_instrument*);
+int pt_arr_synth_by_id(uint64_t,struct pt_track_instrument*,char*name,unsigned capacity);
+int pt_arr_set_synth_parameter(uint64_t id,unsigned parameter,unsigned value,uint64_t epoch,uint64_t receipt);
 /* Lock-free render gate: every MIDI placement of this instrument is muted. */
 int pt_arr_synth_muted(uint64_t instrument,uint64_t epoch);
 /* Control owner: protect external state used by current song or Undo/Redo.
  * 1 retained, 0 unreachable, -1 unavailable. Slot 0 input is always retained. */
 int pt_arr_synth_retained(uint64_t instrument);
 int pt_arr_synth_channels(struct am_synth_channel*,unsigned capacity,uint64_t*epoch);
+/* All serialized instrument definitions, including currently unused ones. */
+int pt_arr_synth_external_states(uint64_t*,unsigned capacity);
 int pt_arr_set_synth_channel(const struct am_synth_channel*,uint64_t epoch,uint64_t serial);
 /* Row source for the next take; existing blocks have their own binding. */
 int pt_arr_instrument(uint64_t,struct pt_track_instrument*);
 int pt_arr_clip_instrument(uint64_t,struct pt_track_instrument*);
 int pt_arr_set_clip_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);
 int pt_arr_assign_synth(uint64_t clip,uint64_t instrument,uint64_t epoch,uint64_t serial);
+int pt_arr_assign_playback_synth(uint64_t row,uint64_t clip,const struct pt_track_instrument*,
+                                 uint64_t epoch,uint64_t serial);
 int pt_arr_copy_synth(uint64_t instrument,const char*name,uint64_t epoch,uint64_t serial,uint64_t*out);
+#define PT_SYNTH_SLOTS 3u
+/* Project owner: stable instrument IDs, never transient runtime voice slots.
+ * Read all owners and their guards from one Store snapshot; failure preserves outputs. */
+int pt_synth_slots(uint64_t owners[PT_SYNTH_SLOTS],uint64_t*epoch,uint64_t*serial);
+int pt_synth_slots_initialized(void);
+/* UI migration: preserves independent IDs, freezes shared-input definitions in
+ * place, separates aliases, creates missing slots without rows. Caller clones
+ * plugin states for new/shared seeds before committing the Mixer mirror. */
+int pt_synth_slots_adopt(const struct pt_track_instrument[PT_SYNTH_SLOTS],const struct am_synth_channel[PT_SYNTH_SLOTS],
+                        uint64_t epoch,uint64_t serial,uint64_t owners[PT_SYNTH_SLOTS]);
+/* slot 1..3 routes all MIDI on the row; 0 restores legacy block routes. */
+int pt_arr_track_synth_output(uint64_t row,unsigned slot,uint64_t epoch,uint64_t serial);
+/* Slot indices 0..2. Binding does not redirect existing blocks. Empty = ID 0.
+ * Rejects duplicate owners and legacy follow-input aliases. */
+int pt_synth_slot_bind(unsigned slot,uint64_t instrument,uint64_t epoch,uint64_t serial);
+/* Atomically create an independent instrument in an EMPTY permanent slot.
+ * Creates no Arrange row. FX/plugin state must already be independently cloned. */
+int pt_synth_slot_create(unsigned slot,const char*name,const struct pt_track_instrument*,const struct am_synth_channel*,
+                          uint64_t epoch,uint64_t serial,uint64_t*instrument);
+/* A new independent instrument AND its owning row, in one Undo transaction.
+ * Caller supplies already cloned external state identities, never live DSP. */
+int pt_arr_new_synth_track(const char*name,const struct pt_track_instrument*,const struct am_synth_channel*,
+                           uint64_t epoch,uint64_t serial,uint64_t*instrument);
 int pt_arr_delete_synth(uint64_t instrument,uint64_t epoch,uint64_t serial);
 int pt_arr_source_synth(uint64_t row,uint64_t instrument,uint64_t epoch,uint64_t serial);
 int pt_arr_set_instrument(uint64_t,const struct pt_track_instrument*,uint64_t epoch,uint64_t serial);

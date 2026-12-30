@@ -17,6 +17,7 @@ static const struct fx_layout layouts[]={
  {FX_OWN_GTR_ORBIT,6,{"Phaser"},{0,1,2,3,4,5}},
  {FX_OWN_GTR_ECHO,6,{"Echo"},{0,1,2,3,4,5}},
  {FX_OWN_GTR_COIL,6,{"Spring"},{0,1,2,3,4,5}},
+ {FX_OWN_DRUM_COLOR,6,{"Drum Color"},{0,1,2,3,4,5}},
  {FX_OWN_RADIO,6,{"Receiver"},{0,1,2,3,4,5}},
  {0x6146446c,12,{"Main","Tone"},{0,3,9,1,2,8,7,4,5,6,-1,-1}},
  {0x61464444,12,{"Main","Tone"},{1,2,0,5,4,8,6,3,7,-1,-1,-1}},

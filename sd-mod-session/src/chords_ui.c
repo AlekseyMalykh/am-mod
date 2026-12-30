@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "shift_badge.h"
+#include "repeat_toolbar.h"
 #include "chords_ui.h"
 #include "repeat_gesture.h"
 #include "voice_guard.h"
@@ -51,8 +52,7 @@ static int poly_pending;
 static int repeat_rate_chosen=-1;
 static uint64_t repeat_gesture,repeat_session;
 static int repeat_button_rate(unsigned column,int shifted){
- static const int rates[2][3]={{1,3,5},{2,4,6}};
- return rates[shifted!=0][column];
+ return (int)am_repeat_toolbar_choice(column,shifted);
 }
 /* Chords owns Shift while open (native never sees it), so track it here. */
 static _Atomic int shift_held;
@@ -233,7 +233,7 @@ void chords_ui_tick(int available){
  * chord path while the UI queue is still catching up. */
 void chords_ui_button_input(unsigned code,int down){
  if(!down||code>=112||!chords_active())return;
- if(code==0x0c){struct chord_config c;chords_get(&c);if(c.repeat)return;}
+ if(am_repeat_button_column(code)>=0){struct chord_config c;chords_get(&c);if(c.repeat)return;}
  if(code==0x36||code==0x37)return; /* History is dispatched on the UI owner with captured Shift. */
  if(code==0x00||code==0x0b||code==0x0d||code==0x0e||code==0x6f||code==0x31||code==0x35||code==0x50||code==0x51||code==0x52||code==0x4b||code==0x23)return;
  /* Held chord keys still finish through the release path after close. */
@@ -249,7 +249,19 @@ static int chord_entry_ready(void){
  music_lighting_levels_state(&enabled,&mode,&origin);
  return enabled&&mode==1;
 }
+/* Mixer channel and insert pages retain their controls and display.
+ * The instrument editor continues to offer the full Chords panel. */
+extern int phone_native_mixer_chord_pads(void) __attribute__((weak));
+static int mixer_chord_pads(void){
+ return chords_scope()==1&&phone_native_mixer_chord_pads&&phone_native_mixer_chord_pads();
+}
+static int chord_rate_key(unsigned code){
+ if(am_repeat_button_column(code)<0||!chords_active())return 0;
+ struct chord_config c;chords_get(&c);return c.repeat;
+}
 int chords_ui_button_owns(unsigned code){
+ if(chord_rate_key(code))return 1;
+ if(code<112&&mixer_chord_pads()&&code!=0x4b&&code!=0x0b)return atomic_load(&owned[code])!=0;
  if(code==0x23)return 0; /* Native hold-bank picker remains available. */
  return code<112&&(atomic_load(&owned[code])||
    (chords_active()&&code!=0x50&&code!=0x51&&code!=0x52&&code!=0x35&&code!=0x00)||
@@ -259,6 +271,7 @@ int chords_ui_button(void*event){return chords_ui_button_at(event,monotonic_ms()
 int chords_ui_button_at(void*event,uint64_t when){
  unsigned code=F(event,8,unsigned char),down=F(event,9,unsigned char)!=0;
  if(code>=112)return 0;
+ if(mixer_chord_pads()&&code!=0x4b&&code!=0x0b&&!chord_rate_key(code)&&!atomic_load(&owned[code]))return 0;
  if(code==0x31)atomic_store(&shift_held,down?1:0);
  /* Physical event times survive UI queue delay. Tap latches; hold/release closes. */
  if(code==0x0b&&chords_active()){
@@ -274,8 +287,8 @@ int chords_ui_button_at(void*event,uint64_t when){
  if(!down)return 0;
  if(chords_active()&&shift_active()&&(code==0x36||code==0x37)&&phone_native_chords_history&&phone_native_chords_history(event)){atomic_store(&owned[code],1);return 1;}
  struct chord_config config;chords_get(&config);
- if(chords_active()&&config.repeat&&(code==0x0c||code==0x0d||code==0x0e)){
-  unsigned column=code==0x0c?0:code==0x0d?1:2;
+ if(chords_active()&&config.repeat&&am_repeat_button_column(code)>=0){
+  unsigned column=(unsigned)am_repeat_button_column(code);
   repeat_rate_chosen=repeat_button_rate(column,shift_active());
   chords_set(CHORD_REPEAT_RATE,repeat_rate_chosen);
   atomic_store(&owned[code],1);note_native_repaint_sample();return 1;
@@ -306,10 +319,11 @@ int chords_ui_button_at(void*event,uint64_t when){
 /* Knob FX (LED lit) takes K1-K3 for its own overlay. */
 extern unsigned phone_native_button_light(unsigned code);
 static int knob_fx(void){return music_ui_knob_fx_active();}
-int chords_ui_owns(unsigned cc){return chords_active()&&!knob_fx()&&(cc==0x10||cc==0x11||cc==0x12||cc==0x64);}
+int chords_ui_owns(unsigned cc){return chords_active()&&!mixer_chord_pads()&&!knob_fx()&&(cc==0x10||cc==0x11||cc==0x12||cc==0x64);}
 int chords_ui_control(void*event){
  unsigned cc=F(event,8,unsigned char),value=F(event,9,unsigned char);
  if(!chords_ui_owns(cc))return 0;
+ if(cc==0x64&&(value==64||!value))return 1;
  struct chord_config c;chords_get(&c);c.arp=music_performance(chords_scope(),0)?(int)music_performance(chords_scope(),1):0;int k=cc==0x64?focus:(int)cc-0x10,shift=shift_active();
  if(shift&&k==1){unsigned setting=0;int current=(int)music_performance(chords_scope(),setting),next=current;
   int lo=setting?1:0,hi=setting?ARP_PATTERNS-1:1;
@@ -331,7 +345,7 @@ int chords_ui_control(void*event){
  chords_set(field,next);if(field==CHORD_REPEAT_RATE){chords_get(&c);repeat_rate_chosen=c.repeat_rate;}return 1;
 }
 int chords_ui_reset_knob(unsigned column,unsigned shifted){
- if(!chords_active()||column>2||knob_fx())return 0;
+ if(!chords_active()||mixer_chord_pads()||column>2||knob_fx())return 0;
  if(shifted&&column==1){music_set_performance(chords_scope(),0,0);note_native_repaint_sample();return 1;}
  int field=column==0?(shifted?CHORD_ARP_RANGE:CHORD_OCTAVE):column==1?CHORD_INVERSION:(shifted?CHORD_ARP_GATE:CHORD_ARP);
  chords_set(field,field==CHORD_ARP_RANGE?1:field==CHORD_ARP_GATE?50:0);focus=(int)column;note_native_repaint_sample();return 1;
@@ -349,17 +363,26 @@ static void shift_badge(void *g,int bx,int top,int on)
     colour(g,on ? 0xffff4747 : 0xffffffff);
     SHIFT_BADGE_RECTS(rect,g,bx,top);
 }
-int chords_ui_paint(void*root,void*g){
+static void chord_rect(void*g,int x,int y,int w,int h,uint32_t ink){colour(g,ink);rect(g,x,y,w,h);}
+static void chord_text(void*g,const char*s,int x,int y,int w,int h,unsigned size,uint32_t ink,int centre){
+ (void)centre;colour(g,ink);text(g,s,x,y,w,h,size);
+}
+int chords_ui_repeat_paint(void*g){
  if(!chords_active())return 0;
+ struct chord_config c;chords_get(&c);if(!c.repeat)return 0;
+ struct resample_painter painter={g,chord_rect,chord_text};
+ am_repeat_toolbar_draw(&painter,shift_active(),32,chords_arp_rate_ticks[(unsigned)c.repeat_rate<ARP_RATES?c.repeat_rate:3]);
+ return 1;
+}
+int chords_ui_paint(void*root,void*g){
+ if(!chords_active()||mixer_chord_pads())return 0;
  struct chord_config c;chords_get(&c);char line[128],name[MUSIC_NAME_BYTES]={0};
  int fx=knob_fx(); /* Knob FX overlay keeps the footer */
  colour(g,0xff000000);rect(g,0,5,320,fx?193:235);
  /* Header: B1-B3 in blocks, like the other mod windows. */
  const char*heads[3]={"Back","Reset",c.latch?"Latch On":"Latch Off"};
- if(c.repeat)for(unsigned i=0;i<3;++i)heads[i]=chords_arp_rate_names[repeat_button_rate(i,shift_active())];
- for(int i=0;i<3;++i){int x=i*106+2,w=i==2?105:102;colour(g,0xff242424);rect(g,x,2,w,26);
-  colour(g,(c.repeat?c.repeat_rate==repeat_button_rate((unsigned)i,shift_active()):i==2&&c.latch)?0xffffc247:0xffffffff);text(g,heads[i],x,2,w,25,13);
-  if(c.repeat&&c.repeat_rate==repeat_button_rate((unsigned)i,shift_active())){colour(g,0xffffc247);rect(g,x+8,26,w-16,3);}}
+ if(!c.repeat)for(int i=0;i<3;++i){int x=am_ui_x(i)+2,w=am_ui_w(i)-4;colour(g,AM_UI_PANEL);rect(g,x,2,w,26);
+  colour(g,i==2&&c.latch?AM_UI_ACCENT:0xffffffffu);text(g,heads[i],x,2,w,25,13);}
  /* Info block: chord, its notes, then sample and key (or a warning). */
  unsigned roots=c.held_roots?c.held_roots:1u<<(unsigned)c.last_root,held=0;
  for(unsigned i=0;i<8;++i)held+=(roots>>i)&1;
@@ -424,20 +447,21 @@ int chords_ui_paint(void*root,void*g){
  if(fx){(void)root;return 1;}
  c.arp=music_performance(chords_scope(),0)?(int)music_performance(chords_scope(),1):0;
  int shift=shift_active();
- for(int i=0;i<3;++i){int x=i*106,w=i==2?108:106;colour(g,i==focus?0xffffc247:0xffffffff);
+ for(int i=0;i<3;++i){int x=am_ui_x(i),w=am_ui_w(i);colour(g,i==focus?AM_UI_FOCUS:AM_UI_PANEL);rect(g,x+2,198,w-4,40);colour(g,AM_UI_HINT);
   const char*title=i==0?(shift?"Arp Range":"Octave"):i==1?(shift?"Arp":"Inversion"):(shift?"Gate":"Arp");
   if(i==0&&shift)snprintf(line,sizeof(line),"x%d",c.arp_range);
   else if(i==1&&shift)snprintf(line,sizeof(line),"%s",music_performance(chords_scope(),0)?"On":"Off");
   else if(i==2&&shift)snprintf(line,sizeof(line),"%d%%",chords_gate_percent(&c));
   else if(i==2)snprintf(line,sizeof(line),"%s",c.repeat&&c.arp==ARP_OFF?"Chord":chords_arp_names[c.arp]);
   else snprintf(line,sizeof(line),"%+d",i==0?c.octave:c.inversion);
-  text(g,title,x+4,200,w-8,13,12);text(g,line,x+4,215,w-8,18,16);
+  text(g,title,x+4,200,i==1?w-8:w-22,12,12);colour(g,i==focus?AM_UI_ACCENT:0xffffffffu);text(g,line,x+4,211,w-8,19,16);
   if(i!=1){shift_badge(g,i*106+94,200,shift);colour(g,i==focus?0xffffc247:0xffffffff);}
-  if(i==focus){rect(g,x,198,w,2);rect(g,x,198,2,34);rect(g,x+w-2,198,2,34);}
+  if(i==focus)rect(g,x+2,198,w-4,1);
   int count=i==0?(shift?2:5):i==1?(shift?2:7):(shift?10:ARP_PATTERNS);
   int selected=i==0?(shift?c.arp_range-1:c.octave+2):i==1?(shift?(int)music_performance(chords_scope(),0):c.inversion+3):(shift?(chords_gate_percent(&c)-5)/10:c.arp);
   for(int j=0;j<count;++j){colour(g,j==selected?0xffffc247:0xff404040);rect(g,x+4+j*(w-8)/count,236,(w-8)/count-2,2);}
  }
+ if(c.repeat)chords_ui_repeat_paint(g);
  (void)root;return 1;
 }
 #ifdef MPC_CHORDS_UI_TEST

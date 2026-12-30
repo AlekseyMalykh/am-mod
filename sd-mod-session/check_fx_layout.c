@@ -18,7 +18,7 @@ static void draw_rect(void*u,int x,int y,int w,int h,uint32_t c){
 static void draw_text(void*u,const char*s,int x,int y,int w,int h,unsigned size,uint32_t c,int centre){
     (void)u;assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=320&&y+h<=240&&size>=5);
     if(y==200&&(x==4||x==110||x==216))snprintf(knob_label[(x-4)/106],64,"%s",s);
-    if(y==5&&(x==4||x==110||x==217))snprintf(top_labels[x==217?2:x==110?1:0],64,"%s",s);
+    if(y==5&&(x==4||x==110||x==216))snprintf(top_labels[x==216?2:x==110?1:0],64,"%s",s);
     /* Include text in the deterministic render comparison. */
     uint32_t hash=c;for(const char*t=s;*t;++t)hash=hash*33+(unsigned char)*t;
     pixels[y*320+x]^=hash^(uint32_t)w^(uint32_t)centre;
@@ -74,9 +74,92 @@ static void knobs(const char*out){
             }
             shift(c,0);if(page+1<pages){assert(mixer_control_cc(c,0x64,1,mixer_control_ticket(c)));}
         }
+        if(accepted.track[0].fx.stage[0].kind==FX_STAGE_NATIVE){
+            while(get_view(c).parameter_page)assert(mixer_control_cc(c,0x64,127,mixer_control_ticket(c)));
+            struct fx_grid_map map;fx_grid_map_build(e,&map);
+            if(map.count){
+                key(c,MIXER_B3);assert(get_view(c).fx_grid);
+                if(e->id==FX_OWN_RADIO||e->id==FX_OWN_DRUM_COLOR||e->id==0x41435658u){
+                    uint64_t t=mixer_control_ticket(c);int head=e->id==0x41435658u;
+                    assert(mixer_control_plugin_editor(c)&&mixer_control_button(c,MIXER_LOOP,1,t));
+                    struct mixer_view_state buttons=get_view(c);assert(buttons.plugin_buttons==2&&buttons.builtin_count==(head?4u:3u));
+                    mixer_view_paint(&buttons,&painter);
+                    unsigned pad=head?1:2,index=head?9:0;
+                    assert(mixer_control_pad(c,pad,1,t)&&mixer_control_pad(c,pad,1,t));ack(c);
+                    assert(accepted.track[0].fx.stage[0].parameter[index]==1&&(get_view(c).builtin_active&(1u<<pad)));
+                    assert(mixer_control_button(c,MIXER_LOOP,0,t)&&mixer_control_pad(c,pad,0,t));
+                    assert(!get_view(c).plugin_buttons&&get_view(c).fx_grid);
+                    printf("PASS LOOP pad, held repeat, release before pad up: %s\n",e->name);
+                }
+                for(unsigned row=0;row*3<map.count;++row){
+                    if(row)assert(mixer_control_cc(c,0x64,1,mixer_control_ticket(c)));
+                    struct mixer_view_state v=get_view(c);assert(v.fx_grid_row==row);v.fx_illustrated=1;
+                    mixer_view_paint(&v,&painter);
+                    for(unsigned k=0;k<3&&row*3+k<map.count;++k){
+                        unsigned idx=map.index[row*3+k];if(idx==FX_CONTROL_AMP_MODEL)continue;
+                        assert(mixer_control_cc(c,0x10+k,127,mixer_control_ticket(c)));ack(c);
+                        assert(accepted.track[0].fx.stage[0].parameter[idx]==1);
+                        assert(mixer_control_reset(c,0x10+k,0,mixer_control_ticket(c)));ack(c);
+                        assert(accepted.track[0].fx.stage[0].parameter[idx]==e->defaults[idx]);
+                    }
+                }
+                if(fx_has_level_graph(e->id)){
+                    uint64_t ticket=mixer_control_ticket(c);
+                    unsigned rows=(map.count+2)/3;
+                    assert(mixer_control_cc(c,0x64,1,ticket));
+                    struct mixer_view_state v=get_view(c);
+                    assert(v.fx_grid&&v.fx_grid_row==rows&&v.parameter_page==map.page[0]);
+                    v.fx_signal=&monitor;
+                    char path[1024];snprintf(path,sizeof path,"%s/%08x-graph.trace",out,e->id);
+                    for(unsigned frame=0;frame<=148;++frame){
+                        float pulse=expf(-.19f*(frame%17));
+                        monitor.input_peak=.006f+.89f*pulse;
+                        monitor.gain_reduction_db=10.f*expf(-.12f*(frame%17));
+                        monitor.output_peak=monitor.input_peak*powf(10,-monitor.gain_reduction_db/20);
+                        v.now_ms+=40;
+                        if(frame==148){trace=fopen(path,"w");assert(trace);}
+                        mixer_view_paint(&v,&painter);
+                    }
+                    fclose(trace);trace=NULL;
+                    assert(fxv_hist.count==148&&fxv_hist.in[(fxv_hist.head+147)%148]>0);
+                    v.fx_signal=NULL;v.now_ms+=40;mixer_view_paint(&v,&painter);
+                    assert(!fxv_hist.in[(fxv_hist.head+147)%148]);
+                    monitor.input_peak=.4f;monitor.output_peak=.3f;monitor.gain_reduction_db=0;
+                    for(unsigned k=0;k<3;++k){
+                        assert(mixer_control_cc(c,0x10+k,127,ticket));ack(c);
+                        assert(accepted.track[0].fx.stage[0].parameter[map.index[k]]==1);
+                        assert(mixer_control_reset(c,0x10+k,0,ticket));ack(c);
+                    }
+                    if(has_transfer(e->id)){
+                        struct fx_transfer cfg=transfer_settings(accepted.track[0].fx.stage);
+                        assert(cfg.ratio>=1&&cfg.threshold<=0&&cfg.knee>=0);
+                        assert(fabsf(transfer_output(cfg,-60)+60-cfg.gain)<.0001f);
+                        for(int x=-60;x<0;++x)assert(transfer_output(cfg,x)<=transfer_output(cfg,x+1)+.0001f);
+                        shift(c,1);
+                        for(unsigned k=0;k<3;++k){
+                            assert(mixer_control_cc(c,0x10+k,127,ticket));ack(c);
+                            assert(accepted.track[0].fx.stage[0].parameter[map.index[k+3]]==1);
+                            assert(mixer_control_reset(c,0x10+k,1,ticket));ack(c);
+                            assert(accepted.track[0].fx.stage[0].parameter[map.index[k+3]]==e->defaults[map.index[k+3]]);
+                        }
+                        shift(c,0);
+                        printf("PASS transfer and Shift %s\n",e->name);
+                    }
+                    shift(c,1);assert(mixer_control_cc(c,0x64,127,ticket));
+                    assert(get_view(c).fx_grid_row==(rows-1)/4*4);
+                    assert(mixer_control_cc(c,0x64,1,ticket));shift(c,0);
+                    assert(get_view(c).fx_grid_row==rows);
+                    assert(mixer_control_cc(c,0x64,127,ticket)&&get_view(c).fx_grid_row==rows-1);
+                    printf("PASS Dynamics graph %s\n",e->name);
+                }
+                if(map.count>12){shift(c,1);assert(mixer_control_cc(c,0x64,127,mixer_control_ticket(c)));shift(c,0);
+                    assert(get_view(c).fx_grid_row==((map.count-1)/12-1)*4);}
+                key(c,MIXER_B3);assert(!get_view(c).fx_grid);
+            }
+        }
         mixer_control_destroy(c);
     }
-    printf("PASS all 34 FX layouts: unique complete storage coverage, %u mapped knob edits/resets, matching painted labels, blank controls inert and unchanged native defaults\n",controls);
+    printf("PASS Params grid, all FX layouts: unique complete storage coverage, %u mapped knob edits/resets, matching painted labels, blank controls inert and unchanged native defaults\n",controls);
 }
 static void bypass(void){
     struct resample_painter p={NULL,draw_rect,draw_text};struct mixer_fx_monitor m={0};
@@ -107,7 +190,7 @@ static void bypass(void){
     memset(pixels,0,sizeof pixels);mixer_view_paint(&v,&p);memcpy(still,pixels,sizeof still);
     v.now_ms=5000;m.input_peak=1;m.output_peak=.01f;
     memset(pixels,0,sizeof pixels);mixer_view_paint(&v,&p);assert(!memcmp(still,pixels,sizeof still));
-    puts("PASS all 34 illustrations: bypass picture stays identical despite changing audio/time; Tape needle rests at zero and Chain Bypass reaches rendering");
+    printf("PASS %u insert illustrations: bypass picture stays identical despite changing audio/time; Tape needle rests at zero and Chain Bypass reaches rendering\n",fx_mixer_catalog_count()-1);
 }
 static void navigation(void){
     mixer_defaults(&accepted);++epoch;++revision;
@@ -151,8 +234,8 @@ static void amp_models(const char*out){
         unsigned value=(voice*127+(fx_amp_model_count()-1)/2)/(fx_amp_model_count()-1);
         assert(mixer_control_cc(c,0x10,value,mixer_control_ticket(c)));ack(c);
         assert(fx_amp_model_index(accepted.track[0].fx.stage)==voice&&!accepted.track[0].mix.solo);
-        key(c,MIXER_B3);ack(c);assert(accepted.track[0].mix.solo&&fx_amp_model_index(accepted.track[0].fx.stage)==voice);
-        key(c,MIXER_B3);ack(c);assert(!accepted.track[0].mix.solo);
+        key(c,MIXER_B3);assert(get_view(c).fx_grid&&!accepted.track[0].mix.solo&&fx_amp_model_index(accepted.track[0].fx.stage)==voice);
+        key(c,MIXER_B3);assert(!get_view(c).fx_grid&&!accepted.track[0].mix.solo);
         shift(c,1);key(c,MIXER_B2);shift(c,0);ack(c);assert(accepted.track[0].fx_bypass);
         shift(c,1);key(c,MIXER_B2);shift(c,0);ack(c);assert(!accepted.track[0].fx_bypass);
         size_t bytes;assert(mixer_encode(&accepted,encoded,sizeof encoded,&bytes)==MIXER_OK);
@@ -261,4 +344,63 @@ static void export_layout(const char*out){
     fprintf(f,"| Sample Comp (Master) | Dynamics | Threshold | Ratio | Gain | Attack | Release | Knee |\n");
     fclose(f);
 }
-int main(int argc,char**argv){assert(argc==2);knobs(argv[1]);bypass();navigation();gallery(argv[1]);amp_models(argv[1]);eq_bypass();track_pad_exit();tape_geometry();shift_mapping();export_layout(argv[1]);return 0;}
+static void empty_search(void){
+    struct resample_painter painter={NULL,draw_rect,draw_text};
+    mixer_defaults(&accepted);++epoch;++revision;
+    struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);
+    assert(c&&mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));
+    mixer_control_set_fx_editing(c,1);key(c,MIXER_KNOB);key(c,MIXER_SELECT);
+    assert(get_view(c).fx_catalog);
+    fx_mixer_search_set("qqqqqqqqqqzz");key(c,MIXER_B2);assert(get_view(c).name_edit);key(c,MIXER_B3);
+    assert(get_view(c).name_edit&&!strcmp(mixer_control_message(c),"No effect found"));
+    key(c,MIXER_B1);struct mixer_view_state v=get_view(c);
+    assert(!v.name_edit&&v.fx_catalog&&!fx_mixer_filtered_count(0));mixer_view_paint(&v,&painter);
+    key(c,MIXER_SELECT);assert(!get_view(c).project->track[0].fx.count&&!get_view(c).pending);
+    fx_mixer_search_set("");mixer_control_destroy(c);
+    puts("PASS no-match search keeps text input, empty list draws safely and DATA cannot add effect zero");
+}
+static unsigned seen_values;
+unsigned am_external_parameter_count(uint32_t id){(void)id;return 38;}
+const char*am_external_parameter_name(uint32_t id,unsigned i){(void)id;(void)i;return "External";}
+float am_external_stage_value(uint64_t ref,unsigned i){assert(ref==123&&i<38);return .5f;}
+int am_external_ui_value_text(uint64_t ref,unsigned i,char*out,unsigned cap){
+    assert(ref==123&&i<38);seen_values++;snprintf(out,cap,"%u",i);return 1;
+}
+static void check_params(void){
+    struct resample_painter p={NULL,draw_rect,draw_text};
+    struct mixer_fx_monitor m={0};m.input_peak=1;m.output_peak=.25f;
+    fx_header_levels(&p,&m,0);
+    assert(pixels[42*320+137]==0xffff6554u&&pixels[42*320+198]==AMBER);
+    fx_header_levels(&p,&m,1);assert(pixels[42*320+137]==WELL);
+    assert(!fx_has_level_graph(FX_OWN_GTR_SQUEEZE));
+    struct fx_catalog_entry e={.id=0x58000001,.count=32};
+    assert(fx_catalog_parameter_index(&e,37)==37);
+    external_grid(&p,123,e.id,5,1,0);assert(seen_values==6&&pixels[120*320+5]==AMBER);
+    external_grid(&p,123,e.id,6,0,1);assert(seen_values==8&&pixels[76*320+5]==AMBER);
+    puts("PASS stereo peak header, bypass, pedals, external Params layers and partial page");
+}
+#include <time.h>
+static void key_and_paint_cost(const char *dir){
+    struct resample_painter p={NULL,draw_rect,draw_text};
+    char path[512];
+    for(int key=-2;key<24;key++){
+        if(key==0){snprintf(path,sizeof path,"%s/key-major.trace",dir);trace=fopen(path,"w");assert(trace);}
+        mixer_view_sample_key(&p,"A01  Piano",key,20);
+        if(trace){fclose(trace);trace=NULL;}
+    }
+    puts("PASS Sample Key geometry for 24 keys and both undecided states");
+#ifndef __aarch64__
+    struct mixer_fx_monitor m={0};m.input_peak=.8f;m.output_peak=.7f;m.gain_reduction_db=10;
+    double total=0,max=0;const char *slow="";
+    for(unsigned n=1;n<fx_mixer_catalog_count();++n){
+        const struct fx_catalog_entry*e=fx_mixer_catalog_at(n);struct fx_stage stage;
+        assert(fx_mixer_catalog_stage(n,48000,&stage));
+        clock_t begin=clock();
+        for(unsigned k=0;k<200;k++)assert(fx_visual_paint(&p,e,&stage,&m,48000,e->id,20000+k*40));
+        double us=(clock()-begin)*5000./CLOCKS_PER_SEC;
+        total+=us;if(us>max){max=us;slow=e->name;}
+    }
+    printf("Host mock painter %u effects, mean %.1f us, slowest %s %.1f us per frame\n",fx_mixer_catalog_count()-1,total/(fx_mixer_catalog_count()-1),slow,max);
+#endif
+}
+int main(int argc,char**argv){assert(argc==2);key_and_paint_cost(argv[1]);check_params();empty_search();knobs(argv[1]);bypass();navigation();gallery(argv[1]);amp_models(argv[1]);eq_bypass();track_pad_exit();tape_geometry();shift_mapping();export_layout(argv[1]);return 0;}

@@ -69,6 +69,75 @@ bool pitch(const float *pcm,unsigned rate,float &hz)
     }
     return false;
 }
+std::atomic<unsigned> key_session{0};
+std::atomic<uint64_t> key_result{0};
+/* Worker only. Accumulate pitch classes over a phrase, with a slow decay
+ * so a later passage can change the estimate. */
+struct KeyHistory {
+    double bins[12];
+    unsigned token,frames;
+    int estimate() const {
+        static const double profile[2][12]={
+            {6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88},
+            {6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17}};
+        double total=0,energy=0;
+        for(double b:bins)total+=b;
+        unsigned active=0;
+        for(double b:bins){active+=b>total*.055;energy+=(b-total/12)*(b-total/12);}
+        if(frames<16||active<3)return -1;
+        if(energy<1e-8)return -2;
+        double best=-2,next=-2;int key=-1;
+        for(int mode=0;mode<2;++mode){
+            double mean=0,norm=0;
+            for(double p:profile[mode])mean+=p/12;
+            for(double p:profile[mode])norm+=(p-mean)*(p-mean);
+            for(int root=0;root<12;++root){
+                double score=0;
+                for(int i=0;i<12;++i)score+=bins[(i+root)%12]*(profile[mode][i]-mean);
+                score/=std::sqrt(norm*energy);
+                if(score>best){next=best;best=score;key=mode*12+root;}
+                else next=std::max(next,score);
+            }
+        }
+        return best>=.62&&best-next>=.065?key:-2;
+    }
+};
+void analyse_key(const Block &b,float hz){
+    static KeyHistory history={};
+    if(history.token!=b.token){history=KeyHistory{};history.token=b.token;}
+    double weights[12]={};
+    if(hz>0){
+        int midi=(int)std::lround(69+12*std::log2(hz/440.));
+        weights[midi%12]=1;
+    }else{
+        /* Polyphonic windows: compare semitone energies in four octaves.
+         * Use local maxima to avoid counting adjacent bins of the same peak. */
+        static const auto hann=[](){
+            struct Table {double v[window];} t;
+            for(unsigned i=0;i<window;++i)t.v[i]=.5-.5*std::cos(6.283185307179586*i/(window-1));
+            return t;
+        }();
+        double data[window],power[50],peak=0,total=0;
+        for(unsigned i=0;i<window;++i){data[i]=b.pcm[i]*hann.v[i];total+=data[i]*data[i];}
+        if(total<.0004)return;
+        for(int n=0;n<50;++n){
+            double f=440*std::exp2((n+47-69)/12.);
+            double c=2*std::cos(6.283185307179586*f/b.rate),u=0,v=0;
+            for(double x:data){double a=x+c*u-v;v=u;u=a;}
+            power[n]=u*u+v*v-c*u*v;peak=std::max(peak,power[n]);
+        }
+        if(peak<total*window*.04)return;
+        double sum=0;
+        for(int n=1;n<=48;++n)if(power[n]>=peak*.12&&power[n]>power[n-1]&&power[n]>=power[n+1]){
+            double w=std::sqrt(power[n]);weights[(n-1)%12]+=w;sum+=w;
+        }
+        if(sum<=0)return;
+        for(double &w:weights)w/=sum;
+    }
+    for(unsigned n=0;n<12;++n)history.bins[n]=.992*history.bins[n]+weights[n];
+    history.frames=std::min(history.frames+1,65535u);
+    key_result.store(((uint64_t)b.token<<32)|(history.frames<<8)|(unsigned)(history.estimate()+2));
+}
 bool fresh(const Block &block)
 {return audio_clock_us.load(std::memory_order_acquire)-block.clock_us<=(uint64_t)expiry_ms*1000;}
 void analyse_pending(uint64_t now,bool refresh_clock=false)
@@ -82,6 +151,7 @@ void analyse_pending(uint64_t now,bool refresh_clock=false)
         Request target;
         if(fresh(block)&&requested(target)&&target.token==block.token){
             float hz=0;if(!pitch(block.pcm,block.rate,hz))hz=0;
+            if(key_session.load())analyse_key(block,hz);
             if(refresh_clock)now=milliseconds();
             Request after;if(fresh(block)&&requested(after)&&after.token==block.token)publish(block.token,hz,now);
         }
@@ -116,6 +186,19 @@ void worker(Signal *signal)
     }
 }
 #endif
+}
+extern "C" void sample_live_tuner_key_session(unsigned session){
+    if(session==key_session.load())return;
+    request_serial.fetch_add(1,std::memory_order_acq_rel);
+    key_session.store(session);
+    request_serial.fetch_add(1,std::memory_order_release);
+}
+extern "C" int sample_live_tuner_key(unsigned *frames){
+    Request target;uint64_t result=key_result.load();
+    if(frames)*frames=0;
+    if(!key_session.load()||!requested(target)||target.token!=(result>>32))return -1;
+    if(frames)*frames=(result>>8)&65535;
+    return (int)(result&255)-2;
 }
 extern "C" void sample_live_tuner_target(uintptr_t program,unsigned pad)
 {

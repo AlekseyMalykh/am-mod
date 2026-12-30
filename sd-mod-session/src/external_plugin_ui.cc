@@ -12,7 +12,7 @@ namespace {
 using namespace am_external;
 struct Label {std::string text;int x,y,w,h;unsigned font;uint32_t colour;bool center;};
 struct Ui {
- Instance*instance=nullptr;uint32_t id=0;unsigned page=0,bank=0;bool generic=false;
+ Instance*instance=nullptr;uint64_t identity=0;uint32_t id=0;unsigned page=0,bank=0;bool generic=false;
  std::map<std::string,UiBitmap>images;size_t bytes=0;
  uint32_t pixels[320*218]{};std::vector<Label>labels;std::string error;uint64_t retry_at=0;
 };
@@ -23,7 +23,7 @@ uint64_t generation=1;
 void bind(Instance*p){if(ui().instance!=p){ui().instance=p;ui().images.clear();ui().bytes=0;ui().error.clear();ui().retry_at=0;}}
 unsigned wrap(unsigned current,int delta,unsigned count){if(!count)return 0;int n=((int)current+delta)%(int)count;return (unsigned)(n<0?n+(int)count:n);}
 bool graphics_on(){return !music_fx_view||music_fx_view()!=0;}
-bool author(Instance*p,Skin*skin){return graphics_on()&&!ui().generic&&(skin||p->has_screen());}
+bool author(Instance*p,Skin*skin){return graphics_on()&&!ui().generic&&!ui().retry_at&&(skin||p->has_screen());}
 std::vector<unsigned>screen_bindings(Instance*p){
  std::vector<unsigned>all;unsigned primary[3];p->screen_controls(primary);
  for(unsigned i:primary)if(i<p->descriptor().parameters.size()&&std::find(all.begin(),all.end(),i)==all.end())all.push_back(i);
@@ -72,7 +72,8 @@ bool button_info(Instance*p,Skin*s,const float*values,unsigned count,const std::
  }
  return true;
 }
-void prepare(Call&c){uint32_t id=am_external_snapshot_id(c.key);if(ui().id!=id){ui().id=id;ui().page=ui().bank=0;ui().generic=false;ui().instance=nullptr;ui().images.clear();ui().bytes=0;ui().error.clear();ui().retry_at=0;}}
+void prepare(Call&c){uint32_t id=am_external_snapshot_id(c.key);const uint64_t identity=am_external_snapshot_instance?am_external_snapshot_instance(c.key):id;
+ if(ui().id!=id||ui().identity!=identity){ui().identity=identity;ui().id=id;ui().page=ui().bank=0;ui().generic=false;ui().instance=nullptr;ui().images.clear();ui().bytes=0;ui().error.clear();ui().retry_at=0;}}
 void rect(void*,float x,float y,float w,float h,uint32_t colour){
  int x0=std::max(0,(int)std::floor(x)),y0=std::max(0,(int)std::floor(y));
  int x1=std::min(320,(int)std::ceil(x+w)),y1=std::min(218,(int)std::ceil(y+h));
@@ -208,7 +209,7 @@ extern "C" int am_external_ui_draw(uint64_t key,const resample_painter*p,uint64_
  if(!p)return 0;Call c;c.key=key;c.painter=p;c.now=now;c.shift=shift;prepare(c);if(!graphics_on()||ui().generic)return 0;
  try{
   if(!ui().retry_at||now>=ui().retry_at){
-   ui().error.clear();if(am_external_fx_with_ui(key,&c,draw)){ui().retry_at=0;return 1;}
+   ui().retry_at=0;ui().error.clear();if(am_external_fx_with_ui(key,&c,draw)){ui().retry_at=0;return 1;}
    if(ui().error.empty())ui().error=am_external_fx_ui_error?am_external_fx_ui_error():"Plugin editor unavailable";
    if(ui().error.empty())ui().error="Author screen unavailable";ui().retry_at=now+250;
   }
@@ -216,14 +217,13 @@ extern "C" int am_external_ui_draw(uint64_t key,const resample_painter*p,uint64_
  static std::string logged;static unsigned lines=0;
  auto message=std::to_string(ui().id)+":"+ui().error;
  if(message!=logged&&lines<96){logged=message;++lines;std::fprintf(stderr,"PLUGIN_UI_STATUS id=%08x reason=%s\n",ui().id,ui().error.c_str());}
- if(p->rect)p->rect(p->user,0,22,320,218,0xff101014);
- if(p->text){p->text(p->user,"Plugin skin unavailable",6,65,308,24,16,0xffffc247,1);p->text(p->user,ui().error.c_str(),8,99,304,50,11,0xffdddddd,1);p->text(p->user,am_external_snapshot_is_instrument&&am_external_snapshot_is_instrument(key)?"Shift+B3: Params / auto retry":"B3: Params / automatic retry",8,175,304,20,11,0xffaaaaaa,1);}
- return 1; // Keep author mode; only an explicit button chooses Params.
+ // Fall through to the parameter painter while the author screen retries.
+ return 0;
 }
-extern "C" void am_external_ui_toggle(uint64_t key){if(!graphics_on())return;Call c;c.key=key;prepare(c);ui().generic=!ui().generic;ui().error.clear();ui().retry_at=0;++generation;}
+extern "C" void am_external_ui_toggle(uint64_t key){if(!graphics_on())return;Call c;c.key=key;prepare(c);ui().generic=!ui().generic&&!ui().retry_at;ui().error.clear();ui().retry_at=0;++generation;}
 extern "C" void am_external_ui_graphics_changed(){
  ui().images.clear();ui().bytes=0;ui().labels.clear();ui().error.clear();ui().retry_at=0;++generation;
 }
 extern "C" const char*am_external_ui_error(){return graphics_on()?ui().error.c_str():"";}
 extern "C" uint64_t am_external_ui_generation(){return generation;}
-extern "C" int am_external_ui_author_mode(uint64_t key){Call c;c.key=key;prepare(c);return graphics_on()&&!ui().generic;}
+extern "C" int am_external_ui_author_mode(uint64_t key){Call c;c.key=key;prepare(c);return graphics_on()&&!ui().generic&&!ui().retry_at;}

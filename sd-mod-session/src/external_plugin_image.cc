@@ -17,7 +17,7 @@ struct Image {
  ~Image(){if(data&&__atomic_sub_fetch(&F(data,8,unsigned),1,__ATOMIC_ACQ_REL)==0)
   reinterpret_cast<void(*)(void*)>(F(data,0,uintptr_t*)[1])(data);}
 };
-Image canvas;
+Image canvas,deck_canvas;
 bool software(void*p){return p&&F(p,0,uintptr_t)==app_base+0x6d79480;}
 }
 extern "C" void am_external_image_init(uintptr_t base){app_base=base;}
@@ -37,10 +37,10 @@ bool image_load(const char*path,UiBitmap&out,std::string&error){
   out.pixels[i]=a<<24|((s[0]*a+127)/255)<<16|((s[1]*a+127)/255)<<8|(s[2]*a+127)/255;}
  return true;
 }
-bool image_draw(void*g,const uint32_t*pixels,unsigned w,unsigned h,int y){
+static bool draw_at(Image&canvas,void*g,const uint32_t*pixels,unsigned w,unsigned h,int x,int y){
  image_failure="";
  if(!app_base)return image_failed("Graphics base is not initialized");
- if(!g||!pixels||w!=320||h!=218)return image_failed("Invalid plugin image target");
+ if(!g||!pixels)return image_failed("Invalid plugin image target");
  if(!canvas.data){
   auto*type=reinterpret_cast<uintptr_t*>(app_base+0x6d794c8);if(type[2]!=app_base+0x100dd30)return image_failed("Native image factory ABI mismatch");
   uintptr_t instance=reinterpret_cast<uintptr_t>(type);
@@ -54,8 +54,15 @@ bool image_draw(void*g,const uint32_t*pixels,unsigned w,unsigned h,int y){
  alignas(8)unsigned char bitmap[64]{};
  reinterpret_cast<void(*)(void*,void*,int,int,int)>(app_base+0x10874b0)(canvas.data,bitmap,0,0,1);
  void*ctx=F(g,8,void*);if(!ctx)return image_failed("Graphics context is not ready");
- const float transform[]={1,0,0,0,1,(float)y};
+ const float transform[]={1,0,(float)x,0,1,(float)y};
  reinterpret_cast<void(*)(void*,const void*,const float*)>(F(ctx,0,uintptr_t*)[25])(ctx,&canvas.data,transform);return true;
+}
+bool image_draw(void*g,const uint32_t*pixels,unsigned w,unsigned h,int y){
+ if(w!=320||h!=218)return image_failed("Invalid plugin image target");
+ return draw_at(canvas,g,pixels,w,h,0,y);
+}
+extern "C" int am_deck_blit(void*g,const uint32_t*pixels){
+ return draw_at(deck_canvas,g,pixels,296,94,12,74);
 }
 const char*image_error(){return image_failure;}
 }

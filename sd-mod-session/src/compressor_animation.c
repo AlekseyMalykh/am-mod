@@ -46,7 +46,21 @@ void compressor_animation_frame(struct comp_animation*s,uint32_t*p,double now,fl
  if(!background_ready){
   for(unsigned i=0;i<320*164;++i)background[i]=0xff000000;
   for(int y=8;y<164;++y)for(int x=35;x<288;++x){float r=hypotf((x-160)/125.f,(y-98)/80.f);
-   if(r<1&&random_value()<(1-r)*.48f){unsigned v=(unsigned)lroundf(23+random_value()*32);background[y*320+x]=0xff000000u|v*0x010101u;}}
+   if(r<1){
+    float a=1-r;
+    unsigned v=(unsigned)lroundf(a*(45+random_value()*27)+(random_value()<a*.25f?20:0));
+    put(background,x,y,v);
+   }}
+  /* Small screen-printed glints, clear of the moving bow and paw. */
+  static const int stars[][3]={{72,84,2},{86,50,3},{61,107,1},{231,37,2},{253,76,3},{242,128,1}};
+  for(unsigned i=0;i<sizeof stars/sizeof *stars;i++){
+   int x=stars[i][0],y=stars[i][1],r=stars[i][2];
+   for(int j=-r;j<=r;j++){
+    unsigned ink=218-46*(j<0?-j:j);
+    put(background,x,y+j,ink);
+    if(j>-r&&j<r)put(background,x+j,y,ink);
+   }
+  }
   background_ready=1;
  }
  /* Sleeping Duck has a plain black backdrop. Keep the approved sleep sprite
