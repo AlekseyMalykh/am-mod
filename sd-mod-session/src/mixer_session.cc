@@ -12,6 +12,7 @@
 #pragma weak mixer_live_native_budget
 extern "C" void voice_guard_late_stats(uint64_t out[2]) __attribute__((weak));
 extern "C" void voice_guard_audio_wait_stats(uint64_t out[5]) __attribute__((weak));
+extern "C" unsigned am_synth_sleep_mask(unsigned) __attribute__((weak));
 extern "C" void am_external_audio_diag(uint64_t out[3]) __attribute__((weak));
 extern "C" void mixer_live_route_diag_read(uint64_t out[6])
     __attribute__((weak));
@@ -32,6 +33,7 @@ extern "C" int mixer_live_profile_read(uint64_t out[9])
     __attribute__((weak));
 
 #include "mixer_session.h"
+#include "memory_guard.h"
 #include "mixer_archive.h"
 extern "C" int input_fx_monitor(unsigned,struct mixer_fx_monitor*) __attribute__((weak));
 #include <cstdint>
@@ -53,6 +55,7 @@ struct mixer_session {
     bool queued=false,published=false;
     std::atomic<bool> flush{false};
     std::atomic<int> status{0};
+    unsigned flush_sample_ticks=0;
     uint64_t last_complete_ms=0; /* UI tick only */
 };
 static int submit(void*user,const mixer_project*model,uint64_t expected,uint64_t*revision)
@@ -87,6 +90,7 @@ extern "C" void mixer_session_owner_tick(mixer_session*s)
 {
     if(!s||s->status.load(std::memory_order_acquire)<0)return;
     mixer_live_collect(s->live);
+    if(s->flush_sample_ticks&&!--s->flush_sample_ticks)am_memory_snapshot("fx-flush-followup");
     mixer_project current;uint64_t revision;unsigned mode;
     if(!mixer_archive_snapshot(&current,&revision,&mode))return;
     std::lock_guard<std::mutex>lock(s->mutex);
@@ -98,7 +102,10 @@ extern "C" void mixer_session_owner_tick(mixer_session*s)
     }
     if(s->flush.load(std::memory_order_acquire)&&!s->queued&&!s->published){
         /* Double Stop: restart every FX program (feedback loops, tails) from silence. */
+        if(!s->flush_sample_ticks)am_memory_snapshot("fx-flush-before");
+        s->flush_sample_ticks=40;
         enum mixer_bus_result r=mixer_live_flush_fx(s->live,&s->confirmed,s->part);
+        if(r==MIXER_BUS_OK)am_memory_snapshot("fx-flush-published");
         if(r!=MIXER_BUS_STATE)s->flush.store(false,std::memory_order_release);
     }
     if(!s->queued||s->published)return;
@@ -157,6 +164,8 @@ extern "C" void mixer_session_ui_tick(mixer_session*s)
             if(d[0]<last_blocks||d[1]<last_ns||d[3]<last_late){last_blocks=last_ns=last_late=0;}
             if(d[0]>last_blocks){double mean=(double)(d[1]-last_ns)/(double)(d[0]-last_blocks)/1000.;
                 std::fprintf(stderr,"AUDIO_DIAG_SYNC mono_ms=%llu blocks=%llu\n",(unsigned long long)ms,(unsigned long long)d[0]);
+                if(am_synth_sleep_mask)std::fprintf(stderr,"AUDIO_SYNTH_SLEEP idle=0x%x frozen=0x%x\n",
+                    am_synth_sleep_mask(1),am_synth_sleep_mask(2));
                 if(am_external_audio_diag){uint64_t gaps[3]={0};am_external_audio_diag(gaps);std::fprintf(stderr,"AUDIO_EXTERNAL_GAPS fx_owner=%llu instrument_owner=%llu dsp_errors=%llu\n",(unsigned long long)gaps[0],(unsigned long long)gaps[1],(unsigned long long)gaps[2]);}
                 if(voice_guard_late_stats){uint64_t late[2]={};voice_guard_late_stats(late);
                     std::fprintf(stderr,"AUDIO_OUTER_LATE blocks=%llu with_lock_over_100us=%llu\n",(unsigned long long)late[0],(unsigned long long)late[1]);}

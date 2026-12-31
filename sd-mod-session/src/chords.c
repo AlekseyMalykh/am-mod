@@ -30,7 +30,15 @@ void chords_open(void){pthread_mutex_lock(&mutex);state.enabled=1;state.latch=0;
 void chords_close(void){pthread_mutex_lock(&mutex);if(state.enabled){state.enabled=0;state.repeat=0;if(workflow_performance_cancel)workflow_performance_cancel(chords_scope());if(chords_scope()&&workflow_synth_chords_cancel)workflow_synth_chords_cancel();music_set_performance(chords_scope(),2,0);atomic_fetch_add(&session,1);atomic_store(&active,0);changed();}pthread_mutex_unlock(&mutex);}
 int chords_active(void){return atomic_load(&active)!=0;}
 uint64_t chords_generation(void){return atomic_load(&generation);}
-void chords_get(struct chord_config*out){pthread_mutex_lock(&mutex);*out=state;pthread_mutex_unlock(&mutex);}
+void chords_get(struct chord_config*out){
+ pthread_mutex_lock(&mutex);
+ *out=state;
+ /* Shift+K2, the Keys page and K3 all edit the same per-instrument
+  * settings. Use them for the first Repeat step as well as the display. */
+ unsigned bank=chords_scope();
+ out->arp=music_performance(bank,0)?clamp((int)music_performance(bank,1),1,ARP_PATTERNS-1):ARP_OFF;
+ pthread_mutex_unlock(&mutex);
+}
 void chords_context(int root,int tonic,int scale,int semi,int valid){
  pthread_mutex_lock(&mutex);
  valid=!!valid&&root>=0&&root<12&&tonic>=0&&tonic<12&&scale>=0&&scale<8&&semi>=-96&&semi<=96;
@@ -41,7 +49,11 @@ void chords_context(int root,int tonic,int scale,int semi,int valid){
 void chords_set(int field,int value){pthread_mutex_lock(&mutex);
  if(field==CHORD_OCTAVE)state.octave=clamp(value,-2,2);
  else if(field==CHORD_INVERSION)state.inversion=clamp(value,-3,3);
- else if(field==CHORD_ARP){state.arp=clamp(value,0,ARP_PATTERNS-1);music_set_performance(chords_scope(),0,state.arp!=0);if(state.arp)music_set_performance(chords_scope(),1,state.arp);}
+ else if(field==CHORD_ARP){
+  unsigned bank=chords_scope(),pattern=(unsigned)clamp(value,0,ARP_PATTERNS-1);
+  if(pattern)music_set_performance(bank,1,pattern);
+  music_set_performance(bank,0,pattern!=ARP_OFF);
+ }
  else if(field==CHORD_ARP_RATE)state.arp_rate=clamp(value,0,ARP_RATES-1);
  else if(field==CHORD_ARP_RANGE)state.arp_range=clamp(value,1,2);
  else if(field==CHORD_ARP_GATE)state.arp_gate=clamp(value,5,95);

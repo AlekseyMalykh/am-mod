@@ -249,7 +249,7 @@ static void arrange_auto_open(void)
     arrange_auto_editor.lanes=arrange_auto_lane_count();
     unsigned lane=arrange_auto_lane<arrange_auto_editor.lanes?arrange_auto_lane:0;
     if(!arrange_auto_load(lane)){say("Automation unavailable");return;}
-    if(arrange_curve_timeline_lane==lane+1)arrange_auto_editor.range=arrange_curve_timeline;
+    if((arrange_auto_editor.count||arrange_auto_editor.region_count)&&arrange_curve_timeline_lane==lane+1)arrange_auto_editor.range=arrange_curve_timeline;
     arrange_auto_focus();
     arrange_menu=ARRANGE_AUTO_MENU;
 }
@@ -268,7 +268,12 @@ static void arrange_auto_insert(void)
     const int64_t at=arrange_auto_editor.cursor;
     unsigned index=arrange_auto_lower(at),count=arrange_auto_editor.count;
     struct am_auto_point *points=arrange_auto_editor.points;
-    if(index<count&&points[index].tick==at){arrange_auto_editor.selected=(int)index;return;}
+    if(index<count&&points[index].tick==at){
+        arrange_auto_editor.range=(struct arrange_curve_range){0};
+        arrange_auto_editor.selected=(int)index;
+        arrange_auto_editor.status="K2 value / Shift+DATA to add elsewhere";
+        return;
+    }
     if(count==AM_AUTO_POINT_LIMIT){arrange_auto_editor.status="Point limit";return;}
     const unsigned step=am_auto_target_step(arrange_auto_editor.plugin.kind,arrange_auto_editor.plugin.parameter);
     struct am_auto_point point={at,0,step?AM_AUTO_STEP:AM_AUTO_LINEAR};
@@ -281,6 +286,7 @@ static void arrange_auto_insert(void)
     else point.value=arrange_auto_base(arrange_auto_editor.lane);
     if(step&&point.curve!=AM_AUTO_RELEASE)point.curve=AM_AUTO_STEP;
     memmove(points+index+1,points+index,(count-index)*sizeof *points);
+    arrange_auto_editor.range=(struct arrange_curve_range){0};
     points[index]=point;
     arrange_auto_editor.count=count+1;
     arrange_auto_editor.selected=(int)index;
@@ -387,10 +393,22 @@ static int arrange_auto_button(unsigned code,int shifted)
     }
     if(code==B1){
         arrange_auto_editor.data_held=arrange_auto_editor.move_points.held=0;
+        const int reveal=!shifted&&arrange_auto_editor.dirty&&arrange_auto_editor.plugin.kind==AM_AUTO_PERFORMANCE;
         if(!shifted&&!arrange_auto_commit()){repaint(screen);return 1;}
         arrange_auto_editor.dirty=0;
         arrange_auto_inline_sync();
-        arrange_inline_editor=0;arrange_menu=0;repaint(screen);return 1;
+        arrange_inline_editor=0;arrange_menu=0;
+        if(reveal){
+            arrange_auto_selection_clear();
+            arrange_selected=arrange_multi_count=arrange_range=0;
+            if(arrange_auto_editor.count||arrange_auto_editor.region_count){
+                arrange_auto_visible=1;
+                arrange_auto_selected=arrange_auto_editor.lane+1;
+                arrange_cursor=arrange_auto_editor.cursor;
+            }else if(arrange_auto_selected==arrange_auto_editor.lane+1)arrange_auto_selected=0;
+            arrange_tick();
+        }
+        repaint(screen);return 1;
     }
     if(arrange_auto_editor.move_points.held&&code!=0x0b)return 1;
     arrange_auto_editor.status=NULL;
@@ -460,7 +478,11 @@ static void arrange_auto_turn_cursor(int delta,int shifted)
         tick=arrange_auto_limit(tick,low,high);
         if(tick!=points[index].tick){points[index].tick=tick;arrange_auto_editor.dirty=1;}
         arrange_auto_editor.cursor=tick;
-    }else if(shifted||!arrange_auto_editor.count){
+    }else if(shifted||!arrange_auto_editor.count||
+        (arrange_auto_editor.plugin.kind==AM_AUTO_PERFORMANCE&&
+         !arrange_auto_editor.data_held&&!arrange_auto_editor.range.active&&
+         ((delta>0&&arrange_auto_editor.cursor>=points[arrange_auto_editor.count-1].tick)||
+          (delta<0&&arrange_auto_editor.cursor<=points[0].tick)))){
         arrange_auto_editor.cursor=arrange_auto_limit(arrange_auto_editor.cursor+(int64_t)delta*arrange_grid,0,last);
         arrange_auto_select_cursor();
     }else{
@@ -534,8 +556,16 @@ static int arrange_auto_control(unsigned cc,unsigned value,int shifted)
                 pan?(float)((int)value-64)/(value<64?64.f:63.f):
                 value?MIXER_LEVEL_MIN_DB+roundf((value-1)*(MIXER_LEVEL_MAX_DB-MIXER_LEVEL_MIN_DB)*2/126)/2:-INFINITY;
             if(last-first==1){
-                if(point->curve==AM_AUTO_RELEASE){point->curve=AM_AUTO_LINEAR;arrange_auto_editor.dirty=1;}
+                if(point->curve==AM_AUTO_RELEASE){
+                    point->curve=am_auto_target_step(arrange_auto_editor.plugin.kind,arrange_auto_editor.plugin.parameter)?AM_AUTO_STEP:AM_AUTO_LINEAR;
+                    arrange_auto_editor.dirty=1;
+                }
                 if(next!=point->value){point->value=next;arrange_auto_editor.dirty=1;}
+            }else if(am_auto_target_boolean(arrange_auto_editor.plugin.kind,arrange_auto_editor.plugin.parameter)){
+                for(unsigned i=first;i<last;++i){
+                    struct am_auto_point *p=&arrange_auto_editor.points[i];
+                    if(p->curve!=AM_AUTO_RELEASE&&p->value!=next){p->value=next;arrange_auto_editor.dirty=1;}
+                }
             }else if(isfinite(next)){
                 const float lo=arrange_auto_editor.plugin.instance?0:pan?-1:MIXER_LEVEL_MIN_DB;
                 const float hi=arrange_auto_editor.plugin.instance||pan?1:MIXER_LEVEL_MAX_DB;
@@ -656,6 +686,8 @@ static void arrange_auto_strip(void *g,int inline_editor)
             "DATA resize / B2 Cursor":"B2 Length, Hold NR move");
         status=hint;
     }
+    if(!status&&!arrange_auto_editor.move&&!arrange_auto_editor.range.active)
+        status=first==last?"DATA grid / B2 Add point / K2 Value":"K2 Value / Shift+DATA grid / B2 Add";
     if(!status)status=arrange_auto_editor.move?"DATA move point / Shift fine":
         shifted?"Hold DATA + turn: range / NR stretch":"Hold + turn DATA: select / Hold NR: move";
     colour(g,0xffc7d7deu);text(g,status,3,inline_editor?195:185,314,13,10);

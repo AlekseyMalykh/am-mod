@@ -1,9 +1,13 @@
 #ifndef AM_SAMPLE_LIVE_TUNER_H
 #define AM_SAMPLE_LIVE_TUNER_H
 #include <stdint.h>
+/* Reserved non-pointer identity for the live Synth tap. */
+#define TUNER_SYNTH_SOURCE UINTPTR_MAX
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Input tuner, UI thread only. Independent from the PCM worker. */
+int input_key_estimate(unsigned session,float hz,unsigned *frames);
 /* UI owner: NULL program disables capture; no native pointer is dereferenced. */
 void sample_live_tuner_target(uintptr_t program,unsigned pad);
 /* Live engine clock, including blocks where the selected Sound is silent. */

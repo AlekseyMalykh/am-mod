@@ -64,8 +64,8 @@ static void check_empty_loop_current(void){
 }
 static void check_live_tempo_ui(void){
  sample_record_arrange_close();arrange_play_stop(0);tr=2;pt_reset();pt_expect_epoch(0);arrange_epoch=pt_epoch();arrange_open();arrange_tempo_visible=0;uint64_t block;assert(pt_arr_new_pattern(0,0,0,3840,&block));
- arrange_tempo_forward_until=0;own_record_test=1;independent_status=2;arrange_own=1;arrange_play_state=2;tempo_hold();arrange_tempo_draft[0].bpm=137;arrange_tempo_dirty=1;unsigned refresh=own_record_refreshes;uint64_t receipt=pt_serial();press_record(B3,0);double bpm=0;assert(pt_serial()==receipt+1&&own_record_refreshes==refresh+1&&pt_arr_tempo_at(0,&bpm)&&bpm==137&&arrange_own&&arrange_play_state==2);
- arrange_tempo_forward_until=0;tempo_hold_raw();assert(!arrange_tempo_open&&!arrange_tempo_visible);
+ own_record_test=1;independent_status=2;arrange_own=1;arrange_play_state=2;tempo_hold();arrange_tempo_draft[0].bpm=137;arrange_tempo_dirty=1;unsigned refresh=own_record_refreshes;uint64_t receipt=pt_serial();press_record(B3,0);double bpm=0;assert(pt_serial()==receipt+1&&own_record_refreshes==refresh+1&&pt_arr_tempo_at(0,&bpm)&&bpm==137&&arrange_own&&arrange_play_state==2);
+ tempo_hold_raw();assert(!arrange_tempo_open&&!arrange_tempo_visible);
  own_record_test=0;independent_status=0;arrange_own=arrange_play_state=0;
  puts("PASS live Tempo UI: Apply while independent playback retains running state, publishes new Store receipt once, repeat hold hides lane");
 }

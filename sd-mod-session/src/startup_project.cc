@@ -24,6 +24,7 @@ extern "C" int internal_storage_sample_path(const char*) __attribute__((weak));
 #include <limits.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 #ifndef STARTUP_STORAGE_META
@@ -78,37 +79,73 @@ void stage_project_data(const char*xpj){
  size_t n=xpj?std::strlen(xpj):0;
  if(n<=4||std::strcmp(xpj+n-4,".xpj")||n+14>=PATH_MAX)return;
  char data[PATH_MAX];std::snprintf(data,sizeof(data),"%.*s_[ProjectData]",(int)(n-4),xpj);
- DIR*source=opendir(data);if(!source){std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA none path=%s errno=%d\n",data,errno);return;}
+ int dir=open(data,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+ if(dir<0){std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA none errno=%d\n",errno);return;}
+ DIR*source=fdopendir(dir);if(!source){close(dir);return;}
  int sfd=dirfd(source);
- char workspace[PATH_MAX];int path_bytes=std::snprintf(workspace,sizeof workspace,"%s/Temp-Project_[ProjectData]",STARTUP_TEMP_ROOT);
- if(path_bytes<0||size_t(path_bytes)>=sizeof workspace){closedir(source);return;}
- int wfd=open(workspace,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
- if(wfd<0){std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA workspace errno=%d\n",errno);closedir(source);return;}
- static char buffer[1<<20];
- unsigned copied=0,present=0,failed=0;unsigned long long bytes=0;
- while(dirent*entry=readdir(source)){
+ int parent=open(STARTUP_TEMP_ROOT,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+ int wfd=parent<0?-1:openat(parent,"Temp-Project_[ProjectData]",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+ if(parent>=0)close(parent);
+ if(wfd<0){closedir(source);return;}
+ unsigned copied=0,present=0,failed=0,conflicts=0;unsigned long long bytes=0;
+ // Allocate once, and only on a cache miss. Keep temporary names outside the WAV namespace.
+ unsigned char *buffer=nullptr;
+ constexpr size_t block=256*1024;
+ for(;;){
+  errno=0;dirent*entry=readdir(source);
+  if(!entry){if(errno)++failed;break;}
   const char*name=entry->d_name;
   if(!*name||name[0]=='.'||std::strchr(name,'/'))continue;
-  struct stat st;
+  if(entry->d_type!=DT_REG&&entry->d_type!=DT_UNKNOWN)continue;
+  struct stat st,existing;
   if(fstatat(sfd,name,&st,AT_SYMLINK_NOFOLLOW)||!S_ISREG(st.st_mode))continue;
-  int in=openat(sfd,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(in<0){++failed;continue;}
-  int out=openat(wfd,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0644);
-  if(out<0){if(errno==EEXIST)++present;else ++failed;close(in);continue;}
-  bool ok=true;
-  for(;;){
-   ssize_t got=read(in,buffer,sizeof(buffer));
-   if(got<0){if(errno==EINTR)continue;ok=false;break;}
-   if(!got)break;
-   for(ssize_t done=0;done<got;){ssize_t put=write(out,buffer+done,(size_t)(got-done));if(put<0){if(errno==EINTR)continue;ok=false;break;}done+=put;}
-   if(!ok)break;
-   bytes+=(unsigned long long)got;
+  if(!fstatat(wfd,name,&existing,AT_SYMLINK_NOFOLLOW)){
+   if(S_ISREG(existing.st_mode)&&existing.st_size==st.st_size)++present;
+   else ++conflicts;
+   continue;
   }
+  if(errno!=ENOENT){++failed;continue;}
+  if(!buffer)buffer=static_cast<unsigned char*>(std::malloc(block));
+  if(!buffer){++failed;break;}
+  int in=openat(sfd,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+  if(in<0){++failed;continue;}
+  struct stat actual;
+  if(fstat(in,&actual)||!S_ISREG(actual.st_mode)||actual.st_dev!=st.st_dev||actual.st_ino!=st.st_ino||actual.st_size!=st.st_size){
+   close(in);++failed;continue;
+  }
+  char tmp[80];int out=-1;
+  for(unsigned i=0;i<64;++i){
+   std::snprintf(tmp,sizeof tmp,".am-stage-%ld-%u",(long)getpid(),i);
+   out=openat(wfd,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0644);
+   if(out>=0||errno!=EEXIST)break;
+  }
+  if(out<0){++failed;close(in);continue;}
+  off_t total=0;bool ok=true;
+  while(total<st.st_size){
+   ssize_t got=read(in,buffer,block);
+   if(got<0&&errno==EINTR)continue;
+   if(got<=0||got>st.st_size-total){ok=false;break;}
+   for(ssize_t done=0;done<got;){
+    ssize_t put=write(out,buffer+done,(size_t)(got-done));
+    if(put<0&&errno==EINTR)continue;
+    if(put<=0){ok=false;break;}
+    done+=put;
+   }
+   if(!ok)break;
+   total+=got;
+  }
+  if(fstat(in,&actual)||actual.st_size!=st.st_size||actual.st_mtim.tv_sec!=st.st_mtim.tv_sec||
+     actual.st_mtim.tv_nsec!=st.st_mtim.tv_nsec)ok=false;
   close(in);
+  if(ok&&fdatasync(out))ok=false;
   if(close(out))ok=false;
-  if(ok)++copied;else{unlinkat(wfd,name,0);++failed;}
+  if(ok&&!syscall(SYS_renameat2,wfd,tmp,wfd,name,1u /* RENAME_NOREPLACE */)){++copied;bytes+=total;}
+  else{unlinkat(wfd,tmp,0);++failed;}
  }
+ std::free(buffer);
+ if(copied&&fsync(wfd))++failed;
  close(wfd);closedir(source);
- std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA copied=%u present=%u failed=%u bytes=%llu\n",copied,present,failed,bytes);
+ std::fprintf(stderr,"STARTUP_PROJECT STAGE_DATA copied=%u present=%u failed=%u bytes=%llu conflicts=%u\n",copied,present,failed,bytes,conflicts);
 }
 char selected[PATH_MAX];
 /* Native std::vector<error> uses x8 for its nontrivial indirect result.

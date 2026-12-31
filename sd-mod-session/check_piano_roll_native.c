@@ -5,7 +5,7 @@
 #include "src/seq_mutes.h"
 static int native_roll_synth_fixture;
 #ifndef PIANO_ROLL_PROOF_MAIN
-int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){if(!native_roll_synth_fixture)return 0;memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
+int am_synth_archive_snapshot(struct am_synth_binding*out,uint64_t*revision,unsigned*mode){if(!native_roll_synth_fixture)return 0;memset(out,0,sizeof *out);snprintf(out->program_key,sizeof out->program_key,"%s",FIELD(program,0xdc8,const char*));out->carrier=127;out->seq_count=1;out->seq[0].instrument=33;out->seq[0].carrier=126;*revision=1;*mode=AM_SYNTH_ARCHIVE_KNOWN;return 1;}
 #endif
 static unsigned cursor_play_calls,cursor_seek_calls;static int64_t cursor_seek_time;
 static void cursor_stopped_seek(void*p,int64_t tick){assert(p==engine);++cursor_seek_calls;cursor_seek_time=tick;}
@@ -31,7 +31,11 @@ static void roll_draw_text(void*g,const uint64_t*s,int x,int y,int w,int h,int f
  const char*t=(const char*)(uintptr_t)*s;
  if(!strcmp(t,"M")){assert(x==56&&draw_ink==0xffff4747u);++row_mute_marks;}
  if(!strcmp(t,"SM")){assert(x==284&&draw_ink==0xffff4747u);++roll_sm_marks;}
- if(x==106&&y==222&&!roll_editing){assert(!strcmp(t,roll_grid_name())&&draw_ink==AMBER);++grid_footer;}
+ if(x==110&&y==225&&w==98&&!roll_editing&&!roll_actions
+#ifdef MPC_PATTERN_TOOLS_TRIAL
+    &&!roll_patterns_state
+#endif
+ ){assert(!strcmp(t,roll_grid_name())&&draw_ink==AMBER);++grid_footer;}
  if(!strncmp(t,"A01",3))a01_y=y;
  if(!strncmp(t,"A02",3))a02_y=y;
  if(!strncmp(t,"H16",3))h16_y=y;
@@ -52,7 +56,12 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  stub(0x286bbe0,roll_instrument);instruments[0]=instruments[1]=instruments[127]=instrument;
  struct step_event a=make_note(0,119,.7f),b=make_note(1,480,.8f);event_choice_set(&b,0,7);event_choice_set(&b,15,3);
  b.data[34]=37;b.data[36]=2;insert_note(&a);insert_note(&b);insert_note(&b);step_native_tick();
+ for(unsigned i=0;i<16;++i)atomic_store(lights+i,UINT64_MAX);
+ step_preview_pending=1;
  int native_grid=grid;grid=6;button(0x00,1);button(0x00,0);assert(roll.grid==2);grid=native_grid;assert(atomic_load(&piano_active)&&roll.count==3&&roll.row_count==3);
+ assert(!step_preview_pending&&!step_preview_keys&&roll_entry_idle);
+ for(unsigned i=0;i<16;++i){uint64_t led;assert(step_native_light(i,&led)&&led!=UINT64_MAX);}
+ assert(atomic_load(lights)==pad_light(music_pad_rgb(0),ROLL_DIM));
  assert(roll.rows[0]==0&&roll.rows[1]==1&&roll.rows[2]==127);check_roll_actions();
  pr_select_all(&roll);int before=group_mute_calls;
  assert(pr_edit(&roll,120,0,120,0)&&pr_apply(&roll));assert(group_mute_calls==before+1);
@@ -145,7 +154,9 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  assert(!roll_layer_open(PR_CHOP,1)&&roll.layer==PR_TUNE);
  FIELD(sample_data,0x130,void*)=slice_data;FIELD(slice_data,0x70,void*)=slice_objects;FIELD(slice_data,0x78,void*)=slice_objects+8;
  assert(music_set_sample("Roll keys",MUSIC_ROOT,-1));pr_view_layer(&roll,PR_PADS,1);
- assert(!roll_layer_open(PR_TUNE,1)&&roll_layer_open(PR_CHOP,1)&&roll.row_count==8);
+ assert(roll_layer_open(PR_TUNE,1)&&roll_reference_note==-1&&roll_refresh(1)&&roll.layer==PR_TUNE);
+ assert(roll_pad_rows[3]==120);
+ assert(roll_layer_open(PR_CHOP,1)&&roll.row_count==8);
  assert(music_set_sample("Roll keys",MUSIC_ROOT,0)&&roll_layer_open(PR_TUNE,1));
  pr_select_all(&roll);assert(pr_edit(&roll,0,2,0,0)&&pr_apply(&roll));assert(roll_refresh(1));
  for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound==1)assert(roll.notes[i].tune==9&&roll.notes[i].slice==3);
@@ -280,11 +291,18 @@ int PIANO_ROLL_PROOF_MAIN(int argc,char**argv){
  }
 
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&!steps);
- steps=want_steps=1;step_native_tick();button(0x00,1);button(0x00,0);assert(atomic_load(&piano_active));
+ steps=want_steps=1;step_native_tick();
+ for(unsigned i=0;i<16;++i)atomic_store(lights+i,UINT64_MAX);
+ button(0x00,1);button(0x00,0);assert(atomic_load(&piano_active));
+ for(unsigned i=0;i<16;++i){uint64_t led;assert(step_native_light(i,&led)&&led!=UINT64_MAX);}
+ puts("PASS Events and Steps release preview and transfer all pad lights on Piano Roll entry");
  assert(roll.clip_count>0); /* Same-project sequence/view transitions retain copied notes. */
  check_roll_gestures(0);button(BUTTON_SAMPLE_RECORD,1);button(BUTTON_SAMPLE_RECORD,0);assert(atomic_load(&roll_write_armed));
  button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps&&!atomic_load(&roll_write_armed));
- FN(0xf535c0,void(*)(void*,const char*))(program+0xdc8,"piano-synth-program");native_roll_synth_fixture=1;sound=127;roll_open();assert(atomic_load(&piano_active)&&roll.layer==PR_TUNE&&roll.sound==127&&roll_reference_note==60&&roll_melodic_entry&&roll_refresh(1)&&roll.layer==PR_TUNE);button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps);native_roll_synth_fixture=0;
+ FN(0xf535c0,void(*)(void*,const char*))(program+0xdc8,"piano-synth-program");native_roll_synth_fixture=1;
+ assert(roll_native_synth_pad(126)&&!roll_native_synth_pad(125));
+ sound=126;roll_open();assert(roll.layer==PR_TUNE&&roll.sound==126);button(0x0c,1);button(0x0c,0);
+ sound=127;roll_open();assert(atomic_load(&piano_active)&&roll.layer==PR_TUNE&&roll.sound==127&&roll_reference_note==60&&roll_melodic_entry&&roll_refresh(1)&&roll.layer==PR_TUNE);button(0x0c,1);button(0x0c,0);assert(!atomic_load(&piano_active)&&steps);native_roll_synth_fixture=0;
  puts("PASS common Step/Arrange Piano Roll view: shared default grid, Synth carrier opens chromatic note rows without a WAV/Orig Note, stable refresh and one Back to the owning screen");
  step_native_project_changed();step_native_tick();assert(!atomic_load(&piano_active)&&!roll.clip_count);
  char preferences[]="/tmp/am-roll-preferences-XXXXXX";assert(mkdtemp(preferences)&&music_lighting_preferences_open(preferences));

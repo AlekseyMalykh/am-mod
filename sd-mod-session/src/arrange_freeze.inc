@@ -1,6 +1,7 @@
 /* Included by pattern_tools.cc: control-owner snapshot, private worker DSP,
  * one Store commit. No live slot, native Sequence or Song is edited. */
 #include "synth.h"
+#include "memory_guard.h"
 #include "mixer_model.h"
 #include "source_channel.h"
 extern "C" int sample_record_mix_snapshot(mixer_project*,int*) __attribute__((weak));
@@ -66,6 +67,45 @@ uint64_t freeze_frame(const FreezeJob&j,long double tick,long double origin){
  return (uint64_t)std::ceil(f-1e-8L);
 }
 void freeze_write(int fd,const void*bytes,size_t size){const char*p=(const char*)bytes;while(size){ssize_t n=write(fd,p,size);if(n<0&&errno==EINTR)continue;if(n<=0)throw std::runtime_error("Freeze WAV write failed (space/I/O)");p+=n;size-=size_t(n);}}
+// Offline writer. Retain the full tail scan but defer exact PCM24 zero
+// blocks beyond the body. A late echo materializes the gap in order.
+struct FreezePcmWriter {
+ int fd;
+ unsigned char data[49152];
+ size_t used=0;
+ uint64_t deferred=0,written=0;
+ unsigned batches=0;
+ explicit FreezePcmWriter(int file):fd(file){}
+ void flush(){
+  if(!used)return;
+  freeze_write(fd,data,used);written+=used;used=0;++batches;
+ }
+ void append(const unsigned char*src,uint64_t bytes){
+  while(bytes){
+   size_t n=(size_t)std::min<uint64_t>(sizeof(data)-used,bytes);
+   if(src){std::memcpy(data+used,src,n);src+=n;}
+   else std::memset(data+used,0,n);
+   used+=n;bytes-=n;
+   if(used==sizeof(data))flush();
+  }
+ }
+ void push(const unsigned char*pcm,unsigned bytes,bool tail){
+  if(tail){
+   unsigned i=0;while(i<bytes&&!pcm[i])++i;
+   if(i==bytes){deferred+=bytes;return;}
+  }
+  append(nullptr,deferred);deferred=0;append(pcm,bytes);
+ }
+ void finish(uint64_t bytes){
+  if(bytes>written+used){
+   uint64_t pad=bytes-written-used;
+   if(pad>deferred)throw std::runtime_error("Freeze PCM accounting error");
+   append(nullptr,pad);
+  }else if(bytes>=written)used=(size_t)(bytes-written);
+  else used=0; // ftruncate removes sub-threshold dither already flushed.
+  flush();
+ }
+};
 void freeze_u32(unsigned char*p,uint32_t v){for(unsigned n=0;n<4;++n)p[n]=(unsigned char)(v>>(8*n));}
 void freeze_header(int fd,uint64_t frames){unsigned char h[44]{};std::memcpy(h,"RIFF",4);freeze_u32(h+4,(uint32_t)(36+frames*6));std::memcpy(h+8,"WAVEfmt ",8);freeze_u32(h+16,16);h[20]=1;h[22]=2;freeze_u32(h+24,44100);freeze_u32(h+28,44100*6);h[32]=6;h[34]=24;std::memcpy(h+36,"data",4);freeze_u32(h+40,(uint32_t)(frames*6));if(lseek(fd,0,SEEK_SET)<0)throw std::runtime_error("Freeze WAV seek failed");freeze_write(fd,h,sizeof h);}
 struct FreezeClock {FreezeJob*j;FreezePart*p;uint64_t frame;};
@@ -78,7 +118,9 @@ int freeze_position(void*user,void*out,uint64_t*block){
 }
 void freeze_run(FreezeJob*j){try{
  uint64_t bytes=0;
- for(size_t part=0;part<j->parts.size();++part){auto&p=j->parts[part];
+ for(size_t part=0;part<j->parts.size();++part){
+  if(am_mp_background)am_mp_background();
+  auto&p=j->parts[part];
   j->current_part.store((unsigned)part+1,std::memory_order_release);
   if(j->cancel.load())throw std::runtime_error("Freeze cancelled");
   if(p.pad){
@@ -115,6 +157,7 @@ void freeze_run(FreezeJob*j){try{
   std::string pattern=folder+"/Freeze-XXXXXX.wav";std::vector<char>name(pattern.begin(),pattern.end());name.push_back(0);
   int fd=mkstemps(name.data(),4);if(fd<0)throw std::runtime_error("Cannot create Freeze WAV");
   struct File {int fd;~File(){if(fd>=0)close(fd);}}file{fd};j->files.emplace_back(name.data());freeze_header(fd,0);
+  FreezePcmWriter writer(fd);
   uint64_t frame=0,quiet=0,last_signal=0;const bool guard_tail=external||p.fx.count;size_t next=0;const uint64_t minimum=std::max(p.body,p.last),limit=minimum+44100*30;
   if(limit>(UINT32_MAX-36)/6)throw std::runtime_error("Freeze WAV too long");
   float l[256],r[256],stereo[512];unsigned char pcm[1536];
@@ -145,12 +188,15 @@ void freeze_run(FreezeJob*j){try{
    if(peak>=1e-7f)last_signal=frame+n;
    if(bytes/6+std::max(minimum,last_signal+4410)>j->pcm_frames)throw std::runtime_error("Freeze exceeds available Arrange PCM budget");
    if(bytes+n*6>256u*1024u*1024u)throw std::runtime_error("Freeze exceeds 256 MB file budget");
-   freeze_write(fd,pcm,n*6);frame+=n;
+   writer.push(pcm,n*6,frame>=minimum);frame+=n;
    if(frame>=minimum&&next==p.events.size()){quiet=peak<1e-7f?quiet+n:0;if(quiet>=4410&&(!guard_tail||frame==limit))break;}
    j->progress.store((unsigned)((part*100+std::min<uint64_t>(99,frame*100/std::max<uint64_t>(1,guard_tail?limit:minimum)))/j->parts.size()));
   }
   if(quiet<4410)throw std::runtime_error("Freeze tail exceeds 30 seconds; original retained");
   const uint64_t trimmed=std::min(frame,std::max(minimum,last_signal+4410));
+  writer.finish(trimmed*6);
+  std::fprintf(stderr,"FREEZE_PCM scanned=%llu kept=%llu written_bytes=%llu batches=%u\n",
+   (unsigned long long)frame,(unsigned long long)trimmed,(unsigned long long)writer.written,writer.batches);
   if(ftruncate(fd,(off_t)(44+trimmed*6)))throw std::runtime_error("Freeze WAV trim failed");
   frame=trimmed;bytes+=frame*6;
   freeze_header(fd,frame);if(fsync(fd))throw std::runtime_error("Freeze WAV flush failed");if(close(fd)){file.fd=-1;throw std::runtime_error("Freeze WAV close failed");}file.fd=-1;
@@ -247,6 +293,7 @@ extern "C" int pt_freeze_begin(const uint64_t*ids,unsigned count,double bpm,cons
   std::stable_sort(p.events.begin(),p.events.end(),[](const FreezeEvent&a,const FreezeEvent&b){return a.frame!=b.frame?a.frame<b.frame:a.on<b.on;});j->parts.push_back(std::move(p));j->ids.push_back(c->id);
  }
  if(pt_epoch()!=j->epoch||pt_serial()!=j->receipt)throw std::runtime_error("Project changed: retry Freeze");
+ am_memory_snapshot("freeze_start");
  auto*raw=j.get();j->worker=std::thread(freeze_run,raw);freeze_job=std::move(j);freeze_error.clear();return 1;
  }catch(const std::exception&e){freeze_error=e.what();return 0;}catch(...){freeze_error="Cannot prepare Freeze";return 0;}}
 extern "C" int pt_freeze_poll(unsigned*percent){
@@ -286,5 +333,5 @@ extern "C" int pt_freeze_poll(unsigned*percent){
  if(rear_freeze_resources_keep_files&&rear_freeze_resources_keep_files())j.keep=true;
  bool ok=j.committed&&state==3;
  if(ok)freeze_error.clear();else freeze_error=!j.error.empty()?j.error:rear_freeze_resources_error?rear_freeze_resources_error():"Freeze resource registration failed";
- freeze_job.reset();return ok?2:-1;
+ freeze_job.reset();am_memory_snapshot(ok?"freeze_done":"freeze_failed");return ok?2:-1;
 }

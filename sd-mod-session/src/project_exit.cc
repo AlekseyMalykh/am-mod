@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "project_exit.h"
+#include "memory_guard.h"
 #include "arrange_audio_store.h"
 extern "C" {
 #include "music_archive.h"
@@ -96,6 +97,8 @@ struct ExitSaveTiming {
             (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now-last).count(),
             (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now-start).count());
         last=now;
+        if(!std::strcmp(phase,"prepare")||!std::strcmp(phase,"native_save")||
+           !std::strcmp(phase,"flush_data")||!std::strcmp(phase,"total"))am_memory_snapshot(phase);
     }
     ~ExitSaveTiming(){mark("total");}
 };
@@ -263,14 +266,14 @@ extern "C" int project_exit_install(uintptr_t b){
     return 1;
 }
 extern "C" int project_exit_start(uintptr_t b,void *services){
-    if(state.load()==1)return 0;
+    int expected=state.load();
+    if(expected==1||!state.compare_exchange_strong(expected,1))return 0;
     base=b;message[0]=destination[0]=0;
     try{
         void *saver=management(services);
 #ifdef MPC_PROJECT_RECOVERY
         project_recovery_capture(b,saver);
 #endif
-        state.store(1,std::memory_order_release);
         std::thread(save,saver).detach();
         return 1;
     }catch(const std::exception&e){

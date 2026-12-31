@@ -1,4 +1,5 @@
 #include "src/chords.h"
+#include "src/music_settings.h"
 #include <assert.h>
 #include <stdio.h>
 static void seq(int pattern,int range,const int*n,int c,int steps,const int*expect){
@@ -11,6 +12,22 @@ int main(void){
  config.repeat=1;assert(chords_arp_pattern(&config)==ARP_UP);
  config.arp=ARP_OFF;assert(chords_arp_pattern(&config)==ARP_CHORD);
  config.repeat=0;assert(chords_arp_pattern(&config)==ARP_OFF);
+ /* Shift+K2 enables the saved pattern without touching K3. */
+ for(unsigned bank=0;bank<2;bank++){
+  chords_scope_set(bank);chords_open();
+  assert(music_set_performance(bank,0,1));
+  chords_set(CHORD_REPEAT,1);chords_get(&config);
+  assert(chords_arp_pattern(&config)==ARP_UP);
+  chords_set(CHORD_ARP,ARP_DOWN);
+  assert(music_set_performance(bank,0,0));chords_get(&config);
+  assert(chords_arp_pattern(&config)==ARP_CHORD);
+  assert(music_set_performance(bank,0,1));chords_get(&config);
+  assert(chords_arp_pattern(&config)==ARP_DOWN);
+  chords_close();chords_open();chords_set(CHORD_REPEAT,1);chords_get(&config);
+  assert(chords_arp_pattern(&config)==ARP_DOWN);
+  chords_close();
+ }
+ puts("PASS Chords: first Up without K3, Off, restored Down, reopen, Sample and Synth");
  int ceg[3]={7,0,4}; /* pressed order G C E */
  int up[6]={0,4,7,0,4,7},down[6]={7,4,0,7,4,0},ud[6]={0,4,7,4,0,4},ude[7]={0,4,7,7,4,0,0},asp[4]={7,0,4,7};
  seq(ARP_UP,1,ceg,3,6,up);seq(ARP_DOWN,1,ceg,3,6,down);seq(ARP_UP_DOWN,1,ceg,3,6,ud);

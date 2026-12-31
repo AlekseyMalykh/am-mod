@@ -93,8 +93,33 @@ int main(void){
  for(unsigned i=0;i<2;++i){voices[i].id=100+i;voices[i].carrier=126-i;voices[i].output=i+1;voices[i].parameters[0]=i;voices[i].parameters[1]=100;voices[i].parameters[4]=127;voices[i].parameters[6]=100;voices[i].parameters[21]=127;
   channels[i].id=voices[i].id;channels[i].output=i+1;channels[i].fx.count=1;channels[i].fx.stage[0].kind=FX_STAGE_NATIVE;channels[i].fx.stage[0].native_id=1234;channels[i].fx.stage[0].parameter[0]=i?.75f:.25f;}
  struct fx_backend backend={NULL,create,destroy,fx};struct am_synth_mixer*m=am_synth_mixer_create(44100,256,&backend);assert(m&&am_synth_mixer_update(m,channels,2,10,0));
- assert(am_synth_tracks_publish("kit",10,7,voices,2));for(unsigned i=0;i<2;++i)assert(am_synth_track_slot(voices[i].id,10,slots+i)&&am_synth_instance_owned_on(slots[i],60+i*7,100,held+i));
+ assert(am_synth_tracks_publish("kit",10,7,voices,2));
+ for(unsigned i=0;i<2;++i)assert(am_synth_track_slot(voices[i].id,10,slots+i));
+ am_synth_tracks_live_slot(AM_SYNTH_INSTANCES);
+ for(unsigned i=0;i<5400;++i)block(m);
+ assert(am_synth_slot_sleeping(slots[0])&&am_synth_slot_sleeping(slots[1]));
+ unsigned idle_fx=fx_blocks;
+ for(int i=1;i<=16;++i){
+  channels[0].pan=i;
+  assert(am_synth_mixer_update(m,channels,2,10,0));block(m);
+  assert(am_synth_slot_sleeping(slots[1])&&!am_synth_slot_sleeping(slots[0]));
+  assert(fx_blocks==idle_fx+(unsigned)i&&!energy(2));
+ }
+ channels[0].pan=0;assert(am_synth_mixer_update(m,channels,2,10,0));
+ for(unsigned i=0;i<2;++i)assert(am_synth_instance_owned_on(slots[i],60+i*7,100,held+i));
+ puts("PASS 16 mixer transitions keep unrelated silent synth asleep with zero FX calls");
  block(m);assert(energy(1)>0&&energy(2)>0);unsigned before=created;
+ struct am_synth_channel burst[2]={channels[0],channels[1]};
+ for(int i=1;i<=40;i++){
+  burst[0].output=3+i%5;burst[0].pan=i;burst[0].level=-i;
+  assert(am_synth_mixer_update_committed(m,burst,2,10,commit,m));
+ }
+ assert(!am_synth_mixer_ready(m)&&created==before);
+ burst[0].output=8;reject_commit=1;
+ assert(!am_synth_mixer_update_committed(m,burst,2,10,commit,m));reject_commit=0;
+ block(m);block(m);block(m);assert(am_synth_mixer_ready(m)&&energy(3)>0&&!energy(1)&&!energy(8)&&created==before);
+ assert(am_synth_mixer_update(m,channels,2,10,0));block(m);block(m);
+ puts("PASS 40 rapid Out/Pan/level changes, rejected commit, final route and FX reuse");
  /* Reorder and mix-only edits reuse BOTH exact live processors. */
  struct am_synth_channel reordered[2]={channels[1],channels[0]};assert(am_synth_mixer_update(m,reordered,2,10,0));block(m);block(m);assert(created==before);
  channels[0].fx.stage[0].parameter[0]=.9f;assert(am_synth_mixer_update(m,channels,2,10,0));block(m);block(m);assert(created==before+1&&energy(2)>0);

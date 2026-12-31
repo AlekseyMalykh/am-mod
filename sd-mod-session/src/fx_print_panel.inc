@@ -12,7 +12,7 @@ static int fx_print_index(uint32_t id){
     case FX_SIDECHAIN_ID:return 18;case FX_OWN_PITCH:return 19;case FX_OWN_REVERSE:return 20;
     case FX_OWN_TREMOLO:return 21;case FX_OWN_SWELL:return 22;case FX_OWN_RING:return 23;
     case FX_OWN_CRUSH:return 24;case FX_OWN_HS_SATURATOR:return 25;case FX_OWN_HS_BASS:return 26;
-    case FX_OWN_HS_HEAT:return 27;case FX_OWN_DYNAMIC_EQ:return 28;case FX_OWN_MULTIBAND:return 29;
+    case FX_OWN_HS_HEAT:return 27;case FX_OWN_DYNAMIC_EQ:return 28;/* Multiband uses the full plot. */
     case FX_OWN_DEESSER:return 30;case 0:return 31;
     default:return -1;
     }
@@ -73,15 +73,4 @@ static void fx_screen_text(void*u,const char*s,int x,int y,int w,int h,unsigned 
     if(h<9){y-=y>98?1:0;h=9;}
     if(y+h>165)y=165-h;
     text(d->host,s,x,y,w,h,z>10?10:z<9?8:9,c,centre);
-}
-static void fx_print_eq(const struct mixer_view_state*s,const struct resample_painter*p,const struct fx_eq_config*eq){
-    if(!s->fx_illustrated||!plugin_graphics_on()){eq_plot(s,p,eq);return;}
-    const struct mixer_channel*ch=mixer_view_selected(s);
-    fxv_idle=eq->bypass||ch->fx_bypass||(s->fx_slot<ch->fx.count&&ch->fx.stage[s->fx_slot].bypass);
-    struct resample_painter dim={(void*)p,fxv_dim_rect,fxv_dim_text};
-    struct fx_screen display={fxv_idle?&dim:p,114};
-    struct resample_painter plot={&display,fx_screen_rect,fx_screen_text};
-    int painted=fx_print_panel(display.host,31,"Frequency response",1);
-    eq_plot(s,painted?&plot:p,eq);
-    fxv_idle=0;
 }

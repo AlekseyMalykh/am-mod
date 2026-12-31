@@ -1786,6 +1786,7 @@ static int sample_relations_visible(void)
     return !on;
 }
 /* Tuner window over Sample mode (Stop + Chop): the selected pad's sample pitch, one window look everywhere. */
+extern int sample_tuner_original(void) __attribute__((weak));
 extern void sample_tuner_request(void) __attribute__((weak));
 extern void sample_tuner_poll(void) __attribute__((weak));
 extern unsigned sample_tuner_info(float*,unsigned*,char*,unsigned) __attribute__((weak));
@@ -1796,6 +1797,16 @@ static _Atomic unsigned char tuner_eat[112];
 static _Atomic unsigned tuner_key_mode;
 static unsigned tuner_key_serial;
 #endif
+#ifdef MPC_MIXER_LIVE
+static int mixer_synth_open(unsigned*,unsigned*);
+#endif
+static int tuner_synth_visible(void){
+#if defined(MPC_MIXER_LIVE) && defined(MPC_SAMPLE_LIVE_TUNER)
+    return (atomic_load(&mixer_route)&MIXER_OPEN)&&mixer_synth_open(NULL,NULL);
+#else
+    return 0;
+#endif
+}
 static int tuner_button(unsigned code,unsigned down)
 {
     if(code>=112)return 0;
@@ -1814,70 +1825,101 @@ static int tuner_button(unsigned code,unsigned down)
             atomic_store(&tuner_eat[code],1);return 1;
         }
 #endif
-        if(code==0x0e||code==0x6d){atomic_store(&tuner_apply_req,1);atomic_store(&tuner_eat[code],1);return 1;} /* B3: Original note */
-        atomic_store(&tuner_win,0);
-        if(code==0x4b||code==0x0c||code==0x0d||code==0x6b||code==0x6c||code==0x6f){atomic_store(&tuner_eat[code],1);return 1;}
-        return 0;
+        /* Leave performance gestures and their releases with the instrument.
+         * Navigation must not replace the host underneath this overlay. */
+        if(code==0x28||code==0x0b||code==0x52||code==0x36||code==0x37)return 0;
+        if(code==0x0c||code==0x6b)atomic_store(&tuner_win,0);
+        if((code==0x0e||code==0x6d)&&atomic_load(&tuner_win)==1)atomic_store(&tuner_apply_req,1);
+        atomic_store(&tuner_eat[code],1);return 1;
     }
     if(code==0x4b){
         /* Producer-side physical state includes the Stop release already.
          * A recently released Stop is not a chord with a later Chop. */
         int held=atomic_load(&stop_requested)!=0;
         int visible=note_native_sample_visible(),naming=(int)atomic_load(&naming_active),rs=resample_running(),seq=music_ui_sequence_visible();
-        if(held&&sample_tuner_request&&visible&&!naming&&!rs&&!seq){
+        int synth=tuner_synth_visible();
+        if(held&&sample_tuner_request&&!naming&&!rs&&(synth||(visible&&!seq))){
 #ifdef MPC_SAMPLE_LIVE_TUNER
             atomic_store(&tuner_key_mode,0);
 #endif
-            atomic_store(&tuner_win,1);atomic_store(&tuner_eat[code],1);return 1;
+            atomic_store(&tuner_win,synth?2:1);atomic_store(&tuner_eat[code],1);return 1;
         }
     }
     return 0;
 }
 static int tuner_tick(void)
 {
-    static uint64_t last_request,last_paint,again_at;static unsigned last_hits,was_open;
+    static uint64_t last_paint,deadline;
+    static unsigned pending_pad,was_open;
+    static char pending_name[MUSIC_NAME_BYTES];
+#ifndef MPC_SAMPLE_LIVE_TUNER
+    static uint64_t last_request,again_at;
+    static unsigned last_hits;
+#endif
     unsigned open=atomic_load(&tuner_win);
-    if(open&&!note_native_sample_visible()){atomic_store(&tuner_win,0);open=0;}
+    if(open&&!(open==2?tuner_synth_visible():note_native_sample_visible())){atomic_store(&tuner_win,0);open=0;}
 #ifdef MPC_SAMPLE_LIVE_TUNER
-    void *tuner_things=open?note_native_context():NULL;
+    void *tuner_things=open==1?note_native_context():NULL;
     void *tuner_program=tuner_things?FIELD(tuner_things,0xb8,void*):NULL;
     unsigned tuner_pad=tuner_things?FIELD(tuner_things,0x5f8,unsigned):128;
     unsigned key_mode=open?atomic_load(&tuner_key_mode):0;
     sample_live_tuner_key_session(key_mode);
+#ifdef MPC_MIXER_LIVE
+    if(open==2){
+        unsigned slot=workflow_synth_live_slot?workflow_synth_live_slot():0;
+        sample_live_tuner_target(slot<=8?TUNER_SYNTH_SOURCE:0,slot);
+    }else
+#endif
     sample_live_tuner_target((uintptr_t)tuner_program,tuner_pad);
 #endif
-    if(atomic_exchange(&tuner_apply_req,0)&&open
-#ifdef MPC_SAMPLE_LIVE_TUNER
-       &&!key_mode
-#endif
-    ){
-        /* B3: the detected pitch class becomes the sample's Original note (project setting, pitch untouched). */
-        float hz=0;unsigned pad=128;char probe_name[MUSIC_NAME_BYTES]="";
-#ifdef MPC_SAMPLE_LIVE_TUNER
-        /* Use the same selected-pad result that the tuner actually displays,
-         * rather than an unrelated asynchronous offline probe. */
-        unsigned selected=128;
-        unsigned detected=sample_live_tuner_info(&hz,&pad)&&note_native_pad_index(&selected)&&
-            pad==selected&&note_native_current(probe_name,sizeof probe_name);
-#else
-        unsigned detected=sample_tuner_info&&sample_tuner_info(&hz,&pad,probe_name,sizeof probe_name)==2;
-#endif
-        if(detected&&hz>=20.f){
-            int m=(int)lround(69+12*log2((double)hz/440.0)),pc=((m%12)+12)%12;
-            char name[MUSIC_NAME_BYTES];
-            if(note_native_current(name,sizeof name)&&!strcmp(name,probe_name)&&music_set_sample(name,MUSIC_ROOT,pc)){tuner_msg_note=pc;tuner_msg_until=now_ms()+1800;}
-            else {tuner_msg_note=-2;tuner_msg_until=now_ms()+1800;}
-        }else{tuner_msg_note=-3;tuner_msg_until=now_ms()+1800;}
-        note_native_repaint_sample();
-    }
-    if(sample_tuner_poll)sample_tuner_poll();
-    if(!open){if(was_open){was_open=0;note_native_repaint_sample();}return 0;}
     uint64_t t=now_ms();
-    if(!was_open){was_open=1;last_hits=atomic_load(&tuner_pad_hits);last_request=0;again_at=0;}
+    unsigned apply=atomic_exchange(&tuner_apply_req,0);
+    int sample_note=open==1;
+#ifdef MPC_SAMPLE_LIVE_TUNER
+    sample_note=sample_note&&!key_mode;
+#endif
+    if(!sample_note){deadline=0;tuner_msg_until=0;}
+    if(!open){if(was_open){was_open=0;note_native_repaint_sample();}return 0;}
+    if(!was_open){
+        was_open=1;
+#ifndef MPC_SAMPLE_LIVE_TUNER
+        last_hits=atomic_load(&tuner_pad_hits);last_request=0;again_at=0;
+#endif
+    }
+    /* Orig note always probes the unpitched layer-0 PCM at the current
+     * Trim. The live meter may be transposed by Tune or 16 Levels. */
+    if(apply&&sample_note&&!deadline){
+        tuner_msg_note=-2;tuner_msg_until=t+1800;
+        if(sample_tuner_original&&sample_tuner_info&&note_native_pad_index&&
+           note_native_pad_index(&pending_pad)&&pending_pad<128&&
+           note_native_current(pending_name,sizeof pending_name)&&pending_name[0]&&
+           sample_tuner_original()){
+            deadline=t+3000;tuner_msg_note=-4;tuner_msg_until=deadline;
+        }
+    }
+    if(deadline){
+        unsigned selected=128,pad=128;float hz=0;
+        char name[MUSIC_NAME_BYTES]="",source[MUSIC_NAME_BYTES]="";
+        unsigned status=sample_tuner_info(&hz,&pad,source,sizeof source);
+        if(t>=deadline||!note_native_pad_index(&selected)||selected!=pending_pad||
+           !note_native_current(name,sizeof name)||strcmp(name,pending_name)){
+            deadline=0;tuner_msg_note=-2;
+        }else if(status!=1){
+            deadline=0;tuner_msg_note=-3;
+            if(status==2&&pad==selected&&!strcmp(name,source)&&isfinite(hz)&&hz>=20.f){
+                int midi=(int)lround(69+12*log2((double)hz/440.0)),pc=((midi%12)+12)%12;
+                tuner_msg_note=music_set_sample(name,MUSIC_ROOT,pc)?pc:-2;
+            }
+        }
+        if(!deadline){tuner_msg_until=t+1800;note_native_repaint_sample();}
+    }
+#ifndef MPC_SAMPLE_LIVE_TUNER
+    if(sample_tuner_poll)sample_tuner_poll();
     unsigned hits=atomic_load(&tuner_pad_hits);
-    if(hits!=last_hits){last_hits=hits;if(sample_tuner_request)sample_tuner_request();again_at=t+150;last_request=t;}
-    else if(again_at&&t>=again_at){again_at=0;if(sample_tuner_request)sample_tuner_request();last_request=t;}
-    else if(!last_request){last_request=t;if(sample_tuner_request)sample_tuner_request();}
+    if(!deadline&&hits!=last_hits){last_hits=hits;if(sample_tuner_request)sample_tuner_request();again_at=t+150;last_request=t;}
+    else if(!deadline&&again_at&&t>=again_at){again_at=0;if(sample_tuner_request)sample_tuner_request();last_request=t;}
+    else if(!deadline&&!last_request){last_request=t;if(sample_tuner_request)sample_tuner_request();}
+#endif
     if(t-last_paint>=100){last_paint=t;note_native_repaint_sample();}
     return 1;
 }
@@ -2218,7 +2260,8 @@ static void music_sample_paint(void *p,void *g)
         if(view.synth_page&&chords_scope()==1)chords_ui_paint(p,g);
 #endif
     }
-    if (atomic_load(&tuner_win) && note_native_sample_visible()) {
+    unsigned tuner_host=atomic_load(&tuner_win);
+    if (tuner_host && (tuner_host==2?tuner_synth_visible():note_native_sample_visible())) {
         const struct resample_painter tuner_painter = {g,mixer_paint_rect,mixer_paint_text};
         float hz=0;unsigned pad=128;char tag[MUSIC_NAME_BYTES+16]="Sample";
 #ifdef MPC_SAMPLE_LIVE_TUNER
@@ -2230,21 +2273,23 @@ static void music_sample_paint(void *p,void *g)
         if(st>=2&&pad<128)snprintf(tag,sizeof tag,"Sample %c%02u",'A'+(int)(pad/16),pad%16+1);
 #endif
         unsigned selected_pad=128;char selected_name[MUSIC_NAME_BYTES]="";
-        if(note_native_pad_index(&selected_pad)&&selected_pad<128&&note_native_current(selected_name,sizeof selected_name))
+        if(tuner_host==1&&note_native_pad_index(&selected_pad)&&selected_pad<128&&note_native_current(selected_name,sizeof selected_name))
             snprintf(tag,sizeof tag,"%c%02u  %s",'A'+selected_pad/16,selected_pad%16+1,selected_name);
         static const char*const pc_name[12]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         char hint[40];
         if(tuner_msg_note>=0&&now_ms()<tuner_msg_until)snprintf(hint,sizeof hint,"Orig: %s",pc_name[tuner_msg_note]);
         else if(tuner_msg_note==-2&&now_ms()<tuner_msg_until)snprintf(hint,sizeof hint,"Cannot set");
         else if(tuner_msg_note==-3&&now_ms()<tuner_msg_until)snprintf(hint,sizeof hint,"No pitch");
+        else if(tuner_msg_note==-4&&now_ms()<tuner_msg_until)snprintf(hint,sizeof hint,"Checking...");
         else snprintf(hint,sizeof hint,"Orig note");
 #ifdef MPC_SAMPLE_LIVE_TUNER
+        if(tuner_host==2){snprintf(tag,sizeof tag,"Synth");hint[0]=0;}
         if(atomic_load(&tuner_key_mode)){
             unsigned frames=0;int key=sample_live_tuner_key(&frames);
             mixer_view_sample_key(&tuner_painter,tag,key,frames);
         }else
 #endif
-        mixer_view_tuner_ex(&tuner_painter,tag,st==2,hz,st==3?"No pitch found":"Play selected pad",hint);
+        mixer_view_tuner_ex(&tuner_painter,tag,st==2,hz,st==3?"No pitch found":tuner_host==2?"Play a note":"Play selected pad",hint);
     }
 #endif
 #ifdef MPC_STARTUP_SPLASH
@@ -3414,6 +3459,14 @@ static void buttons(void *event)
     static unsigned repeat_requested,repeat_pairs,repeat_dropped,sample_repeat_pair;
     unsigned nr_code=FIELD(event,8,unsigned char),nr_down=FIELD(event,9,unsigned char)!=0;
     if(music_ui_memory_gate(nr_code,nr_down))return;
+    /* Claim B1..B3 and Stop+Chop before Synth/Chords can take Chop.
+     * Always drain our own release, even after Back closed the overlay. */
+    int tuner_press=nr_down&&(atomic_load(&tuner_win)||(nr_code==0x4b&&atomic_load(&stop_requested)));
+#ifdef MPC_POWER_BUTTON
+    if(tuner_press&&power_control_busy())tuner_press=0;
+#endif
+    if(nr_code<112&&(tuner_press||(!nr_down&&atomic_load(&tuner_eat[nr_code])))&&
+       tuner_button(nr_code,nr_down))return;
     if(nr_down&&(nr_code==6||nr_code==7))music_ui_repeat_host_cancel();
 #ifdef MPC_CHORDS
     static unsigned char synth_chord_buttons[112];
@@ -3560,13 +3613,15 @@ static void buttons(void *event)
     /* The visible tab owns B2 before a retained tuner or Mute can clear a sequence. */
     if(native_code==0x0d&&performance_input(event,native_code,native_down))return;
 #endif
-    if(tuner_button(native_code,native_down))return;
+
     if(seqmute_button(native_code,native_down))return;
 #ifdef MPC_MIXER_LIVE
     /* Stock double Stop = all sounds off: also restart the Mixer's FX (feedback loops, tails). */
     if(native_code==0x51&&native_down){static uint64_t last_stop_ms;uint64_t now=now_ms();
-        if(last_stop_ms&&now-last_stop_ms<1200){atomic_store(&mixer_flush_request,1);if(input_fx_flush)input_fx_flush();}
-        last_stop_ms=now;}
+        /* Consume each pair once. A third Stop must not build another
+         * full set of delay buffers while the first pair is retiring. */
+        if(last_stop_ms&&now-last_stop_ms<1200){last_stop_ms=0;atomic_store(&mixer_flush_request,1);if(input_fx_flush)input_fx_flush();}
+        else last_stop_ms=now;}
 #endif
     if(native_code==0x51&&native_down){pthread_mutex_lock(&stop_template_mutex);memcpy(stop_template,event,16);stop_template_ready=1;pthread_mutex_unlock(&stop_template_mutex);}
 #ifdef MPC_KNOB_RESET
@@ -4842,6 +4897,12 @@ static void send_step_lights(void)
      if(was){was=0;music_lighting_request_refresh();}}
     uint64_t palette_epoch=workflow_palette_generation();
     int force_palette=palette_epoch!=workflow_generation;workflow_generation=palette_epoch;
+    /* Events, Steps and Piano Roll share the same native screen. Force
+     * an RGB frame on both edges even if the cached colours compare equal. */
+    static unsigned previous_roll;
+    unsigned in_roll=!!(step_native_ticket()&STEP_TICKET_PIANO);
+    force_palette|=previous_roll!=in_roll;
+    previous_roll=in_roll;
     uint64_t workflow_probe;int workflow_colours=workflow_light(0,&workflow_probe);
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     workflow_colours|=step_pattern_light(0,&workflow_probe);

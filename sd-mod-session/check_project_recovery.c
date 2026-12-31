@@ -176,6 +176,10 @@ int main(int argc,char**argv){
  unsigned before_storage_seeds=storage_seeds;
  captions[0]=0;project_recovery_save_paint(base,save_screen,NULL);
  assert(!F(save_screen,0x10a1,unsigned char)&&storage_seeds==before_storage_seeds&&!strstr(captions,"Insert SD card"));
+ assert(!button(0x0d,1)&&!button(0x0d,0));
+ assert(!button(0x31,1)&&!button(0x0e,1)&&!button(0x0e,0)&&!button(0x31,0));
+ assert(!F(save_screen,0x10a1,unsigned char)&&storage_seeds==before_storage_seeds);
+ puts("PASS Save Project forwards B2, Shift and B3 with paired releases, storage choice unchanged");
  assert(!project_recovery_save_k3_external(base,save_screen)&&!project_recovery_save_control(base,save_screen,0x12));
  assert(project_recovery_save_external(base,save_screen)&&!button(0x0e,1)&&!button(0x0e,0));
  project_recovery_save_paint(base,sample_save_screen,NULL);assert(!F(sample_save_screen,0x10b9,unsigned char));

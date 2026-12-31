@@ -19,7 +19,16 @@ static void close_search(void){}
 static void (*seq_audition_off)(const char*);
 static int browser_tree_start(const char*p,int mode){assert(!strcmp(p,"/card")&&mode==3);scan=0;return 1;}
 static void browser_tree_close(void){}
-static int browser_tree_next(char*p,unsigned n,unsigned budget){assert(budget==128);if(scan++)return -1;snprintf(p,n,"/card/Kit.xpj");return 1;}
+static unsigned library;
+static int browser_tree_limited(void){return 0;}
+static int browser_tree_error(void){return 0;}
+static int browser_tree_next(char*p,unsigned n,unsigned budget){assert(budget==128);if(library){
+ if(scan>=library)return -1;
+ if(scan<2)snprintf(p,n,"/card/%c/Zulu.xpm",scan?'A':'B');
+ else if(scan==2)snprintf(p,n,"/card/Mini.PGM");
+ else snprintf(p,n,"/card/Bass%04u.xpj",scan);
+ ++scan;return 1;
+}if(scan++)return -1;snprintf(p,n,"/card/Kit.xpj");return 1;}
 static int step_native_browser_bank(int value){if(value>=0)destination=(unsigned)value;return (int)destination;}
 static void search_preview_stop(void){}
 static void repaint(void*p){assert(p==files);}
@@ -51,5 +60,18 @@ int main(void){
  program_open();program_tick();program_tick();program_button(0x0e,1);assert(program_page==4);
  program_button(0x0c,1);assert(program_page==1&&commits==1&&chooses==1);program_button(0x0c,1);assert(!program_paths&&!program_page);
  program_open();screen=0;program_tick();assert(!program_paths&&!program_page&&!atomic_load(&custom));
+ screen=1;library=320;program_open();program_tick();
+ assert(program_scanning&&program_count==8);
+ program_control(0x11,127);
+ assert(!strcmp(program_paths[program_selected],"/card/A/Zulu.xpm"));
+ program_control(0x64,1);
+ while(program_scanning)program_tick();
+ assert(program_count==320&&!program_limited&&!strcmp(program_paths[program_selected],"/card/B/Zulu.xpm"));
+ program_button(0x0d,1);assert(program_count==1&&!strcmp(program_leaf(program_paths[0]),"Mini.PGM"));
+ program_button(0x0d,1);assert(program_count==2);
+ program_button(0x0d,1);assert(program_count==317);
+ shift=1;program_control(0x64,1);assert(program_selected==6);shift=0;
+ program_close();library=PROGRAM_LIMIT+1;program_open();while(program_scanning)program_tick();
+ assert(program_limited&&program_count==PROGRAM_LIMIT);program_close();
  puts("PASS program-bank UI: file -> detached catalog -> selected program -> source/destination bank review -> single commit; playback gate, reentrant close protection, cancel and context exit");
 }

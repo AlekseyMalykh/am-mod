@@ -1,3 +1,4 @@
+#include "audio_load.h"
 #include "mixer_model.h"
 #include "source_channel.h"
 extern "C" int sample_record_mix_snapshot(mixer_project*,int*) __attribute__((weak));
@@ -31,9 +32,13 @@ struct State {
     Library library;InstrumentArrangement routing;Arrangement&song;
     unsigned mode=0,arr_mode=0;std::string opaque,arr_opaque;
     Id channel_edit=0;InstrumentMix channel_edit_mix;
+    // Independent Freeze takes have no legacy edit link. Track only the
+    // current session for DSP sleep. Undo/redo copies this hint with State.
+    // Key = original clip, value = instrument and independent WAV clip.
+    std::map<Id,std::pair<Id,Id>> freeze_audio;
     State():song(routing.layout){}
-    State(const State&s):library(s.library),routing(s.routing),song(routing.layout),mode(s.mode),arr_mode(s.arr_mode),opaque(s.opaque),arr_opaque(s.arr_opaque),channel_edit(s.channel_edit),channel_edit_mix(s.channel_edit_mix){}
-    State&operator=(State s){library=std::move(s.library);routing=std::move(s.routing);mode=s.mode;arr_mode=s.arr_mode;opaque=std::move(s.opaque);arr_opaque=std::move(s.arr_opaque);channel_edit=s.channel_edit;channel_edit_mix=s.channel_edit_mix;return *this;}
+    State(const State&s):library(s.library),routing(s.routing),song(routing.layout),mode(s.mode),arr_mode(s.arr_mode),opaque(s.opaque),arr_opaque(s.arr_opaque),channel_edit(s.channel_edit),channel_edit_mix(s.channel_edit_mix),freeze_audio(s.freeze_audio){}
+    State&operator=(State s){library=std::move(s.library);routing=std::move(s.routing);mode=s.mode;arr_mode=s.arr_mode;opaque=std::move(s.opaque);arr_opaque=std::move(s.arr_opaque);channel_edit=s.channel_edit;channel_edit_mix=s.channel_edit_mix;freeze_audio=std::move(s.freeze_audio);return *this;}
 };
 std::mutex mutex;std::shared_ptr<const State>current,empty_state;
 std::vector<std::shared_ptr<const State>>undo,redo;
@@ -69,6 +74,15 @@ void publish_gates(){
   bool used=false,all=true,all_muted=true;
   for(const auto&b:current->routing.blocks)if(b.second.synth==i.id){
    used=true;bool frozen=false;for(const auto&c:current->song.clips)frozen|=c.frozen_from==b.first;
+   auto take=current->freeze_audio.find(b.first);
+   if(!frozen&&take!=current->freeze_audio.end()&&take->second.first==i.id){
+    bool original_muted=false,has_audio=false;
+    for(const auto&c:current->song.clips){
+     if(c.id==b.first)original_muted=c.muted;
+     if(c.id==take->second.second)has_audio=!c.audio_asset.empty();
+    }
+    frozen=original_muted&&has_audio;
+   }
    all&=frozen;
    for(unsigned k=0;k<n;++k)if(gate_ids[k].load()==b.first)all_muted=false;
   }
@@ -420,6 +434,11 @@ extern "C" int pt_arr_freeze_commit(const uint64_t*ids,const pt_arr_audio_take*t
   if(generation!=pt_epoch()||receipt!=pt_serial())return Result::stale;
   if(count>arrangement_clip_limit-s.song.clips.size()||s.song.revision==UINT64_MAX)return Result::limit;
   std::set<Id>seen;std::map<Id,Id>audio_rows;
+  for(auto it=s.freeze_audio.begin();it!=s.freeze_audio.end();){
+   if(!s.routing.blocks.count(it->first)||!s.routing.blocks.count(it->second.second))
+    it=s.freeze_audio.erase(it);
+   else ++it;
+  }
   for(unsigned n=0;n<count;++n){
    if(!seen.insert(ids[n]).second)return Result::invalid;
    auto original=std::find_if(s.song.clips.begin(),s.song.clips.end(),[&](const ArrangementClip&c){return c.id==ids[n];});
@@ -438,6 +457,7 @@ extern "C" int pt_arr_freeze_commit(const uint64_t*ids,const pt_arr_audio_take*t
    c.source_bpm=t.bpm;c.muted=original->muted;
    original->muted=true;BlockInstrument b;auto binding=s.routing.blocks.find(original->id);
    if(binding==s.routing.blocks.end())return Result::stale;
+   if(binding->second.synth)s.freeze_audio[original->id]={binding->second.synth,c.id};
    b.audio_mix=binding->second.synth?binding->second.audio_mix:InstrumentMix(0,0,0);
    if(!binding->second.synth)for(auto&row:s.song.tracks)if(row.id==c.track){row.out=0;row.level=0;row.pan=0;}
    if(binding->second.synth){bool found=false;for(const auto&i:s.routing.instruments)if(i.id==binding->second.synth){b.audio_mix=i.mix;if(i.follow_input){mixer_project mix;int pending=0;if(!sample_record_mix_snapshot||!sample_record_mix_snapshot(&mix,&pending)||pending)throw std::runtime_error("Wait for current Synth Mixer settings");const auto&m=mix.source[SOURCE_SYNTH].mix;b.audio_mix=InstrumentMix(mix.source_output[SOURCE_SYNTH],std::isfinite(m.level_db)?int(std::lround(m.level_db*10)):-600,int(std::lround(m.pan*50)));c.muted=c.muted||(!m.solo&&m.mute)||!mix.source_monitor[SOURCE_SYNTH]||!std::isfinite(m.level_db);}bool solo=false;for(const auto&v:s.routing.instruments)solo|=v.solo;c.muted=c.muted||i.mute||(solo&&!i.solo);found=true;}if(!found)return Result::stale;}
@@ -795,7 +815,7 @@ extern "C" int pt_arr_set_clip_instrument(uint64_t clip,const pt_track_instrumen
   auto b=s.routing.blocks.find(clip);if(b==s.routing.blocks.end())return Result::stale;
   for(const auto&c:s.song.clips)if(c.id==clip&&!c.audio_asset.empty())return Result::invalid;
   Id id=in->id;auto sound=input_instrument(*in);
-  if(!id){SynthInstrument i;i.name="Synth "+std::to_string(s.routing.next_instrument);i.sound=sound;i.mix.output=sound.output;auto r=s.routing.create_instrument(i,s.library,id);if(r!=Result::ok)return r;}
+  if(!id){SynthInstrument i;i.name="Clip Inst "+std::to_string(s.routing.next_instrument);i.sound=sound;i.mix.output=sound.output;auto r=s.routing.create_instrument(i,s.library,id);if(r!=Result::ok)return r;}
   else if(b->second.synth==id){auto i=find_synth(s,id);if(!i)return Result::stale;i->sound=sound;i->mix.output=sound.output;}
   auto r=s.routing.assign_clip(clip,id,s.library);if(r==Result::ok)s.arr_mode=1;return r;});
  if(in->id||in->output)return 0;

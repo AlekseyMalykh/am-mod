@@ -29,6 +29,9 @@ struct Instance::Impl {
  clap_host_t host{};bool entry_ready=false,activated=false,started=false;
  const std::thread::id main_thread=std::this_thread::get_id();
  int64_t steady_time=0;
+ bool sleeping=false;
+ Transport previous_transport{};
+ unsigned previous_frames=0;
  const sample_screen_t*screen=nullptr;const melodee_screen_t*legacy_screen=nullptr;
  std::atomic<unsigned>redraw{1};
  std::atomic<bool> suppress_feedback{false};
@@ -258,9 +261,44 @@ bool Instance::process(float*pcm,unsigned frames,const Midi*midi,unsigned count,
    // Processing time is independent of song seeks, loops and stopped transport.
    clap_process_t process{};process.steady_time=s.steady_time;process.frames_count=frames;process.transport=&transport;process.audio_inputs=s.desc.inputs?&ib:nullptr;process.audio_inputs_count=s.desc.inputs?1:0;process.audio_outputs=&ob;process.audio_outputs_count=1;process.in_events=&inputs;process.out_events=&outputs;
    if(s.steady_time>=0)s.steady_time=s.steady_time<=INT64_MAX-frames?s.steady_time+frames:-1;
-   if(s.clap->process(s.clap,&process)==CLAP_PROCESS_ERROR)return false;
+   // The plugin, not an amplitude threshold, authorizes sleep. Preserve
+   // requests posted during process() until the next audio callback.
+   bool wake=(s.requests.fetch_and(~2u,std::memory_order_acq_rel)&2u)!=0;
+   bool zero=!s.desc.instrument&&s.desc.inputs==2;
+   for(unsigned j=0;zero&&j<frames;++j)zero=in[0][j]==0.f&&in[1][j]==0.f;
+   const auto&prev=s.previous_transport;
+   bool unchanged=t.playing==prev.playing&&t.bpm==prev.bpm&&t.numerator==prev.numerator&&
+       t.denominator==prev.denominator&&frames==s.previous_frames&&
+       (t.playing?(prev.sample<=INT64_MAX-frames&&t.sample==prev.sample+frames&&
+                    std::fabs(t.beat-prev.beat-frames*t.bpm/(60.*s.rate))<1e-8):
+                   (t.sample==prev.sample&&t.beat==prev.beat));
+   s.previous_transport=t;s.previous_frames=frames;
+   if(s.sleeping&&zero&&!wake&&!count&&!s.event_count&&unchanged)return true;
+   s.sleeping=false;
+   auto status=s.clap->process(s.clap,&process);
+   if(status==CLAP_PROCESS_ERROR)return false;
+   if(status==CLAP_PROCESS_SLEEP&&zero){
+    s.sleeping=true;
+    for(unsigned j=0;j<frames;++j)if(out[0][j]!=0.f||out[1][j]!=0.f){s.sleeping=false;break;}
+   }
   }
-  for(unsigned i=0;i<frames;++i){float l=out[0][i],r=s.desc.outputs==1?l:out[1][i];if(!std::isfinite(l)||!std::isfinite(r))return false;pcm[2*i]=l;pcm[2*i+1]=r;}
+  // Validate both private planes before committing any output. This
+  // removes the unconditional dry backup in the live FX path.
+  const float *left=out[0],*right=s.desc.outputs==1?left:out[1];
+  unsigned i=0;
+#if defined(__aarch64__) || defined(__SSE2__)
+  using Bits=std::uint32_t __attribute__((vector_size(16)));
+  Bits invalid{};
+  for(;i+4<=frames;i+=4){
+   Bits a,b;
+   std::memcpy(&a,left+i,sizeof a);std::memcpy(&b,right+i,sizeof b);
+   invalid|=(Bits)((a&0x7f800000u)==0x7f800000u);
+   invalid|=(Bits)((b&0x7f800000u)==0x7f800000u);
+  }
+  if(invalid[0]|invalid[1]|invalid[2]|invalid[3])return false;
+#endif
+  for(;i<frames;++i)if(!std::isfinite(left[i])||!std::isfinite(right[i]))return false;
+  for(i=0;i<frames;++i){pcm[2*i]=left[i];pcm[2*i+1]=right[i];}
   return true;
  }catch(...){return false;}
 }
@@ -272,7 +310,7 @@ std::vector<unsigned char>Instance::save_state(){
  need(s.state->save(s.clap,&stream),"CLAP state save failed");return out;
 }
 bool Instance::load_state(const unsigned char*data,std::size_t size){
- auto&s=*p_;if(size>max_state||(!data&&size))return false;
+ auto&s=*p_;s.sleeping=false;if(size>max_state||(!data&&size))return false;
  try{
   if(s.vst){if(!(s.vst->flags&effFlagsProgramChunks))return !size;s.vst->dispatcher(s.vst,effSetChunk,0,(VstIntPtr)size,const_cast<unsigned char*>(data),0);for(unsigned i=0;i<s.last.size();++i){s.last[i]=(float)normalized(s.vst->getParameter(s.vst,(int)i));s.applied[i].store(s.last[i],std::memory_order_release);}return true;}
   if(!s.state||!s.state->load)return !size;
@@ -340,11 +378,11 @@ bool Instance::value_text(unsigned i,float v,char*out,unsigned capacity)const{
  return parameter_numeric_text(p,v,out,capacity);
 }
 unsigned Instance::service_control(){
- auto&s=*p_;unsigned requested=s.requests.exchange(0);
+ auto&s=*p_;unsigned requested=s.requests.fetch_and(s.clap?2u:0u);
  if((requested&4)&&s.clap&&s.clap->on_main_thread)s.clap->on_main_thread(s.clap);
  return requested&1u;
 }
-// Processing is continuous while this instance is attached. request_process
+// Audio consumes CLAP request_process independently. This
 // needs no UI/DSP ownership handoff; only restart and main callbacks do.
 bool Instance::control_pending()const noexcept{return (p_->requests.load(std::memory_order_acquire)&5u)!=0;}
 std::vector<float> Instance::parameter_values()const{

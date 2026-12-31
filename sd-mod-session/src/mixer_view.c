@@ -4,6 +4,9 @@ extern const char *input_fx_status(void) __attribute__((weak));
 extern unsigned music_levels_k1_octave(void) __attribute__((weak));
 extern unsigned music_performance(unsigned,unsigned) __attribute__((weak));
 #include "mixer_view.h"
+#ifdef MPC_SAMPLE_LIVE_TUNER
+#include "sample_live_tuner.h"
+#endif
 #include "repeat_toolbar.h"
 #include "external_plugin_ui.h"
 #include "external_plugin_runtime.h"
@@ -21,6 +24,7 @@ extern unsigned rear_setting(unsigned,unsigned) __attribute__((weak));
 extern int rear_native_source(void) __attribute__((weak));
 extern int rear_native_threshold(float *db) __attribute__((weak));
 extern unsigned input_fx_mode(void) __attribute__((weak));
+extern int workflow_synth_seq_target(unsigned*,uint64_t*) __attribute__((weak));
 extern unsigned am_synth_record_mode_get(void) __attribute__((weak));
 #include "fx_catalog.h"
 #include "fx_own.h"
@@ -462,7 +466,7 @@ static void header(const struct mixer_view_state*s,const struct resample_painter
         else{
             track_title(p,name,10,20,group>1?93:120,24,heading_size,WHITE,0,s->name_elapsed);
             if(group>1){
-                char count[]="Р В Р’В Р Р†Р вЂљРЎС™Р В Р вЂ Р В РІР‚С™Р Р†Р вЂљРЎСљ0";count[sizeof(count)-2]=(char)('0'+group);
+                char count[]="Р В Р’В Р вЂ™Р’В Р В РІР‚в„ўР вЂ™Р’В Р В Р’В Р В РІР‚В Р В Р’В Р Р†Р вЂљРЎв„ўР В Р Р‹Р РЋРІвЂћСћР В Р’В Р вЂ™Р’В Р В Р’В Р Р†Р вЂљР’В Р В Р’В Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р РЋРІвЂћСћР В Р’В Р В РІР‚В Р В Р’В Р Р†Р вЂљРЎв„ўР В Р Р‹Р РЋРЎв„ў0";count[sizeof(count)-2]=(char)('0'+group);
                 rect(p,105,24,25,16,SELECTED);
                 text(p,count,105,24,25,16,10,AMBER,1);
             }
@@ -612,13 +616,20 @@ static void fx_stereo_spectrum(const struct resample_painter*p,const float*mono,
     int previous_y=-1;
     for(int x=0;x<width;++x){float db=spectrum_column(re,im,MIXER_FX_MONITOR_FRAMES,rate,x,width);spectrum_trace_column(p,left+x,top,height,db,&previous_y,ink);}
 }
+static void fxv_dim_rect(void*,int,int,int,int,uint32_t);
+static void fxv_dim_text(void*,const char*,int,int,int,int,unsigned,uint32_t,int);
 static void eq_plot(const struct mixer_view_state*s,const struct resample_painter*p,const struct fx_eq_config*eq)
 {
     const double rate=s->rate?s->rate:48000;
-    const int left=42,top=80,width=260,height=93;
+    const int left=31,top=80,width=280,height=91;
     const double span=log(1000.);
     const struct mixer_channel*channel=mixer_view_selected(s);
     int bypass=eq->bypass||channel->fx_bypass||(s->fx_slot<channel->fx.count&&channel->fx.stage[s->fx_slot].bypass);
+    struct resample_painter dim={(void*)p,fxv_dim_rect,fxv_dim_text};
+    if(bypass){
+        p=&dim;
+        rect(p,6,72,308,112,PANEL);
+    }
     if(s->fx_signal){const struct mixer_fx_monitor*m=s->fx_signal;
         if(!bypass)fx_stereo_spectrum(p,m->pcm,m->output_right,m->stereo,rate,left,top,width,height,0xe05a4419u);
         fx_stereo_spectrum(p,m->input_pcm,m->input_right,m->stereo,rate,left,top,width,height,0xff386477u);
@@ -627,7 +638,7 @@ static void eq_plot(const struct mixer_view_state*s,const struct resample_painte
         int y=top+(18-db)*height/36;
         char label[16];snprintf(label,sizeof(label),"%+d",db);
         rect(p,left,y,width,1,db?DARK:0xff666666u);
-        text(p,label,16,y-6,23,13,10,GREY,1);
+        text(p,label,7,y-6,23,13,10,GREY,1);
     }
     int previous=top+height/2;
     for(int x=0;x<width;++x){
@@ -648,7 +659,7 @@ static void eq_plot(const struct mixer_view_state*s,const struct resample_painte
     text(p,"20",left,176,30,10,10,GREY,0);
     int mid=left+(int)lround((width-1)*log(1000./20)/span);
     text(p,"1k",mid-15,176,30,10,10,GREY,1);
-    text(p,"20k",270,177,32,10,10,GREY,0);
+    text(p,"20k",left+width-21,176,21,10,10,GREY,0);
 }
 static int signal_width(float db)
 {
@@ -713,7 +724,7 @@ static void fx_dynamics(const struct resample_painter*p,const struct fx_catalog_
         text(p,m&&reduction>0?value:m?"0.0 dB":"--",65,158,228,12,10,GREY,1);
         return;
     }
-    text(p,"Signal levels  Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В·  dBFS",15,76,270,15,10,GREY,0);
+    text(p,"Signal levels  Р В Р’В Р вЂ™Р’В Р В РІР‚в„ўР вЂ™Р’В Р В Р’В Р В РІР‚В Р В Р’В Р Р†Р вЂљРЎв„ўР В Р вЂ Р Р†Р вЂљРЎвЂєР РЋРЎвЂєР В Р’В Р вЂ™Р’В Р В Р вЂ Р В РІР‚С™Р Р†РІР‚С›РЎС›Р В Р’В Р Р†Р вЂљРІвЂћСћР В РІР‚в„ўР вЂ™Р’В·  dBFS",15,76,270,15,10,GREY,0);
     signal_meter(p,"Input",m?m->input_peak:0,103,9,BLUE,NAN);
     signal_meter(p,"Output",m?m->output_peak:0,124,9,AMBER,NAN);
     /* Native plug-ins provide normalized values through the Mixer backend. */
@@ -1041,7 +1052,7 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
         const struct fx_eq_config*eq=&stage->eq;
         unsigned index=s->parameter_page<eq->count?s->parameter_page:0;
         const struct fx_eq_band*b=eq->band+index;
-        if(plugin_graphics_on())fx_print_eq(s,p,eq);else text(p,"Graphics Off",15,105,290,30,16,GREY,1);
+        if(plugin_graphics_on())eq_plot(s,p,eq);else text(p,"Graphics Off",15,105,290,30,16,GREY,1);
         snprintf(status,sizeof(status),"Point %u/%u",index+1,eq->count);
         text(p,status,239,51,68,18,11,accent,1);
         static const char*types[]={"Bell","Low Shelf","High Shelf","High Pass","Low Pass","Notch"};
@@ -1060,7 +1071,7 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
             snprintf(value[2],sizeof(value[2]),"%s",types[b->type]);
         }
     }else if(is_eq){
-        fx_print_eq(s,p,&stage->eq);
+        eq_plot(s,p,&stage->eq);
         text(p,"0 points",239,51,68,18,11,accent,1);
         if(s->shifted){
             alternate[2]=2;label[2]="Output";
@@ -1164,6 +1175,8 @@ static void effect_editor(const struct mixer_view_state*s,const struct resample_
             else snprintf(level,sizeof level,"%s  --",i?"OUT":"IN");
             text(p,level,13+114*i,51,110,18,12,i?AMBER:BLUE,1);
         }
+    }else if(illustrated_drawn&&e&&e->id==FX_OWN_MULTIBAND){
+        text(p,e->name,13,50,229,20,16,WHITE,0);
     }else if(illustrated_drawn){
         /* The picture carries the effect name. Use the freed title row for
          * actual input/output PCM, retaining all specialized plots. */
@@ -1700,7 +1713,7 @@ void mixer_view_tuner_ex(const struct resample_painter*p,const char*tag,int have
     am_ui_buttons(p,0);
     text(p,"Back",2,2,102,25,13,WHITE,1);
 #ifdef MPC_SAMPLE_LIVE_TUNER
-    text(p,hint&&*hint?"Key":"Tuner",108,2,102,25,13,AMBER,1);
+    text(p,"Key",108,2,102,25,13,AMBER,1);
 #else
     text(p,"Tuner",108,2,102,25,13,AMBER,1);
 #endif
@@ -1744,11 +1757,11 @@ void mixer_view_sample_key(const struct resample_painter*p,const char*tag,int ke
     char result[32];int ready=key>=0&&key<24;
     rect(p,0,0,320,240,BLACK);am_ui_buttons(p,0);
     text(p,"Back",2,2,102,25,13,WHITE,1);
-    text(p,"Tuner",108,2,102,25,13,AMBER,1);
+    text(p,"Note",108,2,102,25,13,AMBER,1);
     text(p,"Reset",214,2,104,25,13,WHITE,1);
     text(p,"KEY ESTIMATE",8,44,304,18,13,GREY,1);
     if(ready)snprintf(result,sizeof result,"%s %s",names[key%12],key<12?"major":"minor");
-    else snprintf(result,sizeof result,"%s",key==-2?"Ambiguous":frames?"Listening...":"Play selected pad");
+    else snprintf(result,sizeof result,"%s",key==-2?"Ambiguous":frames?"Listening...":"Play a phrase");
     text(p,result,6,69,308,46,ready?34:24,ready?0xff1fd8a0u:WHITE,1);
     unsigned scale=key<12?0xab5u:0x5adu;
     for(int i=0;i<12;++i){
@@ -1757,14 +1770,27 @@ void mixer_view_sample_key(const struct resample_painter*p,const char*tag,int ke
         rect(p,x,126,23,26,root?AMBER:member?0xff175347u:0xff202020u);
         text(p,names[i],x,126,23,26,12,root?BLACK:member?WHITE:GREY,1);
     }
-    text(p,ready?"Estimated from this pad":"Play a phrase with several notes",4,166,312,24,14,WHITE,1);
+    text(p,ready?"Estimated key":"Play a phrase with several notes",4,166,312,24,14,WHITE,1);
     text(p,tag,8,207,304,22,14,GREY,1);
 }
-void mixer_view_tuner(const struct resample_painter*p)
+void mixer_view_tuner_mode(const struct resample_painter*p,unsigned mode)
 {
     float hz=0;
     int have=input_fx_pitch&&input_fx_pitch(&hz);
+#ifdef MPC_SAMPLE_LIVE_TUNER
+    if(mode>1){
+        unsigned frames=0;
+        int key=input_key_estimate(mode,have?hz:0,&frames);
+        mixer_view_sample_key(p,"Input",key,frames);
+        return;
+    }
+#else
+    (void)mode;
+#endif
     mixer_view_tuner_ex(p,"Input",have,hz,"Play or sing a note","");
+}
+void mixer_view_tuner(const struct resample_painter*p){
+    mixer_view_tuner_mode(p,1);
 }
 extern unsigned am_synth_param_get(unsigned) __attribute__((weak));
 #pragma weak am_synth_peek
@@ -2049,7 +2075,13 @@ void mixer_view_synth(const struct mixer_view_state*s,const struct resample_pain
         text(p,t,cx+1,cy+41,40,12,10,sel?AMBER:WHITE,0);
     }
     text(p,"Loop+pad or +/-: module",8,150,214,12,10,GREY,0);
-    text(p,am_synth_record_mode_get&&am_synth_record_mode_get()?"REC: Audio":"REC: MIDI",226,148,86,16,12,AMBER,1);
+    unsigned pad;uint64_t instrument;
+    char target[20];
+    const char *label=am_synth_record_mode_get&&am_synth_record_mode_get()?"REC: Audio":"REC: MIDI";
+    if(workflow_synth_seq_target&&workflow_synth_seq_target(&pad,&instrument)&&instrument==s->synth_instrument){
+        snprintf(target,sizeof target,"MIDI > %c%02u",'A'+pad/16,1+pad%16);label=target;
+    }
+    text(p,label,226,148,86,16,12,AMBER,1);
     text(p,"DATA: pages / Shift+DATA: synth",8,164,240,12,10,GREY,0);
     {char number[24];snprintf(number,sizeof number,"%u/%u",page+1,MIXER_SYNTH_PAGES);text(p,number,256,162,56,16,12,AMBER,1);}
     text(p,s->message&&*s->message?s->message:am_synth_record_mode_get&&am_synth_record_mode_get()?"Record Audio / Shift+B2: MIDI":"Record MIDI / Shift+B2: Audio",8,178,304,12,10,s->message&&*s->message?AMBER:GREY,0);
@@ -2342,7 +2374,7 @@ static void mixer_view_paint_base(const struct mixer_view_state*s,const struct r
     ){source_channel_view(s,p);return;}
 #endif
     if(s->synth_page){mixer_view_synth(s,p);return;}
-    if(s->master==2&&s->page==MIXER_KNOB_FX&&s->input_tuner){mixer_view_tuner(p);return;}
+    if(s->master==2&&s->page==MIXER_KNOB_FX&&s->input_tuner){mixer_view_tuner_mode(p,s->input_tuner);return;}
     if(s->page==MIXER_KNOB_FX&&s->fx_delete){
         fx_delete_confirm(s,p);
         return;

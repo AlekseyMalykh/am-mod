@@ -951,7 +951,7 @@ static int arrange_create_track(unsigned kind){
 #ifdef MPC_MULTI_INPUT_STAGE4
  if(arrange_record_take||arrange_midi_audio||atomic_load(&arrange_midi_phase)){say("Finish recording before adding tracks");return 0;}
 #endif
- const char*names[]={"Pads MIDI","Synth","Audio"};char name[32];snprintf(name,sizeof name,"%s %u",names[kind],a.tracks+1);
+ const char*names[]={"Pads MIDI","Synth MIDI","Audio"};char name[32];snprintf(name,sizeof name,"%s %u",names[kind],a.tracks+1);
  struct pt_track_instrument instrument={0};if(kind==1){instrument.synth=1;for(unsigned i=0;i<36;++i)instrument.parameters[i]=(unsigned char)(am_synth_instance_param_get?am_synth_instance_param_get(0,i):0);}
  uint64_t id=0;int ok=pt_arr_add_instrument_track(name,kind==1?&instrument:NULL,&id);
  if(ok){arrange_row=(int)a.tracks;arrange_selected=0;
@@ -1766,7 +1766,7 @@ static int arrange_button_impl(unsigned code,int shifted){
 #endif
                 unsigned kind=(unsigned)arrange_row-lanes;arrange_result(arrange_create_track(kind));
             }else repaint(screen);return 1;}
-        if(code==0x09){say("Track deletion: Actions > Track: delete");repaint(screen);return 1;}
+        if(code==0x09){if(!shifted&&!arrange_track_moving&&!arrange_multi_count)arrange_delete_track();repaint(screen);return 1;}
     }
     if(code==0x09){ /* Erase deletes the block; Shift+Erase copies it right after itself */
         struct pt_arr_clip c;if(arrange_menu){repaint(screen);return 1;}
@@ -2191,9 +2191,9 @@ static void arrange_grid_lines(void*g,int y,int h){
 #include "ui_native_controls.inc"
 /* Keep the row number visible at every zoom. Only shorten generated names. */
 static void arrange_row_title(const char *name,int pixels,char title[32]){
-    const char *prefix[]={"Pads MIDI ","Synth ","Audio ","Track "};
-    const char *short_name[]={"Pads","Synth","Audio","Track"};
-    for(unsigned i=0;i<4;i++){
+    const char *prefix[]={"Pads MIDI ","Synth ","Audio ","Track ","Synth MIDI "};
+    const char *short_name[]={"Pads","Synth","Audio","Track","Synth"};
+    for(unsigned i=0;i<sizeof prefix/sizeof *prefix;i++){
         size_t n=strlen(prefix[i]);
         if(!strncmp(name,prefix[i],n)&&name[n]&&strspn(name+n,"0123456789")==strlen(name+n)){
             name=short_name[i];break;

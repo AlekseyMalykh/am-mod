@@ -34,10 +34,31 @@ static unsigned sample_repaints;
 void note_native_repaint_sample(void) {++sample_repaints;}
 void note_native_repaint_sample_region(unsigned x,unsigned y,unsigned w,unsigned h)
 { assert(!x && !y && w==320 && h==198); }
-int note_native_sample_visible(void) { return 1; }
+static unsigned fixture_surface; /* 0 Sample, 1 Seq, 3 other */
+int note_native_sample_visible(void) { return fixture_surface==0; }
 int note_native_sample_shown(void) { return 1; }
-int music_ui_sequence_visible(void) { return 0; }
+int music_ui_sequence_visible(void) { return fixture_surface==1; }
+static unsigned sequence_repaints;
+void music_ui_sequence_repaint(void){++sequence_repaints;}
+int music_ui_pad_settings_visible(void){return 0;}
 void sample_tuner_request(void) {}
+#ifdef MPC_SAMPLE_LIVE_TUNER
+static unsigned orig_pad=4,orig_state,orig_writes;
+static int orig_value=-1;
+int sample_tuner_original(void){orig_state=1;return 1;}
+unsigned sample_tuner_info(float*hz,unsigned*pad,char*name,unsigned size){
+    *hz=220;*pad=4;snprintf(name,size,"Bass");return orig_state;
+}
+int sample_live_tuner_info(float*hz,unsigned*pad){*hz=329.63f;*pad=4;return 1;}
+void sample_live_tuner_key_session(unsigned session){(void)session;}
+void sample_live_tuner_target(uintptr_t program,unsigned pad){(void)program;(void)pad;}
+void *note_native_context(void){return NULL;}
+int note_native_pad_index(unsigned*pad){*pad=orig_pad;return 1;}
+int note_native_current(char*name,size_t n){snprintf(name,n,"Bass");return 1;}
+int music_set_sample(const char*name,int field,int value){
+    assert(!strcmp(name,"Bass")&&field==MUSIC_ROOT);orig_value=value;++orig_writes;return 1;
+}
+#endif
 static unsigned fixture_workflow_blocks;
 int workflow_blocks_sample_controls(void) { return fixture_workflow_blocks; }
 int note_native_active(void) { return 0; }
@@ -98,41 +119,57 @@ void music_ui_requested(unsigned c,unsigned d){if(c==0x0b)fixture_repeat_held=d;
 int music_ui_repeat_held(void){return fixture_repeat_held!=0;}
 int music_ui_memory_gate(unsigned code,unsigned down){(void)code;(void)down;return 0;}
 static unsigned fixture_repeat_host;
-void music_ui_repeat_host_cancel(void){fixture_repeat_host=fixture_repeat_held=0;}
-void music_ui_repeat_host_requested(unsigned down){fixture_repeat_host=down;fixture_repeat_held=down;}
+#include "src/repeat_gesture.h"
+static unsigned fixture_repeat_real;
+static uint64_t fixture_repeat_state,fixture_repeat_now;
+void music_ui_repeat_host_cancel(void){fixture_repeat_host=fixture_repeat_held=0;fixture_repeat_state=0;}
+void music_ui_repeat_host_requested(unsigned down){
+ if(fixture_repeat_real){fixture_repeat_state=am_repeat_gesture_edge(fixture_repeat_state,down,fixture_repeat_now);fixture_repeat_host=fixture_repeat_state&1u;}
+ else fixture_repeat_host=down;
+ fixture_repeat_held=fixture_repeat_host;
+}
 int music_ui_repeat_host_owned(void){return fixture_repeat_host!=0;}
 int music_ui_repeat_button(unsigned code,int down){
  static unsigned owned;int col=am_repeat_button_column(code);unsigned bit=col>=0?1u<<col:0;if(!bit)return 0;
  if(!down){int result=(owned&bit)!=0;owned&=~bit;return result;}if(!fixture_repeat_held)return 0;
- static const unsigned choices[2][3]={{0,1,3},{2,4,5}};owned|=bit;music_ui_repeat_pick(choices[atomic_load(&native_shift_requested)!=0][col]);return 1;
+ owned|=bit;music_ui_repeat_pick(am_repeat_toolbar_choice((unsigned)col,atomic_load(&native_shift_requested)!=0));return 1;
 }
 int music_ui_repeat_button_at(unsigned code,int down,int held,unsigned shift){
  unsigned saved=fixture_repeat_held,old=atomic_load(&native_shift_requested);fixture_repeat_held=held;atomic_store(&native_shift_requested,shift);
  int result=music_ui_repeat_button(code,down);fixture_repeat_held=saved;atomic_store(&native_shift_requested,old);return result;
 }
 unsigned music_ui_repeat_ticks(void){return fixture_repeat_rate;}
-int music_ui_repeat_pick(unsigned index){static const unsigned ticks[]={960,480,320,240,160,120};assert(index<6);fixture_repeat_rate=ticks[index];return 1;}
+int music_ui_repeat_pick(unsigned index){static const unsigned ticks[]={960,480,320,240,160,120,80};assert(index<7);fixture_repeat_rate=ticks[index];return 1;}
 static unsigned fixture_chords,fixture_chord_calls;
 int chords_active(void){return fixture_chords!=0;}
 unsigned chords_scope(void){return 1;}
 int chords_ui_enable(int enabled){fixture_chords=enabled!=0;++fixture_chord_calls;return 1;}
-void am_synth_note(unsigned note,unsigned velocity,int down){(void)note;(void)velocity;(void)down;}
+static unsigned fixture_synth_ons,fixture_synth_offs;
+void am_synth_note(unsigned note,unsigned velocity,int down){(void)note;(void)velocity;if(down)++fixture_synth_ons;else ++fixture_synth_offs;}
 static unsigned fixture_sound_held;
 void step_native_requested(unsigned c,unsigned d) { if(c==0x0c)fixture_sound_held=d; }
 
 static unsigned arrange_test_running, arrange_test_owned, arrange_test_stops, arrange_test_releases;
 static unsigned arrange_test_layout_owned;
+static unsigned arrange_test_record_route,arrange_test_record_down,arrange_test_record_up;
 int song_ui_owns(unsigned kind,unsigned code,int shift,int down){
     (void)shift;
     assert(kind==PHONE_BUTTON);
     if(code==0x28||code==0x4b)return (int)arrange_test_layout_owned;
+    if(code==0x50)return down?(int)arrange_test_record_route:arrange_test_record_down!=arrange_test_record_up;
     assert(code==0x51);
     return down ? (int)arrange_test_running : (int)arrange_test_owned;
 }
 uint64_t song_ui_ticket(void){return 73;}
 int song_ui_button_ticket(void *event,int shift,uint64_t ticket){
     (void)shift;
-    assert(ticket==73&&FIELD(event,8,unsigned char)==0x51);
+    assert(ticket==73);
+    if(FIELD(event,8,unsigned char)==0x50){
+        if(FIELD(event,9,unsigned char))++arrange_test_record_down;
+        else ++arrange_test_record_up;
+        return 1;
+    }
+    assert(FIELD(event,8,unsigned char)==0x51);
     if(FIELD(event,9,unsigned char)){
         assert(arrange_test_running&&!arrange_test_owned);
         arrange_test_running=0;arrange_test_owned=1;++arrange_test_stops;
@@ -163,7 +200,7 @@ static void receive_pad(void *e)
     unsigned p=FIELD(e,8,unsigned char);assert(p==8||p==7||p==11);
     unsigned down=FIELD(e,16,unsigned char);
     assert(down<2);
-    if(down) assert(atomic_load(&native_buttons_down[0x31]));
+    if(down) assert(atomic_load(&native_buttons_down[0x31])||atomic_load(&mixer_quick_route));
     ++stock_pad[down];
 }
 static void receive_cc(void *e) { (void)e; ++stock_cc; }
@@ -177,6 +214,13 @@ static void stub(uintptr_t offset,void *fn)
     uint32_t code[]={0x58000050,0xd61f0200};
     memcpy((void*)(base+offset),code,8);
     memcpy((void*)(base+offset+8),&fn,8);
+}
+static unsigned performance_screen_changes;
+static void receive_screen(void *manager,int id)
+{
+    if(id!=PERFORMANCE_FLEX)FIELD(manager,128,unsigned)=(unsigned)id;
+    FIELD(manager,216,unsigned)=id==PERFORMANCE_FLEX?PERFORMANCE_FLEX:PERFORMANCE_NO_POPUP;
+    ++performance_screen_changes;
 }
 static int submit(void *u,const struct mixer_project *p,uint64_t old,uint64_t *next)
 { (void)u; (void)p; *next=old+1; return 1; }
@@ -201,7 +245,13 @@ static void drain(void)
     while(phone_events_pop(&e)) {
         if(e.kind==PHONE_REPEAT_BUTTON){repeat_buttons_ui_at(e.native,1,e.down);continue;}
         if(mixer_dispatch(&e)) continue;
-        if(e.kind==PHONE_BUTTON) forward_buttons(e.native);
+        if(e.kind==PHONE_BUTTON){
+            forward_buttons(e.native);
+            if(e.native[8]==0x31&&mixer_ui_session){
+                struct mixer_control*c=mixer_session_control(mixer_ui_session);
+                mixer_input_button(c,0x31,atomic_load(&native_buttons_down[0x31]),mixer_control_ticket(c));
+            }
+        }
     }
 }
 int main(void)
@@ -238,7 +288,20 @@ int main(void)
     assert(atomic_load(&tuner_win));button(0x4b,0);
     assert(!atomic_load(&tuner_eat[0x4b]));
     button(0x51,0);drain();assert(!atomic_load(&stop_requested));
-    button(0x4b,1);button(0x4b,0);assert(!atomic_load(&tuner_win));
+    button(0x4b,1);button(0x4b,0);assert(atomic_load(&tuner_win));
+    button(0x6f,1);button(0x6f,0);assert(atomic_load(&tuner_win));
+#ifdef MPC_SAMPLE_LIVE_TUNER
+    button(0x0e,1);button(0x0e,0);tuner_tick();assert(orig_state==1&&!orig_writes);
+    orig_state=2;tuner_tick();assert(orig_writes==1&&orig_value==9);
+    button(0x0e,1);button(0x0e,0);tuner_tick();orig_pad=5;orig_state=2;tuner_tick();
+    assert(orig_writes==1);orig_pad=4;
+    button(0x0e,1);button(0x0e,0);tuner_tick();orig_state=3;tuner_tick();assert(orig_writes==1);
+    puts("PASS Original note: source A3, live E4, no write after pad change or missing pitch");
+    button(0x0d,1);button(0x0d,0);unsigned key_session_test=atomic_load(&tuner_key_mode);assert(key_session_test);
+    button(0x0e,1);button(0x0e,0);assert(atomic_load(&tuner_key_mode)!=key_session_test);
+    button(0x0d,1);button(0x0d,0);assert(!atomic_load(&tuner_key_mode));
+#endif
+    button(0x0c,1);button(0x0c,0);assert(!atomic_load(&tuner_win));
     button(0x4b,1);button(0x4b,0);drain();
     assert(stock_down[0x4b]==2&&stock_up[0x4b]==2);
     memset(stock_down,0,sizeof stock_down);memset(stock_up,0,sizeof stock_up);
@@ -579,14 +642,15 @@ int main(void)
     assert(stock_down[CHOP_MODE_BUTTON]==1&&stock_up[CHOP_MODE_BUTTON]==1);
     fixture_levels=0;
 
-    /* Am MOD uses one Knob FX button, including the Shift Track FX shortcut.
+    /* Am MOD uses one Knob FX button, including the Shift Quick drawer.
      * No unavailable/fault/held-Pad-FX path may expose stock Knob FX. */
     fixture_fx_mode=1;mixer_control_close(session.control);mixer_publish_route();
     unsigned native_knob_down=stock_down[0],native_knob_up=stock_up[0];
     button(0,1);button(0,0);drain();assert(mixer_control_active(session.control));
+    mixer_control_view(session.control,0,&view);assert(view.page==MIXER_KNOB_FX);
     mixer_control_close(session.control);mixer_publish_route();
     button(0x31,1);button(0,1);button(0,0);button(0x31,0);drain();
-    mixer_control_view(session.control,0,&view);assert(view.page==MIXER_KNOB_FX);
+    mixer_control_view(session.control,0,&view);assert(view.quick.open&&mixer_quick_surface==0);
     mixer_control_close(session.control);mixer_publish_route();
     atomic_store(&native_buttons_down[1],1);button(0,1);button(0,0);drain();
     atomic_store(&native_buttons_down[1],0);assert(mixer_control_active(session.control));
@@ -607,7 +671,7 @@ int main(void)
     for(unsigned i=0;i<PHONE_EVENT_CAPACITY;++i)assert(phone_events_push(&dummy));
     button(0,1);button(0,0);drain();
     assert(stock_down[0]==native_knob_down&&stock_up[0]==native_knob_up);
-    puts("PASS Am MOD Knob FX entry/Shift FX page; held Pad FX, unavailable Mixer, input fault and full FIFO never forward native Knob FX edges");
+    puts("PASS Am MOD Knob FX entry/Shift Quick drawer; held Pad FX, unavailable Mixer, input fault and full FIFO never forward native Knob FX edges");
 
     /* MIDI Config can own the first B2 while no custom page is active.
      * Numeric ownership must queue BOTH edges instead of hitting stock. */
@@ -649,7 +713,7 @@ int main(void)
     drain();
     assert(!mixer_native_pads && !mixer_pad_pairs[8]);
     assert(!atomic_load(&mixer_route) && !mixer_control_active(session.control));
-    mixer_control_destroy(session.control);
+    mixer_control_destroy(session.control);session.control=NULL;
     /* A visible hidden Chop root is not a browser or custom workflow.
      * Sequence mute controls must work there, while Mixer/browser retain theirs. */
     fixture_workflow_visible=1;fixture_workflow_blocks=0;step_native_browser_bank(5);atomic_store(&native_mute_mode,1);
@@ -694,20 +758,37 @@ int main(void)
     assert(mixer_control_active(session.control)&&view.parameter_page==preserved_page&&mixer_capture_route());
     modal_open=1;mixer_tick_ui();assert(!mixer_control_active(session.control));modal_open=0;
     puts("PASS plugin Tap Tempo Down/Up: native modal temporarily owns controls, editor/page survive release; unrelated modal still closes editor");
-    mixer_control_destroy(session.control);
+    mixer_control_destroy(session.control);session.control=NULL;
     session.control=mixer_control_create(&ops,44100);assert(session.control&&mixer_control_confirm(session.control,&project,1,99)&&mixer_control_open(session.control,1,0));
     mixer_control_set_fx_editing(session.control,1);mixer_control_pad(session.control,12,1,mixer_control_ticket(session.control));mixer_control_pad(session.control,12,0,mixer_control_ticket(session.control));mixer_publish_route();
+    ui_known=1;ui_thread=pthread_self();
     unsigned native_repeat=stock_down[0x0b];button(0x0b,1);drain();assert(fixture_repeat_held);
-    button(0x0d,1);button(0x0d,0);drain();assert(fixture_repeat_rate==480);
-    button(0x31,1);button(0x0e,1);button(0x0e,0);button(0x31,0);drain();assert(fixture_repeat_rate==120);
+    button(0x0d,1);button(0x0d,0);drain();assert(fixture_repeat_rate==240);
+    button(0x31,1);button(0x0e,1);button(0x0e,0);button(0x31,0);drain();assert(fixture_repeat_rate==80);
     mixer_control_view(session.control,0,&view);assert(view.synth_page&&!view.synth_keys_setup);
     button(0x0b,0);drain();assert(!fixture_repeat_held&&stock_down[0x0b]==native_repeat);
+    fixture_repeat_real=1;
+    for(unsigned held=0;held<2;++held){
+        button(0x0b,1);drain();
+        if(!held){button(0x0b,0);drain();}
+        assert(fixture_repeat_host);
+        mixer_control_pad(session.control,0,1,mixer_control_ticket(session.control));
+        mixer_control_pad(session.control,0,0,mixer_control_ticket(session.control));
+        mixer_publish_route();
+        assert(!mixer_control_synth_state(session.control,NULL,NULL)&&!fixture_repeat_host&&!fixture_repeat_held);
+        if(held){button(0x0b,0);drain();}
+        assert(!fixture_repeat_host&&stock_down[0x0b]==native_repeat);
+        mixer_control_pad(session.control,12,1,mixer_control_ticket(session.control));
+        mixer_control_pad(session.control,12,0,mixer_control_ticket(session.control));
+        mixer_publish_route();
+    }
+    fixture_repeat_real=0;
     puts("PASS Synth Note Repeat through production FIFO: both edges custom, B/Shift choose divisions, no native popup or Synth B action");
     mixer_control_destroy(session.control);session.control=NULL;
 #endif
     ui_known=1;ui_thread=pthread_self();atomic_store(&naming_active,0);atomic_store(&mixer_route,MIXER_OPEN);
     for(unsigned sh=0;sh<2;++sh)for(unsigned b=0;b<3;++b){
-        static const unsigned expected[2][3]={{960,480,240},{320,160,120}};
+        static const unsigned expected[2][3]={{480,240,120},{320,160,80}};
         atomic_store(&native_shift_requested,sh);fixture_repeat_held=1;unsigned char event[16]={0};event[8]=0x0c+b;event[9]=1;
         unsigned before=stock_down[0x0c+b];assert(repeat_buttons_ui(event)&&fixture_repeat_rate==expected[sh][b]);
         fixture_repeat_held=0;event[9]=0;assert(repeat_buttons_ui(event)&&stock_down[0x0c+b]==before);
@@ -721,16 +802,19 @@ int main(void)
     atomic_store(&sample_performance_keys,1);unsigned nr_native=stock_down[0x0b];
     button(0x0b,1);assert(fixture_repeat_host&&fixture_repeat_held&&stock_down[0x0b]==nr_native);
     struct phone_event owned_nr;assert(phone_events_pop(&owned_nr)&&owned_nr.kind==PHONE_REPEAT_STATE&&owned_nr.down);
-    button(0x6c,1);button(0x6c,0);drain();assert(fixture_repeat_rate==480&&stock_down[0x0b]==nr_native);
+    button(0x6c,1);button(0x6c,0);drain();assert(fixture_repeat_rate==240&&stock_down[0x0b]==nr_native);
     button(0x0b,0);assert(!fixture_repeat_host&&!fixture_repeat_held);assert(phone_events_pop(&owned_nr)&&owned_nr.kind==PHONE_REPEAT_STATE&&!owned_nr.down);
     atomic_store(&sample_performance_keys,0);
-    puts("PASS actual Sample NR receiver owns Down/Up, never enters native modal/repeater; alias B2 selects 1/8");
+    puts("PASS actual Sample NR receiver owns Down/Up, never enters native modal/repeater; alias B2 selects 1/16 matching the toolbar");
 
     puts("PASS production Repeat dispatch helper: B1-B3 override Mixer actions, Shift divisions and B Up after NR release stay paired");
     session.control=mixer_control_create(&ops,44100);
     assert(session.control&&mixer_control_confirm(session.control,&project,1,99)&&mixer_control_open(session.control,1,0));
     mixer_control_pad(session.control,12,1,mixer_control_ticket(session.control));mixer_control_pad(session.control,12,0,mixer_control_ticket(session.control));
     atomic_store(&mixer_project_invalidated,0);atomic_store(&mixer_input_fault,0);atomic_store(&native_shift_requested,0);atomic_store(&native_buttons_down[0x31],0);mixer_publish_route();
+    mixer_bank_light((void*)0x4000,1,BANK_LED_FIRST+4);
+    for(unsigned letter=0;letter<BANK_LED_COUNT;++letter)assert(!bank_led[BANK_LED_FIRST+letter]);
+    puts("PASS physical A-H bank indicators dark on Synth despite native updates");
     arrange_test_layout_owned=1;
     assert(!workflow_synth_chords_available());
     unsigned initial_chord_calls=fixture_chord_calls;
@@ -738,6 +822,36 @@ int main(void)
     assert(!fixture_chords&&fixture_chord_calls==initial_chord_calls);
     button(0x28,1);button(0x28,0);drain();
     struct mixer_view_state chord_view;mixer_control_view(session.control,0,&chord_view);assert(chord_view.synth_page&&chord_view.synth_keys&&workflow_synth_chords_available());
+    uint64_t keyboard_ticket=mixer_control_ticket(session.control);
+#ifdef MPC_SAMPLE_LIVE_TUNER
+    mixer_publish_route();
+    button(0x51,1);button(0x4b,1);button(0x4b,0);button(0x51,0);drain();
+    assert(atomic_load(&tuner_win)==2);
+    button(0x0d,1);button(0x0d,0);assert(atomic_load(&tuner_key_mode));
+    unsigned held_before=fixture_synth_ons,off_before=fixture_synth_offs;
+    assert(mixer_control_pad(session.control,1,1,keyboard_ticket)&&fixture_synth_ons==held_before+1);
+    button(0x51,1);button(0x4b,1);button(0x4b,0);button(0x51,0);drain();
+    assert(atomic_load(&tuner_win)==2);
+    assert(mixer_control_pad(session.control,1,0,keyboard_ticket)&&fixture_synth_offs==off_before+1);
+    button(0x0c,1);button(0x0c,0);assert(!atomic_load(&tuner_win));
+    puts("PASS Synth tuner: Stop+Chop, Key, pad press and release, repeated chord, Back");
+#endif
+    unsigned keyboard_on=fixture_synth_ons,keyboard_off=fixture_synth_offs;
+    assert(mixer_control_pad(session.control,2,1,keyboard_ticket)&&fixture_synth_ons==keyboard_on+1);
+    mixer_control_button(session.control,MIXER_SHIFT,1,keyboard_ticket);
+    mixer_control_button(session.control,MIXER_KNOB,1,keyboard_ticket);mixer_control_button(session.control,MIXER_KNOB,0,keyboard_ticket);
+    mixer_control_button(session.control,MIXER_SHIFT,0,keyboard_ticket);
+    mixer_control_view(session.control,0,&chord_view);assert(chord_view.quick.open&&chord_view.synth_keys&&fixture_synth_offs==keyboard_off);
+    assert(mixer_control_pad(session.control,2,0,keyboard_ticket)&&fixture_synth_offs==keyboard_off+1);
+    assert(mixer_control_pad(session.control,3,1,keyboard_ticket)&&mixer_control_pad(session.control,3,0,keyboard_ticket));
+    assert(fixture_synth_ons==keyboard_on+2&&fixture_synth_offs==keyboard_off+2);
+    mixer_publish_route();button(0x28,1);button(0x28,0);drain();
+    mixer_control_view(session.control,0,&chord_view);assert(chord_view.quick.open&&!chord_view.synth_keys);
+    button(0x28,1);button(0x28,0);drain();
+    mixer_control_view(session.control,0,&chord_view);assert(chord_view.quick.open&&chord_view.synth_keys);
+    mixer_control_button(session.control,MIXER_B1,1,keyboard_ticket);mixer_control_button(session.control,MIXER_B1,0,keyboard_ticket);
+    mixer_control_view(session.control,0,&chord_view);assert(!chord_view.quick.open&&chord_view.synth_keys);
+    puts("PASS Mixer Synth 16 Levels + Quick: Shift+Knob always opens drawer, held note survives opening, new On/Off remain keyboard-owned, Back retains keys");
     unsigned stop_down=stock_down[0x51],stop_up=stock_up[0x51];
     arrange_test_running=1;
     button(0x51,1);drain();
@@ -747,7 +861,13 @@ int main(void)
     assert(stock_down[0x51]==stop_down&&stock_up[0x51]==stop_up);
     button(0x51,1);button(0x51,0);drain();
     assert(stock_down[0x51]==stop_down+1&&stock_up[0x51]==stop_up+1);
-    puts("PASS Mixer physical Stop reaches Arrange on both edges; stock Stop stays paired without Arrange");
+    unsigned record_down=stock_down[0x50],record_up=stock_up[0x50];
+    arrange_test_record_route=1;
+    button(0x50,1);drain();assert(arrange_test_record_down==1);
+    arrange_test_record_route=0;
+    button(0x50,0);drain();assert(arrange_test_record_up==1);
+    assert(stock_down[0x50]==record_down&&stock_up[0x50]==record_up);
+    puts("PASS Mixer physical Stop and Seq Rec deliver paired edges to Arrange");
     unsigned chop_down=stock_down[0x4b],chop_up=stock_up[0x4b],chord_calls=fixture_chord_calls;
     button(0x4b,1);drain();
     assert(!mixer_ui_blocked());mixer_tick_ui();
@@ -777,6 +897,8 @@ int main(void)
     unsigned paints=sample_repaints;assert(mixer_reset_ui(reset_control,0x14,0)&&sample_repaints==paints+1);
     atomic_store(&native_buttons_down[0x23],0);mixer_control_destroy(reset_control);
     puts("PASS Pad Bank reset repaints the full Mixer/footer before Bank-Up: Synth Transpose16=0 immediately, K1-K3 both Shift layers and fader");
+    #include "check_quick_overlay_routes.inc"
+    #include "check_performance_routes.inc"
     munmap(image,0x7500000);
     puts("PASS Mixer through production input hooks and shared FIFO: PAD FX+KNOB FX entry, lone FX presses native, track select, Assign bank, K1, Seq exit, B1 exit to Sample, stock Shift+Pad9 and project change");
 }

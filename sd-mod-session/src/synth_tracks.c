@@ -1,5 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "synth_tracks.h"
+#ifdef MPC_SAMPLE_LIVE_TUNER
+#include "sample_live_tuner.h"
+#endif
 #include "audio_dsp_profile.h"
 #include <stdatomic.h>
 #include <string.h>
@@ -17,6 +20,7 @@ static struct route routes[AM_TRACK_SYNTHS];
 #pragma weak am_synth_instance_ready
 #pragma weak am_synth_instance_activity
 #pragma weak am_synth_instance_unplayed
+extern int pt_arr_synth_frozen(uint64_t,uint64_t) __attribute__((weak));
 extern int pt_arr_synth_muted(uint64_t,uint64_t) __attribute__((weak));
 extern int am_external_instrument_pending(unsigned) __attribute__((weak));
 extern int am_external_instrument_active(unsigned) __attribute__((weak));
@@ -47,8 +51,16 @@ static void follow_parameters(unsigned i,uint64_t version,uint64_t id){
 static float left[8192],right[8192];
 static int current(void){return (!am_synth_archive_loading||!am_synth_archive_loading())&&(!am_synth_archive_generation||am_synth_archive_generation()==atomic_load_explicit(&project_generation,memory_order_acquire))&&(!pt_epoch||pt_epoch()==atomic_load_explicit(&project_epoch,memory_order_acquire));}
 uint64_t am_synth_track_slot_id(unsigned slot){if(!slot||slot>8||!current())return 0;uint64_t v=atomic_load_explicit(&version,memory_order_acquire);if(v&1)return 0;uint64_t id=atomic_load(&routes[slot-1].id);return v==atomic_load_explicit(&version,memory_order_acquire)?id:0;}
-int am_synth_slot_sleeping(unsigned slot){
- if(slot>=AM_SYNTH_INSTANCES||!am_synth_instance_has_notes)return 0;
+static _Atomic unsigned sleep_mode[AM_SYNTH_INSTANCES];
+/* Last decision per audio slot. Readers never inspect audio-owned voices. */
+unsigned am_synth_sleep_mask(unsigned mode){
+ unsigned mask=0;
+ for(unsigned i=0;i<AM_SYNTH_INSTANCES;++i)
+  if(atomic_load_explicit(sleep_mode+i,memory_order_relaxed)==mode)mask|=1u<<i;
+ return mask;
+}
+static unsigned slot_sleep_mode(unsigned slot){
+ if(!am_synth_instance_has_notes)return 0;
  uint64_t id=slot?am_synth_track_slot_id(slot):1,epoch=pt_epoch?pt_epoch():0,generation=am_synth_archive_generation?am_synth_archive_generation():0;
  unsigned activity=am_synth_instance_activity?am_synth_instance_activity(slot):0;
  /* A loaded all-Freeze arrangement has never played these MIDI sources.
@@ -58,7 +70,20 @@ int am_synth_slot_sleeping(unsigned slot){
  if(!id||sleep_state[slot].id!=id||sleep_state[slot].epoch!=epoch||sleep_state[slot].generation!=generation||sleep_state[slot].activity!=activity||idle_pinned(slot)||am_synth_instance_has_notes(slot)||(am_external_instrument_pending&&am_external_instrument_pending(slot))){
   sleep_state[slot].id=id;sleep_state[slot].epoch=epoch;sleep_state[slot].generation=generation;sleep_state[slot].activity=activity;sleep_state[slot].quiet=0;return 0;
  }
- return sleep_state[slot].quiet>=IDLE_FRAMES;
+ if(sleep_state[slot].quiet>=IDLE_FRAMES)return 1;
+ /* Only private, fully frozen external instruments have a rendered tail
+  * in the WAV. Never shorten the shared input or ordinary mute window. */
+ return slot&&sleep_state[slot].quiet>=44100u*8&&
+        !atomic_load(&routes[slot-1].follow_input)&&
+        am_external_instrument_active&&am_external_instrument_active(slot)&&
+        pt_arr_synth_frozen&&pt_arr_synth_frozen(id,epoch)&&
+        pt_arr_synth_muted&&pt_arr_synth_muted(id,epoch)?2u:0u;
+}
+int am_synth_slot_sleeping(unsigned slot){
+ if(slot>=AM_SYNTH_INSTANCES)return 0;
+ unsigned mode=slot_sleep_mode(slot);
+ atomic_store_explicit(sleep_mode+slot,mode,memory_order_relaxed);
+ return mode!=0;
 }
 void am_synth_slot_quiet(unsigned slot,unsigned frames,int silent){
  if(slot>=AM_SYNTH_INSTANCES)return;
@@ -159,6 +184,9 @@ static int render_at(unsigned frames,int offline,am_synth_track_emit emit,am_syn
   else if(!am_arrange_synth_render||!am_arrange_synth_render(i+1,left,right,frames))am_synth_instance_render(i+1,left,right,frames);
   am_dsp_end(AM_DSP_SYNTH_GEN,dsp_start);
   if(before!=atomic_load_explicit(&version,memory_order_acquire)||!current()||(!offline&&atomic_load(&exporting)))continue;
+#ifdef MPC_SAMPLE_LIVE_TUNER
+  if(!offline)sample_live_tuner_push(TUNER_SYNTH_SOURCE,i+1,left,right,frames,44100);
+#endif
   if(channel){if(!channel(user,atomic_load(&project_epoch),id,left,right,frames)){ok=0;break;}}
   else{for(unsigned f=0;f<frames;++f){left[f]*=gl;right[f]*=gr;}
    if(!emit(user,output,left,right,frames)){ok=0;break;}}

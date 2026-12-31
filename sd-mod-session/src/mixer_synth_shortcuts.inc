@@ -556,16 +556,16 @@ static int synth_shortcut_cc(struct mixer_control*c,unsigned cc,unsigned value){
     float level=instrument?instrument->level/10.f:mix->level_db;
     float pan=instrument?instrument->pan/50.f:mix->pan;
     float base_level=level,base_pan=pan;
-    if(instrument){level=synth_mix_current(instrument->id,AM_AUTO_LEVEL,level);pan=synth_mix_current(instrument->id,AM_AUTO_PAN,pan);}
+    if(instrument&&cc!=0x11){level=synth_mix_current(instrument->id,AM_AUTO_LEVEL,level);pan=synth_mix_current(instrument->id,AM_AUTO_PAN,pan);}
     unsigned knob=cc==0x14?2:cc-0x10;
     int position=(int)lroundf(cc==0x14?am_fader_curve_position(fader_curve(),level):
-                                cc==0x10?64+pan*(pan<0?64:63):output*127.f/8);
+                                cc==0x10?64+pan*(pan<0?64:63):(float)output);
     int next=0;
     if(!am_control_takeover_input(&c->synth_shortcut_takeover[v->synth_shortcut_row][knob],
-                                 c->takeover_mode[cc==0x14?0:1],1,value,position,0,127,&next))return 1;
+                                 c->takeover_mode[cc==0x14?2:0],1,value,position,0,cc==0x11?MIXER_TRACKS:127,&next))return 1;
     if(cc==0x14)level=mixer_fader_db((unsigned)next);
     else if(cc==0x10)pan=(next-64)/(next<64?64.f:63.f);
-    else output=(unsigned)lroundf(next*8.f/127);
+    else output=(unsigned)next; /* Keep takeover in discrete Master, A..H units. */
     if(instrument&&(cc==0x14||cc==0x10)&&record_synth_mix(c,instrument->id,instrument->name,
         cc==0x14?AM_AUTO_LEVEL:AM_AUTO_PAN,cc==0x14?level:pan,cc==0x14?base_level:base_pan))return 1;
     if(instrument){

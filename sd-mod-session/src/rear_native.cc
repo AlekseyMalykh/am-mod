@@ -9,6 +9,9 @@ static void rear_arrange_export_context_dead(void*);
 extern "C" uint64_t pt_epoch(void);
 struct RearAssignmentHistoryTag {};
 #include "rear_native.h"
+#ifdef MPC_SAMPLE_LIVE_TUNER
+#include "sample_live_tuner.h"
+#endif
 #include "freeze_resources.h"
 #include "pad_freeze_native.h"
 #ifdef MPC_MULTI_INPUT_STAGE3
@@ -526,6 +529,9 @@ extern "C" void *rear_native_process(void *thread, void *position, void *buffer,
             std::memset(synth[ch],0,(size_t)frames*sizeof(float));
         }
         if(am_synth_render_add)am_synth_render_add(synth[0],synth[1],(unsigned)frames);
+#ifdef MPC_SAMPLE_LIVE_TUNER
+        sample_live_tuner_push(TUNER_SYNTH_SOURCE,0,synth[0],synth[1],(unsigned)frames,44100);
+#endif
         /* Mic Off in the instrument mutes only the microphone's live monitor
          * while Synth is active. Raw input remains available to an armed take;
          * Rear and USB are never muted by this synth preference. */

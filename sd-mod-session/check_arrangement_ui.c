@@ -333,6 +333,34 @@ static void browser_source(unsigned id)
     press(B3,0);
 }
 
+static void check_flex_editor(void){
+    arrange_close();pt_reset();pt_expect_epoch(0);
+    transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();arrange_grid=240;
+    const unsigned params[]={0,2,3,19,35,36,50};
+    for(unsigned j=0;j<sizeof params/sizeof *params;j++){
+        unsigned param=params[j];
+        arrange_cursor=0;action(37);browser_source(ARRANGE_TARGET_FLEX);
+        turn(DATA_ENCODER,((param?param-1:0)-arrange_targets.index)&127,0);
+        assert(arrange_targets.items[arrange_targets.index].parameter==param);
+        press(j%2?0x6f:B3,0);
+        assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_auto_editor.plugin.kind==AM_AUTO_PERFORMANCE);
+        assert(arrange_auto_editor.plugin.parameter==param);
+        unsigned lane=arrange_auto_editor.lane;
+        press(B2,0);turn(0x11,127,0);turn(DATA_ENCODER,2,0);press(B2,0);turn(0x11,0,0);
+        assert(arrange_auto_editor.count==2);
+        press(B1,0);assert(!arrange_menu);
+        struct am_auto_point pts[8];unsigned n;uint64_t gen,serial;
+        assert(pt_arr_auto_points(lane,pts,8,&n,&gen,&serial)&&n==2);
+        assert(pts[0].value==1&&pts[1].value==0&&pts[1].tick==480);
+        assert(pts[0].curve==(param?AM_AUTO_STEP:AM_AUTO_LINEAR));
+        assert(arrange_auto_visible&&arrange_auto_selected==lane+1&&(arrange_auto_rows()&(UINT32_C(1)<<lane)));
+        press(B2,0);assert(arrange_menu==ARRANGE_AUTO_MENU&&arrange_auto_editor.lane==lane);
+        assert(arrange_auto_editor.cursor==480);
+        turn(0x11,127,0);press(B1,0);
+        assert(pt_arr_auto_points(lane,pts,8,&n,&gen,&serial)&&n==2&&pts[1].value==1);
+    }
+    puts("PASS Flex Beat Mix, Latch, Pattern, Mode and Gates: add, reveal, reopen and edit");
+}
 static void check_curve_tools(void){
     arrange_close();pt_reset();pt_expect_epoch(0);
     transport_state=2;screen=screen_obj;atomic_store(&shown,1);arrange_open();arrange_grid=240;
@@ -746,6 +774,7 @@ static void check_row_and_point_gestures(void)
 #include "check_arrange_track_focus.inc"
 int main(int argc,char**argv){
     char row_text[48];
+    arrange_row_title("Synth MIDI 4",50,row_text);assert(!strcmp(row_text,"Synth"));
     arrange_row_title("Pads MIDI 32",50,row_text);assert(!strcmp(row_text,"Pads"));
     arrange_row_title("Басовый",29,row_text);assert(!strcmp(row_text,"Бас"));
     arrange_row_title("Bass 02",50,row_text);assert(!strcmp(row_text,"Bass 02"));
@@ -759,7 +788,7 @@ int main(int argc,char**argv){
     if(argc==4&&!strcmp(argv[3],"--automation-only")){
         stub(0x102d5e0,ink);stub(0x102e000,box);stub(0x1082810,font_make);stub(0x10817b0,label);
         draw_trace=fopen(argv[2],"w");assert(draw_trace);
-        check_automation_editor();check_curve_tools();check_lfo_editor_controls();check_inline_block_editing();check_inline_audio_placement();check_row_and_point_gestures();
+        check_automation_editor();check_flex_editor();check_curve_tools();check_lfo_editor_controls();check_inline_block_editing();check_inline_audio_placement();check_row_and_point_gestures();
         fclose(draw_trace);return 0;
     }
     /* No native model commands, DSP preparation or forwarded input on entry/cancel. */
@@ -1101,7 +1130,7 @@ int main(int argc,char**argv){
     action(29);assert(arrange_menu==7&&arrange_name_kind==5);turn(0x12,0,0);assert(!arrange_export_external);turn(0x12,127,0);assert(arrange_export_external);press(B1,0);assert(!arrange_menu&&pt_serial()==overlap_serial);
     action(30);assert(arrange_menu==20&&arrange_render_mode==2);turn(K1,127,0);turn(0x11,127,0);assert(arrange_render_pad==127);turn(DATA_ENCODER,127,0);assert(arrange_render_pad==126);shot();press(B1,0);assert(!arrange_menu&&pt_serial()==overlap_serial);
     puts("PASS overlap/sample UI: separate visual layers, picker selects each overlapping block, Shift+B3 additive selection, Cancel restores selection; save sample Internal/SD naming and empty-pad bank/pad/DATA destinations; no Store changes on Cancel");
-    check_automation_editor();check_curve_tools();check_lfo_editor_controls();check_inline_block_editing();check_inline_audio_placement();check_row_and_point_gestures();
+    check_automation_editor();check_flex_editor();check_curve_tools();check_lfo_editor_controls();check_inline_block_editing();check_inline_audio_placement();check_row_and_point_gestures();
     puts("PASS Arrange UI: real SongScreen overlay, Sequential/Export regression, paired ownership, blocked running entry/play/record, cursor/fader/zoom/scroll, insert/reference copy/rejected overlap, Chop/join/shared history, mute/solo, confirmed deletion, project reset and held releases; native song unchanged. Fixtures; no application build or hardware.");
     return 0;
 }

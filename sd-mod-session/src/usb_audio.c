@@ -2,6 +2,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <math.h>
+#include <string.h>
 #if ATOMIC_INT_LOCK_FREE != 2
 #error USB audio requires lock-free counters
 #endif
@@ -80,6 +81,20 @@ unsigned usb_audio_peek(float *out,unsigned n){
  unsigned available=h-t;if(available>AM_USB_CAPACITY)return 0;
  while(available&&tags[t%AM_USB_CAPACITY]!=g){++t;--available;atomic_store_explicit(&tail,t,memory_order_release);}
  if(n>available)n=available;
+ /* Bulk copy only for measured mid-size requests. Tail remains owned
+  * by this consumer until consume(), including across ring wrap. */
+ if(n>=64 && n<=256){
+    unsigned pos=t%AM_USB_CAPACITY,first=AM_USB_CAPACITY-pos;
+    if(first>n)first=n;
+    unsigned mismatch=0;
+    for(unsigned i=0;i<first;++i)mismatch|=tags[pos+i]^g;
+    for(unsigned i=0;i<n-first;++i)mismatch|=tags[i]^g;
+    if(!mismatch){
+       memcpy(out,pcm+pos,first*sizeof pcm[0]);
+       if(first<n)memcpy(out+first*AM_USB_CHANNELS,pcm,(n-first)*sizeof pcm[0]);
+       return g==atomic_load_explicit(&generation,memory_order_acquire)?n:0;
+    }
+ }
  for(unsigned f=0;f<n;++f){if(tags[(t+f)%AM_USB_CAPACITY]!=g)return f;
   for(unsigned ch=0;ch<AM_USB_CHANNELS;++ch)out[f*AM_USB_CHANNELS+ch]=pcm[(t+f)%AM_USB_CAPACITY][ch];}
  if(g!=atomic_load_explicit(&generation,memory_order_acquire))return 0;

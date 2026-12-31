@@ -1,9 +1,9 @@
-# AM Grain 0.1.1 для Akai MPC Sample
+# AM Grain 0.1.2 для Akai MPC Sample
 
-AM Grain — экспериментальный стереоэффект VST2 (Linux ARM64). Для установки нужен Akai MPC Sample с Am MOD r35a Atlas5 на ОС 1.4.0.8 в режиме Legacy.
+AM Grain — экспериментальный стереоэффект VST2 (Linux ARM64). Для установки нужен Akai MPC Sample с Am MOD r35b на ОС 1.4.0.8 в режиме Legacy.
 
 1. Сохраните проект и подключите SD-карту к компьютеру через кардридер или SD Card Access.
-2. Откройте `AM-Grain-0.1.1-mpc-arm64.zip` и скопируйте папку `Am MOD - VST - AM Grain` из архивной папки `VST2 Plugins` в одноимённую папку **в корне SD-карты**. Если её ещё нет, скопируйте `VST2 Plugins` целиком. Проверьте путь к файлу:
+2. Откройте `AM-Grain-0.1.2-mpc-arm64.zip` и скопируйте папку `Am MOD - VST - AM Grain` из архивной папки `VST2 Plugins` в одноимённую папку **в корне SD-карты**. Если её ещё нет, скопируйте `VST2 Plugins` целиком. Проверьте путь к файлу:
 
    `SD:/VST2 Plugins/Am MOD - VST - AM Grain/VST/am-grain-arm64.so`
 
@@ -17,10 +17,10 @@ AM Grain — экспериментальный стереоэффект VST2 (L
 
 ## English
 
-AM Grain is an experimental stereo VST2 effect (ARM64 Linux). It requires an Akai MPC Sample running Am MOD r35a Atlas5 with firmware 1.4.0.8 in Legacy mode.
+AM Grain is an experimental stereo VST2 effect (ARM64 Linux). It requires an Akai MPC Sample running Am MOD r35b with firmware 1.4.0.8 in Legacy mode.
 
 1. Save your project and connect the SD card using a card reader or SD Card Access.
-2. Open `AM-Grain-0.1.1-mpc-arm64.zip`. Copy the complete `Am MOD - VST - AM Grain` folder into `VST2 Plugins` at the root of your SD card. If the card has no `VST2 Plugins` folder, copy it from the ZIP. The final path is `SD:/VST2 Plugins/Am MOD - VST - AM Grain/VST/am-grain-arm64.so`.
+2. Open `AM-Grain-0.1.2-mpc-arm64.zip`. Copy the complete `Am MOD - VST - AM Grain` folder into `VST2 Plugins` at the root of your SD card. If the card has no `VST2 Plugins` folder, copy it from the ZIP. The final path is `SD:/VST2 Plugins/Am MOD - VST - AM Grain/VST/am-grain-arm64.so`.
 3. Safely eject the card or end SD Card Access. Restart the MPC and boot Am MOD.
 4. In **Am MOD Mixer → FX**, open the desired chain, select an empty slot and add **AM Grain** from the external effects list. Open the effect editor. **B3** switches between the parameter and graphic views. **DATA** changes the control bank.
 5. Play audio through the chain and adjust **K3 (Mix)** in the first bank. **K1 (Freeze)** in the second bank freezes captured audio. The project saves the effect settings. The Freeze audio buffer is cleared on restart.

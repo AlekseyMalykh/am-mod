@@ -5,6 +5,8 @@ struct ImportJob {
 };
 std::shared_ptr<ImportJob>import_job;
 void import_audio(const std::shared_ptr<ImportJob>&j){try{
+  if(am_mp_background)am_mp_background();
+  
  auto probe=resample_file_probe(j->source.c_str());
  if(!probe.valid||probe.bits==8||probe.rate<8000||probe.rate>192000||(probe.format!=1&&probe.format!=3))
   throw std::runtime_error("Choose PCM WAV 16/24/32 or float32 WAV");

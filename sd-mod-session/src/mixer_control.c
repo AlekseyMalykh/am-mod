@@ -1010,11 +1010,17 @@ static int source_cc(struct mixer_control*c,unsigned cc,unsigned value,int reset
 }
 #endif
 static void request_fx_delete(struct mixer_control*c,int whole_effect){
- const struct fx_chain_config*chain=&selected(c)->fx;
- if(c->catalog||c->view.fx_slot>=chain->count||chain->stage[c->view.fx_slot].kind==FX_STAGE_EMPTY)return;
- const struct fx_stage*stage=chain->stage+c->view.fx_slot;
- if(whole_effect||!c->view.fx_parameters)c->view.fx_delete=MIXER_DELETE_EFFECT;
- else if(stage->kind==FX_STAGE_EQ&&c->parameter_page<stage->eq.count)c->view.fx_delete=MIXER_DELETE_POINT;
+ struct fx_chain_config*chain=&selected(c)->fx;
+ if(c->view.page!=MIXER_KNOB_FX||!c->fx_editing||c->catalog||c->view.fx_slot>=chain->count)return;
+ struct fx_stage*stage=&chain->stage[c->view.fx_slot];
+ if(stage->kind==FX_STAGE_EMPTY)return;
+ if(!whole_effect&&c->view.fx_parameters&&stage->kind==FX_STAGE_EQ){
+     if(c->parameter_page<stage->eq.count)c->view.fx_delete=MIXER_DELETE_POINT;
+     return;
+ }
+ memset(stage,0,sizeof *stage);
+ while(chain->count&&chain->stage[chain->count-1].kind==FX_STAGE_EMPTY)--chain->count;
+ open_fx(c);changed(c);
 }
 #ifdef MPC_MULTI_INPUT_STAGE2
 #include "mixer_synth_shortcuts.inc"
@@ -1085,7 +1091,13 @@ static int mixer_button_base(struct mixer_control*c,enum mixer_action action,int
                !workflow_synth_seq_select(s->instrument)||!workflow_synth_record_ensure||workflow_synth_record_ensure()<=0){
                 c->message="Synth MIDI target unavailable / finish the current take";c->owned_buttons|=bit;return 1;
             }
-            c->message="Selected Synth MIDI -> current Seq / Play to record";return 0;
+            unsigned pad;
+            if(workflow_synth_record_target&&workflow_synth_record_target(&pad)&&pad<128){
+                snprintf(c->synth_record_message,sizeof c->synth_record_message,
+                         "Seq MIDI > %c%02u | Play to record | Piano Roll",'A'+pad/16,pad%16+1);
+                c->message=c->synth_record_message;
+            }else c->message="Selected Synth MIDI -> current Seq / Play to record";
+            return 0;
         }
 #endif
         if(down&&c->active&&c->view.synth_page&&!c->naming&&sample_record_ui_mixer_capturing&&sample_record_ui_mixer_capturing()){
@@ -1294,8 +1306,10 @@ static int mixer_button_base(struct mixer_control*c,enum mixer_action action,int
         return 1;
     }
     if(!c->naming&&INPUT_PAGE(c)&&c->view.input_tuner){
-        /* The tuner window is modal: B1, B2, B3 and DATA go back. */
-        if(action==MIXER_B1||action==MIXER_B2||action==MIXER_B3||action==MIXER_SELECT)c->view.input_tuner=0;
+        static unsigned session=1;
+        if(action==MIXER_B1)c->view.input_tuner=0;
+        else if(action==MIXER_B2)c->view.input_tuner=c->view.input_tuner>1?1:(session+=2);
+        else if(action==MIXER_B3&&c->view.input_tuner>1)c->view.input_tuner=(session+=2);
         return 1;
     }
     if(c->naming){
@@ -1338,10 +1352,6 @@ static int mixer_button_base(struct mixer_control*c,enum mixer_action action,int
                     }
                 }
                 c->view.fx_delete=MIXER_DELETE_NONE;
-            }else if(c->view.fx_slot<chain->count){
-                memset(chain->stage+c->view.fx_slot,0,sizeof(chain->stage[0]));
-                while(chain->count&&chain->stage[chain->count-1].kind==FX_STAGE_EMPTY)--chain->count;
-                open_fx(c);changed(c);
             }
         }
         return 1;
@@ -1653,6 +1663,7 @@ static int mixer_pad_base(struct mixer_control*c,unsigned pad,int down,uint64_t 
     if(ticket!=c->ticket)return 1;
     if(!down)return 1;
     c->owned_pads|=bit;
+    if(INPUT_PAGE(c)&&c->view.input_tuner)return 1;
 #ifdef MPC_MULTI_INPUT_STAGE2
     if(c->view.synth_shortcuts&&(c->view.synth_shortcut_assign||c->view.synth_shortcut_midi))return 1;
     if(c->view.synth_audition&&!c->naming)return synth_keyboard_pad(c,pad,bit);

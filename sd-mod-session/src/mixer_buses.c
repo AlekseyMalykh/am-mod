@@ -229,6 +229,78 @@ int mixer_buses_previous_keys(const struct mixer_buses*b,unsigned frames,const f
     for(unsigned i=0;i<FX_SIDECHAIN_KEYS;++i)keys[i]=b->keys+(size_t)i*b->max_frames;
     return 1;
 }
+#if defined(__aarch64__) || defined(__SSE2__)
+typedef float f4 __attribute__((vector_size(16)));
+typedef uint32_t u4 __attribute__((vector_size(16)));
+static inline u4 invalid_lanes(u4 bits)
+{
+    return (u4)((bits&0x7f800000u)==0x7f800000u);
+}
+#endif
+
+/* Input sums have already passed the finite check. For finite IEEE floats
+ * the unsigned magnitude bits have the same ordering as fabsf(). */
+static void snapshot_key(float *key,const float *l,const float *r,unsigned frames)
+{
+    unsigned i=0;
+#if defined(__aarch64__) || defined(__SSE2__)
+    for(;i+4<=frames;i+=4){
+        u4 a,b;
+        memcpy(&a,l+i,sizeof a);
+        memcpy(&b,r+i,sizeof b);
+        a&=0x7fffffffu;
+        b&=0x7fffffffu;
+        u4 select=(u4)(a>b);
+        u4 peak=(select&a)|(~select&b);
+        memcpy(key+i,&peak,sizeof peak);
+    }
+#endif
+    for(;i<frames;++i)key[i]=fmaxf(fabsf(l[i]),fabsf(r[i]));
+}
+
+/* Unity gain still needs to reject nonfinite output from processors. */
+static int finite_stereo(const float *l,const float *r,unsigned frames)
+{
+    unsigned i=0;
+#if defined(__aarch64__) || defined(__SSE2__)
+    u4 invalid={0};
+    for(;i+4<=frames;i+=4){
+        u4 a,b;
+        memcpy(&a,l+i,sizeof a);
+        memcpy(&b,r+i,sizeof b);
+        invalid|=invalid_lanes(a)|invalid_lanes(b);
+    }
+    if(invalid[0]|invalid[1]|invalid[2]|invalid[3])return 0;
+#endif
+    for(;i<frames;++i)if(!isfinite(l[i])||!isfinite(r[i]))return 0;
+    return 1;
+}
+/* Stable unity routes need one sum per sample. A nonfinite operand or
+ * overflow always yields a nonfinite sum. finish discards the entire faulty
+ * block. PCM planes are not necessarily aligned to a SIMD boundary. */
+static int add_plane(float *dst,const float *src,unsigned frames)
+{
+    unsigned i=0;
+#if defined(__aarch64__) || defined(__SSE2__)
+    u4 invalid={0};
+    for(;i+4<=frames;i+=4){
+        f4 x,y;
+        memcpy(&x,dst+i,sizeof x);
+        memcpy(&y,src+i,sizeof y);
+        x+=y;
+        memcpy(dst+i,&x,sizeof x);
+        u4 bits;
+        memcpy(&bits,&x,sizeof bits);
+        invalid|=invalid_lanes(bits);
+    }
+    if(invalid[0]|invalid[1]|invalid[2]|invalid[3])return 0;
+#endif
+    for(;i<frames;++i){
+        dst[i]+=src[i];
+        if(!isfinite(dst[i]))return 0;
+    }
+    return 1;
+}
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*left,const float*right,unsigned channels,unsigned clear)
 {
     if(!b||b->state!=1)return MIXER_BUS_STATE;
@@ -240,8 +312,13 @@ enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,c
     float*l=channel(b,bus,0),*r=channel(b,bus,1),*old_l=channel(b,old,0),*old_r=channel(b,old,1);
     b->input_mask|=(1u<<bus)|(1u<<old);
     if(channels==1)right=left;
+    unsigned pad_mask=b->switch_active&&b->source_solos?b->auto_solos:b->pad_mask;
+    if(!b->transition && (pad_mask&(1u<<bus))){
+        if(!add_plane(l,left,b->frames)||!add_plane(r,right,b->frames))
+            return b->fault=MIXER_BUS_AUDIO_ERROR;
+        return MIXER_BUS_OK;
+    }
     for(unsigned i=0;i<b->frames;++i){
-        unsigned pad_mask=b->switch_active&&b->source_solos?b->auto_solos:b->pad_mask;
         float gate=(pad_mask&(1u<<bus))?1:0;
         if(b->transition){float before=(b->previous_pad_mask&(1u<<old))?1:0;gate=before+blend(b,i)*(gate-before);}
         float a=left[i]*gate,c=right[i]*gate;
@@ -310,7 +387,8 @@ enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*b,un
     if(destination>MIXER_TRACKS||!left||!right)return b->fault=MIXER_BUS_INVALID;
     unsigned bus=destination?destination-1:MIXER_METER_DIRECT;float*l=channel(b,bus,0),*r=channel(b,bus,1);
     b->input_mask|=1u<<bus;
-    for(unsigned n=0;n<b->frames;++n){if(!isfinite(left[n])||!isfinite(right[n])||!isfinite(l[n]+left[n])||!isfinite(r[n]+right[n]))return b->fault=MIXER_BUS_AUDIO_ERROR;l[n]+=left[n];r[n]+=right[n];}
+    if(!add_plane(l,left,b->frames)||!add_plane(r,right,b->frames))
+        return b->fault=MIXER_BUS_AUDIO_ERROR;
     return MIXER_BUS_OK;
 }
 void mixer_buses_monitor(struct mixer_buses*b,unsigned channel,unsigned slot)
@@ -435,11 +513,7 @@ static int process(struct mixer_buses*b,unsigned bus,unsigned fx)
     }
     if(!b->transition){
         const float gain_l=b->gain[fx][0],gain_r=b->gain[fx][1];
-        if(gain_l==1.f&&gain_r==1.f){
-            for(unsigned i=0;i<b->frames;++i)
-                if(!isfinite(l[i])||!isfinite(r[i]))return 0;
-            return 1;
-        }
+        if(gain_l==1.f&&gain_r==1.f)return finite_stereo(l,r,b->frames);
         for(unsigned i=0;i<b->frames;++i){
             if(!isfinite(l[i])||!isfinite(r[i]))return 0;
             l[i]*=gain_l;r[i]*=gain_r;
@@ -468,7 +542,7 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
             float *key=b->keys+(size_t)i*b->max_frames;
             const float *l=channel(b,i,0),*r=channel(b,i,1);
             if(!(b->input_mask&(1u<<i)))memset(key,0,b->frames*sizeof(float));
-            else for(unsigned frame=0;frame<b->frames;++frame)key[frame]=fmaxf(fabsf(l[frame]),fabsf(r[frame]));
+            else snapshot_key(key,l,r,b->frames);
         }
         for(unsigned n=0;n<MIXER_TRACKS;++n){
             unsigned i=b->order[n];
@@ -526,7 +600,7 @@ enum mixer_bus_result mixer_buses_finish(struct mixer_buses*b,struct mixer_meter
         for(unsigned ch=0;ch<2;++ch){float*out=channel(b,MIXER_METER_MASTER,ch);
             for(unsigned bus=0;bus<=MIXER_METER_DIRECT;++bus){const float*in=channel(b,bus,ch);
                 if(!(b->input_mask&(1u<<bus)))continue;
-                for(unsigned i=0;i<b->frames;++i){out[i]+=in[i];if(!isfinite(out[i]))b->fault=MIXER_BUS_AUDIO_ERROR;}
+                if(!add_plane(out,in,b->frames))b->fault=MIXER_BUS_AUDIO_ERROR;
             }
         }
         if(!process(b,MIXER_METER_MASTER,8))b->fault=MIXER_BUS_AUDIO_ERROR;

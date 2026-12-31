@@ -1,11 +1,20 @@
 #define main legacy_mixer_checks
+#define am_external_instrument_count legacy_am_external_instrument_count
+#define am_external_instrument_state legacy_am_external_instrument_state
+#define workflow_synth_live_slot legacy_workflow_synth_live_slot
+#define am_synth_track_slot_id legacy_am_synth_track_slot_id
 #include "check_mixer_control.c"
+#undef am_external_instrument_count
+#undef am_external_instrument_state
+#undef workflow_synth_live_slot
+#undef am_synth_track_slot_id
 #undef main
 #include "src/source_channel.h"
 #include "src/mixer_surface.h"
 #include "src/source_input.h"
 #include "src/rear_audio.h"
 int rear_native_source_set(int value){if(rear_busy)return 0;rear_source=(unsigned)value;return 1;}
+void source_channel_peaks(unsigned id,float out[2]){assert(id<4);out[0]=out[1]=0;}
 static unsigned external_monitor=2,curve_setting;
 unsigned music_mixer_fader_curve(void){return curve_setting;}
 static unsigned input_mode=1,sample_synth_selected;
@@ -60,7 +69,25 @@ static void synth_knob_navigation(void){
  }navigation_live_slot=0;
  puts("PASS Synth Knob FX -> full Mixer; Shift+Knob FX -> Synth channel FX, paired edges, builtin/external and input/Arrange bindings retained");
 }
-int main(void){
+static void erase_slots(void){
+ /* All four physical top pads target their own FX slot while Erase is held. */
+ mixer_defaults(&accepted);struct fx_stage stage={0};stage.kind=FX_STAGE_EQ;stage.eq.count=1;stage.eq.band[0]=(struct fx_eq_band){1000,0,1,FX_EQ_BELL,1};
+ accepted.track[0].fx.count=4;for(unsigned i=0;i<4;++i)accepted.track[0].fx.stage[i]=stage;
+ ++revision;++epoch;uint64_t ticket;struct mixer_control_ops ops={NULL,submit};struct mixer_control*c=mixer_control_create(&ops,48000);assert(c);assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
+ for(unsigned slot=0;slot<4;++slot){
+  ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));
+  pad(c,12+slot,1);pad(c,12+slot,0);assert(!view(c).fx_delete&&view(c).fx_slot==slot);
+  assert(mixer_control_button(c,MIXER_ERASE,0,ticket));ack(c);
+  assert(accepted.track[0].fx.stage[slot].kind==FX_STAGE_EMPTY);
+  for(unsigned j=slot+1;j<4;++j)assert(accepted.track[0].fx.stage[j].kind==FX_STAGE_EQ);
+ }
+ ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));pad(c,15,1);pad(c,15,0);assert(mixer_control_button(c,MIXER_ERASE,0,ticket));assert(!view(c).fx_delete&&!view(c).fx_catalog&&!accepted.track[0].fx.count);
+ mixer_control_destroy(c);
+ puts("PASS Erase + pads 13-16 removes exactly one FX immediately");
+}
+int main(int argc,char **argv){
+ erase_slots();
+ if(argc==2&&!strcmp(argv[1],"--erase-only"))return 0;
  synth_knob_navigation();
  for(unsigned input=0;input<3;++input){rear_source=(unsigned[]){0,1,5}[input];unsigned original=rear_source;
   assert(!mixer_input_row_apply(5,0,1,127)&&input_mode==2&&sample_synth_selected&&rear_source==original);
@@ -131,18 +158,7 @@ int main(void){
  assert(!mixer_input_row_apply(6,0,2,0));ack(c);assert(!accepted.source_split&&rear_values[0][REAR_MODE]==REAR_STEREO);
  input_owner=NULL;mixer_control_destroy(c);
  puts("PASS Input Config L+R Mix: independent Mixer L/R sources, centered pan retained, Mix survives unrelated Mixer acknowledgements, Stereo restores shared source");
- /* All four physical top pads target their own FX slot while Erase is held. */
- mixer_defaults(&accepted);struct fx_stage stage={0};stage.kind=FX_STAGE_EQ;stage.eq.count=1;stage.eq.band[0]=(struct fx_eq_band){1000,0,1,FX_EQ_BELL,1};
- accepted.track[0].fx.count=4;for(unsigned i=0;i<4;++i)accepted.track[0].fx.stage[i]=stage;
- ++revision;++epoch;c=mixer_control_create(&ops,48000);assert(c);assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
- for(unsigned slot=0;slot<4;++slot){
-  ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));
-  pad(c,12+slot,1);pad(c,12+slot,0);assert(view(c).fx_delete==MIXER_DELETE_EFFECT&&view(c).fx_slot==slot&&accepted.track[0].fx.count==4);
-  assert(mixer_control_button(c,MIXER_ERASE,0,ticket));assert(view(c).fx_delete==MIXER_DELETE_EFFECT);
-  button(c,MIXER_B1);assert(!view(c).fx_delete&&accepted.track[0].fx.count==4);
- }
- ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));pad(c,15,1);pad(c,15,0);assert(mixer_control_button(c,MIXER_ERASE,0,ticket));button(c,MIXER_B3);ack(c);assert(accepted.track[0].fx.count==3);
- ticket=mixer_control_ticket(c);assert(mixer_control_button(c,MIXER_ERASE,1,ticket));pad(c,15,1);pad(c,15,0);assert(mixer_control_button(c,MIXER_ERASE,0,ticket));assert(!view(c).fx_delete&&!view(c).fx_catalog&&accepted.track[0].fx.count==3);
+ mixer_defaults(&accepted);++revision;++epoch;c=mixer_control_create(&ops,48000);assert(c);assert(mixer_control_confirm(c,&accepted,revision,epoch)&&mixer_control_open(c,1,0));mixer_control_set_fx_editing(c,1);
  pad(c,9,1);pad(c,9,0);button(c,MIXER_KNOB); /* Input page: K1 pan, K2 output, fader level, K3 monitor. */
  cc(c,0x10,0);ack(c);assert(accepted.source[1].mix.pan==-1);
  cc(c,0x11,127);ack(c);assert(accepted.source_output[1]==8);
@@ -154,6 +170,6 @@ int main(void){
  cc(c,0x14,88);ack(c);cc(c,0x14,89);ack(c);assert(fabsf(accepted.source[1].mix.level_db-.125f)<.00001f);
  curve_setting=0;cc(c,0x14,40);ack(c);assert(fabsf(accepted.source[1].mix.level_db-.125f)<.00001f);mixer_control_takeover(c,2,2,2);
  mixer_control_close(c);mixer_control_destroy(c);
- puts("PASS Mixer Erase+FX pads 13-16: exact slot, no deletion before confirmation, B1 cancel, B3 removes one, empty slot stays closed; source K1 pan/K2 output/fader level/K3 monitor and resets");
+ puts("PASS source K1 pan/K2 output/fader level/K3 monitor and resets");
  puts("PASS source MIX/FX/Route UI, separate FX ownership, output and monitor, stored Stereo/Split, busy guard, FX pads and stale/wrong-source spectrum rejection");return 0;
 }

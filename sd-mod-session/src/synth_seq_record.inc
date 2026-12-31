@@ -9,6 +9,15 @@ static int synth_seq_context(void){
  return !(sample_record_ui_arranging&&sample_record_ui_arranging())&&
   !(song_ui_arrange_service_active&&song_ui_arrange_service_active());
 }
+/* UI only. Never infer the recording pad from slot order or from H16. */
+int workflow_synth_seq_target(unsigned *pad,uint64_t *instrument){
+ if(!synth_seq_requested||!synth_record_enabled||synth_seq_selected!=synth_seq_instrument||
+    synth_record_generation!=am_synth_archive_generation()||am_synth_archive_loading()||
+    am_synth_record_mode_get()!=AM_SYNTH_RECORD_MIDI||!synth_seq_context()||
+    current_program()!=synth_record_program||!workflow_synth_record_target(pad))return 0;
+ if(instrument)*instrument=synth_seq_instrument;
+ return 1;
+}
 int workflow_synth_seq_select(uint64_t id){
  if(synth_seq_session&&id!=synth_seq_instrument)return 0;
  if(am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI&&step_native_transport_state&&

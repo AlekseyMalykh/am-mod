@@ -263,7 +263,36 @@ static void failures(void)
     mixer_defaults(&project);project.output[0]=1;stage(project.track,0,4);struct fx_backend backend={NULL,create,destroy,process};
     b=mixer_buses_prepare(&project,0,48000,8,&backend,&error);assert(b);
     assert(mixer_buses_begin(b,1)==MIXER_BUS_OK&&mixer_buses_finish(b,NULL,0)==MIXER_BUS_AUDIO_ERROR&&!mixer_buses_view(b,9,&out));
+    assert(mixer_buses_begin(b,8)==MIXER_BUS_OK&&mixer_buses_finish(b,NULL,0)==MIXER_BUS_AUDIO_ERROR&&!mixer_buses_view(b,9,&out));
     mixer_buses_destroy(b);assert(creates==destroys);
     puts("PASS invalid PCM/overflow/FX fault blocks incomplete output; explicit clear silence and unsupported Send rejection");
 }
-int main(void){routing();controls();effects();sends();sidechain();serial_eq_monitor();failures();puts("PASS real PCM eight-bus core (native Pad adapter not installed)");return 0;}
+static void detector_blocks(void)
+{
+    mixer_defaults(&project);
+    enum mixer_bus_result error;
+    struct mixer_buses *b=mixer_buses_prepare(&project,0,48000,129,NULL,&error);
+    assert(b);
+    float l[129],r[129];
+    const float *keys[FX_SIDECHAIN_KEYS];
+    for(unsigned i=0;i<129;++i){
+        l[i]=-(float)(i%17)/32;
+        r[i]=(float)(i%13)/32;
+    }
+    for(unsigned n=1;n<=129;++n){
+        assert(mixer_buses_begin(b,n)==MIXER_BUS_OK);
+        assert(mixer_buses_accumulate_destination(b,2,l,r)==MIXER_BUS_OK);
+        assert(mixer_buses_finish(b,NULL,0)==MIXER_BUS_OK);
+        assert(mixer_buses_begin(b,n)==MIXER_BUS_OK);
+        assert(mixer_buses_previous_keys(b,n,keys));
+        for(unsigned i=0;i<n;++i){
+            float expected=fmaxf(fabsf(l[i]),fabsf(r[i]));
+            assert(!memcmp(keys[1]+i,&expected,sizeof expected));
+            assert(keys[0][i]==0);
+        }
+        assert(mixer_buses_finish(b,NULL,0)==MIXER_BUS_OK);
+    }
+    mixer_buses_destroy(b);
+    puts("PASS sidechain keys bitwise match for 1..129 frames, odd stride");
+}
+int main(void){routing();controls();effects();sends();sidechain();serial_eq_monitor();failures();detector_blocks();puts("PASS real PCM eight-bus core (native Pad adapter not installed)");return 0;}

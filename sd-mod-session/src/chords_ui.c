@@ -255,6 +255,11 @@ extern int phone_native_mixer_chord_pads(void) __attribute__((weak));
 static int mixer_chord_pads(void){
  return chords_scope()==1&&phone_native_mixer_chord_pads&&phone_native_mixer_chord_pads();
 }
+/* Mixer pages forward Shift to the global handler. The Chords overlay
+ * owns it locally, in FIFO order, including latched Note Repeat. */
+int chords_ui_repeat_shift(void){
+ return mixer_chord_pads()?music_ui_shift_active():shift_active();
+}
 static int chord_rate_key(unsigned code){
  if(am_repeat_button_column(code)<0||!chords_active())return 0;
  struct chord_config c;chords_get(&c);return c.repeat;
@@ -289,7 +294,7 @@ int chords_ui_button_at(void*event,uint64_t when){
  struct chord_config config;chords_get(&config);
  if(chords_active()&&config.repeat&&am_repeat_button_column(code)>=0){
   unsigned column=(unsigned)am_repeat_button_column(code);
-  repeat_rate_chosen=repeat_button_rate(column,shift_active());
+  repeat_rate_chosen=repeat_button_rate(column,chords_ui_repeat_shift());
   chords_set(CHORD_REPEAT_RATE,repeat_rate_chosen);
   atomic_store(&owned[code],1);note_native_repaint_sample();return 1;
  }
@@ -324,7 +329,7 @@ int chords_ui_control(void*event){
  unsigned cc=F(event,8,unsigned char),value=F(event,9,unsigned char);
  if(!chords_ui_owns(cc))return 0;
  if(cc==0x64&&(value==64||!value))return 1;
- struct chord_config c;chords_get(&c);c.arp=music_performance(chords_scope(),0)?(int)music_performance(chords_scope(),1):0;int k=cc==0x64?focus:(int)cc-0x10,shift=shift_active();
+ struct chord_config c;chords_get(&c);int k=cc==0x64?focus:(int)cc-0x10,shift=shift_active();
  if(shift&&k==1){unsigned setting=0;int current=(int)music_performance(chords_scope(),setting),next=current;
   int lo=setting?1:0,hi=setting?ARP_PATTERNS-1:1;
   if(cc==0x64)next=current+(value>64?(int)value-128:(int)value);
@@ -371,7 +376,7 @@ int chords_ui_repeat_paint(void*g){
  if(!chords_active())return 0;
  struct chord_config c;chords_get(&c);if(!c.repeat)return 0;
  struct resample_painter painter={g,chord_rect,chord_text};
- am_repeat_toolbar_draw(&painter,shift_active(),32,chords_arp_rate_ticks[(unsigned)c.repeat_rate<ARP_RATES?c.repeat_rate:3]);
+ am_repeat_toolbar_draw(&painter,chords_ui_repeat_shift(),32,chords_arp_rate_ticks[(unsigned)c.repeat_rate<ARP_RATES?c.repeat_rate:3]);
  return 1;
 }
 int chords_ui_paint(void*root,void*g){
@@ -445,12 +450,11 @@ int chords_ui_paint(void*root,void*g){
    rect(g,x,y,w,2);rect(g,x,y+h-2,w,2);rect(g,x,y,2,h);rect(g,x+w-2,y,2,h);}
  }
  if(fx){(void)root;return 1;}
- c.arp=music_performance(chords_scope(),0)?(int)music_performance(chords_scope(),1):0;
  int shift=shift_active();
  for(int i=0;i<3;++i){int x=am_ui_x(i),w=am_ui_w(i);colour(g,i==focus?AM_UI_FOCUS:AM_UI_PANEL);rect(g,x+2,198,w-4,40);colour(g,AM_UI_HINT);
   const char*title=i==0?(shift?"Arp Range":"Octave"):i==1?(shift?"Arp":"Inversion"):(shift?"Gate":"Arp");
   if(i==0&&shift)snprintf(line,sizeof(line),"x%d",c.arp_range);
-  else if(i==1&&shift)snprintf(line,sizeof(line),"%s",music_performance(chords_scope(),0)?"On":"Off");
+  else if(i==1&&shift)snprintf(line,sizeof(line),"%s",c.arp!=ARP_OFF?"On":"Off");
   else if(i==2&&shift)snprintf(line,sizeof(line),"%d%%",chords_gate_percent(&c));
   else if(i==2)snprintf(line,sizeof(line),"%s",c.repeat&&c.arp==ARP_OFF?"Chord":chords_arp_names[c.arp]);
   else snprintf(line,sizeof(line),"%+d",i==0?c.octave:c.inversion);
@@ -458,7 +462,7 @@ int chords_ui_paint(void*root,void*g){
   if(i!=1){shift_badge(g,i*106+94,200,shift);colour(g,i==focus?0xffffc247:0xffffffff);}
   if(i==focus)rect(g,x+2,198,w-4,1);
   int count=i==0?(shift?2:5):i==1?(shift?2:7):(shift?10:ARP_PATTERNS);
-  int selected=i==0?(shift?c.arp_range-1:c.octave+2):i==1?(shift?(int)music_performance(chords_scope(),0):c.inversion+3):(shift?(chords_gate_percent(&c)-5)/10:c.arp);
+  int selected=i==0?(shift?c.arp_range-1:c.octave+2):i==1?(shift?(c.arp!=ARP_OFF):c.inversion+3):(shift?(chords_gate_percent(&c)-5)/10:c.arp);
   for(int j=0;j<count;++j){colour(g,j==selected?0xffffc247:0xff404040);rect(g,x+4+j*(w-8)/count,236,(w-8)/count-2,2);}
  }
  if(c.repeat)chords_ui_repeat_paint(g);

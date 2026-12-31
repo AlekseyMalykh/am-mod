@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "audio_load.h"
 #include "song_ui.h"
 #include "ui_controls.h"
 #include "music_ui.h"

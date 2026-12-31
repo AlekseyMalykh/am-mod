@@ -38,6 +38,16 @@ int FREEZE_PROOF_MAIN(){
  pt_arrangement a;assert(pt_arr_info(&a)&&a.clips==4);pt_arr_clip frozen[2];
  for(unsigned n=0;n<2;++n){pt_arr_clip c;assert(pt_arr_clip_by_id(ids[n],&c)&&c.muted&&!c.frozen&&c.pattern==originals[n].pattern);assert(pt_arr_clip_at(2+n,frozen+n)&&frozen[n].audio&&!frozen[n].frozen&&frozen[n].track!=c.track);}
  uint64_t gates[512];unsigned gate_count=0;assert(pt_arr_playback_gates(pt_epoch(),gates,&gate_count));for(unsigned n=0;n<gate_count;++n)assert(gates[n]!=ids[0]&&gates[n]!=ids[1]);
+ assert(originals[0].instrument);
+ auto synth_id=originals[0].instrument;
+ assert(pt_arr_synth_frozen(synth_id,pt_epoch())&&pt_arr_synth_muted(synth_id,pt_epoch()));
+ assert(pt_history(-1)&&!pt_arr_synth_frozen(synth_id,pt_epoch()));
+ assert(pt_history(1)&&pt_arr_synth_frozen(synth_id,pt_epoch()));
+ assert(pt_arr_clips_mute(ids,1,0)&&!pt_arr_synth_frozen(synth_id,pt_epoch()));
+ assert(pt_history(-1)&&pt_arr_synth_frozen(synth_id,pt_epoch()));
+ assert(pt_arr_remove(frozen[0].id)&&!pt_arr_synth_frozen(synth_id,pt_epoch()));
+ assert(pt_history(-1)&&pt_arr_synth_frozen(synth_id,pt_epoch()));
+ puts("PASS independent Freeze sleep eligibility, Undo/Redo, MIDI unmute and WAV removal");
  assert(pt_arr_move(frozen[0].id,frozen[0].track,240));assert(pt_arr_resize(frozen[0].id,960));uint64_t chopped=0;assert(pt_arr_cut(frozen[0].id,720,&chopped));pt_arr_clip right;assert(pt_arr_clip_by_id(chopped,&right)&&right.audio&&right.offset==480&&right.start==720&&right.length==480);
  assert(pt_arr_clip_by_id(ids[0],originals)&&originals[0].start==0&&originals[0].length==960&&originals[0].muted);
  pt_archive_save(nullptr,nullptr,original);Input saved(written);saved.song(arrangement_written);

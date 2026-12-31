@@ -14,6 +14,8 @@ static struct arrange_wave arrange_waves[ARRANGE_WAVE_SLOTS];
 static _Atomic unsigned arrange_wave_dirty;
 static unsigned arrange_le(const unsigned char*p,unsigned n){unsigned v=0;for(unsigned i=0;i<n;++i)v|=(unsigned)p[i]<<(8*i);return v;}
 static void*arrange_wave_worker(void*arg){
+  if(am_mp_background)am_mp_background();
+  
     struct arrange_wave*w=arg;char path[1600];unsigned state=3;
     int found=1;
     if(am_arrange_audio_resolve)found=am_arrange_audio_resolve(ARRANGE_WAVE_DIR,w->asset,path,sizeof path);

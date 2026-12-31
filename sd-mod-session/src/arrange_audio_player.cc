@@ -1,3 +1,4 @@
+#include "audio_load.h"
 #include "arrange_audio_player.h"
 #include "arrange_audio_asset.h"
 #include "arrange_audio_transform.h"
@@ -90,7 +91,9 @@ std::shared_ptr<const Audio>load(const std::string&dir,const std::string&name,ui
  return a;
 }
 #include "arrange_audio_prepare.inc"
-void*worker(void*ptr){auto&j=*(Job*)ptr;try{size_t bytes=0;
+void*worker(void*ptr){auto&j=*(Job*)ptr;try{
+  if(am_mp_background)am_mp_background();
+  size_t bytes=0;
  for(size_t i=0;i<j.graph->clips.size();++i){auto&c=j.graph->clips[i];const auto&name=j.graph->assets[i];
   if(arrange_audio_asset_missing(j.graph->directory.c_str(),name.c_str()))continue;
   for(size_t k=0;k<i;++k)if(j.graph->assets[k]==name&&j.graph->clips[k].window.frames==c.window.frames){c.audio=j.graph->clips[k].audio;break;}

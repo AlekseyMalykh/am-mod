@@ -203,6 +203,7 @@ extern "C" int resample_ui_tick(int blocked){
 }
 extern "C" int resample_ui_active(){return active.load()!=0;}
 /* Tuner window over Sample mode: pitch of the selected pad's sample, read on the model queue. */
+extern "C" int sample_tuner_original(void){auto*b=backend.load();return b&&resample_stock_backend_probe(b);}
 extern "C" void sample_tuner_request(void){auto*b=backend.load();if(b)resample_stock_backend_probe(b);}
 extern "C" void sample_tuner_poll(void){}
 extern "C" unsigned sample_tuner_info(float*hz,unsigned*pad,char*name,unsigned size){auto*b=backend.load();return b?resample_stock_backend_probe_info(b,hz,pad,name,size):3u;}

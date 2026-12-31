@@ -24,19 +24,34 @@ static inline int am_arrange_flex_position(const struct am_arrange_timeline_plan
  long double from,to,seconds,tick,bpm;
  if(!am_arrange_prepared_seconds(&p->tempo,p->from,&from)||
     !am_arrange_prepared_seconds(&p->tempo,p->to,&to)||to<=from)return 0;
- seconds=from+s->elapsed+(long double)offset/p->rate;
- if(p->looping)seconds=from+fmodl(seconds-from,to-from);
- unsigned playing=seconds<to;
+ /* Use the same sub-frame tolerance for choosing a slice and reading
+  * its position. fmodl alone can leave a mathematically exact wrap at
+  * the previous lap's last tick and report the wrong BPM for one slice. */
+ const long double tolerance=1e-7L/p->rate;
+ long double relative=s->elapsed+(long double)offset/p->rate;
+ if(p->looping){
+  const long double length=to-from;
+  relative=fmodl(relative,length);
+  if(relative>=length-tolerance)relative=0;
+ }
+ seconds=from+relative;
+ unsigned playing=p->looping||seconds<to-tolerance;
  if(!playing)seconds=to;
+ unsigned segment=0,limit=p->tempo.count;
+ while(limit-segment>1){
+  unsigned mid=segment+(limit-segment)/2;
+  if(p->tempo.segments[mid].seconds<=seconds+tolerance)segment=mid;
+  else limit=mid;
+ }
+ if(playing&&seconds<p->tempo.segments[segment].seconds)
+  seconds=p->tempo.segments[segment].seconds;
  if(!am_arrange_prepared_tick(&p->tempo,seconds,&tick)||
     !am_arrange_prepared_bpm(&p->tempo,tick,&bpm))return 0;
  unsigned n=s->frames-offset;
  if(playing){
-  long double boundary=to;unsigned segment=0;
-  for(unsigned i=0;i<p->tempo.count;++i){
-   if(p->tempo.segments[i].seconds<=seconds+1e-12L)segment=i;
-   else {if(p->tempo.segments[i].seconds<boundary)boundary=p->tempo.segments[i].seconds;break;}
-  }
+  long double boundary=to;
+  if(limit<p->tempo.count&&p->tempo.segments[limit].seconds<boundary)
+   boundary=p->tempo.segments[limit].seconds;
   long double distance=ceill((boundary-seconds)*p->rate-1e-7L);
   if(distance<1)distance=1;
   if(distance<n)n=(unsigned)distance;

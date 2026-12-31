@@ -20,7 +20,9 @@ int workflow_synth_pad(unsigned key,unsigned pitch,unsigned velocity,int down){a
 uint64_t am_synth_pad_info(unsigned key,unsigned*out){assert(key==0);*out=60;return 0;}
 int am_synth_owned_on(unsigned pitch,unsigned velocity,struct am_synth_handle*out){assert(pitch<128&&velocity);memset(out,0,sizeof *out);++audio_ons;return 1;}
 int am_synth_owned_off(struct am_synth_handle handle){(void)handle;++audio_offs;return 1;}
-int music_set_performance(unsigned bank,unsigned field,unsigned value){assert(bank<=1&&field<3);(void)value;return 1;}
+static unsigned perf[2][3]={{0,1,0},{0,1,0}};
+unsigned music_performance(unsigned bank,unsigned field){assert(bank<=1&&field<3);return perf[bank][field];}
+int music_set_performance(unsigned bank,unsigned field,unsigned value){assert(bank<=1&&field<3);perf[bank][field]=value;return 1;}
 void workflow_performance_cancel(unsigned bank){assert(bank<=1);}
 #include "src/synth_chords.inc"
 #define MPC_CHORDS 1

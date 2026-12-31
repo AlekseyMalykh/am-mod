@@ -178,28 +178,39 @@ static unsigned base_mixer_count(void){return fx_catalog_count()+1+FX_OWN_COUNT;
 static unsigned addon_count(void){return fx_addon_count?fx_addon_count():0u;}
 static unsigned external_count(void){return am_external_catalog_count?am_external_catalog_count():0;}
 unsigned fx_mixer_catalog_count(void){return base_mixer_count()+addon_count()+external_count();}
-static unsigned category_list(const char**out,unsigned max)
-{
-    unsigned n=0;
-    for(unsigned i=0;i<fx_mixer_catalog_count();++i){
-        const char*c=fx_mixer_catalog_at(i)->category;unsigned seen=0;
-        for(unsigned k=0;k<n;++k)if(!strcmp(out[k],c))seen=1;
-        if(!seen&&n<max)out[n++]=c;
-    }
-    return n;
-}
-/* Author tab: the last filter, "HS" = every Henry Skillz effect (they also stay in their semantic category). */
-static int is_hs(unsigned i){const char*n=fx_mixer_catalog_at(i)->name;return n[0]=='H'&&n[1]=='S'&&n[2]==' ';}
-/* 5i device report: HS sat at the very end of K3's travel and was hard to reach; it now comes
- * right after All. */
+/* Add-ons load once. External identities only become available, never
+ * disappear or change labels. A larger count invalidates both UI indexes. */
 static int hidden(unsigned i);
-/* The HS tab is offered only while some HS effect is listed (with the HS add-on installed). */
-static unsigned hs_listed(void){for(unsigned i=0;i<fx_mixer_catalog_count();++i)if(!hidden(i)&&is_hs(i))return 1;return 0;}
-unsigned fx_mixer_category_count(void){const char*c[16];return 1+hs_listed()+category_list(c,15);}
-const char *fx_mixer_category_name(unsigned filter){const char*c[16];unsigned n=category_list(c,15),h=hs_listed();
-    if(filter==0||filter>n+h)return "All";
-    if(h&&filter==1)return "HS";
-    return c[filter-1-h];}
+static int is_hs(unsigned i){return !strncmp(fx_mixer_catalog_at(i)->name,"HS ",3);}
+struct mixer_listing {
+    unsigned total,hs,categories,valid,filter,count;
+    const char*names[15];
+    unsigned index[sizeof(entries)/sizeof(entries[0])+1+FX_OWN_COUNT+64+256];
+    char search[32];
+};
+static struct mixer_listing*listing(void)
+{
+    static _Thread_local struct mixer_listing list;
+    unsigned total=fx_mixer_catalog_count();
+    if(list.total==total)return &list;
+    list.total=total;list.valid=list.hs=list.categories=0;
+    for(unsigned i=0;i<total;++i){
+        const char*name=fx_mixer_catalog_at(i)->category;
+        if(!list.hs&&is_hs(i)&&!hidden(i))list.hs=1;
+        unsigned k=0;
+        while(k<list.categories&&strcmp(list.names[k],name))++k;
+        if(k==list.categories&&k<15)list.names[list.categories++]=name;
+    }
+    return &list;
+}
+unsigned fx_mixer_category_count(void){
+    struct mixer_listing*l=listing();return 1+l->hs+l->categories;
+}
+const char*fx_mixer_category_name(unsigned filter){
+    struct mixer_listing*l=listing();
+    if(!filter||filter>l->categories+l->hs)return "All";
+    return l->hs&&filter==1?"HS":l->names[filter-1-l->hs];
+}
 /* An add-on effect with the same name replaces Am MOD's built-in one in the list (HS Saturator
  * showed twice). Saved projects with the built-in id still load and play it. */
 static int hidden(unsigned i)
@@ -220,25 +231,31 @@ static int ci_find(const char*h,const char*n)
         if(!*b)return 1;}
     return 0;
 }
-static int in_filter(unsigned filter,unsigned i)
+static int in_filter(const char*name,unsigned i)
 {
     if(hidden(i))return 0;
     if(search_text[0]&&!ci_find(fx_mixer_catalog_at(i)->name,search_text))return 0;
-    if(!filter)return 1;
-    const char*name=fx_mixer_category_name(filter);
+    if(!name)return 1;
     if(!strcmp(name,"Guitar")&&fx_mixer_catalog_at(i)->id==0x61464153)return 1;
     return name[0]=='H'&&name[1]=='S'&&!name[2]?is_hs(i):!strcmp(fx_mixer_catalog_at(i)->category,name);
 }
-unsigned fx_mixer_filtered_count(unsigned filter)
+static struct mixer_listing*filtered(unsigned filter)
 {
-    unsigned n=0;
-    for(unsigned i=0;i<fx_mixer_catalog_count();++i)if(in_filter(filter,i))++n;
-    return n;
+    struct mixer_listing*l=listing();
+    if(l->valid&&l->filter==filter&&!strcmp(l->search,search_text))return l;
+    const char*name=filter?fx_mixer_category_name(filter):NULL;
+    l->count=0;
+    for(unsigned i=0;i<l->total;++i)
+        if(in_filter(name,i)&&l->count<sizeof l->index/sizeof l->index[0])l->index[l->count++]=i;
+    memcpy(l->search,search_text,sizeof search_text);
+    l->filter=filter;l->valid=1;
+    return l;
 }
+unsigned fx_mixer_filtered_count(unsigned filter){return filtered(filter)->count;}
 unsigned fx_mixer_filtered_index(unsigned filter,unsigned position)
 {
-    for(unsigned i=0;i<fx_mixer_catalog_count();++i)if(in_filter(filter,i)&&position--==0)return i;
-    return 0;
+    struct mixer_listing*l=filtered(filter);
+    return position<l->count?l->index[position]:0;
 }
 const struct fx_catalog_entry *fx_mixer_catalog_at(unsigned i)
 {if(i>=base_mixer_count()+addon_count()&&i<fx_mixer_catalog_count())return am_external_catalog_at(i-base_mixer_count()-addon_count());

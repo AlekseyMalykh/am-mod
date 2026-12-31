@@ -23,6 +23,46 @@ struct Descriptor {
 /* Read-only numeric representation when a plugin has not formatted the requested value. */
 bool parameter_numeric_text(const Parameter&,float normalized,char*,unsigned) noexcept;
 struct Midi {unsigned offset=0;unsigned char data[3]{};};
+// One instrument owner, at most eight active voices. Iterate only pitches
+// present in the previous or current block, still in ascending MIDI order.
+struct InstrumentNotes {
+ static constexpr unsigned voices=8, max_events=2*voices;
+ std::uint64_t held[2]{},token[128]{};
+ unsigned update(const unsigned *notes,const unsigned *velocity,const std::uint64_t *ids,
+                 unsigned count,Midi *out) noexcept {
+  if(count>voices)return 0;
+  std::uint64_t mask[2]{};
+  unsigned index[128],used=0;
+  for(unsigned i=0;i<count;++i){
+   const unsigned key=notes[i];
+   if(key>=128||!ids[i])continue;
+   const auto bit=std::uint64_t(1)<<(key%64);
+   auto &word=mask[key/64];
+   if(!(word&bit)||ids[i]>=ids[index[key]])index[key]=i;
+   word|=bit;
+  }
+  for(unsigned w=0;w<2;++w){
+   auto pending=held[w]|mask[w];
+   held[w]=mask[w];
+   while(pending){
+    const unsigned k=__builtin_ctzll(pending),key=w*64+k;
+    pending&=pending-1;
+    const auto next=(mask[w]>>k)&1?ids[index[key]]:0;
+    const auto old=token[key];
+    token[key]=next;
+    // A held older voice resumes without a retrigger.
+    if(old==next||(next&&next<old))continue;
+    if(old){Midi e;e.data[0]=0x80;e.data[1]=key;out[used++]=e;}
+    if(next){
+     Midi e;e.data[0]=0x90;e.data[1]=key;
+     unsigned v=velocity[index[key]];e.data[2]=v>127?127:v;
+     out[used++]=e;
+    }
+   }
+  }
+  return used;
+ }
+};
 struct Transport {
  double bpm=120,beat=0;std::int64_t sample=0;
  unsigned numerator=4,denominator=4;bool playing=false;
@@ -40,6 +80,7 @@ public:
  ~Instance();
  Instance(const Instance&)=delete;Instance&operator=(const Instance&)=delete;
  const Descriptor& descriptor()const;
+ // On failure the caller retains the original dry PCM, even on a late NaN.
  bool process(float*interleaved,unsigned frames,const Midi*,unsigned count,
    const Transport&,const float*normalized,unsigned parameters,bool suppress_feedback=false) noexcept;
  std::vector<unsigned char> save_state();

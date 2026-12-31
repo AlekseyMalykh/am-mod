@@ -48,7 +48,7 @@ static void redirect(uintptr_t offset,void*fn){
 }
 static void set_colour(void*g,uint32_t c){assert(g==(void*)0x1234);ink=c&0xffffff;}
 static void rectangle(void*g,int x,int y,int w,int h){assert(g==(void*)0x1234&&x>=0&&y>=0&&w>=0&&h>=0&&x+w<=320&&y+h<=240);++rects;
- if(y==26&&h==3&&ink==0xffc247){++underlines;underline_x=x;}
+ if(y==29&&h==3&&ink==0){++underlines;underline_x=x;}
  fprintf(svg,"<rect x='%d' y='%d' width='%d' height='%d' fill='#%06x'/>\n",x,y,w,h,ink);}
 static void font_create(uint64_t*f,int family,float height){(void)family;*f=0;font_size=height;}
 static void font_destroy(uint64_t*f){(void)f;}
@@ -62,6 +62,8 @@ static void draw_text(void*g,const uint64_t*s,int x,int y,int w,int h,int align,
  fprintf(svg,"<text x='%g' y='%g' font-family='monospace' font-size='%g' text-anchor='middle' fill='#%06x'>%s</text>\n",x+w/2.,y+h*.78,font_size,ink,(const char*)(uintptr_t)*s);
 }
 static int button(unsigned code,unsigned down){unsigned char e[16]={0};e[8]=(unsigned char)code;e[9]=(unsigned char)down;physical_ms+=20;return chords_ui_button_at(e,physical_ms);}
+static int mixer_pads;
+int phone_native_mixer_chord_pads(void){return mixer_pads;}
 int main(int argc,char**argv){
  assert(argc==3);load(argv[1]);F(things,0x668,void*)=instrument;
  redirect(0x102d5e0,set_colour);redirect(0x102e000,rectangle);redirect(0x1082810,font_create);
@@ -75,6 +77,7 @@ int main(int argc,char**argv){
  assert(texts>=12&&rects>=10&&repaints);
  assert(button(0x6f,1)&&button(0x6f,0));unsigned char e[16]={0};e[8]=0x64;e[9]=1;assert(chords_ui_control(e));
  struct chord_config c;chords_get(&c);assert(c.inversion==1);
+ e[9]=64;assert(chords_ui_control(e));chords_get(&c);assert(c.inversion==1);
  chords_roots(1,0);
  assert(chords_ui_button_owns(0x0b)&&button(0x0b,1)&&button(0x0b,0)&&chords_active());
  assert(chords_ui_button_owns(0x09)&&button(0x09,1)&&button(0x09,0)&&chords_active());
@@ -108,7 +111,7 @@ int main(int argc,char**argv){
  assert(chords_ui_reset_knob(2,0));chords_get(&c);assert(c.repeat_rate==6&&c.arp==ARP_OFF);
  assert(button(0x0b,1)&&button(0x0b,0)); /* close latched Repeat */
  assert(button(0x31,1));e[8]=0x11;e[9]=127;assert(chords_ui_control(e)&&music_performance(0,0));
- unsigned old_pattern=music_performance(0,1);e[8]=0x12;e[9]=127;assert(chords_ui_control(e));chords_get(&c);assert(c.arp_gate==95&&music_performance(0,1)==old_pattern);
+ unsigned old_pattern=music_performance(0,1);chords_get(&c);assert(c.arp==(int)old_pattern);e[8]=0x12;e[9]=127;assert(chords_ui_control(e));chords_get(&c);assert(c.arp_gate==95&&music_performance(0,1)==old_pattern);
  assert(chords_ui_reset_knob(1,1)&&!music_performance(0,0));assert(chords_ui_reset_knob(2,1));chords_get(&c);assert(c.arp_gate==50&&music_performance(0,1)==old_pattern);
  assert(button(0x31,0));
  assert(button(0x0b,1));physical_ms+=500;assert(button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_active());
@@ -139,6 +142,16 @@ int main(int argc,char**argv){
  unsigned before_texts=texts,before_rects=rects;svg=fopen("/dev/null","w");assert(svg);
  assert(chords_ui_paint(NULL,(void*)0x1234));fclose(svg);
  assert(texts>=before_texts+12&&rects>=before_rects+10&&synth_keys);
+ mixer_pads=1;
+ assert(!chords_ui_paint(NULL,NULL)&&!chords_ui_owns(0x10)&&!chords_ui_owns(0x64));
+ assert(!chords_ui_button_owns(0x0e)&&!chords_ui_button_owns(0x6f)&&chords_ui_button_owns(0x4b));
+ assert(!button(0x0c,1)&&!button(0x0c,0)&&chords_active());
+ assert(button(0x0b,1)&&button(0x0b,0));
+ assert(chords_ui_button_owns(0x0e)&&button(0x0e,1)&&button(0x0e,0));
+ chords_get(&c);assert(c.repeat&&c.repeat_rate==5);
+ svg=fopen("/dev/null","w");underlines=0;assert(chords_ui_repeat_paint((void*)0x1234));fclose(svg);assert(underlines==1);
+ assert(button(0x0b,1)&&button(0x0b,0)&&!chords_ui_button_owns(0x0e));
+ mixer_pads=0;
  assert(button(0x4b,1)&&button(0x4b,0)&&!chords_active());
  puts("PASS Synth Chords actual native painter after repeated availability polls, visible content and Chop close");
  puts("PASS production Chords UI paint bounds, controls, Back while held and asynchronous Auto Poly entry");return 0;

@@ -1,13 +1,15 @@
 #define _GNU_SOURCE
 /* Production Sample/NR visibility decision with actual native call sites. */
 #include "src/repeat_toolbar.h"
+static uint64_t fixture_now=1000;
+#define AM_REPEAT_NOW_MS fixture_now
 #include "src/music_ui.c"
 #include <assert.h>
 #include <sys/mman.h>
 static int selected_chord_rate=-1;
 static unsigned paint_ink,paint_lines;static int paint_x;
 static void paint_colour(void*g,unsigned c){(void)g;paint_ink=c;}
-static void paint_rect(void*g,int x,int y,int w,int h){(void)g;(void)w;if(y==31&&h==3&&paint_ink==0xff000000){++paint_lines;paint_x=x;}}
+static void paint_rect(void*g,int x,int y,int w,int h){(void)g;(void)w;if(y==35&&h==3&&paint_ink==0xff000000){++paint_lines;paint_x=x;}}
 static void paint_string(uint64_t*s,const char*t){*s=(uintptr_t)t;}
 static void paint_font(uint64_t*f,int face,float size){(void)face;(void)size;*f=0;}
 static void paint_set(void*g,const uint64_t*f){(void)g;(void)f;}
@@ -42,10 +44,10 @@ int main(void){
  music_ui_requested(0x0b,0);repeat_show=sample_block=0;
  assert(!music_ui_repeat_held()&&music_ui_sample_performance_available());
  for(unsigned shifted=0;shifted<2;++shifted)for(unsigned b=0;b<3;++b){
-  static const unsigned expected[2][3]={{960,480,240},{320,160,120}};
+  static const unsigned expected[2][3]={{480,240,120},{320,160,80}};
   music_ui_requested(0x31,(int)shifted);music_ui_requested(0x0b,1);
   assert(music_ui_repeat_button(0x0c+b,1)&&music_ui_repeat_ticks()==expected[shifted][b]);
-  paint_lines=0;music_ui_repeat_toolbar_paint(NULL);assert(paint_lines==1&&paint_x==(int)b*107+10);
+  paint_lines=0;music_ui_repeat_toolbar_paint(NULL);assert(paint_lines==1&&paint_x==am_ui_x(b)+10);
   music_ui_requested(0x0b,0); /* Releasing NR first still consumes B Up. */
   assert(music_ui_repeat_button(0x0c+b,0)&&!music_ui_repeat_button(0x0c+b,0));
  }
@@ -57,9 +59,9 @@ int main(void){
  assert(music_ui_repeat_pick(3)&&music_ui_repeat_ticks()==240);repeat_native_hint("1/8");assert(music_ui_repeat_ticks()==240);
  for(unsigned b=0;b<3;++b){assert(music_ui_repeat_button_at(0x6b+b,1,1,0));assert(music_ui_repeat_button_at(0x6b+b,0,1,0));}
  music_ui_repeat_host_requested(1);assert(music_ui_repeat_host_owned()&&music_ui_repeat_held()&&music_ui_sample_performance_available());
- music_ui_repeat_host_requested(0);assert(!music_ui_repeat_host_owned()&&!music_ui_repeat_held());
+ fixture_now+=400;music_ui_repeat_host_requested(0);assert(!music_ui_repeat_host_owned()&&!music_ui_repeat_held());
  lights=1;music_ui_repeat_host_requested(1);sample_lights_tick(0,0);assert(lights==1);
- music_ui_repeat_host_requested(0);sample_lights_tick(1,0);assert(lights==1);
+ fixture_now+=400;music_ui_repeat_host_requested(0);sample_lights_tick(1,0);assert(lights==1);
  music_ui_requested(0x0b,1);sample_block=1;repeat_show=1;sample_lights_tick(0,0);assert(lights==1);
  project_show=1;sample_lights_tick(0,1);assert(lights==0);project_show=0;
  lights=1;repeat_block=1;sample_lights_tick(0,0);assert(lights==0);repeat_block=0;
@@ -67,8 +69,8 @@ int main(void){
  puts("PASS Sample Scales tab survives host/native NR hold and release; real page/modal departure clears it");
 
  puts("PASS explicit NR choices survive stale native popup repaint hints; both B button code families and host Sample NR state");
- static const unsigned choices[2][3]={{0,1,3},{2,4,5}},ticks[]={960,480,320,240,160,120};
+ static const unsigned choices[2][3]={{1,3,5},{2,4,6}},ticks[]={960,480,320,240,160,120,80};
  for(unsigned shifted=0;shifted<2;++shifted)for(unsigned b=0;b<3;++b){am_repeat_toolbar_pick(b,shifted);unsigned picked=choices[shifted][b];assert(music_ui_repeat_ticks()==ticks[picked]&&selected_chord_rate==(int)picked&&!music_ui_repeat_held());}
- puts("PASS real B1-B3/Shift repeat choices: 1/4,1/8,1/8T,1/16,1/16T,1/32; choosing a division never presses NR");
+ puts("PASS real B1-B3/Shift repeat choices: 1/8,1/8T,1/16,1/16T,1/32,1/32T; choosing a division never presses NR");
  munmap(mem,0x1200000);puts("PASS Sample performance survives native NR modal; unrelated modal, Project, hidden Sample and Sequence rejected");
 }

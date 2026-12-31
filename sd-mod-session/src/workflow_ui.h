@@ -59,6 +59,7 @@ int workflow_synth_preview_target(uint64_t instrument,uint64_t epoch); /* UI-onl
 void workflow_synth_record_stop(void);
 void workflow_synth_record_tick(void);
 int workflow_synth_seq_select(uint64_t instrument); /* UI: 0 Synth Input; freezes while recording. */
+int workflow_synth_seq_target(unsigned *pad,uint64_t *instrument);
 int workflow_synth_seq_recording(void); /* UI mode setter: prepared/recording Synth Seq take */
 #endif
 int workflow_tick(void);

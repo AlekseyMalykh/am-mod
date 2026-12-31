@@ -25,6 +25,7 @@ int resample_ui_tick(int blocked); /* Keep UI timer while active OR entry-ready.
 int resample_ui_active(void);
 void resample_ui_paint(void *sample_screen,void *graphics);
 /* Sample tuner probe: UI thread starts it, the native model queue reads the selected pad's PCM. state: 0 none, 1 working, 2 pitched, 3 no pitch. */
+int sample_tuner_original(void);
 void sample_tuner_request(void);
 void sample_tuner_poll(void);
 unsigned sample_tuner_info(float *hz,unsigned *pad,char *name,unsigned size);

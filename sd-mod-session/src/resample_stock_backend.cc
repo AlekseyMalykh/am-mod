@@ -1,3 +1,4 @@
+#include "audio_load.h"
 #include "resample_stock_backend.h"
 #include "resample_stock.h"
 #include "resample_queue.h"
@@ -34,8 +35,7 @@ struct resample_stock_backend {
         std::vector<float> mono;
     } tune_pending;
     std::condition_variable tune_wake;bool tune_pending_ready=false;
-    uint64_t tune_serial=0,tune_epoch=0,tune_first=0,tune_end=0;
-    uintptr_t tune_sample=0;int tune_rate=0;
+    uint64_t tune_serial=0;
     struct Job {std::atomic<unsigned>done{0};uint64_t token,epoch;unsigned target;uintptr_t before;bool submitted=false;}*job=nullptr;
 };
 
@@ -87,11 +87,15 @@ void tuner_worker(resample_stock_backend*b){
             if(!b->live.load())return;
             job=std::move(b->tune_pending);b->tune_pending_ready=false;
         }
-        float hz=0,best=1e9f;unsigned state=3;
+        if(am_mp_background)am_mp_background();
+        float hz=0,best=1e9f;unsigned state=3;int pitch=-1;
         for(unsigned i=0;i<job.windows;++i){
             float h=0,confidence=0;
-            if(tuner_yin(job.mono.data()+i*job.n,(int)job.n,job.rate,&h,&confidence)&&confidence<best){
-                hz=h;best=confidence;state=2;
+            if(tuner_yin(job.mono.data()+i*job.n,(int)job.n,job.rate,&h,&confidence)&&std::isfinite(h)&&h>=20){
+                int pc=(int)std::lround(69+12*std::log2(h/440.0))%12;
+                if(pitch>=0&&pc!=pitch){state=3;hz=0;break;}
+                pitch=pc;
+                if(confidence<best){hz=h;best=confidence;state=2;}
             }
         }
         std::lock_guard<std::mutex>lock(b->mutex);
@@ -135,7 +139,7 @@ static bool model(resample_stock_backend*b){
 static void done(void*user,int invoked){static_cast<resample_stock_backend::Job*>(user)->done.store(invoked?2:1,std::memory_order_release);}
 static int run_tick(void*user){
     auto*b=static_cast<resample_stock_backend*>(user);if(!b->live.load(std::memory_order_acquire))return 0;
-    unsigned command;resample_destination_request r{};{std::lock_guard<std::mutex>lock(b->mutex);command=b->command;b->command=0;r=b->request;}
+    unsigned command;uint64_t serial;resample_destination_request r{};{std::lock_guard<std::mutex>lock(b->mutex);serial=b->tune_serial;command=b->command;b->command=0;r=b->request;}
     if(b->job&&b->job->done.load(std::memory_order_acquire)){
         auto*j=b->job;bool valid=j->epoch==b->epoch.load()&&model(b);
         bool applied=valid&&j->done.load()==2&&sample_at(b,j->target)&&sample_at(b,j->target)!=j->before;
@@ -160,20 +164,13 @@ static int run_tick(void*user){
         }
         if(opened){
             job.first=sel.first;job.end=sel.end;job.rate=(int)std::lround(sel.stream.rate);
-            bool cached;
-            {
-                std::lock_guard<std::mutex>lock(b->mutex);
-                cached=b->tuner.state&&b->tuner.pad==job.pad&&b->tune_epoch==job.epoch&&
-                    b->tune_sample==job.sample&&b->tune_first==job.first&&b->tune_end==job.end&&b->tune_rate==job.rate;
-            }
-            if(cached){sel.stream.close(sel.stream.user);return 0;}
             try{tuner_capture(sel,job);}catch(...){sel.stream.close(sel.stream.user);throw;}
             sel.stream.close(sel.stream.user);
         }
         {
             std::lock_guard<std::mutex>lock(b->mutex);
-            job.serial=++b->tune_serial;b->tune_epoch=job.epoch;b->tune_sample=job.sample;
-            b->tune_first=job.first;b->tune_end=job.end;b->tune_rate=job.rate;
+            if(serial!=b->tune_serial||job.epoch!=b->epoch.load())return 0;
+            job.serial=serial;
             b->tuner.state=1;b->tuner.hz=0;b->tuner.pad=job.pad;
             std::snprintf(b->tuner.name,sizeof b->tuner.name,"%s",job.name);
             b->tune_pending=std::move(job);b->tune_pending_ready=true;
@@ -245,7 +242,9 @@ extern "C" int resample_stock_backend_bind_eq(resample_stock_backend*b){
 }
 extern "C" int resample_stock_backend_probe(resample_stock_backend*b){
     if(!b||!b->live.load()||b->busy.load())return 0;
-    {std::lock_guard<std::mutex>lock(b->mutex);if(b->command)return 0;b->command=5;}
+    {std::lock_guard<std::mutex>lock(b->mutex);if(b->command)return 0;
+     /* Invalidate the previous answer before returning to the UI. */
+     ++b->tune_serial;b->tuner={};b->tuner.state=1;b->command=5;}
     return resample_queue_wake(b->queue);
 }
 extern "C" unsigned resample_stock_backend_probe_info(resample_stock_backend*b,float*hz,unsigned*pad,char*name,unsigned size){

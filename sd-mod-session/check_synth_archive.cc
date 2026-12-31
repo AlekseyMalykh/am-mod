@@ -33,10 +33,10 @@ int original_read(void*p,void*){if(nested){nested=false;return am_synth_archive_
 void read(Input&i){input=&i;assert(am_synth_archive_read(nullptr,nullptr,original_read)==success);}
 void save(){am_synth_archive_save(nullptr,nullptr,original_save);}
 void codec(){
- assert(am_synth_binding_capture(u8"Drum Клавиши",15,&binding));std::string bytes=encoded(binding);am_synth_binding result{};
+ assert(am_synth_binding_capture(u8"Drum РљР»Р°РІРёС€Рё",15,&binding));std::string bytes=encoded(binding);am_synth_binding result{};
  assert(am_synth_binding_decode(bytes.data(),bytes.size(),&result)==0&&!std::memcmp(&binding,&result,sizeof result));
- assert(am_synth_binding_matches(&binding,u8"Drum Клавиши",15)&&!am_synth_binding_matches(&binding,"Other",15));
- assert(!am_synth_binding_matches(&binding,u8"Drum Клавиши",14));
+ assert(am_synth_binding_matches(&binding,u8"Drum РљР»Р°РІРёС€Рё",15)&&!am_synth_binding_matches(&binding,"Other",15));
+ assert(!am_synth_binding_matches(&binding,u8"Drum РљР»Р°РІРёС€Рё",14));
  for(size_t i=0;i<bytes.size();++i){result=binding;assert(am_synth_binding_decode(bytes.data(),i,&result)!=0);assert(!std::memcmp(&result,&binding,sizeof result));}
  char small[8];std::memset(small,42,sizeof small);assert(am_synth_binding_encode(&binding,small,sizeof small,nullptr)==AM_SYNTH_BINDING_BUFFER);for(char c:small)assert(c==42);
  result=binding;result.parameters[0]=4;assert(!am_synth_binding_valid(&result));
@@ -48,16 +48,17 @@ void codec(){
  puts("PASS Synth binding codec: exact key/carrier/36 parameters, bounded transactional decoding, invalid/truncated/future payloads");
 }
 void record_mode_probe(){
- am_synth_archive_reset();assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI);
+ am_synth_archive_reset();assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
  assert(am_synth_record_mode_set(AM_SYNTH_RECORD_AUDIO));assert(!am_synth_record_mode_set(2));unsigned before=writes;save();assert(writes==before+1&&written_key=="amSynthRecordV1"&&written=="Audio");
  Input audio;audio.append("Audio","amSynthRecordV1",true);am_synth_archive_reset();read(audio);assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
  Input legacy;success=false;read(legacy);success=true;assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
  Input duplicate;duplicate.append("Audio","amSynthRecordV1",true);duplicate.append("MIDI","amSynthRecordV1",true);bool caught=false;try{read(duplicate);}catch(const std::runtime_error&){caught=true;}assert(caught&&am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);
  read(legacy);assert(am_synth_record_mode_get()==AM_SYNTH_RECORD_MIDI);snapshot();assert(am_synth_archive_replace(&binding,revision)==0);assert(am_synth_record_mode_set(AM_SYNTH_RECORD_AUDIO));snapshot();assert(am_synth_archive_replace(&binding,revision)==0&&am_synth_record_mode_get()==AM_SYNTH_RECORD_AUDIO);am_synth_archive_reset();
- puts("PASS Synth record type: default MIDI, Audio optional field without carrier binding, exact reload, legacy/reset default, rejected invalid/duplicate input, failed load preserves selection, preset updates preserve selection");
+ puts("PASS Synth record type: new project Audio, legacy MIDI, Audio optional field without carrier binding, exact reload, legacy/reset defaults, rejected invalid/duplicate input, failed load preserves selection, preset updates preserve selection");
 }
 void archive(){
- am_synth_archive_init(reinterpret_cast<uintptr_t>(writer)-0x1d27d90);snapshot();assert(mode==AM_SYNTH_ARCHIVE_LEGACY);save();assert(!writes&&saves==1);
+ am_synth_archive_init(reinterpret_cast<uintptr_t>(writer)-0x1d27d90);snapshot();assert(mode==AM_SYNTH_ARCHIVE_LEGACY);save();assert(writes==1&&saves==1&&written_key=="amSynthRecordV1"&&written=="Audio");
+ assert(am_synth_record_mode_set(AM_SYNTH_RECORD_MIDI));snapshot();save();assert(writes==1&&saves==2);
  assert(am_synth_archive_replace(&binding,revision)==0);uint64_t old=revision;assert(am_synth_archive_replace(&binding,old)==AM_SYNTH_EDIT_STALE);
  save();assert(written_key=="amSynthV1"&&written==encoded(binding));
  am_synth_archive_reset();Input known;known.append(encoded(binding));known.append("keep","amMixerV1",true);read(known);snapshot();assert(mode==AM_SYNTH_ARCHIVE_KNOWN&&!std::memcmp(&model,&binding,sizeof model));

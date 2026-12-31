@@ -86,6 +86,7 @@ int step_native_record_light(unsigned *value);
 int step_native_button_light(unsigned code,unsigned *value);
 int step_native_pad_route(uint64_t ticket); /* 0=native, 1=step/picker, 2=Shift shortcut, 3=Events Erase chord */
 int step_native_shortcut(uint64_t ticket);
+#define STEP_TICKET_PIANO (UINT64_C(1)<<52)
 uint64_t step_native_ticket(void);
 void step_native_requested(unsigned code,unsigned down);
 int step_native_owns(unsigned cc);

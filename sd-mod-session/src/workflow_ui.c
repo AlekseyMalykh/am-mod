@@ -1588,11 +1588,23 @@ static void batch_job_paint(void*g){
 static void program_paint(void*g){
  colour(g,0xff000000);rect(g,0,5,320,235);colour(g,WHITE);if(program_page!=3){AM_UI_NATIVE_BUTTONS(g);text(g,"Back",0,6,106,23,14);
  colour(g,AMBER);text(g,program_page==2?"Import":"Review",214,6,106,23,14);}
- colour(g,WHITE);text(g,"Import programs / banks",8,38,304,24,19);char line[128];
+ char line[128];
+ if(program_page!=1){colour(g,WHITE);text(g,"Import programs / banks",8,38,304,24,19);}
  if(program_page==1){unsigned first=program_selected<5?0:program_selected-4;
+  colour(g,WHITE);snprintf(line,sizeof line,"Type: %s",program_types[program_filter]);text(g,line,107,6,106,23,13);
+  snprintf(line,sizeof line,"Programs  %u/%u%s",program_count?program_selected+1:0,program_count,program_scanning?"  Scanning":program_limited?"  Partial list":"");
+  text(g,line,6,31,308,18,14);
+  if(program_count){
+   const char *path=program_paths[program_selected],*leaf=program_leaf(path);
+   int len=leaf>path?(int)(leaf-path-1):0;
+   int start=len>43?len-40:0;
+   while(start<len&&((unsigned char)path[start]&0xc0)==0x80)++start;
+   snprintf(line,sizeof line,"%s%.*s",start?"...":"",len-start,path+start);
+   colour(g,GREY);text(g,line,6,49,308,16,10);
+  }
   for(unsigned i=first;i<program_count&&i<first+6;++i){const char*n=strrchr(program_paths[i],'/');int y=67+(int)(i-first)*20;
    AM_UI_NATIVE_ROW(g,6,y,308,19,i==program_selected,0);colour(g,i==program_selected?AMBER:WHITE);text_align(g,n?n+1:program_paths[i],12,y,296,20,12,0x21);}
-  colour(g,GREY);text(g,program_scanning?"Finding programs on this card":program_count?"PGM / XPM / XPJ | DATA: file | B3: review":"No PGM / XPM / XPJ on this card",4,194,312,18,11);
+  colour(g,GREY);text(g,program_count?"DATA: file   Shift+DATA: page":program_scanning?"Finding programs...":program_total?"No matches. B2: change type":"No PGM / XPM / XPJ found",4,194,312,18,11);
  }else if(program_page==4){
   unsigned count=program_import_program_count(),first=program_program_selected<5?0:program_program_selected-4;
   for(unsigned i=first;i<count&&i<first+6;++i){int y=67+(int)(i-first)*20;AM_UI_NATIVE_ROW(g,6,y,308,19,i==program_program_selected,0);colour(g,i==program_program_selected?AMBER:WHITE);text_align(g,program_import_program_name(i),12,y,296,20,12,0x21);}
@@ -1610,6 +1622,11 @@ static void program_paint(void*g){
  if(program_error[0]){colour(g,0xff000000);rect(g,0,191,320,21);colour(g,RED);text(g,program_error,4,191,312,20,11);}
  if(program_page!=3){
   snprintf(line,sizeof line,"%c",'A'+program_bank);native_k_cell(g,0,"Destination",line);
+  if(program_page==1&&program_count){
+   unsigned letter=program_initial(program_paths[program_selected]);
+   snprintf(line,sizeof line,"%c",letter?'A'+letter-1:'#');
+   native_k_cell(g,1,"Jump A-Z",line);
+  }
   if(program_page==2){
    if(program_source_bank==8)snprintf(line,sizeof line,"All");else snprintf(line,sizeof line,"%c",'A'+program_source_bank);
    native_k_cell(g,1,"Source bank",line);

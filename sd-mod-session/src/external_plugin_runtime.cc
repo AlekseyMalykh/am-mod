@@ -76,12 +76,15 @@ struct Handle {
  std::atomic<unsigned>owner{0};std::atomic<bool>capture{false};
  std::atomic<uint64_t>rendered{0},capture_after{0};
  std::atomic<const Snapshot*>processed_snapshot{nullptr};
- uint64_t instrument_id=0,note_tokens[128]{};int bend=8192,mod=0;
+ uint64_t instrument_id=0;InstrumentNotes pitches;int bend=8192,mod=0;
  std::atomic<bool> input_instrument{false};
- float dry[512]{};std::string skin_error;
+ std::string skin_error;
 };
 struct Global {
  std::mutex mutex,live_mutex;std::vector<std::unique_ptr<Entry>>entries;
+ // Stable entries, published under mutex in original identity order.
+ Entry*effects[256]{},*instruments[256]{};
+ unsigned effect_count=0,instrument_count=0;
  std::map<uint64_t,std::shared_ptr<const Base>>bases;
  std::map<uint64_t,std::unique_ptr<Snapshot>>snapshots;
  std::vector<Handle*>live;std::size_t bytes=0;
@@ -209,14 +212,22 @@ const Snapshot*intern_locked(std::shared_ptr<const Base>base,std::vector<float>v
  global().bytes+=s->values.size()*sizeof(float)+sizeof(Snapshot);auto*result=s.get();global().snapshots.emplace(key,std::move(s));return result;
 }
 bool available(const Base&b){auto&e=b.entry->source;return e.available&&e.binary_sha256==b.binary&&e.bundle_sha256==b.bundle;}
-std::vector<Entry*>effects_locked(){std::vector<Entry*>v;for(auto&e:global().entries)if(e->source.available&&!e->source.descriptor.instrument)v.push_back(e.get());return v;}
+void index_catalog_locked(){
+ auto&g=global();g.effect_count=g.instrument_count=0;
+ for(auto&e:g.entries)if(e->source.available){
+  if(e->source.descriptor.instrument)g.instruments[g.instrument_count++]=e.get();
+  else g.effects[g.effect_count++]=e.get();
+ }
+}
 float initial(const Parameter&p){return (float)(p.maximum==p.minimum?0:(p.initial-p.minimum)/(p.maximum-p.minimum));}
 Json base_json(const Base&b){auto d=b.descriptor;d.path.clear();Json data{{"id",b.key},{"descriptor",hex(encode_descriptor(d))},{"path",b.relative},{"binary",b.binary},{"bundle",b.bundle},{"chunk",hex(b.chunk)}};if(b.identity)data["instance"]=b.identity;return data;}
 }
 namespace am_external {
 bool start_catalog(const CatalogOptions&options)noexcept{
  try{auto&g=global();std::lock_guard<std::mutex>lock(g.mutex);if(g.worker.joinable()||g.status.load()==1)return false;g.status=1;g.done=false;
-  g.worker=std::thread([options](){auto&g=global();std::string error;auto entries=scan_catalog(options,error);
+  g.worker=std::thread([options](){
+  if(am_mp_background)am_mp_background();
+  auto&g=global();std::string error;auto entries=scan_catalog(options,error);
    {std::lock_guard<std::mutex>lock(g.mutex);g.scanned=std::move(entries);g.scan_error=std::move(error);}g.done.store(true,std::memory_order_release);});return true;
  }catch(const std::exception&e){error(e.what());global().status=-1;return false;}catch(...){error("Cannot start plugin catalog worker");global().status=-1;return false;}
 }
@@ -237,28 +248,30 @@ extern "C" void am_external_tick(){
  auto&g=global();if(!g.done.exchange(false,std::memory_order_acq_rel))return;
  if(g.worker.joinable())g.worker.join();
  try{std::lock_guard<std::mutex>lock(g.mutex);need(g.scan_error.empty(),g.scan_error.c_str());
-  for(auto&e:g.scanned)if(e.available)install_locked(std::move(e));g.scanned.clear();g.status=2;
+  try{for(auto&e:g.scanned)if(e.available)install_locked(std::move(e));}
+  catch(...){index_catalog_locked();throw;}
+  index_catalog_locked();g.scanned.clear();g.status=2;
  }catch(const std::exception&e){error(e.what());g.status=-1;}catch(...){error("Cannot publish external plugin catalog");g.status=-1;}
 }
 extern "C" int am_external_scan_status(){return global().status.load();}
 extern "C" const char*am_external_error(){return failure;}
-extern "C" unsigned am_external_catalog_count(){std::lock_guard<std::mutex>lock(global().mutex);unsigned n=0;for(auto&e:global().entries)n+=e->source.available&&!e->source.descriptor.instrument;return n;}
-extern "C" unsigned am_external_instrument_count(){std::lock_guard<std::mutex>lock(global().mutex);unsigned n=0;for(auto&e:global().entries)n+=e->source.available&&e->source.descriptor.instrument;return n;}
-extern "C" const fx_catalog_entry*am_external_instrument_at(unsigned index){std::lock_guard<std::mutex>lock(global().mutex);for(auto&e:global().entries)if(e->source.available&&e->source.descriptor.instrument&&index--==0)return &e->catalog;return nullptr;}
+extern "C" unsigned am_external_catalog_count(){std::lock_guard<std::mutex>lock(global().mutex);return global().effect_count;}
+extern "C" unsigned am_external_instrument_count(){std::lock_guard<std::mutex>lock(global().mutex);return global().instrument_count;}
+extern "C" const fx_catalog_entry*am_external_instrument_at(unsigned index){std::lock_guard<std::mutex>lock(global().mutex);auto&g=global();return index<g.instrument_count?&g.instruments[index]->catalog:nullptr;}
 extern "C" uint64_t am_external_instrument_state(unsigned index){
- try{std::lock_guard<std::mutex>lock(global().mutex);Entry*entry=nullptr;for(auto&e:global().entries)if(e->source.available&&e->source.descriptor.instrument&&index--==0){entry=e.get();break;}if(!entry)return 0;
+ try{std::lock_guard<std::mutex>lock(global().mutex);auto&g=global();if(index>=g.instrument_count)return 0;auto*entry=g.instruments[index];
   std::shared_ptr<Base>b(new Base);b->entry=entry;b->descriptor=entry->source.descriptor;b->descriptor.path.clear();b->relative=entry->source.relative_path;b->binary=entry->source.binary_sha256;b->bundle=entry->source.bundle_sha256;
   b->identity=fresh_identity();auto base=intern_base_locked(std::move(b));std::vector<float>values;for(const auto&p:base->descriptor.parameters)values.push_back(initial(p));return intern_locked(base,std::move(values))->key;
  }catch(const std::exception&e){error(e.what());return 0;}catch(...){error("Cannot select external instrument");return 0;}
 }
-extern "C" const fx_catalog_entry*am_external_catalog_at(unsigned index){std::lock_guard<std::mutex>lock(global().mutex);for(auto&e:global().entries)if(e->source.available&&!e->source.descriptor.instrument&&index--==0)return &e->catalog;return nullptr;}
+extern "C" const fx_catalog_entry*am_external_catalog_at(unsigned index){std::lock_guard<std::mutex>lock(global().mutex);auto&g=global();return index<g.effect_count?&g.effects[index]->catalog:nullptr;}
 extern "C" const fx_catalog_entry*am_external_catalog_find(uint32_t id){std::lock_guard<std::mutex>lock(global().mutex);auto*e=find_locked(id);return e?&e->catalog:nullptr;}
 extern "C" unsigned am_external_parameter_count(uint32_t id){auto*e=am_external_catalog_find(id);return e?e->count:0;}
 extern "C" const char*am_external_parameter_name(uint32_t id,unsigned index){std::lock_guard<std::mutex>lock(global().mutex);auto*e=find_locked(id);return e&&index<e->source.descriptor.parameters.size()?e->source.descriptor.parameters[index].name.c_str():"";}
 extern "C" int am_external_catalog_stage(unsigned index,double rate,fx_stage*out){
  failure[0]=0;
  if(!out||!std::isfinite(rate)||rate<8000||rate>192000){error("Invalid external plugin selection");return 0;}
- try{std::lock_guard<std::mutex>lock(global().mutex);auto effects=effects_locked();if(index>=effects.size()){error("Plugin catalog changed: select again");return 0;}auto*entry=effects[index];
+ try{std::lock_guard<std::mutex>lock(global().mutex);auto&g=global();if(index>=g.effect_count){error("Plugin catalog changed: select again");return 0;}auto*entry=g.effects[index];
   std::shared_ptr<Base>b(new Base);b->entry=entry;b->descriptor=entry->source.descriptor;b->descriptor.path.clear();b->relative=entry->source.relative_path;b->binary=entry->source.binary_sha256;b->bundle=entry->source.bundle_sha256;
   b->identity=fresh_identity();auto base=intern_base_locked(std::move(b));std::vector<float>values;for(const auto&p:base->descriptor.parameters)values.push_back(initial(p));auto*s=intern_locked(base,std::move(values));
   fx_stage stage{};stage.kind=FX_STAGE_EXTERNAL;stage.native_id=entry->id;stage.external_state=s->key;*out=stage;return 1;
@@ -399,7 +412,7 @@ extern "C" void am_external_fx_process(void*handle,float*pcm,size_t frames){
  auto*h=static_cast<Handle*>(handle);if(!h||!pcm||!h->instance||h->fault.load(std::memory_order_relaxed))return;
  unsigned empty=0;if(!h->owner.compare_exchange_strong(empty,1,std::memory_order_acquire)){audio_gaps[0].fetch_add(1,std::memory_order_relaxed);return;}
  struct Release{Handle*h;~Release(){h->owner.store(0,std::memory_order_release);}}release{h};
- while(frames){unsigned n=(unsigned)std::min<std::size_t>(frames,256);std::memcpy(h->dry,pcm,n*2*sizeof(float));Transport t;t.sample=(int64_t)h->frame;t.beat=h->frame/h->rate*2;
+ while(frames){unsigned n=(unsigned)std::min<std::size_t>(frames,256);Transport t;t.sample=(int64_t)h->frame;t.beat=h->frame/h->rate*2;
   if(fx_native_external_position){alignas(8)unsigned char position[88]{};uint64_t block=0;
    if(fx_native_external_position(&h->backend,position,&block)){
     if(!h->have_block||h->block!=block){h->have_block=true;h->block=block;h->offset=0;}
@@ -407,7 +420,7 @@ extern "C" void am_external_fx_process(void*handle,float*pcm,size_t frames){
     t.sample+=(int64_t)h->offset;t.beat+=h->offset/h->rate*t.bpm/60;
    }}
   if(!process_automated(h,pcm,n,nullptr,0,t)){
-   audio_gaps[2].fetch_add(1,std::memory_order_relaxed);std::memcpy(pcm,h->dry,n*2*sizeof(float));h->fault.store(1,std::memory_order_release);return;}
+   audio_gaps[2].fetch_add(1,std::memory_order_relaxed);h->fault.store(1,std::memory_order_release);return;}
   h->frame+=n;h->offset+=n;pcm+=n*2;frames-=n;h->processed_snapshot.store(h->snapshot,std::memory_order_release);h->rendered.fetch_add(1,std::memory_order_release);
  }
 }
@@ -466,7 +479,7 @@ extern "C" int am_external_instrument_pending(unsigned slot){
 }
 extern "C" int am_external_instrument_render(unsigned slot,uint64_t id,float*l,float*r,unsigned frames,
  const unsigned*notes,const unsigned*velocities,const uint64_t*tokens,unsigned count,float bend,float mod){
- if(slot>=9||!l||count>8||(!notes&&count)||(!velocities&&count)||(!tokens&&count))return 0;
+ if(slot>=9||!l||count>InstrumentNotes::voices||(!notes&&count)||(!velocities&&count)||(!tokens&&count))return 0;
  auto&s=instruments[slot];
  if(!s.retired.load(std::memory_order_acquire))if(auto*next=s.pending.exchange(nullptr,std::memory_order_acq_rel)){
   auto*old=s.audio;s.audio=next==builtin?nullptr:next;if(old)s.retired.store(old,std::memory_order_release);
@@ -486,19 +499,8 @@ extern "C" int am_external_instrument_render(unsigned slot,uint64_t id,float*l,f
  }load{slot,frames,count==0,h->snapshot->key,
   am_audio_load_add&&am_audio_load_is_live&&am_audio_load_is_live()?am_audio_load_clock(CLOCK_MONOTONIC):0,0};
  if(load.wall)load.cpu=am_audio_load_clock(CLOCK_THREAD_CPUTIME_ID);
- uint64_t desired[128]{};unsigned velocity[128]{};
- for(unsigned i=0;i<count;++i)if(notes[i]<128&&tokens[i]>=desired[notes[i]]){desired[notes[i]]=tokens[i];velocity[notes[i]]=std::min(127u,velocities[i]);}
- Midi events[260];unsigned used=0;
- for(unsigned note=0;note<128;++note)if(desired[note]!=h->note_tokens[note]){
-  // Releasing the most recent overlapping note must keep an older held note
-  // sounding. A genuinely new onset still retriggers the MIDI pitch.
-  if(h->note_tokens[note]&&desired[note]&&desired[note]<h->note_tokens[note]){
-   h->note_tokens[note]=desired[note];continue;
-  }
-  if(h->note_tokens[note]){Midi e;e.data[0]=0x80;e.data[1]=(unsigned char)note;events[used++]=e;}
-  if(desired[note]){Midi e;e.data[0]=0x90;e.data[1]=(unsigned char)note;e.data[2]=(unsigned char)velocity[note];events[used++]=e;}
-  h->note_tokens[note]=desired[note];
- }
+ Midi events[InstrumentNotes::max_events+2]; // plus pitch wheel and modulation
+ unsigned used=h->pitches.update(notes,velocities,tokens,count,events);
  int wheel=(int)std::round(8192+std::max(-2.f,std::min(2.f,bend))*4096);wheel=std::max(0,std::min(16383,wheel));
  if(wheel!=h->bend){Midi e;e.data[0]=0xe0;e.data[1]=wheel&127;e.data[2]=(wheel>>7)&127;events[used++]=e;h->bend=wheel;}
  int m=(int)std::round(std::max(0.f,std::min(1.f,mod))*127);

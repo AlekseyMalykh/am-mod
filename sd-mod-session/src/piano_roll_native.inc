@@ -15,6 +15,9 @@ static struct roll_knob_anchor {unsigned valid,physical,picked,mode,key;float po
 static void roll_knobs_reset(void){memset(roll_knobs,0,sizeof roll_knobs);}
 static int roll_fader_rows[241],roll_fader_count;
 static uint64_t roll_last_scan;
+/* An inherited edit position is not a new audition or pad selection. */
+static int roll_entry_idle,roll_entry_row,roll_entry_layer;
+static int64_t roll_entry_tick;
 static void *roll_owner;
 static int roll_reference_note=-1;
 static uint64_t roll_tune_lights;
@@ -155,7 +158,12 @@ static int roll_native_synth_pad(int pad){
 #ifdef MPC_PATTERN_TOOLS_TRIAL
  if(roll_pattern_index>=0)return 0;
 #endif
- struct am_synth_binding b;uint64_t revision;unsigned mode;if(!controller||!am_synth_archive_snapshot||!am_synth_archive_snapshot(&b,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN||b.carrier!=pad)return 0;
+ struct am_synth_binding b;uint64_t revision;unsigned mode;if(!controller||!am_synth_archive_snapshot||!am_synth_archive_snapshot(&b,&revision,&mode)||mode!=AM_SYNTH_ARCHIVE_KNOWN||pad<0||pad>=128||b.seq_count>AM_SYNTH_SEQ_BINDINGS)return 0;
+ if(b.carrier!=pad){
+  unsigned i=0;
+  while(i<b.seq_count&&b.seq[i].carrier!=pad)++i;
+  if(i==b.seq_count||!b.seq[i].instrument)return 0;
+ }
  void*things=FIELD(controller,0x248,void*),*program=things?FIELD(things,0xb8,void*):NULL;const char*key=program?FIELD(program,0xdc8,const char*):NULL;return key&&strnlen(key,128)<128&&!strcmp(key,b.program_key);
 }
 extern void *note_native_context(void) __attribute__((weak));
@@ -194,9 +202,10 @@ static int roll_layer_open(int layer,int pad){
  if(roll_pattern_index>=0){int chops=0,original=roll_pattern_melodic?-1:roll_sample_meta(pad,&chops);roll_reference_note=original>=0?original:60;roll.chop_count=chops>0?chops:128;roll_pad_page=0;pr_view_layer(&roll,layer,pad);roll_layout_update();return 1;}
 #endif
  if(roll_native_synth_pad(pad)){if(layer==PR_CHOP){say("Synth has note rows, not sample chops");return 0;}roll_reference_note=60;roll.chop_count=128;roll_pad_page=0;pr_view_layer(&roll,layer,pad);roll_layout_update();return 1;}
- int chops=0,original=roll_sample_meta(pad,&chops);
- if(layer==PR_TUNE&&original<0){say("Set Orig Note: Sample > Tune > Shift K1");return 0;}
- if(layer==PR_CHOP&&chops<2){say("Split this sample into chops first");return 0;}
+ struct music_sample sample={0};
+ int chops=0,original=roll_sample_settings(pad,&chops,&sample,NULL);
+ if(layer==PR_TUNE&&original<0&&!sample.name[0]){say("Select a loaded sample");return 0;}
+ if(layer==PR_CHOP&&chops<1){say("Split this sample into chops first");return 0;}
  if(roll_audition>=0){workflow_event_preview_stop(0);roll_audition=-1;}
  roll_reference_note=original;roll.chop_count=chops>0?chops:128;roll_pad_page=0;pr_view_layer(&roll,layer,pad);roll_layout_update();return 1;
 }
@@ -209,7 +218,7 @@ static void roll_layout_update(void){
  struct music_sample settings={0};int tuning=0;
  roll_sample_settings(roll.sound,NULL,&settings,&tuning);
  roll_tune_lights=music_light_snapshot(&settings,tuning);
- int lo=241,hi=-1,origin=(int)atomic_load(&native_levels_origin);
+ int lo=241,hi=-1,origin=(int)atomic_load(&tune_origin);
  for(int i=0;i<16;++i){int v;
   if(roll.layer==PR_CHOP)v=roll_pad_page*16+i;
   else {int pitch=i-origin+settings.transpose+roll_pad_page*16;
@@ -312,6 +321,7 @@ static void roll_close(void){
 #endif
  if(roll_audition>=0){workflow_event_preview_stop(0);roll_audition=-1;}
  if(roll_ready)pr_cancel(&roll);
+ roll_entry_idle=0;
  atomic_store(&piano_active,0);roll_actions=roll_editing=roll_melodic_entry=0;roll_owner=NULL;
  roll_knobs_reset();
 #ifdef MPC_PATTERN_TOOLS_TRIAL
@@ -346,8 +356,8 @@ static int roll_refresh(int force){
  if(!roll_read(&n,&revision,loaded)){roll_close();say("Piano Roll: event limit or unreadable data");return 0;}
  roll.paste_extend=0;
  if(!pr_load(&roll,roll_snapshot,n,length,revision,loaded)){roll_close();say("Piano Roll: unsupported event data");return 0;}
- if(roll.layer!=PR_PADS){int chops=0;int original=roll_native_synth_pad(roll.sound)?60:roll_sample_meta(roll.sound,&chops);
-  if((roll.layer==PR_TUNE&&original<0)||(roll.layer==PR_CHOP&&chops<2)){
+ if(roll.layer!=PR_PADS){int chops=0;struct music_sample sample={0};int original=roll_native_synth_pad(roll.sound)?60:roll_sample_settings(roll.sound,&chops,&sample,NULL);
+  if((roll.layer==PR_TUNE&&original<0&&!sample.name[0])||(roll.layer==PR_CHOP&&chops<1)){
    pr_view_layer(&roll,PR_PADS,roll.sound);roll_editing=0;say(original<0?"Orig Note unavailable: Pad view":"Chops unavailable: Pad view");
   }else {roll_reference_note=original;if(roll.layer==PR_CHOP&&roll.chop_count!=chops){roll.chop_count=chops;pr_rows(&roll);}}
  }
@@ -378,6 +388,10 @@ static void roll_open(void){
  if(!roll_refresh(1))return;
  int pad=sound,melodic=roll_native_synth_pad(pad);if(!melodic&&roll.count){pad=roll.notes[0].sound;melodic=roll_native_synth_pad(pad);for(unsigned i=0;melodic&&i<roll.count;++i)if(roll.notes[i].sound!=pad)melodic=0;if(!melodic)pad=sound;}
  roll_open_view(edit_tick,pad,melodic);roll_melodic_entry=melodic;
+ step_preview_pending=0;step_preview_release();
+ roll_entry_idle=1;roll_entry_row=roll.cursor_row;roll_entry_tick=roll.cursor_tick;roll_entry_layer=roll.layer;
+ /* Replace all 16 Steps colours before publishing the new owner. */
+ roll_palette();
  reset_mute();atomic_store(&write_armed,0);atomic_store(&toggle_armed,0);follow=0;
  invalidate();publish();repaint();report("PIANO_ROLL OPEN shared_native_events");
 }
@@ -460,7 +474,7 @@ static void roll_enter(void){
  if(roll_pattern_index>=0){roll_layer_open((roll_categories(pad)&1)&&!(roll_categories(pad)&2)?PR_CHOP:PR_TUNE,pad);roll_editing=0;repaint();return;}
 #endif
  unsigned flags=roll_categories(pad);int chops=0,original=roll_sample_meta(pad,&chops);
- int layer=original>=0&&(!(flags&1)||(flags&2))?PR_TUNE:chops>=2?PR_CHOP:PR_TUNE;
+ int layer=original>=0&&(!(flags&1)||(flags&2))?PR_TUNE:chops>=1?PR_CHOP:PR_TUNE;
  if(roll_layer_open(layer,pad))roll_editing=0;
  repaint();
 }
@@ -844,6 +858,7 @@ static void roll_pad(unsigned pad,int pad_shift){
  if(roll_midi_state){roll_midi_pad(pad);return;}
 #endif
  if(!atomic_load(&piano_active)||pad>=16||roll_actions)return;
+ roll_entry_idle=0;
  int value=roll.layer==PR_PADS?browse_bank*16+(int)pad:roll_pad_rows[pad];
  if(value<0)return;
  if(roll_rows_held&&!roll_editing){
@@ -910,12 +925,14 @@ static int64_t roll_transport_tick(void){
 static void roll_palette(void){
  if(!atomic_load(&piano_active))return;
  atomic_store(&event_edit_mask,roll.layer==PR_TUNE?1u:roll.layer==PR_CHOP?2u:category_buttons(roll_categories(roll.rows[roll.cursor_row])));
+ if(roll_entry_idle&&(roll.cursor_tick!=roll_entry_tick||roll.cursor_row!=roll_entry_row||
+    roll.layer!=roll_entry_layer||pr_selected(&roll)))roll_entry_idle=0;
  uint64_t phase=milliseconds();
  for(unsigned pad=0;pad<16;++pad){
   int value=roll.layer==PR_PADS?browse_bank*16+(int)pad:roll_pad_rows[pad];
   uint32_t hue=0;float brightness=0.f;int selected=0,playing=0,near_chosen=0;
   if(value>=0){
-   int near_note=roll_near_note(value);
+   int near_note=roll_entry_idle?-1:roll_near_note(value);
    if(roll.layer==PR_PADS){int present=roll.loaded[value];for(unsigned i=0;i<roll.count;++i)if(roll.notes[i].sound==value)present=1;
     if(present){hue=music_pad_rgb((unsigned)value);brightness=ROLL_DIM;}
     selected=roll.rows[roll.cursor_row]==value;
@@ -923,6 +940,7 @@ static void roll_palette(void){
     if(roll.layer==PR_TUNE){int replace=0;uint64_t light=music_pitch_light(roll_tune_lights,value-120,&replace);if(replace){hue=(uint32_t)light;uint32_t bits=(uint32_t)(light>>32);memcpy(&brightness,&bits,4);}}
     selected=roll.rows[roll.cursor_row]==value;
    }
+   if(roll_entry_idle)selected=0;
    if(near_note>=0){brightness=.85f;near_chosen=roll.notes[near_note].selected;}
    /* Row selection spans the entire pattern and survives bank changes. A
     * selected row must be visible even when its notes are away from cursor. */
@@ -1055,6 +1073,7 @@ static void roll_paint(void*g){
      if(controller&&!((uintptr_t)controller&7)&&safe_word((uintptr_t)controller+0x248,&things)&&things&&!(things&7)&&safe_word(things+0xb8,&program)&&program&&!(program&7)&&safe_word(program,&program))read_sample_for_pad(value,full);
      snprintf(sample_cache[value],sizeof sample_cache[value],"%.11s",strcmp(full,"Empty")?full:"");sample_at[value]=now?now:1;}sn=sample_cache[value];}
    snprintf(label,sizeof(label),"%s%s%.7s%s%s",pad,sn[0]?" ":"",sn,flags&2?" L":"",flags&1?" C":"");}
+  else if(roll.layer==PR_TUNE&&roll_reference_note<0)snprintf(label,sizeof(label),"%+d st",value-120);
   else if(roll.layer==PR_TUNE){int pc=(roll_reference_note+value-120)%12;if(pc<0)pc+=12;snprintf(label,sizeof(label),"%s %+d",music_note_names[pc],value-120);}
   else snprintf(label,sizeof(label),"C%03d",value+1);
   int muted_pad=roll.layer==PR_PADS?value:roll.sound;

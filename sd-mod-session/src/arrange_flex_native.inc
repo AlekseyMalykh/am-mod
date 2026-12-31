@@ -36,7 +36,8 @@ static void flex_begin(void*output,unsigned frames,int eligible){
  flex.playhead.vtable=flex_playhead_vtable;
  memcpy(flex.click_buffer,output,0x130);flex.click_channel[0]=flex.click[0];flex.click_channel[1]=flex.click[1];
  void*channels=flex.click_channel;memcpy(flex.click_buffer+16,&channels,sizeof channels);
- memset(flex.click,0,sizeof flex.click);flex.click_buffer[0x128]=1;flex.active=1;
+ for(unsigned ch=0;ch<2;++ch)memset(flex.click[ch],0,frames*sizeof(float));
+ flex.click_buffer[0x128]=1;flex.active=1;
 }
 static void flex_process(void*effect,void*buffer){
  void(*apply)(void*,unsigned)=am_performance_apply;

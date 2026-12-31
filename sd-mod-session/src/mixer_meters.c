@@ -27,6 +27,34 @@ struct mixer_meters *mixer_meters_create(double rate)
     return m;
 }
 void mixer_meters_destroy(struct mixer_meters*m){free(m);}
+/* Absolute IEEE binary32 values sort by their unsigned bit pattern.
+ * NaN and infinity sort above finite peaks, so neither can disappear in
+ * the reduction. Clip hold needs the exact last clipped sample. */
+static float channel_peak(const float *pcm,unsigned frames)
+{
+    unsigned i=0;
+    float peak=0;
+#if defined(__aarch64__) || defined(__SSE2__)
+    typedef uint32_t u4 __attribute__((vector_size(16)));
+    u4 high={0};
+    for(;i+4<=frames;i+=4){
+        u4 value;
+        memcpy(&value,pcm+i,sizeof value);
+        value&=0x7fffffffu;
+        u4 larger=(u4)(value>high);
+        high=(value&larger)|(high&~larger);
+    }
+    uint32_t bits=high[0];
+    for(unsigned lane=1;lane<4;++lane)if(high[lane]>bits)bits=high[lane];
+    memcpy(&peak,&bits,sizeof peak);
+#endif
+    for(;i<frames;++i){
+        float v=fabsf(pcm[i]);
+        if(!isfinite(v))return v;
+        if(v>peak)peak=v;
+    }
+    return peak;
+}
 int mixer_meters_push_returns(struct mixer_meters*m,uint64_t epoch,unsigned frames,
     const struct mixer_meter_input in[MIXER_METER_BUSES],uint32_t return_mask,const float return_peak[MIXER_METER_TRACKS])
 {
@@ -48,11 +76,17 @@ int mixer_meters_push_returns(struct mixer_meters*m,uint64_t epoch,unsigned fram
         if(valid&&!s->clear&&(!s->channel[0]||(s->channels==2&&!s->channel[1]))){valid=0;fault=1;}
         if(s->channels>2){valid=0;fault=1;}
         if(valid&&!s->clear){
-            for(unsigned i=0;i<frames;++i){
-                float l=s->channel[0][i],r=s->channels==2?s->channel[1][i]:l;
-                if(!isfinite(l)||!isfinite(r)){fault=1;continue;}
-                l=fabsf(l);r=fabsf(r);peak[0]=fmaxf(peak[0],l);peak[1]=fmaxf(peak[1],r);
-                if(l>=1||r>=1)m->clip_until[bus]=start+i+hold+1;
+            const float *left=s->channel[0],*right=s->channels==2?s->channel[1]:left;
+            peak[0]=channel_peak(left,frames);
+            peak[1]=right==left?peak[0]:channel_peak(right,frames);
+            if(!isfinite(peak[0])||!isfinite(peak[1]))fault=1;
+            else if(peak[0]>=1||peak[1]>=1){
+                for(unsigned end=frames;end;--end){
+                    if(fabsf(left[end-1])>=1||fabsf(right[end-1])>=1){
+                        m->clip_until[bus]=start+end+hold;
+                        break;
+                    }
+                }
             }
         }
         if(fault){snapshot.fault_mask|=bit;valid=0;}

@@ -77,6 +77,13 @@ int main()
         assert(sample_live_tuner_key(&blocks)==key);
     }
     sample_live_tuner_target(program,15);assert(sample_live_tuner_key(&blocks)==-1&&!blocks);
+    sample_live_tuner_target(TUNER_SYNTH_SOURCE,2);
+    tone(TUNER_SYNTH_SOURCE,1,44100,220,8192);analyse_pending(5000);
+    assert(!read_snapshot(5000,&hz,&pad));
+    tone(TUNER_SYNTH_SOURCE,2,44100,440,8192);analyse_pending(5010);
+    assert(read_snapshot(5010,&hz,&pad)&&pad==2&&std::fabs(hz-440)<2);
+    assert(input_key_estimate(3,440,&blocks)==-1&&blocks==1);
+    assert(input_key_estimate(5,0,&blocks)==-1&&!blocks);
     sample_live_tuner_key_session(0);
     std::puts("PASS Sample Key: 24 transposed phrases, single note rejected, resets between pads and sessions");
     std::puts("PASS live Sample tuner: same-Sound pitch changes, 44.1/48/192k capture, silence/expiry, source isolation, target changes and bounded backlog");

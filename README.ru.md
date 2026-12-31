@@ -1,14 +1,37 @@
-# Am MOD r35a Atlas5
+# Am MOD r35b
 
 Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-**[Скачать r35a Atlas5 для FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/am-mod-r35a_1.4.zip)** · [SampleBoot](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/sampleboot-r35a-Atlas5_1.4.zip) · [Установщик Windows](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/MPC-Sample-Mod-Installer.exe) · [Описание релиза](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
+[Скачать r35b для FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/am-mod-r35b_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/sampleboot-r35b_1.4.zip) · [Установщик Windows](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/MPC-Sample-Mod-Installer.exe) · [Описание релиза](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35b)
 
 Для Legacy нужна собственная локальная копия приложения Akai 1.3.0.12. Сделайте резервную копию проектов. Программные тесты пройдены. Запуск и длительная нагрузка на MPC ещё не проверены. Для прошивки 1.3.0.12 используйте [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-[AM Grain 0.1.1](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/AM-Grain-0.1.1-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [PDF RU](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-RU.pdf) · [PDF EN](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-EN.pdf) · [PDF ES](https://github.com/AlekseyMalykh/am-mod/releases/download/r35a/Am-MOD-r35a-ES.pdf)
+[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35b](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
 В Arrange обновлены подписи дорожек и ускорена обработка WAV на границе петли. В Events и Steps сочетание Shift + B1 переключает прослушивание шагов. В Sample нажмите Stop + Chop, затем B2 для оценки тональности фразы.
+
+## Эффекты и окна
+
+Экраны эффектов и тюнера отрисованы программно для r35b.
+
+**[Установка по версии ОС и загрузчику](docs/INSTALL.ru.md)** · **[Запись, MIDI, кривые, Step Edit и Piano Roll](docs/PRACTICE.ru.md)**
+
+Graphic EQ | Tape Delay | Amp Sim
+:---:|:---:|:---:
+![Graphic EQ](docs/media/r35b/eq.png) | ![Tape Delay](docs/media/r35b/tape-delay.png) | ![Amp Sim](docs/media/r35b/amp.png)
+
+OptoCat Comp | Radio | Drum Color
+:---:|:---:|:---:
+![OptoCat Comp](docs/media/r35b/opto.png) | ![Radio](docs/media/r35b/radio.png) | ![Drum Color](docs/media/r35b/drum.png)
+
+Arrange | WAV | Mixer
+:---:|:---:|:---:
+![Arrange](docs/media/r34-rc1/arrange-timeline.png) | ![WAV](docs/media/r34-rc1/audio-editor.png) | ![Mixer](docs/media/r34-rc1/mixer-overview.png)
+
+Synth | Note | Key
+:---:|:---:|:---:
+![Synth](docs/media/r34b/synth-k-panel.png) | ![Note](docs/media/r35b/note.png) | ![Key](docs/media/r35b/key.png)
+
 
 ## Arrange и работа с аудио
 
@@ -51,17 +74,17 @@ A–H/Master, маршрутизация, sends, четыре слота FX, в�
 
 ## Загрузчики и установка
 
-Универсальный ZIP через установщик 1.7.2 поддерживает **обычный SD autorun, SampleBoot, D.S.B Boot и mpc-boot-thingy**. Меню и другие моды сохраняются; заменяемые файлы копируются в резервную копию. SampleBoot получает отдельную папку релиза. Дополнительный SampleBoot ZIP предназначен только для этого меню. Не заменяйте корень чужого загрузчика ручной распаковкой универсального ZIP. [Инструкция](docs/release/r35a/INSTALL.ru.md)
+Универсальный ZIP через установщик 1.7.2 поддерживает **обычный SD autorun, SampleBoot, D.S.B Boot и mpc-boot-thingy**. Меню и другие моды сохраняются; заменяемые файлы копируются в резервную копию. SampleBoot получает отдельную папку релиза. Дополнительный SampleBoot ZIP предназначен только для этого меню. Не заменяйте корень чужого загрузчика ручной распаковкой универсального ZIP. [Инструкция](docs/INSTALL.ru.md)
 
 ## Готовность, ограничения и планы
 
-[Atlas5 · QEMU / ARM](docs/release/r35a/RELEASE_NOTES-r35a.md) · [Build](docs/release/r35a/BUILD.md)
+[r35b · QEMU / ARM](docs/RELEASE_NOTES-r35b.md) · [Build](docs/release/r35b/BUILD.md)
 
 Аудио декодируется целиком, бюджет Arrange 256 MiB; потокового чтения пока нет. ОС 1.4 использует приложение 1.3 Legacy, полного native port нет. USB-имена на физической ОС 1.4 остаются открытыми.
 
 Далее: потоковое аудио и память, полная аппаратная проверка импорта XPJ, MIDI/remap, Piano Roll, автоматизация и Looper.
 
-Обложка — иллюстрация image_gen. Изображения UI — рендер текущего кода с тестовыми данными и подменным шрифтом, не фото устройства. [Галерея](docs/GALLERY-r34-rc3.ru.md) · [Лицензии и благодарности](NOTICE.md)
+Обложка — иллюстрация image_gen. Изображения UI — рендер текущего кода с тестовыми данными и подменным шрифтом, не фото устройства. [Галерея](#эффекты-и-окна) · [Лицензии и благодарности](NOTICE.md)
 
 
 **Установщик 1.7.2:** сразу показывает начало операции, текущий этап 1–5, объём/процент резервного копирования и проверки, записываемый файл и прошедшее время. Пока работа идёт, кнопки изменения установки заблокированы; после проверки появляется окно «Установка завершена». Проверка выбранного ZIP выполняется в фоне и сама по себе не запускает установку.

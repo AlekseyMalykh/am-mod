@@ -13,7 +13,9 @@ static bool start(const clap_plugin_t*){return true;}
 static void stop(const clap_plugin_t*){}
 static void reset(const clap_plugin_t*){previous=-1;}
 static clap_process_status process(const clap_plugin_t*,const clap_process_t*p){
+#ifndef TEST_SLEEP
  host->request_process(host);
+#endif
  if(calls<8)observed[calls]=p->steady_time;
  if(previous>=0&&p->steady_time>=0&&p->steady_time<previous+previous_frames)++violations;
  previous=p->steady_time;previous_frames=p->frames_count;++calls;
@@ -37,3 +39,6 @@ extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry={CLAP_VERSION,entry_
 extern "C" unsigned sdk_violations(){return violations;}
 extern "C" int64_t sdk_observed(unsigned i){return observed[i];}
 extern "C" unsigned sdk_is_main(){auto*c=static_cast<const clap_host_thread_check_t*>(host->get_extension(host,CLAP_EXT_THREAD_CHECK));return c?c->is_main_thread(host):2;}
+
+extern "C" unsigned sdk_calls(){return calls;}
+extern "C" void sdk_wake(){host->request_process(host);}

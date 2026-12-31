@@ -15,6 +15,8 @@ struct AudioRenderJob {
 };
 std::shared_ptr<AudioRenderJob>audio_render_job;
 void audio_render_worker(std::shared_ptr<AudioRenderJob>j){try{
+  if(am_mp_background)am_mp_background();
+  
  if(j->path.empty()){auto folder=store(true);std::string pattern=folder+"/Freeze3/Import-XXXXXX.wav";std::vector<char>name(pattern.begin(),pattern.end());name.push_back(0);FD fd(mkstemps(name.data(),4));if(fd.value<0)throw std::runtime_error("Cannot reserve rendered audio");j->path=name.data();if(unlink(j->path.c_str()))throw std::runtime_error("Cannot prepare rendered audio");}
  j->frames=am_arrange_audio_render_file(j->windows.data(),reinterpret_cast<const char(*)[128]>(j->assets.data()),(unsigned)j->windows.size(),j->tempo.data(),(unsigned)j->tempo.size(),j->from,j->to,AM_ARRANGE_AUDIO_DIRECTORY,j->path.c_str(),j->epoch,j->cancel,j->progress,j->ids.data(),(unsigned)j->ids.size());
  auto slash=j->path.find_last_of('/');FD parent(open(j->path.substr(0,slash).c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC));if(parent.value<0||fsync(parent.value))throw std::runtime_error("Cannot flush sample directory");

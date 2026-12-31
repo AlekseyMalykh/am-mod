@@ -14,6 +14,7 @@
  * protects admitted Program/voice operations after that timeout without
  * taking the native model/render lock order backwards. */
 #include "voice_guard.h"
+#define AM_MP_AFFINITY
 #define AM_AUDIO_LOAD_IMPLEMENTATION
 #include "audio_load.h"
 #ifdef MPC_PCM_CONTINUITY

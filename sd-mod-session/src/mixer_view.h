@@ -62,7 +62,7 @@ struct mixer_view_state {
     unsigned input_tab; /* Input page: 1 FX, 2 ROUTE (B1 is Back) */
     unsigned input_edit; /* ROUTE: the selected row is being edited with the encoder */
     unsigned input_value; /* Source ROUTE draft, applied by the second DATA click. */
-    unsigned input_tuner; /* Input: the full-screen tuner window is open */
+    unsigned input_tuner; /* 0 closed, 1 note, >1 key session */
     unsigned synth_pick,synth_prev,synth_transpose,synth_colour,synth_role; unsigned char synth_cols[6]; /* project colour slots: tonic, scale, other, original, V, IV */ /* transpose 0..24 = -12..+12; colour index; prev: synth knob page underneath the Keys module */
      /* Loop held: pads 1-3 jump between synth pages */
     unsigned synth_solo,synth_hold,synth_hold_note,synth_page,synth_shift,synth_cursor,synth_keys,synth_layout,synth_root,synth_scale,synth_octave; /* synth_keys: 16 Levels keyboard on pads */ /* trial synth window (Mixer pad 13) */
@@ -186,6 +186,7 @@ void mixer_view_paint(const struct mixer_view_state*,const struct resample_paint
 /* Drawer only; preserves the current native Seq/Arrange background. */
 void mixer_view_quick_overlay(const struct mixer_view_state*,const struct resample_painter*);
 /* Full-screen tuner (320x240): note row, straight +-50 cent scale, moving needle, Hz. Shared by the Mixer Input page and Sample Record. */
+void mixer_view_tuner_mode(const struct resample_painter*,unsigned);
 void mixer_view_tuner(const struct resample_painter*);
 /* Same window for another source: tag (bottom right), have/hz (0 = none), idle text, hint (bottom left). */
 void mixer_view_sample_key(const struct resample_painter*,const char*,int,unsigned);

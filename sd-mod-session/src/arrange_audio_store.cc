@@ -1,4 +1,5 @@
 #define _GNU_SOURCE 1
+#include "audio_load.h"
 #include "arrange_audio_asset.h"
 #include "pattern_tools.h"
 #include <algorithm>
@@ -155,6 +156,9 @@ void copy(const std::string&source,const std::string&dest){
  FD out(mkstemp(path.data()));if(out.value<0)throw std::runtime_error("Cannot stage Freeze project audio");
  try{char buffer[65536];for(;;){ssize_t n=read(in.value,buffer,sizeof buffer);if(n<0&&errno==EINTR)continue;if(n<0)throw std::runtime_error("Cannot read Freeze audio");if(!n)break;write_all(out.value,buffer,size_t(n));}
   if(fsync(out.value))throw std::runtime_error("Cannot flush Freeze project audio");
+  // The staged copy has been flushed. On memory-constrained systems
+  // allow eviction of these duplicate pages without touching live PCM.
+  // Advise after publication below, since the FAT fallback reads it again.
   // renameat2 is atomic on FAT/exFAT too; never expose a partial WAV or
   // overwrite a destination belonging to another project.
   int moved;
@@ -180,6 +184,7 @@ void copy(const std::string&source,const std::string&dest){
     try{if(lseek(out.value,0,SEEK_SET)<0)throw std::runtime_error("Cannot seek Freeze staging file");for(;;){ssize_t n=read(out.value,buffer,sizeof buffer);if(n<0&&errno==EINTR)continue;if(n<0)throw std::runtime_error("Cannot read Freeze staging file");if(!n)break;write_all(final.value,buffer,size_t(n));}if(fsync(final.value))throw std::runtime_error("Cannot flush Freeze project audio");}catch(...){unlink(dest.c_str());throw;}
    }
   }
+  (void)posix_fadvise(out.value,0,0,POSIX_FADV_DONTNEED);
   unlink(path.data());auto slash=dest.find_last_of('/');FD parent(open(dest.substr(0,slash).c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));if(parent.value<0||fsync(parent.value))throw std::runtime_error("Cannot flush Freeze audio directory");
  }catch(...){unlink(path.data());throw;}
 }

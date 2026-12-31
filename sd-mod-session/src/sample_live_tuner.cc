@@ -1,3 +1,4 @@
+#include "audio_load.h"
 #include "sample_live_tuner.h"
 #include <atomic>
 #include <algorithm>
@@ -182,10 +183,25 @@ void worker(Signal *signal)
         std::unique_lock<std::mutex> lock(signal->mutex);
         signal->wake.wait(lock,[]{return request_program.load(std::memory_order_acquire)!=0;});
         signal->wake.wait_for(lock,std::chrono::milliseconds(20));lock.unlock();
+        if(am_mp_background)am_mp_background();
         analyse_pending(milliseconds(),true);
     }
 }
 #endif
+}
+extern "C" int input_key_estimate(unsigned session,float hz,unsigned *frames){
+    static KeyHistory input={};
+    static uint64_t next;
+    if(input.token!=session){input=KeyHistory{};input.token=session;next=0;}
+    const uint64_t now=milliseconds();
+    if(now>=next&&std::isfinite(hz)&&hz>=27&&hz<=2300){
+        next=now+90;
+        unsigned pitch=(unsigned)std::lround(69+12*std::log2(hz/440.))%12;
+        for(unsigned n=0;n<12;++n)input.bins[n]=.992*input.bins[n]+(n==pitch);
+        input.frames=std::min(input.frames+1,65535u);
+    }
+    *frames=input.frames;
+    return input.estimate();
 }
 extern "C" void sample_live_tuner_key_session(unsigned session){
     if(session==key_session.load())return;
@@ -226,6 +242,12 @@ extern "C" void sample_live_tuner_push(uintptr_t program,unsigned pad,const floa
 {
     Request target;
     if(!requested(target)||target.program!=program||target.pad!=pad||!frames||frames>8192||rate<8000||rate>192000)return;
+    /* Source switches can straddle the input and mixer callbacks. Never
+     * wait in either callback or let two producers share a partial window. */
+    static std::atomic_flag busy=ATOMIC_FLAG_INIT;
+    if(busy.test_and_set(std::memory_order_acquire))return;
+    struct Release { ~Release(){busy.clear(std::memory_order_release);} } release;
+    if(target.token!=request_serial.load(std::memory_order_acquire))return;
     if(producer_token!=target.token||producer_rate!=rate){
         producer_token=target.token;producer_rate=rate;fill=decimated=0;decimation_sum=0;
     }
@@ -248,7 +270,7 @@ extern "C" void sample_live_tuner_push(uintptr_t program,unsigned pad,const floa
         accumulating[fill++]=decimation_sum/step;decimation_sum=0;decimated=0;++produced_samples;
         if(fill==window){
             unsigned w=written.load(std::memory_order_relaxed),rindex=queue_read.load(std::memory_order_acquire);
-            if(w-rindex<slots){Block &out=queue[w%slots];out.token=target.token;out.pad=pad;out.rate=rate/step;out.sample_end=produced_samples;out.clock_us=engine_us;
+            if(w-rindex<slots){Block &out=queue[w%slots];out.token=target.token;out.pad=pad;out.rate=rate/step;out.sample_end=produced_samples;out.clock_us=audio_clock_us.load(std::memory_order_acquire);
                 std::memcpy(out.pcm,accumulating,sizeof accumulating);written.store(w+1,std::memory_order_release);}
             fill=0;
         }

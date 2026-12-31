@@ -19,7 +19,12 @@ static unsigned named_saved;static std::string named_target;
 #define STARTUP_AUTOSAVE_PATH autosave_path
 #define STARTUP_TEMP_ROOT temp_root
 #define STARTUP_USB_RESUME_PATH usb_resume_path
+#include <unistd.h>
+static bool inject_full;
+static int sync_stage(int fd){if(inject_full){errno=ENOSPC;return -1;}return fdatasync(fd);}
+#define fdatasync sync_stage
 #include "src/startup_project.cc"
+#undef fdatasync
 static unsigned audio_saves,audio_loads;static bool audio_ok=true;static std::string audio_loaded;
 extern "C" int am_arrange_audio_save(const char*){++audio_saves;return audio_ok;}
 extern "C" void am_arrange_audio_loaded(const char*p){++audio_loads;audio_loaded=p;}
@@ -108,8 +113,42 @@ int main(int argc,char**argv){
  phase=2;startup_project_ready();assert(phase==2&&startup_project_loading());
  phase=3;invoke(a.c_str());assert(loaded==a);
  puts("PASS empty native boot may finish at New Project without a Load; ready screen cannot interrupt an in-flight native Load or intercept a later manual Load");
+ {
+  auto marker=temp_folder+"/.am-stock-pending",done=temp_folder+"/.am-stock-loaded",stock=temp_folder+"/Temp-Project.xpj";
+  auto saved_path=autosave_path;autosave_path=stock.c_str();
+  create(marker);create(stock);
+  assert(!utimensat(AT_FDCWD,stock.c_str(),stamp,0));
+  choose();assert(stock_pending&&!selected[0]);remove_workspace=false;
+  phase=1;invoke("/data/TempProjects/Temp-Project.xpj");assert(!access(marker.c_str(),F_OK)&&access(done.c_str(),F_OK));
+  original=[](void*,const uint64_t*)->Errors{return {};};
+  File native("/data/TempProjects/Temp-Project.xpj");phase=1;
+  auto result=load((void*)0x1234,&native.value);
+  assert(result.begin==result.end&&access(marker.c_str(),F_OK)&&!access(done.c_str(),F_OK));
+  original=receiver;remove_workspace=true;autosave_path=saved_path;
+  assert(!unlink(done.c_str())&&!unlink(stock.c_str()));
+  choose();assert(!stock_pending&&selected==b);
+  puts("PASS stock snapshot precedes SD, survives load error, acknowledged once on success");
+ }
  unlink((projects+"/Z.xpj").c_str());unlink(a.c_str());unlink(b.c_str());unlink((projects+"/Mod-Exit-saving-bad.xpj").c_str());
  selected[0]=0;choose();assert(!selected[0]);phase=1;invoke("/data/TempProjects/Temp-Project.xpj");assert(loaded=="/data/TempProjects/Temp-Project.xpj");
+ {
+  auto folder=projects+"/Take_[ProjectData]",xpj=projects+"/Take.xpj";
+  auto file=folder+"/Sample 001.wav",target=workspace+"/Sample 001.wav";
+  assert(!mkdir(folder.c_str(),0700));create(xpj);create(file);
+  assert(!symlink(file.c_str(),(folder+"/link.wav").c_str()));
+  inject_full=true;stage_project_data(xpj.c_str());inject_full=false;
+  assert(access(target.c_str(),F_OK)&&errno==ENOENT);
+  stage_project_data(xpj.c_str());
+  assert(access((workspace+"/link.wav").c_str(),F_OK)&&errno==ENOENT);
+  auto read_text=[](const std::string&path){std::ifstream f(path);std::string t;getline(f,t);return t;};
+  assert(read_text(target)=="project fixture");
+  {std::ofstream f(file);f<<"another fixture";}
+  stage_project_data(xpj.c_str());assert(read_text(target)=="project fixture");
+  {std::ofstream f(file);f<<"different";}
+  stage_project_data(xpj.c_str());assert(read_text(target)=="project fixture");
+  assert(!unlink(target.c_str())&&!unlink(file.c_str())&&!unlink((folder+"/link.wav").c_str())&&!rmdir(folder.c_str())&&!unlink(xpj.c_str()));
+  puts("PASS staging: ENOSPC, retry, symlink, same and different size names preserved");
+ }
  /* Reproduce the device's ENOENT using the real firmware File::copyFileTo.
   * Then exercise New Project and the no-load boot path, including file writes
   * needed by render and subsequent copies, not merely a mkdir assertion. */

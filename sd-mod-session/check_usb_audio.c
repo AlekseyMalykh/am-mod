@@ -18,6 +18,20 @@ int main(void){
  for(unsigned f=0;f<64;++f)for(unsigned c=0;c<18;++c)assert(output[f*18+c]==input[c][f]);
  usb_audio_consume(17);assert(usb_audio_peek(output,64)==47);assert(output[0]==17);usb_audio_consume(47);assert(!usb_audio_peek(output,64));
  for(unsigned i=0;i<128;++i)usb_audio_capture(taps,64);usb_audio_capture(taps,64);assert(usb_audio_peek(output,8192)==8192);usb_audio_consume(8192);
+ /* Ring head is at 64. Leave 64 frames at the end and 192 at the start. */
+ for(unsigned i=0;i<126;++i)usb_audio_capture(taps,64);
+ usb_audio_consume(126*64);
+ for(unsigned i=0;i<4;++i){
+  input[0][0]=1000+i;
+  usb_audio_capture(taps,64);
+ }
+ for(unsigned n=64;n<=256;++n){
+  assert(usb_audio_peek(output,n)==n);
+  for(unsigned f=0;f<n;++f)for(unsigned c=0;c<18;++c)
+   assert(output[f*18+c]==((!c && !(f%64))?1000+f/64:100*c+f%64));
+ }
+ usb_audio_consume(256);
+ input[0][0]=0;
  input[1][1]=NAN;usb_audio_capture(taps,64);assert(usb_audio_peek(output,64)==64);assert(output[19]==0);usb_audio_consume(64);
  usb_audio_capture(taps,64);usb_audio_reset();assert(!usb_audio_peek(output,64));usb_audio_capture(taps,64);usb_audio_capture(taps,64);assert(usb_audio_peek(output,64)==64);usb_audio_consume(64);
  usb_audio_enable(0);usb_audio_capture(taps,64);assert(!usb_audio_peek(output,64));

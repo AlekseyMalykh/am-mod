@@ -48,6 +48,7 @@ static _Atomic unsigned tuner_open;
 /* Sample Record B2 "To Seq": recording is placed into the sequence (SampQOL-style). */
 static _Atomic unsigned to_seq;
 unsigned rear_ui_to_seq(void){return atomic_load(&to_seq);}
+extern void mixer_view_tuner_mode(const struct resample_painter*,unsigned) __attribute__((weak));
 extern void mixer_view_tuner(const struct resample_painter*) __attribute__((weak));
 extern const char*mixer_input_row_apply(unsigned,int,int,unsigned) __attribute__((weak));
 extern void mixer_view_route_text(unsigned,char*,unsigned,char*,unsigned) __attribute__((weak));
@@ -322,7 +323,8 @@ static void paint(void *p,void *g){
 #endif
     if(kind&&mixer_view_tuner&&atomic_load(&tuner_open)){
         const struct resample_painter painter={g,tuner_rect,tuner_text};
-        mixer_view_tuner(&painter);
+        if(mixer_view_tuner_mode)mixer_view_tuner_mode(&painter,atomic_load(&tuner_open));
+        else mixer_view_tuner(&painter);
         return;
     }
     if(!atomic_load(&open_panel)){
@@ -563,7 +565,14 @@ int rear_ui_button(void *event){
     if(!atomic_load(&open_panel)&&(atomic_load(&visible_roots)&1)&&am_midi_ui_open_input&&!(am_midi_ui_input_host&&am_midi_ui_input_host(roots[0]))&&(code==0x0e||code==0x6d)){
         am_midi_ui_open_input(roots[0]);return 1;
     }
-    if(atomic_load(&tuner_open)){atomic_store(&tuner_open,0);repaint();return 1;}
+    if(atomic_load(&tuner_open)){
+        static unsigned session;
+        unsigned mode=atomic_load(&tuner_open);
+        if(code==0x0c||code==0x6b)atomic_store(&tuner_open,0);
+        else if(code==0x0d||code==0x6c)atomic_store(&tuner_open,mode>1?1:(session+=2));
+        else if(mode>1&&(code==0x0e||code==0x6d))atomic_store(&tuner_open,(session+=2));
+        repaint();return 1;
+    }
     if(!atomic_load(&open_panel)&&(code==0x0e||code==0x6d)){atomic_store(&tuner_open,1);repaint();return 1;}
     /* An idle Stop still reaches the transport. Active Rear captures own
      * both Stop edges so stock cannot close Record and cancel the WAV. */

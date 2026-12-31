@@ -209,7 +209,8 @@ static void navigation(void){
     mixer_control_destroy(c);puts("PASS physical +/-: A-H/Master wrap in Mixer overview and preserve FX slot/page when available");
 }
 static void gallery(const char*out){
-    static const uint32_t ids[]={0x54456678,0x41435658,0x56456678,0x61464153,0x61465444,FX_OWN_SHIMMER};
+    assert(fx_print_index(FX_OWN_MULTIBAND)<0);
+    static const uint32_t ids[]={0x54456678,0x41435658,0x56456678,0x61464153,0x61465444,FX_OWN_SHIMMER,FX_OWN_MULTIBAND};
     struct resample_painter p={NULL,draw_rect,draw_text};struct mixer_fx_monitor m={0};m.input_peak=.8f;m.output_peak=.7f;
     for(unsigned i=0;i<sizeof(ids)/sizeof(ids[0]);++i)for(unsigned off=0;off<2;++off){
         mixer_defaults(&accepted);accepted.track[0].fx.count=1;
@@ -263,6 +264,9 @@ static void eq_bypass(void){
     memset(pixels,0,sizeof pixels);mixer_view_paint(&v,&p);memcpy(still,pixels,sizeof still);
     for(unsigned i=0;i<MIXER_FX_MONITOR_FRAMES;++i)m.pcm[i]=(float)sin(i*.1);
     memset(pixels,0,sizeof pixels);mixer_view_paint(&v,&p);assert(!memcmp(still,pixels,sizeof still));
+    v.fx_illustrated=1;
+    memset(pixels,0,sizeof pixels);mixer_view_paint(&v,&p);
+    for(int y=74;y<184;y++)assert(!memcmp(still+y*320,pixels+y*320,320*sizeof *pixels));
     puts("PASS Graphic EQ bypass suppresses the live spectrum while retaining its static editable curve");
 }
 static void track_pad_exit(void){

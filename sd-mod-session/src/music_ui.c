@@ -54,6 +54,7 @@ extern int song_ui_record_meter(unsigned*,unsigned*) __attribute__((weak));
 #include "project_exit.h"
 #ifdef MPC_CHORDS
 #include "chords_ui.h"
+#pragma weak chords_ui_repeat_shift
 #include "chords.h"
 #endif
 #include "takeover_native.h"
@@ -392,6 +393,26 @@ static void knob_fx_research(void*);
 static void metrovolume_restore(void);
 extern int compressor_ui_active(void) __attribute__((weak));
 static void developer_tick(void);
+extern int workflow_synth_seq_target(unsigned*,uint64_t*) __attribute__((weak));
+extern int workflow_synth_seq_recording(void) __attribute__((weak));
+static unsigned seq_target=128,seq_taking,seq_badge;
+static void seq_target_tick(void){
+    static uint64_t until;
+    unsigned pad=128;
+    int visible_now=atomic_load(&seq_active)&&workflow_synth_seq_target&&workflow_synth_seq_target(&pad,NULL);
+    if(!visible_now)pad=128;
+    unsigned taking=visible_now&&workflow_synth_seq_recording&&workflow_synth_seq_recording();
+    if(pad==128&&seq_target==128)return;
+    struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
+    uint64_t now=(uint64_t)ts.tv_sec*1000+ts.tv_nsec/1000000;
+    int changed=seq_target!=pad||seq_taking!=taking;
+    if(changed)until=now+4000;
+    unsigned show=visible_now&&(taking||now<until);
+    if(changed||show!=seq_badge){
+        seq_target=pad;seq_taking=taking;seq_badge=show;
+        if(atomic_load(&seq_active)&&seq_screen)repaint(seq_screen);
+    }
+}
 int music_ui_tick(void)
 {
     developer_tick();
@@ -437,6 +458,7 @@ int music_ui_tick(void)
     int feedback=sv&&note_native_pad_index(&edited_pad)?sample_feedback(edited_pad):0;
     if(feedback!=last_feedback){last_feedback=feedback;if(sv)repaint(sample);}
     atomic_store(&seq_active,!pv&&visible(seq_screen)&&!music_ui_repeat_active());
+    seq_target_tick();
     sample_lights_tick(sv,pv);
 #ifdef MPC_PAD_EQ
     if(sv&&FIELD(sample,0xe50+0x218,int)!=1)eq_close();
@@ -634,7 +656,10 @@ int music_ui_repeat_button_at(unsigned code,int down,int held,unsigned shift){
 int music_ui_repeat_button(unsigned code,int down){
  int held=music_ui_repeat_held();
 #ifdef MPC_CHORDS
- struct chord_config config;chords_get(&config);held=held||config.repeat;
+ struct chord_config config;chords_get(&config);
+ if(config.repeat&&chords_ui_repeat_shift)
+  return music_ui_repeat_button_at(code,down,1,(unsigned)chords_ui_repeat_shift());
+ held=held||config.repeat;
 #endif
  return music_ui_repeat_button_at(code,down,held,(unsigned)music_ui_shift_active());
 }
@@ -877,6 +902,12 @@ static void sequence_paint_body(void*p,void*g){
     if(!atomic_load(&seq_active))return;
     if(resample_ui_paint_overlay){resample_ui_paint_overlay(g);if(resample_ui_active_weak&&resample_ui_active_weak())return;}
     int index=sequence_index();if(index<0)return;
+    if(seq_badge&&!atomic_load(&global_shift)){
+        char label[64];
+        snprintf(label,sizeof label,"%sSynth MIDI > %c%02u  |  Piano Roll",seq_taking?"REC  ":"",'A'+seq_target/16,1+seq_target%16);
+        colour(g,0xff141820);rect(g,4,176,312,18);
+        colour(g,seq_taking?0xffff826b:0xffffc247);text(g,label,6,176,308,18,12);
+    }
     if(!music_pad_lighting_mode())return;
     int c=music_sequence_colour((unsigned)index);
     colour(g,0xff000000|music_identity_rgb(c));rect(g,304,43,7,24);

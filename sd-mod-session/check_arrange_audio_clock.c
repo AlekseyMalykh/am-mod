@@ -10,7 +10,9 @@ static unsigned char test_position[88];static unsigned calls,accumulated;static 
 int mixer_live_native_input_position(void*out){memcpy(out,test_position,88);return 1;}
 int mixer_live_native_position(uint64_t epoch,void*out,uint64_t*block){(void)epoch;++native_reads;*block=1;memcpy(out,test_position,88);return 1;}
 enum mixer_bus_result mixer_buses_accumulate_destination(struct mixer_buses*b,unsigned output,const float*l,const float*r){assert(b==(void*)2&&output==3&&l&&r);++direct_calls;return MIXER_BUS_OK;}
-int source_mixer_render(struct source_mixer*s,struct mixer_buses*b,unsigned n,int live){assert(s==(void*)1&&b==(void*)2&&n==64);last_live=live;return 1;}
+void mixer_buses_automation(struct mixer_buses *b,const struct am_auto_mix *a){assert(b==(void*)2);(void)a;}
+void source_mixer_shared_begin(struct source_mixer*s,unsigned n){assert(s==(void*)1&&n==64);}
+int source_mixer_render_recording(struct source_mixer*s,struct mixer_buses*b,unsigned n,int live,int recording){assert(!recording);assert(s==(void*)1&&b==(void*)2&&n==64);last_live=live;return 1;}
 enum mixer_bus_result mixer_buses_accumulate(struct mixer_buses*b,unsigned pad,const float*l,const float*r,unsigned channels,unsigned clear){assert(b==(void*)2&&pad==5&&l&&r&&channels==2&&!clear);++accumulated;return MIXER_BUS_OK;}
 int arrange_audio_player_render(double tick,double step,unsigned frames,arrange_audio_emit emit,void*user){assert(frames==64);++calls;tick_seen=tick;step_seen=step;if(fail_player)return -1;float pcm[64]={0};return emit(user,5,255,pcm,pcm,frames);}
 int am_arrange_playback_audio(unsigned n,unsigned rate,arrange_audio_emit emit,void*user){

@@ -23,7 +23,7 @@ struct entry {uint64_t id;unsigned output,solo,shared_source,mute;int level,pan;
 struct gain_history {uint64_t id;float gain[4];unsigned automated;};
 struct bank {unsigned refs,count,solo_outputs;uint64_t epoch,serial;struct entry entry[AM_SYNTH_CHANNELS];};
 struct am_synth_mixer {
- double rate;unsigned capacity,fade,total,begun,committing;uint64_t serial;_Atomic uint64_t applied;
+ double rate;unsigned capacity,fade,total,begun,committing,deferred;uint64_t serial;_Atomic uint64_t applied;
  struct fx_backend backend;
  struct bank*desired,*active,*old;
  _Atomic(struct bank*)pending,retired;
@@ -78,9 +78,18 @@ static int update(struct am_synth_mixer*s,const struct am_synth_channel*v,unsign
   for(unsigned j=0;j<i;++j)if(v[j].id==v[i].id)return 0;}
  int same=!reset&&s->desired&&s->desired->epoch==epoch&&s->desired->count==count;
  for(unsigned i=0;same&&i<count;++i){struct entry*e=find(s->desired,v[i].id);struct fx_chain_config c;float gain[2],capture[2];effective(v+i,&c);gains(v+i,0,gain);gains(v+i,1,capture);
-  same=e&&e->solo==v[i].solo&&e->shared_source==v[i].shared_source&&e->output==v[i].output&&e->gain[0]==gain[0]&&e->gain[1]==gain[1]&&e->capture_gain[0]==capture[0]&&e->capture_gain[1]==capture[1]&&am_synth_fx_same(&e->fx->config,&c);}
+  same=e&&e->level==v[i].level&&e->pan==v[i].pan&&e->mute==v[i].mute&&e->solo==v[i].solo&&e->shared_source==v[i].shared_source&&e->output==v[i].output&&e->gain[0]==gain[0]&&e->gain[1]==gain[1]&&e->capture_gain[0]==capture[0]&&e->capture_gain[1]==capture[1]&&am_synth_fx_same(&e->fx->config,&c);}
  if(same){if(!commit)return 1;s->committing=1;int ok=commit(user);s->committing=0;return ok!=0;}
- if(atomic_load_explicit(&s->pending,memory_order_acquire))return 0;
+ /* The renderer also peeks at pending during a fade. Never replace or
+  * release that packet here. Only coalesce control edits reusing all DSP. */
+ int busy=atomic_load_explicit(&s->pending,memory_order_acquire)!=NULL;
+ if(busy){
+  if(!commit||reset||!s->desired||s->desired->epoch!=epoch||s->desired->count!=count)return 0;
+  for(unsigned i=0;i<count;++i){
+   struct entry*e=find(s->desired,v[i].id);struct fx_chain_config c;effective(v+i,&c);
+   if(!e||e->shared_source!=v[i].shared_source||!am_synth_fx_same(&e->fx->config,&c))return 0;
+  }
+ }
  struct bank*b=calloc(1,sizeof *b);if(!b)return 0;b->refs=1;b->epoch=epoch;b->serial=s->serial+1;if(!b->serial){free(b);return 0;}
  for(unsigned i=0;i<count;++i){struct entry*e=b->entry+i;struct fx_chain_config c;effective(v+i,&c);e->id=v[i].id;e->output=v[i].output;e->solo=v[i].solo;e->shared_source=v[i].shared_source;e->level=v[i].level;e->pan=v[i].pan;e->mute=v[i].mute;if(e->solo&&!e->shared_source)b->solo_outputs|=1u<<(e->output?e->output-1:8);gains(v+i,0,e->gain);gains(v+i,1,e->capture_gain);
   struct entry*previous=!reset&&s->desired&&s->desired->epoch==epoch?find(s->desired,e->id):NULL;
@@ -92,14 +101,22 @@ static int update(struct am_synth_mixer*s,const struct am_synth_channel*v,unsign
  }
  if(commit){s->committing=1;int ok=commit(user);s->committing=0;if(!ok){release(b);return 0;}}
  /* One ref follows the audio packet, one retains the control-side reuse map. */
- ++b->refs;struct bank*empty=NULL;
- if(!atomic_compare_exchange_strong_explicit(&s->pending,&empty,b,memory_order_release,memory_order_relaxed)){release(b);release(b);return 0;}
+ s->deferred=busy;
+ if(!busy){++b->refs;
+  atomic_store_explicit(&s->pending,b,memory_order_release);}
  release(s->desired);s->desired=b;s->serial=b->serial;return 1;
 }
 int am_synth_mixer_update(struct am_synth_mixer*s,const struct am_synth_channel*v,unsigned n,uint64_t e,int reset){return update(s,v,n,e,reset,NULL,NULL);}
 int am_synth_mixer_update_committed(struct am_synth_mixer*s,const struct am_synth_channel*v,unsigned n,uint64_t e,am_synth_channel_commit commit,void*u){return commit&&update(s,v,n,e,0,commit,u);}
 int am_synth_mixer_ready(const struct am_synth_mixer*s){return s&&s->desired&&s->desired->serial==atomic_load_explicit(&s->applied,memory_order_acquire);}
-void am_synth_mixer_collect(struct am_synth_mixer*s){if(s)release(atomic_exchange_explicit(&s->retired,NULL,memory_order_acquire));}
+void am_synth_mixer_collect(struct am_synth_mixer*s){
+ if(!s)return;
+ release(atomic_exchange_explicit(&s->retired,NULL,memory_order_acquire));
+ if(s->deferred&&!atomic_load_explicit(&s->pending,memory_order_acquire)){
+  ++s->desired->refs;s->deferred=0;
+  atomic_store_explicit(&s->pending,s->desired,memory_order_release);
+ }
+}
 void am_synth_mixer_destroy(struct am_synth_mixer*s){if(!s)return;release(s->desired);release(s->active);release(s->old);release(atomic_load(&s->pending));release(atomic_load(&s->retired));free(s->scratch);free(s);}
 struct render {struct am_synth_mixer*s;unsigned frames;uint64_t epoch;am_synth_track_emit emit;void*user;unsigned seen,old_seen;am_synth_mixer_gate gate;void*gate_user;int offline;const float*const*keys;uint64_t meter_id[AM_SYNTH_CHANNELS];float meter_peak[AM_SYNTH_CHANNELS];unsigned gain_count;struct gain_history gain_history[AM_SYNTH_CHANNELS*2];};
 static void render_gains(struct render*r,const struct entry*e,float from[4],float to[4]){
@@ -160,9 +177,17 @@ int am_synth_mixer_monitor(struct am_synth_mixer*s,uint64_t id,uint64_t epoch,un
  atomic_store_explicit(&c->monitor_ready,0,memory_order_release);
  return match;
 }
+/* Compare against the actual audio bank, which can lag behind coalesced edits.
+ * A new FX graph or changed route still gets the original wake and fade. */
+static int unchanged_channel(const struct entry*a,const struct entry*b){
+ return a&&b&&a->fx==b->fx&&a->output==b->output&&a->shared_source==b->shared_source&&
+        a->mute==b->mute&&a->solo==b->solo&&a->level==b->level&&a->pan==b->pan&&
+        a->gain[0]==b->gain[0]&&a->gain[1]==b->gain[1]&&
+        a->capture_gain[0]==b->capture_gain[0]&&a->capture_gain[1]==b->capture_gain[1];
+}
 static int process(struct render*r,struct entry*a,struct entry*b,const float*l,const float*right){
  struct am_synth_mixer*s=r->s;unsigned n=r->frames;float*wet=s->scratch,*old=wet+2*s->capacity,*out_l=old+2*s->capacity,*out_r=out_l+s->capacity;
- if(!r->offline&&a&&!b&&am_synth_track_sleeping&&am_synth_track_sleeping(r->epoch,a->id))return 1;
+ if(!r->offline&&a&&(!b||unchanged_channel(a,b))&&am_synth_track_sleeping&&am_synth_track_sleeping(r->epoch,a->id))return 1;
  float af[4],at[4],bf[4],bt[4];render_gains(r,b,bf,bt);render_gains(r,a,af,at);
  /* MIX-OPT2: old PCM is needed only during a bank transition. */
  for(unsigned i=0;i<n;++i){wet[2*i]=l?l[i]:0;wet[2*i+1]=right?right[i]:0;}
@@ -215,7 +240,7 @@ static int process(struct render*r,struct entry*a,struct entry*b,const float*l,c
   }
  }
 #endif
- if(!r->offline&&a&&am_synth_track_quiet){int silent=!b;for(unsigned i=0;i<n*2&&silent;++i)if(!isfinite(wet[i])||fabsf(wet[i])>=1e-5f)silent=0;am_synth_track_quiet(r->epoch,a->id,n,silent);}
+ if(!r->offline&&a&&am_synth_track_quiet){int silent=!b||unchanged_channel(a,b);for(unsigned i=0;i<n*2&&silent;++i)if(!isfinite(wet[i])||fabsf(wet[i])>=1e-5f)silent=0;am_synth_track_quiet(r->epoch,a->id,n,silent);}
  int moved=a&&b&&(a->output!=b->output||a->shared_source!=b->shared_source);
  if(a){for(unsigned i=0;i<n;++i){float t=b&&s->old?fminf(1.f,(float)(s->fade+i+1)/s->total):1;
    float gate=a->shared_source?1:r->gate?r->gate(r->gate_user,a->solo,a->output,i,0):(!s->active||!s->active->solo_outputs||a->solo);
@@ -242,7 +267,11 @@ static int input(void*user,uint64_t epoch,uint64_t id,const float*l,const float*
 void am_synth_mixer_begin(struct am_synth_mixer*s,int offline,unsigned*current,unsigned*previous,unsigned*position,unsigned*total){
  if(!s)return;
  if(!s->old&&!atomic_load_explicit(&s->retired,memory_order_acquire)){
-  struct bank*next=atomic_exchange_explicit(&s->pending,NULL,memory_order_acquire);if(next){s->old=s->active;s->active=next;s->fade=0;if(!offline&&am_synth_track_wake)for(unsigned i=0;i<next->count;++i)am_synth_track_wake(next->epoch,next->entry[i].id);}
+  struct bank*next=atomic_exchange_explicit(&s->pending,NULL,memory_order_acquire);if(next){s->old=s->active;s->active=next;s->fade=0;if(!offline&&am_synth_track_wake)for(unsigned i=0;i<next->count;++i){
+   struct entry*x=next->entry+i;
+   struct entry*old=s->old&&next->epoch==s->old->epoch?find(s->old,x->id):NULL;
+   if(!unchanged_channel(x,old))am_synth_track_wake(next->epoch,x->id);
+  }}
  }
  uint64_t epoch=am_synth_tracks_audio_epoch(offline);s->begun=1;
  *current=s->active&&s->active->epoch==epoch?s->active->solo_outputs:0;
