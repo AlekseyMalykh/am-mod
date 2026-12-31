@@ -52,7 +52,7 @@ Play through Keys/16 Levels or MIDI. **B3 is Hold note**; **Shift+B3 switches ex
 
 Compatible **ARM64 VST2/CLAP effects and instruments** from **[SampleMods](https://samplemods.com/)** are supported: [Knob FX](https://samplemods.com/knob-fx/) and [Plugins](https://samplemods.com/plugin/). Copy complete MPC/ARM64 plugin folders with resources into **`SD:/VST2 Plugins/`**, restart and allow scanning. Effects appear in Mixer FX; instruments in Synth. **B3 Params/Skin** switches views in FX, **Shift+B3** in Synth.
 
-**Hold Loop** in the external-plugin editor to reveal a labelled **4Г—4 action map**. Press a pad while holding Loop; **DATA** changes pages, **Shift+pad** chooses the previous option. Release Loop to return and end held commands. Continuous controls stay on **K1вЂ“K3/Shift**. Release Loop before playing notes from pads.
+**Hold Loop** in the external-plugin editor to reveal a labelled **4×4 action map**. Press a pad while holding Loop; **DATA** changes pages, **Shift+pad** chooses the previous option. Release Loop to return and end held commands. Continuous controls stay on **K1–K3/Shift**. Release Loop before playing notes from pads.
 
 Verified versions include Minicosm, Rodent Drive, Sinewz, Tape 90 and Cortex Filter; baseline instrument integration covers MoonBass and Melodee Sample Engines. Minicosm exposes 25 actions across two pages, including Hold/Tap/Phrase Looper. Mapping depends on plugin metadata/version. This does not promise the whole catalogue, future versions, desktop VST/VST3 or MIDI FX. Download plugins separately from their authors. [Plugin controls](docs/RELEASE_NOTES-r34-rc3.md#loop--pads-external-plugin-buttons)
 
@@ -64,7 +64,7 @@ If AUD approaches the buffer budget, Late increases or audio breaks up, reduce w
 
 ## Mixer, effects and MPC Mix
 
-AвЂ“H/Master, routing, sends, four FX slots, built-in effects and permitted Henry Skillz effects. Open the mixer with **Knob FX**.
+A–H/Master, routing, sends, four FX slots, built-in effects and permitted Henry Skillz effects. Open the mixer with **Knob FX**.
 
 ![Current Mixer painter, synthetic signal](docs/media/r34-rc1/mixer-overview.png)
 
@@ -85,4 +85,4 @@ Future work: streaming/memory, full on-device XPJ import validation, MIDI/remap,
 The cover is an image_gen illustration. UI images are current-code renders with synthetic fixtures and substitute fonts, not device photos. [Gallery](#effects-and-screens) · [Licences and credits](NOTICE.md)
 
 
-**Installer 1.7.2:** immediate started/current-stage 1вЂ“5 status, backup/verification byte progress, current written file, elapsed time and activity indicator. Mutating controls are disabled while busy; successful installation ends with an explicit completion dialog. ZIP checking is asynchronous and does not itself install the mod.
+**Installer 1.7.2:** immediate started/current-stage 1–5 status, backup/verification byte progress, current written file, elapsed time and activity indicator. Mutating controls are disabled while busy; successful installation ends with an explicit completion dialog. ZIP checking is asynchronous and does not itself install the mod.

@@ -30,7 +30,7 @@ Synth | Note | Key
 
 
 - Arrange independiente, edición de audio, superposiciones/crossfades, Combine de WAV, exportación de muestras y Freeze de Pads/Synth.
-- AM Synth e instrumentos externos ARM64 VST2/CLAP de [SampleMods](https://samplemods.com/). Elegir instrumento: Shift+DATA. B3: Hold note; Shift+B3: interfaz/parГЎmetros del instrumento.
+- AM Synth e instrumentos externos ARM64 VST2/CLAP de [SampleMods](https://samplemods.com/). Elegir instrumento: Shift+DATA. B3: Hold note; Shift+B3: interfaz/parámetros del instrumento.
 - Mantener Loop en el editor de un plugin abre una matriz 4×4: pads para acciones, DATA para páginas, Shift+pad para la opción anterior. Soltar Loop para volver.
 - Vigilar DSP mediante CPU/AUD/RAM/DV/SV, Developer Info, Late y Synth load.
 - Instalación universal con autorun normal, SampleBoot, D.S.B Boot y mpc-boot-thingy. Usar el instalador para conservar el menú y otros módulos.
