@@ -292,6 +292,11 @@ int chords_ui_button_at(void*event,uint64_t when){
  if(!down)return 0;
  if(chords_active()&&shift_active()&&(code==0x36||code==0x37)&&phone_native_chords_history&&phone_native_chords_history(event)){atomic_store(&owned[code],1);return 1;}
  struct chord_config config;chords_get(&config);
+ if(chords_active()&&!shift_active()&&(code==0x36||code==0x37)){
+  int both=atomic_load(&owned[code==0x36?0x37:0x36]);
+  chords_set(CHORD_OCTAVE,both?0:config.octave+(code==0x36?1:-1));
+  atomic_store(&owned[code],1);note_native_repaint_sample();return 1;
+ }
  if(chords_active()&&config.repeat&&am_repeat_button_column(code)>=0){
   unsigned column=(unsigned)am_repeat_button_column(code);
   repeat_rate_chosen=repeat_button_rate(column,chords_ui_repeat_shift());

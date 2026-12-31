@@ -81,6 +81,9 @@ static void arrange_open(void),arrange_close(void),arrange_paint(void*),arrange_
 static unsigned arrange_transport_state(void);
 static int arrange_button(unsigned,int),arrange_control(unsigned,unsigned,int),arrange_forwarded_release(unsigned);
 static void arrange_release(unsigned);
+#ifdef MPC_MULTI_INPUT_STAGE4
+static unsigned arrange_octave_held;
+#endif
 static void arrange_data_abort(void);
 static int arrange_data_release_owned(void);
 static int arrange_last_pad_selected(unsigned*) __attribute__((unused));
@@ -808,6 +811,9 @@ int song_ui_button(void *e,int shift)
     unsigned code=FIELD(e,8,unsigned char),down=FIELD(e,9,unsigned char)!=0,bit=button_bit(code);
     if(!bit) return 0;
     if(!down){ atomic_fetch_and(&owned_buttons,~bit);
+#if defined(MPC_MULTI_INPUT_STAGE4) && defined(MPC_PATTERN_TOOLS_TRIAL)
+        if(code==PLUS||code==MINUS)arrange_octave_held&=~(code==PLUS?1u:2u);
+#endif
 #ifdef MPC_PATTERN_TOOLS_TRIAL
         if(code==0x6f&&arrange_data_release_owned())return 1;
         atomic_fetch_and(&arrange_mixer_buttons,~bit);

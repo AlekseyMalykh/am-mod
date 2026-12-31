@@ -791,6 +791,9 @@ static void arrange_close(void){
     atomic_store(&arrange_return_available,0);atomic_store(&arrange_return_requested,0);
     arrange_curve_reset();
     arrange_menu=0;arrange_selected=0;arrange_multi_count=arrange_inline_editor=0;memset(&arrange_clipboard,0,sizeof arrange_clipboard);atomic_store(&arrange_naming,0);
+#ifdef MPC_MULTI_INPUT_STAGE4
+    arrange_octave_held=0;
+#endif
     arrange_range=arrange_data_held=arrange_data_moved=arrange_editing=0;arrange_focus_button=arrange_shift_click_held=0;
     arrange_loop_edit=0;arrange_ss_held=arrange_nr_multi=arrange_track_moving=0;
 #ifdef MPC_MULTI_INPUT_STAGE4
@@ -1106,6 +1109,10 @@ static void arrange_row_move_begin(void)
     say("Move row: Fader / DATA, release applies");repaint(screen);
 }
 
+#ifdef MPC_MULTI_INPUT_STAGE4
+static int arrange_sample_keys(void);
+extern int rear_ui_keys_octave(int,int) __attribute__((weak));
+#endif
 static void arrange_release(unsigned code){
     if(code==0x35){arrange_tempo_release();return;}
     if(code==B1&&arrange_focus_button){arrange_focus_button=0;return;}
@@ -1894,6 +1901,19 @@ static int arrange_button_impl(unsigned code,int shifted){
         else if(arrange_menu==8){uint64_t ids[512];unsigned n=arrange_multi_count;for(unsigned i=0;i<n;++i)ids[i]=arrange_multi[i];if(!n&&arrange_selected)ids[n++]=arrange_selected;int ok=pt_arr_colours(ids,n,arrange_colours[arrange_pick]);if(ok)arrange_menu=0;arrange_result(ok);}
         else{arrange_menu=1;arrange_pick=0;arrange_data_held=0;} /* DATA selects / second click opens; Shift+DATA toggles membership. */
     }else if(!arrange_menu&&(code==PLUS||code==MINUS)){
+#ifdef MPC_MULTI_INPUT_STAGE4
+        if(!shifted&&!arrange_data_held&&!arrange_track_focus&&!arrange_editing&&!arrange_auto_selected&&
+           !arrange_loop_edit&&!arrange_tempo_open&&rear_ui_keys_octave){
+            int keys=sample_record_ui_arranging()&&sample_record_ui_keys_mode();
+            if(keys||arrange_sample_keys()){
+                unsigned key=code==PLUS?1u:2u;
+                if(arrange_octave_held&key)return 1;
+                if(rear_ui_keys_octave(keys,arrange_octave_held?0:code==PLUS?1:-1)){
+                    arrange_octave_held|=key;repaint(screen);return 1;
+                }
+            }
+        }
+#endif
         struct pt_arrangement a;if(!pt_arr_info(&a))return 1;
         unsigned tracks=a.tracks;
 #ifdef MPC_MULTI_INPUT_STAGE4

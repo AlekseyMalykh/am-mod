@@ -2,6 +2,8 @@
 #include "ui_choice_arrows.h"
 #include "shift_badge.h"
 #include "music_ui.h"
+#include "music_lighting.h"
+#pragma weak music_lighting_levels_state
 #include "memory_guard.h"
 #pragma weak song_ui_memory_stop
 extern void phone_native_transport_stop(void) __attribute__((weak));
@@ -1888,6 +1890,23 @@ int music_ui_button(void *event)
         if(code==0x0c){key_page=0;repaint(project);music_ui_tick();}
         else if(code==0x0e){key_page=3;exit_presented=exit_started=0;atomic_store(&exit_blocked,1);repaint(project);}
         return 1;
+    }
+    /* Only the pitch keyboard owns octave keys. Keep Chop banks, Shift
+     * history and all project dialogs on their original routes. */
+    if((code==0x36||code==0x37)&&!key_page&&visible(sample)&&!shifted(sample,0)
+#ifdef MPC_PAD_EQ
+       &&!eq_page
+#endif
+       &&music_lighting_levels_state){
+        unsigned enabled,mode,origin;
+        char name[MUSIC_NAME_BYTES];struct music_sample cfg;
+        if(music_lighting_levels_state(&enabled,&mode,&origin)&&enabled&&mode==1&&settings(name,&cfg)){
+            int dir=owned_buttons[code==0x36?0x37:0x36]?0:code==0x36?1:-1;
+            int scale=(int)((music_light_snapshot(&cfg,0)>>24)&7);
+            int next=music_octave_step(cfg.transpose,dir,cfg.mode==MUSIC_DEGREES&&cfg.root>=0,scale);
+            if(next!=cfg.transpose&&music_set_sample(name,MUSIC_TRANSPOSE,next))note_native_tick();
+            owned_buttons[code]=1;atomic_fetch_add(&held_count,1);repaint(sample);return 1;
+        }
     }
     /* Note Repeat's B buttons must never open underlying Sample pages. */
     if(music_ui_repeat_active())return 0;

@@ -1,14 +1,14 @@
-# Am MOD r35b
+# Am MOD r35c
 
 Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[Download r35b for FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/am-mod-r35b_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/sampleboot-r35b_1.4.zip) · [Windows installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/MPC-Sample-Mod-Installer.exe) · [Release notes](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35b)
+[Download r35c for FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/am-mod-r35c_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/sampleboot-r35c_1.4.zip) · [Windows installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/MPC-Sample-Mod-Installer.exe) · [Release notes](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35c)
 
 Use your own local Akai 1.3.0.12 application for Legacy mode. Back up your projects first. Software tests passed. Physical boot and sustained load on MPC are pending. For firmware 1.3.0.12 use [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35b](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
+[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35c](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
-Arrange has clearer track labels and faster WAV playback at loop boundaries. In Events and Steps, Shift + B1 toggles step preview. In Sample, press Stop + Chop and then B2 to estimate the key of a phrase.
+In **Steps**, hold B1 Sound and tap a pad to select a sound. Release B1 and press **16 Levels**. The screen keeps its 4×4 grid while the pads become a keyboard. Turn DATA to move the blinking edit cursor independently of playback. Tap a pad to write its pitch to the selected step. Press **16 Levels** again to exit.
 
 ## Effects and screens
 
@@ -76,7 +76,7 @@ Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, 
 
 ## Verification, limits and plans
 
-[r35b · QEMU / ARM](docs/RELEASE_NOTES-r35b.md) · [Build](docs/release/r35b/BUILD.md)
+[r35c · QEMU / ARM](docs/RELEASE_NOTES-r35c.md) · [Build](docs/release/r35c/BUILD.md)
 
 Audio is decoded entirely within a 256 MiB Arrange budget; streaming is unfinished. Firmware 1.4 runs the compatible 1.3 application, not a native 1.4 port. Physical firmware 1.4 USB channel names remain open.
 

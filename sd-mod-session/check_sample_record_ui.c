@@ -49,6 +49,10 @@ int step_native_browser_bank(int bank){(void)bank;return 0;}
 unsigned step_native_transport_playing(void){return !waiting;}
 unsigned step_native_transport_state(void){return 0;}
 int am_synth_keys_get(void){return (int)keys;}
+static int octaves;
+int rear_ui_keys_octave(int synth,int direction){
+ assert(synth);octaves=direction?octaves+direction:0;return 1;
+}
 void source_channel_peaks(unsigned id,float peaks[2]){assert(id<4);peaks[0]=.1f;peaks[1]=.2f;}
 uint32_t music_pad_rgb(unsigned pad){(void)pad;return 0xff0000;}
 uint32_t music_identity_rgb(unsigned role){(void)role;return 0xff0000;}
@@ -135,6 +139,13 @@ int main(int argc,char**argv){
  to_seq_text=0;sample_record_ui_paint(&painter);assert(to_seq_text);
  for(unsigned i=0;i<4;++i){sample_record_ui_arrange(1,0,2);sample_record_ui_tick(1);if(i&1)sample_record_ui_minimize(1);assert(sample_record_ui_sample_open());sample_record_ui_tick(1);assert(!sample_record_ui_arranging()&&sample_record_ui_owns(2,0x0c));}
  for(unsigned arrange=0;arrange<2;++arrange){sample_record_ui_arrange((int)arrange,0,2);sample_record_ui_tick(1);keys=1;unsigned controls=keyboard_controls,paints=keyboard_paints;struct mixer_project unchanged=model;
+  if(!arrange){
+   sample_record_ui_tick(1);button(0x36);assert(octaves==1);
+   assert(sample_record_ui_button(0x36,1)&&sample_record_ui_button(0x37,1)&&!octaves);
+   assert(sample_record_ui_button(0x36,0)&&sample_record_ui_button(0x37,0));
+   assert(!sample_record_ui_button_at(0x37,1,1)&&!sample_record_ui_button_at(0x37,0,1));
+   puts("PASS Sample Record octave keys and paired reset");
+  }
   assert(sample_record_ui_control(0x10,127,0)&&sample_record_ui_control(0x11,64,1)&&sample_record_ui_control(0x12,12,0));
   sample_record_ui_paint(&painter);assert(keyboard_controls==controls+3&&keyboard_paints==paints+1&&!memcmp(&model,&unchanged,sizeof model));assert(sample_record_ui_reset(0,0));keys=0;}
  /* The real Settings selector controls actual audio allocation, not only the preview. */

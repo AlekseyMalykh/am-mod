@@ -232,6 +232,15 @@ uint64_t music_pad_light(uint64_t snapshot,unsigned pad,int original_pad,int *re
 /* Pad layout of 16 Levels Tune. Degrees maps pads to consecutive key notes;
  * Transpose16 then moves by scale degrees. Returns 1 and the semitone offset
  * when native's chromatic pad pitch must be replaced. */
+/* Degrees uses scale positions, including 12 for the chromatic scale.
+ * Refuse a partial octave at the edges of the stored transpose range. */
+static inline int music_octave_step(int value,int direction,int degrees,int scale)
+{
+    if(!direction)return 0;
+    int unit=degrees&&scale!=7?7:12;
+    int next=value+direction*unit;
+    return next < -24 || next > 24 ? value : next;
+}
 #define MUSIC_LAYOUT_MAX_PITCH 39
 int music_layout_pad_pitch(uint64_t snapshot,unsigned pad,int original_pad,int *pitch);
 int music_layout_semitones(uint64_t snapshot,int index);

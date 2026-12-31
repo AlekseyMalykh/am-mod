@@ -115,6 +115,12 @@ int main(int argc,char**argv){
  assert(chords_ui_reset_knob(1,1)&&!music_performance(0,0));assert(chords_ui_reset_knob(2,1));chords_get(&c);assert(c.arp_gate==50&&music_performance(0,1)==old_pattern);
  assert(button(0x31,0));
  assert(button(0x0b,1));physical_ms+=500;assert(button(0x0b,0));chords_get(&c);assert(!c.repeat&&chords_active());
+ chords_set(CHORD_OCTAVE,0);
+ assert(button(0x36,1)&&button(0x36,0));chords_get(&c);assert(c.octave==1&&chords_active());
+ assert(button(0x36,1)&&button(0x37,1));chords_get(&c);assert(!c.octave);
+ assert(button(0x36,0)&&button(0x37,0));
+ assert(button(0x37,1)&&button(0x36,1));chords_get(&c);assert(!c.octave);
+ assert(button(0x36,0)&&button(0x37,0));
  assert(button(0x31,1));chords_ui_button_input(0x37,1);assert(button(0x37,1)&&button(0x37,0)&&history_undo==1&&chords_active());chords_ui_button_input(0x36,1);assert(button(0x36,1)&&button(0x36,0)&&history_redo==1&&chords_active());assert(button(0x31,0));
  chords_roots(0,-1);
  assert(button(0x0c,1)&&button(0x0c,0)&&!chords_active());

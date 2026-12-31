@@ -9,6 +9,8 @@
 #pragma weak pt_arr_auto_target_values
 #pragma weak mixer_view_synth_name
 #include "synth_values.h"
+#include "music_settings.h"
+#pragma weak music_get_key
 #include "fx_automation.h"
 #include "synth_automation.h"
 #include "pattern_tools.h"
@@ -1270,6 +1272,21 @@ static int mixer_button_base(struct mixer_control*c,enum mixer_action action,int
             synth_editor_solo(c,1);
 #endif
             return 1;
+        }
+        /* 16 Levels owns octave keys even when B2 hides key setup.
+         * DATA still pages through the instrument controls. */
+        if(c->view.synth_keys&&!c->shift&&
+           (action==MIXER_BANK_NEXT||action==MIXER_BANK_PREVIOUS)){
+            unsigned other=action==MIXER_BANK_NEXT?MIXER_BANK_PREVIOUS:MIXER_BANK_NEXT;
+            int dir=(c->owned_buttons&(1u<<other))?0:action==MIXER_BANK_NEXT?1:-1;
+            int tonic=0,scale=0;
+            if(music_get_key)music_get_key(&tonic,&scale);
+            if(c->view.synth_scale)scale=(int)c->view.synth_scale-1;
+            int shift=music_octave_step((int)c->view.synth_transpose-24,dir,c->view.synth_layout==3,scale);
+            c->view.synth_transpose=(unsigned)(24+shift);
+            if(am_synth_keys_cfg)am_synth_keys_cfg(c->view.synth_layout,c->view.synth_root,c->view.synth_scale,
+                c->view.synth_octave,c->view.synth_transpose,c->view.synth_cols);
+            pickup(c);return 1;
         }
         if(external_ref&&!c->view.synth_keys_setup){
             if(action==MIXER_SELECT)return 1; /* DATA push selects in browsers, never changes plugin pages. */

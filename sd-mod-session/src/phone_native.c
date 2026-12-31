@@ -3470,7 +3470,7 @@ static void buttons(void *event)
     if(nr_down&&(nr_code==6||nr_code==7))music_ui_repeat_host_cancel();
 #ifdef MPC_CHORDS
     static unsigned char synth_chord_buttons[112];
-    if(nr_code<112){unsigned char*pair=&synth_chord_buttons[nr_code];int key=nr_code==0x4b||nr_code==0x0b||am_repeat_button_column(nr_code)>=0||nr_code==0x6f||nr_code==0x31;
+    if(nr_code<112){unsigned char*pair=&synth_chord_buttons[nr_code];int key=nr_code==0x36||nr_code==0x37||nr_code==0x4b||nr_code==0x0b||am_repeat_button_column(nr_code)>=0||nr_code==0x6f||nr_code==0x31;
 #ifdef MPC_MIXER_LIVE
      if(nr_code==0x4b&&!chords_active()&&mixer_capture_route()&&mixer_synth_open(NULL,NULL))key=0;
 #endif

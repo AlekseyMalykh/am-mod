@@ -222,7 +222,7 @@ static unsigned draw_bars;
 static void draw_colour(void *g,uint32_t ink) {(void)g;draw_ink=ink;}
 static void draw_rect(void *g,int x,int y,int w,int h)
 {
-    (void)g;assert(x>=0 && y>=5 && w>=0 && h>=0 && x+w<=320 && y+h<=240);
+    (void)g;assert(x>=0 && (y>=5 || (y==2 && h==26)) && w>=0 && h>=0 && x+w<=320 && y+h<=240);
     assert(!(w==34 && h==25)); /* no mirrored 4x4 cells */
     if(x==217 && y==234 && h==3) ++draw_bars;
     fprintf(draw_file,"R %d %d %d %d %08x\n",x,y,w,h,draw_ink);
@@ -235,13 +235,17 @@ static void draw_text(void *g,const uint64_t *s,int x,int y,int w,int h,int flag
     (void)g;(void)flags;(void)lines;(void)scale;
     fprintf(draw_file,"T %d %d %d %d %08x %.1f @%x %s\n",x,y,w,h,draw_ink,draw_height,flags,(const char*)(uintptr_t)*s);
 }
-static void draw_preview(const char *path,int status_only)
+static void install_draw_stubs(void)
 {
-    draw_file=fopen(path,"w");assert(draw_file);
     stub(0x102d5e0,draw_colour);stub(0x102e000,draw_rect);
     stub(0x1082810,draw_font_make);stub(0x102dca0,draw_font_use);
     stub(0x1070d60,draw_font_end);stub(0x10817b0,draw_text);
     __builtin___clear_cache((char*)base,(char*)(base+0x7500000));
+}
+static void draw_preview(const char *path,int status_only)
+{
+    draw_file=fopen(path,"w");assert(draw_file);
+    install_draw_stubs();
     steps=want_steps=1;menu=0;focus=3;message[0]=0;step_native_tick();
     step_native_paint(surface,(void*)1);assert(draw_bars==2);
     if(status_only){
@@ -578,18 +582,19 @@ int main(int argc,char **argv)
     for(unsigned i=0;i<3;++i){assert(choose_exact(chord_notes+i)&&selected_event(&chosen_note));assert(chosen_note.time==3120&&chosen_note.data[0x20]==tuned.data[0x20]);}
     for(unsigned i=0;i<3;++i)assert(erase_note(chord_notes+i));
     insert_note(&before_chord);assert(choose_exact(&before_chord));
+    /* Exercise the staged editor directly. Steps 16 Levels uses direct entry (check_step_chop_insert). */
     phase="Empty Steps Tune chord draft: no temporary event, Apply inserts separate notes";
     int saved_cursor=cursor,saved_page=page,saved_steps=steps,saved_want=want_steps;
     unsigned saved_write=atomic_load(&write_armed);steps=want_steps=1;atomic_store(&write_armed,1);
     int empty=-1;struct slot empty_slots[16];
     for(int i=0;i<count();++i){assert(scan_page(i/16,sound,grid,empty_slots));if(!empty_slots[i%16].count){empty=i;break;}}
     assert(empty>=0);hold(empty);step_native_tick();before=tree()->size;
-    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(menu==3&&picker_insert&&tree()->size==before);
+    picker_open(0);step_native_tick();assert(menu==3&&picker_insert&&tree()->size==before);
     step_native_pad(2,step_native_ticket());step_native_pad(5,step_native_ticket());assert(picker_note_count==2&&tree()->size==before);
     struct step_event inserted_chord[2];memcpy(inserted_chord,picker_notes,sizeof(inserted_chord));
     button(0x0e,1);button(0x0e,0);assert(!menu&&tree()->size==before+2);
     for(unsigned i=0;i<2;++i){assert(choose_exact(inserted_chord+i));assert(inserted_chord[i].time==(int64_t)empty*grid_ticks[grid]);assert(erase_note(inserted_chord+i));}
-    hold(empty);step_native_tick();button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(picker_insert);
+    hold(empty);step_native_tick();picker_open(0);step_native_tick();assert(picker_insert);
     step_native_pad(3,step_native_ticket());button(0x0c,1);button(0x0c,0);assert(!menu&&tree()->size==before);
     steps=saved_steps;want_steps=saved_want;cursor=saved_cursor;page=saved_page;atomic_store(&write_armed,saved_write);
     assert(choose_exact(&before_chord));step_native_tick();
@@ -634,6 +639,7 @@ int main(int argc,char **argv)
     assert(!memcmp(&bounded,&detail_edit,sizeof(bounded)));
     button(0x0c,1);button(0x0c,0);assert(!menu);
     instruments[7]=NULL;FIELD(sample_refs,8,int)=0;
+    /* Exercise the staged editor directly. Steps 16 Levels uses direct entry (check_step_chop_insert). */
     phase="Steps contextual C/L picker, selection list, stale source and bounds";
     struct step_event step_tune=make_note(11,1200,.6f);event_choice_set(&step_tune,0,4);insert_note(&step_tune);
     struct step_event step_chop=make_note(11,1440,.7f);event_choice_set(&step_chop,15,2);insert_note(&step_chop);
@@ -644,12 +650,12 @@ int main(int argc,char **argv)
     button(0x0d,1);button(0x0d,0);sound=11;grid=2;hold(5);step_native_tick();assert(steps);
     assert(step_native_button_light(BUTTON_LEVELS,&button_ink)&&button_ink==2);
     assert(step_native_button_light(BUTTON_CHOP,&button_ink)&&button_ink==0);
-    changes=change_calls;button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    changes=change_calls;picker_open(0);step_native_tick();
     assert(steps&&menu==3&&(step_native_ticket()&T_PICKER)&&detail_old.time==1200);
     step_native_pad(9,step_native_ticket());button(0x0e,1);button(0x0e,0);
     assert(steps&&!menu&&change_calls==changes+1&&cursor==5&&sound==11);
     struct step_event second_tune=step_tune;second_tune.type|=0x200;event_choice_set(&second_tune,0,9);insert_note(&second_tune);
-    step_native_tick();button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    step_native_tick();picker_open(0);step_native_tick();
     assert(menu==4&&picker_source_count==2&&steps);
     before=tree()->size;step_native_pad(0,step_native_ticket());assert(tree()->size==before&&menu==4);
     event_control(1);assert(picker_source_index==1);
@@ -659,7 +665,7 @@ int main(int argc,char **argv)
     button(0x0e,1);button(0x0e,0);assert(menu==3&&!memcmp(&detail_old,&selected_source,sizeof(selected_source)));
     step_native_pad(2,step_native_ticket());button(0x0c,1);button(0x0c,0);
     assert(steps&&!menu&&change_calls==changes&&cursor==5&&sound==11);
-    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(menu==4);
+    picker_open(0);step_native_tick();assert(menu==4);
     struct step_event untouched=picker_sources[0];event_control(1);selected_source=picker_sources[1];
     button(0x0e,1);button(0x0e,0);step_native_pad(12,step_native_ticket());
     struct step_event applied_source=detail_edit;
@@ -667,14 +673,14 @@ int main(int argc,char **argv)
     assert(choose_exact(&untouched)&&choose_exact(&applied_source)&&event_muted(&applied_source)==event_muted(&selected_source));
     assert(FIELD(&applied_source,0x10,float)==FIELD(&selected_source,0x10,float)&&applied_source.time==selected_source.time);
     changes=change_calls;
-    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(menu==4);
+    picker_open(0);step_native_tick();assert(menu==4);
     selected_source=picker_sources[0];assert(erase_note(&selected_source));
     button(0x0e,1);button(0x0e,0);assert(!menu&&change_calls==changes); /* stale snapshot cannot edit another */
     hold(6);step_native_tick();assert(step_native_button_light(BUTTON_CHOP,&button_ink)&&button_ink==2);
     button(BUTTON_CHOP,1);button(BUTTON_CHOP,0);assert(menu==3&&picker_chop&&detail_old.time==1440);
     button(0x0d,1);button(0x0d,0);assert(steps&&!menu&&cursor==6); /* cancel stays in Steps */
     hold(7);step_native_tick();assert(!atomic_load(&event_edit_mask));
-    button(BUTTON_CHOP,1);button(BUTTON_CHOP,0);button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(steps&&!menu);
+    button(BUTTON_CHOP,1);button(BUTTON_CHOP,0);assert(steps&&!menu);
     hold(8);step_native_tick();assert(atomic_load(&event_edit_mask)==3);
     /* Follow may show page 2 while edit selection remains on page 1. */
     follow=1;atomic_store(&clock_running,1);atomic_store(&clock_valid,1);atomic_store(&clock_tick,6000);
@@ -691,10 +697,10 @@ int main(int argc,char **argv)
     follow=0;atomic_store(&clock_running,0);hold(8);step_native_tick();
     button(BUTTON_CHOP,1);button(BUTTON_CHOP,0);assert(menu==3&&detail_old.time==1920&&event_categories(&detail_old)==1);
     button(0x0c,1);button(0x0c,0);
-    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(menu==3&&event_categories(&detail_old)==2);
+    picker_open(0);step_native_tick();assert(menu==3&&event_categories(&detail_old)==2);
     button(0x0c,1);button(0x0c,0);
     for(unsigned i=0;i<65;++i){struct step_event many=step_tune;many.time=2160;FIELD(&many,0x10,float)=.1f+i*.001f;insert_note(&many);}
-    hold(9);step_native_tick();before=tree()->size;button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    hold(9);step_native_tick();before=tree()->size;picker_open(0);step_native_tick();
     assert(!menu&&tree()->size==before&&change_calls==changes);
     struct step_event picker_tail=step_chop;picker_tail.time=7679;insert_note(&picker_tail);hold(count()-1);step_native_tick();
     assert(collect_picker_sources(15)&&picker_source_count==1&&picker_sources[0].time==7679);

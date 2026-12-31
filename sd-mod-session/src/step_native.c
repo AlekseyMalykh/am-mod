@@ -75,6 +75,8 @@
 #define T_GRID_SHIFT 43
 #define T_BANK_SHIFT 47
 #define T_PICKER (UINT64_C(1)<<50)
+#define T_MELODY (UINT64_C(1)<<54)
+#define MELODY 5 /* Steps: direct Tune entry, independent of staged picker edits. */
 #define T_MUTE (UINT64_C(1)<<51)
 #define T_PIANO STEP_TICKET_PIANO
 #define T_STOP (UINT64_C(1)<<53)
@@ -233,6 +235,7 @@ static void stop_picker_audition(void){
 }
 static _Atomic unsigned events_erase_forwarded;
 static int picker_kind,picker_mode,picker_base,picker_value;
+static int melody_shift; /* Local semitones, applied after the scale layout. */
 static int picker_chop,picker_slice_count=128,picker_focus=1,picker_has_choice,picker_insert;
 #define PICKER_SOURCES_MAX 64
 static struct step_event picker_sources[PICKER_SOURCES_MAX];
@@ -474,7 +477,7 @@ static void say(const char *s) { snprintf(message,sizeof(message),"%s",s);messag
 static void publish(void)
 {
     uint64_t t=0;
-    if (showing) t=T_VISIBLE|(atomic_load(&piano_active)?T_PIANO:0)|(steps ? T_STEPS : 0)|(menu ? T_MENU : 0)|(menu==3 ? T_PICKER : 0)
+    if (showing) t=T_VISIBLE|(atomic_load(&piano_active)?T_PIANO:0)|(steps ? T_STEPS : 0)|(menu ? T_MENU : 0)|(menu==3 ? T_PICKER : menu==MELODY ? T_PICKER|T_MELODY : 0)
         |(atomic_load(&requested_shift) ? T_SHIFT : 0)|(atomic_load(&step_stop_held)?T_STOP:0)|epoch
         |((steps && !menu && atomic_load(&requested_sound)) ? T_SOUND_SELECT : 0)
         |(atomic_load(&requested_erase) ? T_ERASE : 0)
@@ -503,14 +506,14 @@ int step_native_record_light(unsigned *value)
 {
     if (atomic_load(&piano_active)) {*value=atomic_load(&clock_recording)?2u:0u;return 1;}
     if (!(atomic_load(&ticket)&T_STEPS)) return 0;
-    *value=atomic_load(&write_armed) ? 1u : 0u;return 1;
+    *value=(!(atomic_load(&ticket)&T_MELODY)&&atomic_load(&write_armed)) ? 1u : 0u;return 1;
 }
 int step_native_button_light(unsigned code,unsigned *value)
 {
     if (code==BUTTON_RECORD) return step_native_record_light(value);
     if (code==BUTTON_SAMPLE_RECORD&&atomic_load(&piano_active)){*value=atomic_load(&roll_write_armed)?2u:0u;return 1;}
     if (code==BUTTON_SAMPLE_RECORD && (atomic_load(&ticket)&T_STEPS)) {
-        *value=atomic_load(&toggle_armed)?1u:0u;return 1;
+        *value=!(atomic_load(&ticket)&T_MELODY)&&atomic_load(&toggle_armed)?1u:0u;return 1;
     }
     uint64_t t=atomic_load(&ticket);
     if(code==BUTTON_MUTE && (t&T_STEPS)) {*value=atomic_load(&mute_active)?2u:0u;return 1;}
@@ -1064,9 +1067,9 @@ static int picker_pad_value(unsigned pad,int *v)
         struct music_sample s={0};music_get_sample(sample_name,&s);
         uint64_t snap=music_light_snapshot(&s,sample_tuning);int p=0;
         if(!music_layout_pad_pitch(snap,pad,(int)atomic_load(&tune_origin),&p))p=picker_base+(int)pad;
-        *v=p;return 1;
+        *v=p+melody_shift;return 1;
     }
-    *v=picker_base+(int)pad;return 1;
+    *v=picker_base+(int)pad+(menu==MELODY?melody_shift:0);return 1;
 }
 static int picker_pad_ok(unsigned pad){int v;return picker_pad_value(pad,&v)&&v>=-120&&v<=120;}
 static void picker_candidate(struct step_event *out,unsigned pad)
@@ -1077,7 +1080,7 @@ static void picker_candidate(struct step_event *out,unsigned pad)
 /* Pad that shows this event's pitch (-1 = outside the current window). */
 static int picker_pad_for(const struct step_event *e)
 {
-    if(picker_mode==1&&picker_degrees()){
+    if(menu==MELODY||(picker_mode==1&&picker_degrees())){
         int target=(int)lround(level_value(e,1));
         for(unsigned i=0;i<16;++i){int v;if(picker_pad_value(i,&v)&&v==target)return (int)i;}
         return -1;
@@ -1089,7 +1092,7 @@ static void picker_set_transpose(int value)
     if(value<-24)value=-24;
     if(value>24)value=24;
     music_set_sample(sample_name,MUSIC_TRANSPOSE,value);
-    picker_base=picker_first();
+    melody_shift=0;picker_base=picker_first();
 }
 void step_native_playback_context(void *things,int transpose,int sample_visible)
 {
@@ -1328,7 +1331,7 @@ static void picker_start(int kind,const struct step_event *source,int inserting)
     detail_edit=detail_old;picker_value=(int)lround(level_value(&detail_old,picker_mode));
     picker_init_selection();
     sound=event_pad(&detail_old);read_sample_name(sample_name);
-    picker_base=picker_first();
+    melody_shift=0;picker_base=picker_first();
     picker_slice_count=event_slices(&detail_old);
     if(!picker_slice_count&&(event_categories(&detail_old)&1u))picker_slice_count=128;
     picker_focus=picker_chop?2:1;
@@ -2189,12 +2192,14 @@ static uint64_t sound_palette_value(unsigned pad,uint64_t phase){
 static void palette_at(uint64_t phase)
 {
     int mute_mode=atomic_load(&mute_active)!=0;
-    uint64_t tune_lights=0;
-    if(menu==3&&picker_mode==1){
-        struct music_sample settings;
+    uint64_t tune_lights=0;int degrees=0;
+    if((menu==3||menu==MELODY)&&picker_mode==1){
+        struct music_sample settings={0};
         music_get_sample(sample_name,&settings);
+        degrees=settings.mode==MUSIC_DEGREES&&settings.root>=0;
         tune_lights=music_light_snapshot(&settings,sample_tuning);
     }
+    int pulse=menu==MELODY&&(music_mod_setting(MUSIC_SETTING_BLINK)?music_cursor_on(phase,350):phase%800<280);
     int selected_pad=menu==3&&picker_has_choice ? picker_pad_for(&detail_edit) : -1;
     int original_pad=menu==3&&!picker_insert ? picker_pad_for(&detail_old) : -1;
     if(menu==3&&(picker_mode==8||(picker_mode==1&&!picker_degrees()))){
@@ -2206,6 +2211,20 @@ static void palette_at(uint64_t phase)
     for (unsigned i=0;i<16;++i) {
         uint32_t rgb=0; float brightness=0;
         int slot=pad_step(i),n=page*16+slot;
+        if(menu==MELODY){
+            int pitch=picker_base+(int)i,replace=0;
+            if(degrees)music_layout_pad_pitch(tune_lights,i,(int)atomic_load(&tune_origin),&pitch);
+            pitch+=melody_shift;
+            uint64_t led=pad_light(0,0.f);
+            if(pitch>=-120&&pitch<=120){
+                led=music_pitch_light(tune_lights,pitch,&replace);
+                if(!replace)led=pad_light(0xffffffu,.20f);
+            }
+            /* Share one LED by alternating the edit pulse with the playhead. */
+            if(was_playing&&play_tick/grid_ticks[grid]==n)led=pad_light(PAD_PLAYHEAD,1.f);
+            if(n==cursor&&pulse)led=pad_light(PAD_SELECT,1.f);
+            atomic_store(&lights[i],led);continue;
+        }
         if (menu==3) {
             int value=picker_base+(int)i;
             if(picker_mode==1&&picker_degrees()&&!picker_pad_value(i,&value))value=1000;
@@ -2310,7 +2329,7 @@ int step_native_tick(void)
 #ifdef MPC_PATTERN_TOOLS_TRIAL
     if(pattern_host){showing=0;publish();if(roll_refresh(0))roll_palette();return 0;}
 #endif
-    if(menu!=3){stop_picker_audition();preview_gate_set(NULL,NULL);}
+    if(menu!=3&&menu!=MELODY){stop_picker_audition();preview_gate_set(NULL,NULL);}
     int previous_showing=showing;
     showing=root && FIELD(root,0,uintptr_t)==base+SCREEN_VPTR
         && FN(0x112fd50,int(*)(void*))(root) && !FN(0x112f6b0,int(*)(void*))(root);
@@ -2392,7 +2411,7 @@ int step_native_tick(void)
     }else if(!steps&&!menu&&selected_event(&selected)&&musical(&selected)){
         buttons|=event_slices(&selected)?3u:1u;
     }
-    atomic_store(&event_edit_mask,buttons);
+    atomic_store(&event_edit_mask,menu==MELODY?1u:buttons);
     publish();
     uint64_t visual=(uint64_t)(unsigned)page|((uint64_t)(unsigned)cursor<<16)
         |((uint64_t)(unsigned)play_tick<<32)|((uint64_t)(unsigned)shift<<60)
@@ -2445,6 +2464,18 @@ int step_native_control(void *event,uint64_t t)
         if(rel || cc==0x11)picker_source_index=(unsigned)choose(v,(int)picker_source_index,0,(int)picker_source_count-1,rel);
         repaint();return 1;
     }
+    if(menu==MELODY){
+        if(rel){
+            int delta=v==64?0:v>64?(int)v-128:(int)v;
+            if(delta){stop_picker_audition();hold(((cursor+delta)%count()+count())%count());message[0]=0;}
+        }else if(cc==0x10&&event_shift){
+            struct music_sample cfg={0};music_get_sample(sample_name,&cfg);
+            int layout=choose(v,music_mode_ui_index(cfg.mode),0,MUSIC_LAYOUT_CHOICES-1,0);
+            music_set_sample(sample_name,MUSIC_MODE,music_mode_from_ui_index(layout));
+        }else if(cc==0x10)melody_shift=choose(v,melody_shift,-48,48,0);
+        else if(cc==0x12)velocity=choose(v,velocity,1,127,0);
+        step_native_tick();repaint();return 1;
+    }
     if (menu==3) {
         {static int logged;if(logged++<80)fprintf(stderr,"PAD_STEPS PICKER_KNOB cc=%02x v=%u shift=%d mode=%d chop=%d ticket=%llx\n",cc,v,event_shift,picker_mode,picker_chop,(unsigned long long)t);}
         if(cc>=0x10&&cc<=0x12)picker_focus=(int)cc-0x10+1;
@@ -2453,7 +2484,7 @@ int step_native_control(void *event,uint64_t t)
             struct music_sample s={0};music_get_sample(sample_name,&s);
             int ui=choose(v,music_mode_ui_index(s.mode),0,MUSIC_LAYOUT_CHOICES-1,rel);
             music_set_sample(sample_name,MUSIC_MODE,music_mode_from_ui_index(ui));
-            picker_base=picker_first();
+            melody_shift=0;picker_base=picker_first();
             step_native_tick();repaint();return 1;
         }
         if(cc==0x12 && !picker_chop){
@@ -2461,7 +2492,7 @@ int step_native_control(void *event,uint64_t t)
             if(next_mode==8&&!picker_slice_count){say("Selected sound has no chops");return 1;}
             int mode_changed=next_mode!=picker_mode;
             picker_mode=next_mode;picker_kind=level_params[picker_mode];if(mode_changed)picker_init_selection();
-            if(mode_changed)picker_base=picker_first();
+            if(mode_changed){melody_shift=0;picker_base=picker_first();}
         }else if(cc==0x11){picker_single((unsigned)choose(v,0,0,picker_mode==8?clamp(picker_slice_count-picker_base,0,15):15,0),0);}
         else if(cc==0x10&&picker_mode==1&&picker_degrees()){picker_set_transpose(choose(v,0,0,48,0)-24);}
         else if(cc==0x10 && (picker_mode==1 || picker_mode==8)){
@@ -2595,6 +2626,11 @@ int step_native_control(void *event,uint64_t t)
 int step_native_reset_knob(unsigned column,unsigned shifted){
  if(atomic_load(&piano_active))return 1;
  if(!showing||!steps)return 0;
+ if(menu==MELODY){
+    if(column==0)melody_shift=0;
+    if(column==2)velocity=100;
+    step_native_tick();repaint();return 1;
+ }
  if(menu||column>2)return 1;
  if(column==1){grid=shifted?grid%5:2+(grid>=5?5:0);cursor=(int)(edit_tick/grid_ticks[grid]);page=cursor/16;}
  else if(column==2){if(shifted)show_other_sounds=1;else velocity=100;}
@@ -2641,7 +2677,20 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         return 2; /* retain stock Erase modifier for Erase+pad */
     }
     int owned=0;
-    if(code==0x0c && event_shift && !menu){
+    if(menu==MELODY){
+        if(!step_native_button_owns(code))return 0;
+        if(code==0x0d){melody_shift=0;message[0]=0;}
+        else if(code==BUTTON_LEVELS){
+            stop_picker_audition();menu=0;message[0]=0;invalidate();
+        }else if(code==BUTTON_MINUS||code==BUTTON_PLUS){
+            int delta=code==BUTTON_MINUS?-1:1;
+            int both=atomic_load(&owned_buttons[code==BUTTON_MINUS?BUTTON_PLUS:BUTTON_MINUS]);
+            int next=both?0:melody_shift+delta*(event_shift?1:12);
+            if(next>=-48&&next<=48)melody_shift=next;
+            else say("Transpose limit");
+        }
+        owned=1;
+    }else if(code==0x0c && event_shift && !menu){
         owned=1;
         unsigned enable=!music_step_preview();
         if(!music_set_step_preview(enable))say("Cannot save Step Preview");
@@ -2695,7 +2744,17 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
     }
     else if (steps && (code==0x0c || code==BUTTON_ERASE)) {owned=1;} /* Hold B1+pad: sound select. */
     else if (!event_shift && (code==BUTTON_LEVELS || code==BUTTON_CHOP)) {
-        owned=1;if(!menu) picker_open(code==BUTTON_LEVELS ? 0 : 15);
+        owned=1;
+        if(!menu&&steps&&code==BUTTON_LEVELS){
+            struct step_event draft;
+            if(!step_draft(&draft))say("Sound unavailable");
+            else{
+                stop_picker_audition();preview_gate_set(NULL,NULL);picker_gate_track=NULL;
+                picker_mode=1;picker_chop=0;picker_has_choice=picker_note_count=picker_toggle_notes=0;
+                melody_shift=0;picker_base=picker_first();
+                menu=MELODY;follow=0;page=cursor/16;message[0]=0;invalidate();
+            }
+        }else if(!menu)picker_open(code==BUTTON_LEVELS ? 0 : 15);
     }
     else if (code==0x0e) {
         owned=1;if (menu==1) operate();else if (menu==2) menu=0;else if(menu==3) picker_apply();
@@ -2704,9 +2763,16 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         else {struct step_event selected;if(selected_event(&selected)){remove_event(&selected);say("Selected event removed");}}
     } else if (menu && (code==BUTTON_MINUS || code==BUTTON_PLUS)) {
         if(menu==4)picker_source_index=(unsigned)clamp((int)picker_source_index+(code==BUTTON_MINUS?-1:1),0,(int)picker_source_count-1);
-        else if(menu==3&&picker_mode==1&&picker_degrees()){struct music_sample s={0};music_get_sample(sample_name,&s);picker_set_transpose(s.transpose+(code==BUTTON_MINUS?-1:1));}
-        else if (menu==3 && (picker_mode==8 || picker_mode==1)) picker_base=clamp(picker_base+(code==BUTTON_MINUS ? -1 : 1)*(picker_mode==8 ? 16 : 12),
-            picker_mode==8 ? 1 : -120,picker_mode==8 ? 1+16*((picker_slice_count-1)/16) : 105);
+        else if(menu==3&&picker_mode==1){
+            int dir=atomic_load(&owned_buttons[code==BUTTON_MINUS?BUTTON_PLUS:BUTTON_MINUS])?0:code==BUTTON_MINUS?-1:1;
+            if(picker_degrees()){
+                melody_shift=dir?clamp(melody_shift+12*dir,-48,48):0;
+            }else{
+                int next=dir?picker_base+12*dir:picker_first();
+                if(next>=-120&&next<=105)picker_base=next;
+            }
+        }
+        else if(menu==3&&picker_mode==8)picker_base=clamp(picker_base+(code==BUTTON_MINUS?-16:16),1,1+16*((picker_slice_count-1)/16));
         else menu_index=clamp(menu_index+(code==BUTTON_MINUS ? -1 : 1),0,3);
         owned=1;
     }
@@ -2724,12 +2790,35 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
 }
 int step_native_button(void *event,uint64_t t)
 {return step_native_button_at(event,t,milliseconds());}
+/* Work from the current scan, never the draft left by the Tune dialog.
+ * A single hit is retuned in place. Never flatten a chord. */
+static void melody_write(unsigned pad)
+{
+    if(!scan_ok||page!=cursor/16||!picker_pad_ok(pad)){say("Step unavailable");return;}
+    const struct slot *slot=&slots[cursor%16];
+    if(slot->count>1){say("Chord: edit in Piano Roll");return;}
+    struct step_event source,next;
+    if(slot->count)source=slot->first;
+    else if(!step_draft(&source)){say("Sound unavailable");return;}
+    int pitch;picker_pad_value(pad,&pitch);
+    level_candidate(&source,&next,1,0,pitch);
+    stop_picker_audition();
+    if(slot->count){
+        if(!choose_exact(&source)){say("Step changed");return;}
+        if(!(FN(0x19722e0,int(*)(const void*,const void*))(&source,&next)&255))change(&source,&next);
+    }else if(!add_event(&next))return;
+    if(!choose_exact(&next)){say("Check step in Events");return;}
+    detail_edit=next;message[0]=0;audition_picker(pad);
+}
 void step_native_pad_velocity(unsigned pad,uint64_t t,unsigned velocity)
 {
     if (!on_ui() || pad>=16) return;
     roll_input_velocity=clamp((int)velocity,1,127)/127.f;
     step_native_tick();if (!current(t)) return;
     if(atomic_load(&piano_active)){roll_pad(pad,!!(t&T_SHIFT));return;}
+    if(menu==MELODY&&(t&T_MELODY)){
+        melody_write(pad);step_native_tick();repaint();return;
+    }
     if (menu==3 && (t&T_PICKER)) {
         ++picker_probe_serial;picker_probe("PAD_BUSY",pad);
         int valid=(picker_mode!=8||picker_base+(int)pad<=picker_slice_count)&&(picker_mode!=1||picker_pad_ok(pad));
@@ -2827,23 +2916,25 @@ static void steps_grid_paint(void*g)
         uint64_t light=atomic_load(&lights[i]);uint32_t rgb=(uint32_t)light;float bright;uint32_t bits=(uint32_t)(light>>32);memcpy(&bright,&bits,4);
         /* LCD selection has a permanent outline. Do not copy the hardware
          * cursor's white pulse into the content fill as well. */
-        if(cursor_visible&&cursor==page*16+slot&&cursor<count()){
+        if((menu==MELODY&&page*16+slot<count())||(cursor_visible&&cursor==page*16+slot&&cursor<count())){
             light=step_palette_value(slots[slot].count,slots[slot].muted,
                 atomic_load(&mute_active)!=0,atomic_load(&requested_erase)!=0,0,
-                was_playing&&(int)(play_tick/grid_ticks[grid])==cursor,milliseconds());
+                was_playing&&(int)(play_tick/grid_ticks[grid])==page*16+slot,milliseconds());
             rgb=(uint32_t)light;bits=(uint32_t)(light>>32);memcpy(&bright,&bits,4);
         }
         if(!(bright>=0.f&&bright<=1.f))bright=0.f;
         int lit=bright>=.2f&&rgb;
         int valid=page*16+slot<count();
         uint32_t fill=valid?0xff242424:0xff070707;
-        if(lit){float k=bright<.55f?.55f:bright;
+        if(lit&&valid){float k=bright<.55f?.55f:bright;
             fill=0xff000000u|((uint32_t)(((rgb>>16)&255)*k)<<16)|((uint32_t)(((rgb>>8)&255)*k)<<8)|(uint32_t)((rgb&255)*k);}
         colour(g,fill);rect(g,x,y,w,h);
         int step=page*16+slot+1;snprintf(s,sizeof(s),"%d",step);
+        if(menu==MELODY&&valid&&scan_ok&&slots[slot].count==1)
+            snprintf(s,sizeof(s),"%d  %+.0f",step,level_value(&slots[slot].first,1));
         unsigned luma=((fill>>16)&255)*3+((fill>>8)&255)*6+(fill&255);
         colour(g,!valid?0xff353535:lit&&luma>1100?0xff000000:scan_ok&&slots[slot].count?WHITE:GREY);text(g,s,x,y+1,w,h-2,14);
-        if(cursor_visible&&cursor/16==page&&cursor%16==slot){colour(g,WHITE);outline(g,x-1,y-1,w+2,h+2);outline(g,x-2,y-2,w+4,h+4);}
+        if((menu==MELODY||cursor_visible)&&cursor/16==page&&cursor%16==slot){colour(g,WHITE);outline(g,x-1,y-1,w+2,h+2);outline(g,x-2,y-2,w+4,h+4);}
     }
 }
 void step_native_paint(void *p,void *g)
@@ -2859,6 +2950,30 @@ void step_native_paint(void *p,void *g)
     if(atomic_load(&piano_active)){roll_paint(g);return;}
     const int preview_on=music_step_preview();
     const char *preview_label=preview_on?"Preview On":"Preview Off";
+    if(menu==MELODY){
+        char line[64],name[8];pad_name(sound,name);
+        colour(g,0xff000000);rect(g,0,5,320,235);AM_UI_NATIVE_BUTTONS(g);
+        colour(g,WHITE);text(g,"Reset Tune",108,2,102,25,13);
+        snprintf(line,sizeof(line),"%s  %.20s",name,sample_name);
+        left_text(g,line,6,32,214,21,14);colour(g,RED);right_text(g,"16 LEVELS",222,32,92,21,14);
+        snprintf(line,sizeof(line),"Step %d/%d    %s    Page %d/%d",cursor+1,count(),grid_names[grid],page+1,pages());
+        colour(g,WHITE);text(g,line,4,55,312,24,15);steps_grid_paint(g);
+        colour(g,AMBER);text(g,message[0]&&milliseconds()<message_until?message:shift?"Shift +/-: semitone":"DATA: step   Pads: pitch   16 Levels: exit",4,185,312,13,11);
+        if(shift){
+            struct music_sample cfg={0};music_get_sample(sample_name,&cfg);
+            int li=music_mode_ui_index(cfg.mode)&3;
+            cell(g,0,"Layout",picker_layouts[li],1,li,4,1);
+        }else{
+            snprintf(line,sizeof(line),"%+d st",melody_shift);cell(g,0,"Transpose",line,1,(melody_shift+48)*127/96,0,0);
+        }
+        if(!scan_ok)strcpy(line,"--");
+        else if(slots[cursor%16].count>1)strcpy(line,"Chord");
+        else if(!slots[cursor%16].count)strcpy(line,"Empty");
+        else level_text(&slots[cursor%16].first,1,line);
+        cell(g,106,"Tune",line,0,0,1,0);
+        snprintf(line,sizeof(line),"%d",velocity);cell(g,212,"New velocity",line,0,velocity,0,1);
+        return;
+    }
     if (!steps) {
         if(shift&&!menu){colour(g,0xff000000);rect(g,0,5,107,28);colour(g,AMBER);text(g,preview_label,2,6,103,22,14);}
         colour(g,0xff000000);rect(g,107,5,106,28);colour(g,WHITE);text(g,"Steps",109,6,102,22,14);
@@ -2972,7 +3087,8 @@ void step_native_paint(void *p,void *g)
             snprintf(choice,sizeof(choice),"%d",selected_pad+1);cell(g,106,"Choice",choice,picker_focus==2,selected_pad,16,0);
             if(picker_mode==1&&picker_degrees()){
                 struct music_sample ts={0};music_get_sample(sample_name,&ts);
-                snprintf(choice,sizeof(choice),"%+d",ts.transpose);
+                if(melody_shift)snprintf(choice,sizeof(choice),"%+d oct",melody_shift/12);
+                else snprintf(choice,sizeof(choice),"%+d",ts.transpose);
                 cell(g,0,"Transpose",choice,picker_focus==1,ts.transpose+24,49,1);
             } else if(picker_mode==8 || picker_mode==1){
                 snprintf(choice,sizeof(choice),"%d..%d",picker_base,clamp(picker_base+15,picker_base,picker_mode==8?picker_slice_count:120));

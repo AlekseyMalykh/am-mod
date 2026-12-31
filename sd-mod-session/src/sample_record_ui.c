@@ -60,7 +60,7 @@ int sample_record_ui_mixer_capturing(void){return atomic_load(&mixer_capture)!=0
 static unsigned independent_groups(void){return !sample_record_ui_arranging()&&sample_record_native_group_count?sample_record_native_group_count():0;}
 static unsigned capture_state(void){return !sample_record_ui_arranging()&&sample_record_native_state?sample_record_native_state():sample_record_state();}
 static uint64_t capture_frames(void){return !sample_record_ui_arranging()&&sample_record_native_frames?sample_record_native_frames():sample_record_frames();}
-static _Atomic unsigned active,held[112];
+static _Atomic unsigned active,held[112],octave_keys;
 static _Atomic uint64_t lights[16];
 static struct sample_record_config config;
 static unsigned record_tap=SAMPLE_RECORD_SOURCE_FX;
@@ -496,6 +496,9 @@ int sample_record_ui_start_joint(void){
  start(0);return count_pending||rear_native_busy();
 }
 void sample_record_ui_tick(int visible){
+ /* Native pad layers belong to the UI thread, not the input router. */
+ atomic_store(&octave_keys,visible&&!sample_record_ui_arranging()&&
+              (sample_record_ui_keys_mode()||sample_record_ui_pad_keys_mode()));
  unsigned previous=atomic_exchange(&active,visible!=0);
  if(count_pending){if(!visible||!record_count_in_active||record_count_in_active()!=RCI_SAMPLE){count_pending=0;if(record_count_in_cancel)record_count_in_cancel();}else if(record_count_in_due(RCI_SAMPLE)){unsigned overwrite=count_overwrite;count_pending=0;start(overwrite);if(!count_pending&&record_count_in_active()==RCI_SAMPLE)record_count_in_cancel();}}
 
@@ -651,12 +654,15 @@ int sample_record_ui_reserved(uint64_t mask[2]){
  }
  return 1;
 }
+extern int rear_ui_keys_octave(int,int) __attribute__((weak));
 int sample_record_ui_owns(unsigned kind,unsigned code){
  if(kind==2&&code<112&&atomic_load(&held[code]))return 1;
  if(!sample_record_ui_active()||sample_record_ui_minimized()||(sample_record_ui_arranging()&&!atomic_load(&arrange_visible)))return 0;
  if(kind==1)return (code>=0x10&&code<=0x12)||code==0x14||code==0x64;
  if(kind!=2)return 0;
  if(sample_record_ui_arranging())return (code>=0x0c&&code<=0x0e)||(code>=0x6b&&code<=0x6d)||code==0x6f;
+ if((code==0x36||code==0x37)&&rear_ui_keys_octave)
+  return atomic_load(&octave_keys)!=0;
  if(code==0x0b)return 1; /* Sample Record owns the paired hold; never enter stock Note Repeat screen. */
 
  return (code>=0x0c&&code<=0x0e)||(code>=0x6b&&code<=0x6d)||code==0x6f||code==0x50||(code==0x49&&(busy()||independent_groups()||finish_pending))||(code==0x51&&(busy()||independent_groups()));
@@ -674,8 +680,18 @@ int sample_record_ui_button_at(unsigned code,int down,unsigned shift){
   }
   seq_forward=1;return 0;
  }
- if(!down){atomic_store(&held[code],0);return 1;}
+ if(!down){
+  unsigned paired=atomic_exchange(&held[code],0);
+  return (code==0x36||code==0x37)?(int)paired:1;
+ }
+ if(code==0x36||code==0x37){
+  if(shift||(!sample_record_ui_keys_mode()&&!sample_record_ui_pad_keys_mode()))return 0;
+ }
  if(atomic_exchange(&held[code],1))return 1;
+ if(code==0x36||code==0x37){
+  int direction=atomic_load(&held[code==0x36?0x37:0x36])?0:code==0x36?1:-1;
+  rear_ui_keys_octave(sample_record_ui_keys_mode(),direction);return 1;
+ }
  if(code==0x0b)return 1;
  if((code==0x51||code==0x49||code==0x50)&&record_count_in_cancel)record_count_in_cancel();
  if(count_pending&&(code==0x51||code==0x50||code==0x0c||code==0x0e)){count_pending=0;if(record_count_in_cancel)record_count_in_cancel();hint("Count-in cancelled");return 1;}

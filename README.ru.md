@@ -1,14 +1,14 @@
-# Am MOD r35b
+# Am MOD r35c
 
 Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[Скачать r35b для FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/am-mod-r35b_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/sampleboot-r35b_1.4.zip) · [Установщик Windows](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/MPC-Sample-Mod-Installer.exe) · [Описание релиза](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35b)
+[Скачать r35c для FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/am-mod-r35c_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/sampleboot-r35c_1.4.zip) · [Установщик Windows](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/MPC-Sample-Mod-Installer.exe) · [Описание релиза](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35c)
 
 Для Legacy нужна собственная локальная копия приложения Akai 1.3.0.12. Сделайте резервную копию проектов. Программные тесты пройдены. Запуск и длительная нагрузка на MPC ещё не проверены. Для прошивки 1.3.0.12 используйте [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35b/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35b](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
+[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35c](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
-В Arrange обновлены подписи дорожек и ускорена обработка WAV на границе петли. В Events и Steps сочетание Shift + B1 переключает прослушивание шагов. В Sample нажмите Stop + Chop, затем B2 для оценки тональности фразы.
+В **Steps** удерживайте B1 Sound и нажмите пэд нужного звука. Отпустите B1 и нажмите **16 Levels**. На экране остаётся сетка 4×4, на пэдах появляется нотная раскладка. Энкодер DATA перемещает мигающий курсор шага. Курсор воспроизведения движется независимо. Нажатие пэда сразу записывает ноту на выбранный шаг. Для выхода снова нажмите **16 Levels**.
 
 ## Эффекты и окна
 
@@ -78,7 +78,7 @@ A–H/Master, маршрутизация, sends, четыре слота FX, в�
 
 ## Готовность, ограничения и планы
 
-[r35b · QEMU / ARM](docs/RELEASE_NOTES-r35b.md) · [Build](docs/release/r35b/BUILD.md)
+[r35c · QEMU / ARM](docs/RELEASE_NOTES-r35c.ru.md) · [Build](docs/release/r35c/BUILD.md)
 
 Аудио декодируется целиком, бюджет Arrange 256 MiB; потокового чтения пока нет. ОС 1.4 использует приложение 1.3 Legacy, полного native port нет. USB-имена на физической ОС 1.4 остаются открытыми.
 

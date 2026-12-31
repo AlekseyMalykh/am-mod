@@ -1,0 +1,37 @@
+[
+  {
+    "mode": "sampleboot",
+    "name": "sampleboot-r35c_1.4.zip",
+    "files": 99,
+    "sha256": "f883d05b3969986337bd8db1d53a9bdc3293f820bbf6a7bba2533911c0493177",
+    "folder": "autorun/mods/AM-Mod-r35c_1.4"
+  },
+  {
+    "mode": "direct",
+    "name": "am-mod-r35c_1.4.zip",
+    "files": 99,
+    "sha256": "4c86f1af19344c3775f2a7d6af96cabdd24805a03a7d34088cc9b37a203c246e",
+    "folder": "autorun"
+  },
+  {
+    "mode": "dsb-boot",
+    "name": "am-mod-r35c_1.4.zip",
+    "files": 99,
+    "sha256": "4c86f1af19344c3775f2a7d6af96cabdd24805a03a7d34088cc9b37a203c246e",
+    "folder": "autorun/os/AM-Mod"
+  },
+  {
+    "mode": "boot-thingy-app",
+    "name": "am-mod-r35c_1.4.zip",
+    "files": 99,
+    "sha256": "4c86f1af19344c3775f2a7d6af96cabdd24805a03a7d34088cc9b37a203c246e",
+    "folder": "autorun/apps/am-mod/autorun"
+  },
+  {
+    "mode": "sampleboot",
+    "name": "am-mod-r35c_1.4.zip",
+    "files": 99,
+    "sha256": "4c86f1af19344c3775f2a7d6af96cabdd24805a03a7d34088cc9b37a203c246e",
+    "folder": "autorun/mods/AM-Mod-r35c_1.4"
+  }
+]

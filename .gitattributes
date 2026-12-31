@@ -18,3 +18,6 @@ docs/release/r35a/generated/** -text
 
 docs/release/r35b/build-plan.json -text
 docs/release/r35b/generated/** -text
+
+docs/release/r35c/build-plan.json -text
+docs/release/r35c/generated/** -text

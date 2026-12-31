@@ -220,6 +220,23 @@ static int pad_keys_settings(char*name,struct music_sample*s){
  if(!rear_ui_pad_keys_active()||!note_native_current||!note_native_current(name,MUSIC_NAME_BYTES))return 0;
  music_get_sample(name,s);return 1;
 }
+int rear_ui_keys_octave(int synth,int direction){
+ int tonic=0,scale=0;music_get_key(&tonic,&scale);
+ if(synth){
+  if(!synth_keys_knobs())return 0;
+  unsigned l,r,sc,o,t;am_synth_keys_get_cfg(&l,&r,&sc,&o,&t,NULL);
+  if(sc)scale=(int)sc-1;
+  int next=music_octave_step((int)t-24,direction,l==3,scale);
+  am_synth_keys_cfg(l,r,sc,o,(unsigned)(next+24),NULL);
+ }else{
+  char name[MUSIC_NAME_BYTES];struct music_sample cfg;
+  if(!pad_keys_settings(name,&cfg))return 0;
+  if(cfg.scale>=0)scale=cfg.scale;
+  int next=music_octave_step(cfg.transpose,direction,cfg.mode==MUSIC_DEGREES&&cfg.root>=0,scale);
+  if(next!=cfg.transpose&&music_set_sample(name,MUSIC_TRANSPOSE,next)&&note_native_tick)note_native_tick();
+ }
+ return 1;
+}
 int rear_ui_pad_keys_control(unsigned cc,unsigned value,unsigned shift){
  if(cc<0x10||cc>0x12||value>127)return 0;
  char name[MUSIC_NAME_BYTES];struct music_sample s;if(!pad_keys_settings(name,&s))return 0;
@@ -554,6 +571,7 @@ int rear_ui_button(void *event){
     if(sample_record_blocked_code(2,code))return 1;
     if(!music_ui_repeat_active()&&!music_ui_knob_fx_active()&&sample_record_ui_button_at(code,(int)down,music_ui_shift_active())){repaint();return 1;}
 #endif
+    if(code==0x36||code==0x37)return 0; /* Unclaimed pairs belong to stock. */
     if(code>=112||!rear_ui_owns(2,code))return 0;
     if(code==0x51){
         if(!down&&record_stop_owned){held[code]=0;record_stop_owned=0;return 1;}

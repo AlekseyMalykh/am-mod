@@ -4,6 +4,22 @@
 #include <string.h>
 static uint32_t light(struct music_sample*s,unsigned pad,int reference){int replace=0;music_publish(s,0);uint64_t v=music_pad_light(music_published(),pad,reference,&replace);assert(replace);return (uint32_t)v;}
 int main(void){
+ for(int scale=0;scale<8;++scale){
+  struct music_sample cfg;music_get_sample("Octave test",&cfg);
+  cfg.mode=MUSIC_DEGREES;cfg.root=0;cfg.tonic=0;cfg.scale=scale;
+  for(int dir=-1;dir<=1;dir+=2){
+   cfg.transpose=0;uint64_t initial=music_light_snapshot(&cfg,0);
+   cfg.transpose=music_octave_step(0,dir,1,scale);
+   uint64_t shifted=music_light_snapshot(&cfg,0);
+   for(unsigned pad=0;pad<16;++pad){
+    int a,b;assert(music_layout_pad_pitch(initial,pad,6,&a));
+    assert(music_layout_pad_pitch(shifted,pad,6,&b)&&b-a==dir*12);
+   }
+   assert(music_octave_step(cfg.transpose,0,1,scale)==0);
+   assert(music_octave_step(24*dir,dir,0,scale)==24*dir);
+  }
+ }
+ puts("PASS octave delta on 16 pads in all 8 scales, reset and range boundaries");
  /* Explicit compatibility mode; default-follow behaviour is tested in check_layout_colours. */
  assert(music_set_layout_colour(8,1));
  music_reset();struct music_sample s;music_get_sample("Bass",&s);assert(s.root==-1&&s.original_colour==4);
