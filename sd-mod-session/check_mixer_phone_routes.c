@@ -78,6 +78,8 @@ static unsigned fixture_levels,fixture_levels_mode;
 int music_lighting_levels_state(unsigned *e,unsigned *m,unsigned *o)
 { *e=fixture_levels;*m=fixture_levels_mode;*o=3;return 1; }
 static unsigned fixture_step_active,fixture_step_owned=~0u;
+int step_native_quick_available(void){return fixture_step_active&&fixture_step_owned==0;}
+void step_native_quick_repaint(void){}
 int step_native_active(void) { return fixture_step_active!=0; }
 int step_native_browser_bank(int bank) { static int current=5;if(bank>=0)current=bank;return current; }
 int mixer_live_native_binding(struct mixer_native_binding *binding)
@@ -693,7 +695,24 @@ int main(void)
         button(0,0);assert(phone_events_pop(&piano));assert(piano.kind==PHONE_BUTTON&&(piano.pad&4u)&&!piano.native[9]);
         assert(stock_down[0]==before_down&&stock_up[0]==before_up);
     }
+    atomic_store(&mixer_input_fault,0); /* preceding FIFO overflow */
+    mixer_publish_route();
+    button(0x31,1);button(0,1);button(0x31,0);button(0,0);drain();
+    mixer_control_view(session.control,0,&view);
+    assert(view.quick.open&&mixer_quick_surface==3&&atomic_load(&mixer_quick_route));
+    for(unsigned k=0;k<4;++k){
+        unsigned char movement[16]={0};movement[8]=k==3?0x64:0x10+k;movement[9]=1;
+        fixture_step_cc=movement[8];controller(movement);
+        struct phone_event captured;assert(phone_events_pop(&captured));
+        assert(captured.kind==PHONE_MIXER_CC&&captured.step_ticket==atomic_load(&mixer_quick_route));
+        assert(mixer_dispatch(&captured));
+    }
+    fixture_step_cc=~0u;
+    button(0x0c,1);button(0x0c,0);drain();
+    assert(!atomic_load(&mixer_quick_route)&&!mixer_control_active(session.control));
+    puts("PASS Step Edit Shift+Knob FX quick drawer, Shift released first, B1 closes");
     fixture_step_active=0;fixture_step_owned=~0u;
+    mixer_publish_route();
     puts("PASS Step Edit Piano Roll Knob FX down/up through production producer in both Stock and Am MOD FX modes");
     fixture_knob_fx=1;unsigned char custom_cc[16]={0};custom_cc[8]=0x12;custom_cc[9]=127;
     unsigned before_cc=stock_cc;fixture_step_cc=0x12;controller(custom_cc);

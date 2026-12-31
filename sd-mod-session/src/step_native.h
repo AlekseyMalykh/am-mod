@@ -80,6 +80,8 @@ int step_native_read_seq(void*sequencer,int slot,struct step_event*out,unsigned 
 int step_native_bank_or_last(void); /* last valid bank (0 before the first). */
 int step_native_browser_bank(int bank); /* UI only; -1 reads, 0..7 selects bank. */
 int step_native_active(void);
+int step_native_quick_available(void);
+void step_native_quick_repaint(void);
 int step_native_custom(void);
 int step_native_sound_layout(void); /* Ordinary Events pad layout, no modal/picker. */
 int step_native_record_light(unsigned *value);

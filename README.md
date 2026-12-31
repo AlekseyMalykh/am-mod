@@ -1,14 +1,18 @@
-# Am MOD r35c
+# Am MOD r35c-fix3
 
 Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[Download r35c for FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/am-mod-r35c_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/sampleboot-r35c_1.4.zip) · [Windows installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/MPC-Sample-Mod-Installer.exe) · [Release notes](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35c)
+[Download r35c-fix3 for FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/am-mod-r35c-fix3_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/sampleboot-r35c-fix3_1.4.zip) · [Windows installer](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/MPC-Sample-Mod-Installer.exe) · [Release notes](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35c-fix3)
 
 Use your own local Akai 1.3.0.12 application for Legacy mode. Back up your projects first. Software tests passed. Physical boot and sustained load on MPC are pending. For firmware 1.3.0.12 use [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35c](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
+[AM Grain 0.4.0](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/AM-Grain-0.4.0-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35c-fix3](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
-In **Steps**, hold B1 Sound and tap a pad to select a sound. Release B1 and press **16 Levels**. The screen keeps its 4×4 grid while the pads become a keyboard. Turn DATA to move the blinking edit cursor independently of playback. Tap a pad to write its pitch to the selected step. Press **16 Levels** again to exit.
+In **Steps and Events**, press **Shift + Knob FX** for Am MOD quick controls. B1 closes the panel. Knob FX alone opens Piano Roll.
+
+- **Note Length** uses a 4×4 grid with one cell per Grid step. Select a note, press B3 in Steps or Shift+B3 in Events, then open Note Length. Turn K3 or DATA. Partial steps and pages up to 64 steps are visible.
+- **Steps → 16 Levels** retains Write status. Audition with Write off, press Seq Rec to write or Sample Record to toggle. Erase removes one note at the cursor. Hold Erase and tap a pitch for chords. The grid shows tuned note names when Orig Note is known.
+- **AM Grain 0.4.0** installs separately. Keep older folders for existing projects. Hold Loop in the plugin editor for five pad switches.
 
 ## Effects and screens
 
@@ -76,7 +80,7 @@ Installer 1.7.2 with the universal ZIP supports **plain SD autorun, SampleBoot, 
 
 ## Verification, limits and plans
 
-[r35c · QEMU / ARM](docs/RELEASE_NOTES-r35c.md) · [Build](docs/release/r35c/BUILD.md)
+[r35c-fix3 · QEMU / ARM](docs/RELEASE_NOTES-r35c-fix3.md) · [Build](docs/release/r35c-fix3/BUILD.md)
 
 Audio is decoded entirely within a 256 MiB Arrange budget; streaming is unfinished. Firmware 1.4 runs the compatible 1.3 application, not a native 1.4 port. Physical firmware 1.4 USB channel names remain open.
 

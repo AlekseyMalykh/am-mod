@@ -2,6 +2,19 @@
 #include "check_steps.c"
 #undef main
 
+static void check_cursor_fill(const char *state,unsigned expected)
+{
+    char trace[16384]={0},rect_line[80];
+    draw_file=tmpfile();assert(draw_file);step_native_paint(surface,(void*)1);rewind(draw_file);
+    assert(fread(trace,1,sizeof(trace)-1,draw_file)>0);fclose(draw_file);draw_file=NULL;
+    int pad=pad_step(cursor%16);
+    snprintf(rect_line,sizeof(rect_line),"R %d %d 75 22 %08x",4+79*(pad%4),86+25*(3-pad/4),expected);
+    assert((!expected||strstr(trace,rect_line))&&strstr(trace,state));
+    if(menu==MELODY){
+        assert(strstr(trace,"T 222 32 92 21 ")&&!strstr(trace,"T 2 2 102 25 "));
+    }
+}
+
 int main(int argc,char **argv)
 {
     assert(argc==2);load_elf(argv[1],0x1800000000ULL);setup();
@@ -120,10 +133,46 @@ int main(int argc,char **argv)
     button(BUTTON_CHOP,1);button(BUTTON_CHOP,0);assert(!menu&&!tree()->size);
     button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(menu==MELODY&&!picker_has_choice);
     button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);assert(!menu&&!tree()->size);
-    hold(15);step_native_tick();unsigned old_write=atomic_load(&write_armed);
-    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
-    assert(menu==MELODY&&step_native_record_light(&ink)&&ink==0&&tree()->size==0);
     install_draw_stubs();
+    for(int i=0;i<5;++i){
+        const int halves[]={2,32,33,128,3};
+        const char *ranges[]={"1 - 16","1 - 16","17 - 32","49 - 64","1 - 16"};
+        const char *values[]={"1","16","16.5","64","1.5"};
+        char log[8192]={0},needle[64];
+        int saved=grid;grid=i==4?7:2;
+        draw_file=tmpfile();assert(draw_file);
+        paint_length((void*)1,halves[i]*grid_ticks[grid]/2,1);
+        rewind(draw_file);assert(fread(log,1,sizeof(log)-1,draw_file)>0);
+        fclose(draw_file);draw_file=NULL;grid=saved;
+        assert(strstr(log,ranges[i])&&!strstr(log,"ticks"));
+        snprintf(needle,sizeof(needle)," %s\n",values[i]);assert(strstr(log,needle));
+        if(i==2)assert(strstr(log,"R 4 81 38 25 "));
+        if(i==4)assert(strstr(log,"1 cell = 1/16T")&&strstr(log,"R 83 81 38 25 "));
+    }
+    puts("PASS Note Length 4x4: 1, 16, 16.5, 64 and triplet 1.5");
+    hold(15);step_native_tick();assert(atomic_load(&write_armed));
+    button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);
+    assert(!atomic_load(&write_armed));
+    struct step_event neighbor=make_note(4,15*grid_ticks[grid],.6f);
+    insert_note(&neighbor);step_native_tick();
+    assert(!slots[15].count&&(other_sound_steps&(1u<<15)));
+    check_cursor_fill("WRITE OFF",0xff8c8c8c);
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    assert(menu==MELODY&&step_native_button_light(BUTTON_RECORD,&ink)&&!ink);
+    check_cursor_fill("WRITE OFF",0xff8c8c8c);
+    show_other_sounds=0;check_cursor_fill("WRITE OFF",0xff242424);show_other_sounds=1;
+    unsigned starts=audition_starts;
+    step_native_pad(7,step_native_ticket());step_native_pad_release(7,step_native_ticket());
+    assert(audition_starts==starts+1&&tree()->size==1&&choose_exact(&neighbor));
+    button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);
+    assert(menu==MELODY&&step_native_button_light(BUTTON_RECORD,&ink)&&ink==1);
+    check_cursor_fill("WRITE ON",0xff8c8c8c);
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    assert(!menu&&step_native_record_light(&ink)&&ink==1);
+    assert(erase_note(&neighbor));step_native_tick();
+    unsigned old_write=atomic_load(&write_armed);
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    assert(menu==MELODY&&step_native_record_light(&ink)&&ink==1&&tree()->size==0);
     draw_file=tmpfile();assert(draw_file);step_native_paint(surface,(void*)1);rewind(draw_file);
     char trace[16384]={0};assert(fread(trace,1,sizeof(trace)-1,draw_file)>0);
     fclose(draw_file);draw_file=NULL;
@@ -160,6 +209,16 @@ int main(int argc,char **argv)
     assert(menu==MELODY&&cursor==15&&tree()->size==1&&slots[15].count==1);
     struct step_event first=slots[15].first;
     assert(event_choice_value(&first,0)==base_pitch+(int)key);
+    assert(base_pitch+(int)key==2);
+    check_cursor_fill("16  +2 E",0);
+    FIELD(instrument,0xb98,int8_t)=-6;
+    FIELD(layer,0x60,int8_t)=-1;
+    check_cursor_fill("16  +2 A",0);
+    FIELD(instrument,0xb98,int8_t)=0;FIELD(layer,0x60,int8_t)=0;
+    assert(music_set_sample(sample_name,MUSIC_ROOT,-1));
+    check_cursor_fill("16  +2\n",0);
+    assert(music_set_sample(sample_name,MUSIC_ROOT,2));
+    puts("PASS grid note name: Orig D +2 E, negative coarse tuning wraps to A, unknown root numeric only");
     atomic_store(&mod_settings,2u<<MUSIC_SETTING_BLINK); /* no preference directory in fixture */
     palette_at(0);assert((uint32_t)atomic_load(&lights[key])==PAD_SELECT);
     palette_at(500);assert((uint32_t)atomic_load(&lights[key])!=PAD_SELECT||atomic_load(&lights[key])!=pad_light(PAD_SELECT,1.f));
@@ -193,12 +252,64 @@ int main(int argc,char **argv)
     struct step_event extra=make_note(90,first.time+2,.45f);insert_note(&extra);
     step_native_pad(4,step_native_ticket());assert(tree()->size==3&&choose_exact(&fixed)&&choose_exact(&extra));
     button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);
-    assert(menu==MELODY);
+    assert(menu==MELODY&&step_native_record_light(&ink)&&!ink);
+    starts=audition_starts;
+    step_native_pad(8,step_native_ticket());step_native_pad_release(8,step_native_ticket());
+    assert(audition_starts==starts+1&&tree()->size==3&&choose_exact(&fixed)&&choose_exact(&extra));
+    event_control(1);starts=audition_starts;
+    step_native_pad(1,step_native_ticket());step_native_pad_release(1,step_native_ticket());
+    assert(audition_starts==starts+1&&tree()->size==3&&choose_exact(&second));
+    event_control(127);button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);
+    puts("PASS Seq Rec LED and Write state, preview only on empty, single and chord, grey other-sound cursor fill");
     button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
     assert(!menu&&steps&&cursor==15&&atomic_load(&write_armed)==old_write);
     button(BUTTON_PLUS,1);button(BUTTON_PLUS,0);assert(page==1);
     button(BUTTON_MINUS,1);button(BUTTON_MINUS,0);assert(page==0);
     assert(erase_note(&extra)&&erase_note(&fixed)&&erase_note(&second));
+    hold(15);step_native_tick();
+    button(BUTTON_SAMPLE_RECORD,1);button(BUTTON_SAMPLE_RECORD,0);
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    assert(menu==MELODY&&step_native_button_light(BUTTON_SAMPLE_RECORD,&ink)&&ink);
+    assert(step_native_record_light(&ink)&&!ink);
+    check_cursor_fill("TOGGLE",0xff242424);
+    step_native_pad(4,step_native_ticket());assert(tree()->size==1);
+    struct step_event original=slots[15].first;
+    step_native_pad(8,step_native_ticket());assert(tree()->size==1);
+    assert(event_choice_value(&slots[15].first,0)==event_choice_value(&original,0)+4);
+    button(BUTTON_PLUS,1);button(BUTTON_PLUS,0);
+    step_native_pad(8,step_native_ticket());assert(tree()->size==1);
+    assert(event_choice_value(&slots[15].first,0)==event_choice_value(&original,0)+16);
+    insert_note(&extra);step_native_pad(8,step_native_ticket());assert(tree()->size==2&&erase_note(&extra));
+    step_native_pad(8,step_native_ticket());assert(!tree()->size);
+    button(BUTTON_SAMPLE_RECORD,1);button(BUTTON_SAMPLE_RECORD,0);
+    assert(step_native_button_light(BUTTON_SAMPLE_RECORD,&ink)&&!ink);
+    step_native_pad(6,step_native_ticket());assert(!tree()->size);
+    button(BUTTON_SAMPLE_RECORD,1);button(BUTTON_SAMPLE_RECORD,0);
+    assert(step_native_button_light(BUTTON_SAMPLE_RECORD,&ink)&&ink);
+    button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);
+    assert(step_native_button_light(BUTTON_SAMPLE_RECORD,&ink)&&!ink&&atomic_load(&write_armed));
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    insert_note(&neighbor);step_native_tick();
+    step_native_pad(6,step_native_ticket());step_native_pad_release(6,step_native_ticket());
+    assert(tree()->size==2);
+    step_native_requested(BUTTON_ERASE,1);button(BUTTON_ERASE,1);
+    assert(tree()->size==1&&choose_exact(&neighbor)&&menu==MELODY&&cursor==15);
+    step_native_pad(6,step_native_ticket());assert(tree()->size==1);
+    step_native_requested(BUTTON_ERASE,0);button(BUTTON_ERASE,0);
+    step_native_pad(6,step_native_ticket());step_native_pad_release(6,step_native_ticket());
+    struct step_event chordTone=slots[15].first;
+    event_choice_set(&chordTone,0,picker_base+8);insert_note(&chordTone);
+    button(BUTTON_RECORD,1);button(BUTTON_RECORD,0);assert(!atomic_load(&write_armed));
+    step_native_requested(BUTTON_ERASE,1);button(BUTTON_ERASE,1);assert(tree()->size==3);
+    step_native_pad(1,step_native_ticket());assert(tree()->size==3);
+    step_native_pad(6,step_native_ticket());assert(tree()->size==2&&choose_exact(&chordTone)&&choose_exact(&neighbor));
+    step_native_requested(BUTTON_ERASE,0);button(BUTTON_ERASE,0);
+    button(BUTTON_ERASE,1);button(BUTTON_ERASE,0);assert(tree()->size==1&&choose_exact(&neighbor));
+    button(BUTTON_ERASE,1);button(BUTTON_ERASE,0);assert(tree()->size==1&&erase_note(&neighbor));
+    button(BUTTON_LEVELS,1);button(BUTTON_LEVELS,0);
+    puts("PASS Erase targets one cursor event, chord by pitch, protects adjacent sound and empty step");
+    puts("PASS Sample Record Toggle: add, replace, octave, chord guard, delete, preview, switch to Write");
     puts("PASS 16 Levels cursor overlay, page crossing, persistent insert, retune, repeat and chord protection");
     assert(FIELD(sample_refs,8,int)==1);
     FN(0xf0a290,void(*)(void*))((void*)(sample_data+0xa8));

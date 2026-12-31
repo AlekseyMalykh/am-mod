@@ -1,14 +1,18 @@
-# Am MOD r35c
+# Am MOD r35c-fix3
 
 Akai MPC Sample · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-[Скачать r35c для FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/am-mod-r35c_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/sampleboot-r35c_1.4.zip) · [Установщик Windows](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/MPC-Sample-Mod-Installer.exe) · [Описание релиза](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35c)
+[Скачать r35c-fix3 для FW 1.4.0.8 Legacy](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/am-mod-r35c-fix3_1.4.zip) · [SampleBoot ZIP](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/sampleboot-r35c-fix3_1.4.zip) · [Установщик Windows](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/MPC-Sample-Mod-Installer.exe) · [Описание релиза](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35c-fix3)
 
 Для Legacy нужна собственная локальная копия приложения Akai 1.3.0.12. Сделайте резервную копию проектов. Программные тесты пройдены. Запуск и длительная нагрузка на MPC ещё не проверены. Для прошивки 1.3.0.12 используйте [r34c](https://github.com/AlekseyMalykh/am-mod/releases/tag/r34c).
 
-[AM Grain 0.1.2](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c/AM-Grain-0.1.2-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35c](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
+[AM Grain 0.4.0](https://github.com/AlekseyMalykh/am-mod/releases/download/r35c-fix3/AM-Grain-0.4.0-mpc-arm64.zip) · [AM Grain RU / EN](docs/AM-Grain-INSTALL.md) · [Практикум r35c-fix3](docs/PRACTICE.ru.md) · [PDF r35a](https://github.com/AlekseyMalykh/am-mod/releases/tag/r35a)
 
-В **Steps** удерживайте B1 Sound и нажмите пэд нужного звука. Отпустите B1 и нажмите **16 Levels**. На экране остаётся сетка 4×4, на пэдах появляется нотная раскладка. Энкодер DATA перемещает мигающий курсор шага. Курсор воспроизведения движется независимо. Нажатие пэда сразу записывает ноту на выбранный шаг. Для выхода снова нажмите **16 Levels**.
+В **Steps и Events** нажмите **Shift + Knob FX** для быстрых параметров Am MOD. B1 закрывает панель. Knob FX без Shift открывает Piano Roll.
+
+- **Note Length** показывает длину на сетке 4×4. Одна клетка равна шагу Grid. Выберите ноту, нажмите B3 в Steps или Shift+B3 в Events и откройте Note Length. Вращайте K3 или DATA. Видны дробные шаги и страницы до 64 шагов.
+- **Steps → 16 Levels** сохраняет состояние Write. При Write Off можно прослушивать ноты. Seq Rec включает запись, Sample Record включает Toggle. Erase удаляет одиночную ноту под курсором, Erase + пэд выбирает высоту в аккорде. Если известна Orig Note, сетка показывает звучащую ноту.
+- **AM Grain 0.4.0** устанавливается отдельно. Старую папку плагина оставьте для прежних проектов. Удерживайте Loop в редакторе эффекта для доступа к пяти кнопкам.
 
 ## Эффекты и окна
 
@@ -78,7 +82,7 @@ A–H/Master, маршрутизация, sends, четыре слота FX, в�
 
 ## Готовность, ограничения и планы
 
-[r35c · QEMU / ARM](docs/RELEASE_NOTES-r35c.ru.md) · [Build](docs/release/r35c/BUILD.md)
+[r35c-fix3 · QEMU / ARM](docs/RELEASE_NOTES-r35c-fix3.ru.md) · [Build](docs/release/r35c-fix3/BUILD.md)
 
 Аудио декодируется целиком, бюджет Arrange 256 MiB; потокового чтения пока нет. ОС 1.4 использует приложение 1.3 Legacy, полного native port нет. USB-имена на физической ОС 1.4 остаются открытыми.
 

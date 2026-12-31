@@ -498,6 +498,9 @@ void step_native_levels_state(unsigned enabled,unsigned mode,unsigned origin)
 }
 int step_native_sample_chop(void){return atomic_load(&native_levels_enabled)&&atomic_load(&native_levels_mode)==8;}
 void step_native_native_mute(unsigned enabled){atomic_store(&native_mute,!!enabled);}
+int step_native_quick_available(void)
+{ return (atomic_load(&ticket)&(T_VISIBLE|T_MENU|T_PIANO))==T_VISIBLE; }
+void step_native_quick_repaint(void) { if(step_native_quick_available())repaint(); }
 int step_native_active(void) { return atomic_load(&active) || atomic_load(&held_buttons) || atomic_load(&events_erase_forwarded); }
 int step_native_custom(void) { return !!(atomic_load(&ticket)&(T_STEPS|T_PIANO)); }
 int step_native_sound_layout(void)
@@ -506,14 +509,14 @@ int step_native_record_light(unsigned *value)
 {
     if (atomic_load(&piano_active)) {*value=atomic_load(&clock_recording)?2u:0u;return 1;}
     if (!(atomic_load(&ticket)&T_STEPS)) return 0;
-    *value=(!(atomic_load(&ticket)&T_MELODY)&&atomic_load(&write_armed)) ? 1u : 0u;return 1;
+    *value=atomic_load(&write_armed) ? 1u : 0u;return 1;
 }
 int step_native_button_light(unsigned code,unsigned *value)
 {
     if (code==BUTTON_RECORD) return step_native_record_light(value);
     if (code==BUTTON_SAMPLE_RECORD&&atomic_load(&piano_active)){*value=atomic_load(&roll_write_armed)?2u:0u;return 1;}
     if (code==BUTTON_SAMPLE_RECORD && (atomic_load(&ticket)&T_STEPS)) {
-        *value=!(atomic_load(&ticket)&T_MELODY)&&atomic_load(&toggle_armed)?1u:0u;return 1;
+        *value=atomic_load(&toggle_armed)?1u:0u;return 1;
     }
     uint64_t t=atomic_load(&ticket);
     if(code==BUTTON_MUTE && (t&T_STEPS)) {*value=atomic_load(&mute_active)?2u:0u;return 1;}
@@ -2081,6 +2084,29 @@ static int collect_picker_sources(int kind)
     if(node!=end){picker_source_count=0;return 0;}
     return 1;
 }
+/* Erase alone targets a single event. A held Erase plus a pitch
+ * can disambiguate a chord, never a stack of unisons. */
+static void melody_erase(int pad)
+{
+    stop_picker_audition();
+    if(!scan_ok||page!=cursor/16||!collect_picker_sources(-1)){say("Step unavailable");return;}
+    if(!picker_source_count){say("Empty step");return;}
+    unsigned index=0;
+    if(pad<0){
+        if(picker_source_count!=1){say("Hold Erase + pitch to remove");return;}
+    }else{
+        int pitch;
+        if(!picker_pad_ok((unsigned)pad)||!picker_pad_value((unsigned)pad,&pitch))return;
+        unsigned matches=0;
+        for(unsigned i=0;i<picker_source_count;++i){
+            if(event_choice_value(&picker_sources[i],0)==pitch){index=i;++matches;}
+        }
+        if(matches!=1){say(matches?"Unison: edit in Piano Roll":"No note at this pitch");return;}
+    }
+    struct step_event note=picker_sources[index];
+    if(!choose_exact(&note)){say("Step changed");return;}
+    remove_event(&note);say("Note removed");
+}
 /* Preview owns only Piano-input keys reserved while Step Edit is stopped.
  * Copy every note in the quantized cursor slot before issuing any command. */
 static void step_preview_release(void){
@@ -2423,12 +2449,17 @@ int step_native_tick(void)
     return 1;
 }
 
+static int length_event(struct step_event *e)
+{
+    if(!steps)return selected_event(e);
+    if(!scan_ok||cursor/16!=page||slots[cursor%16].count!=1)return 0;
+    *e=slots[cursor%16].first;
+    return 1;
+}
 static void operate(void)
 {
     struct step_event selected;
-    int have=steps ? scan_ok && cursor/16==page && slots[cursor%16].count==1
-        : selected_event(&selected);
-    if (steps && have) selected=slots[cursor%16].first;
+    int have=length_event(&selected);
     if (menu_index==0) {
         if (have && musical(&selected)) { clip=selected;clip_offset=selected.time-edit_tick;clip_sound=event_pad(&selected);clip_valid=1;say("Event copied"); }
         else say("Select one note in Events");
@@ -2561,9 +2592,7 @@ int step_native_control(void *event,uint64_t t)
     if (menu==2) {
         if (cc==0x12||(rel&&v&&v!=64)) {
             struct step_event e;
-            int have=steps ? cursor/16==page && slots[cursor%16].count==1 : selected_event(&e);
-            if (steps && have) e=slots[cursor%16].first;
-            if (have) {
+            if (length_event(&e)) {
                 struct step_event next=e;
                 int n=(int)((FIELD(&e,0x28,int64_t)+grid_ticks[grid]/2)/grid_ticks[grid]);
                 n=choose(v,n,1,64,rel);FIELD(&next,0x28,int64_t)=(int64_t)n*grid_ticks[grid];
@@ -2677,9 +2706,24 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         return 2; /* retain stock Erase modifier for Erase+pad */
     }
     int owned=0;
-    if(menu==MELODY){
+    if(steps&&(!menu||menu==MELODY)&&code==BUTTON_RECORD){
+        owned=1;unsigned armed=!atomic_load(&write_armed);
+        atomic_store(&write_armed,armed);atomic_store(&toggle_armed,0);
+        if(menu==MELODY){
+            stop_picker_audition();message[0]=0;
+        }else say(armed?"Write On: pads add/select":"Write Off: pads select only");
+    }else if(steps&&code==BUTTON_SAMPLE_RECORD&&!event_shift){
+        owned=1;
+        if(!menu||menu==MELODY){
+            unsigned armed=!atomic_load(&toggle_armed);
+            atomic_store(&write_armed,0);atomic_store(&toggle_armed,armed);
+            if(menu==MELODY){stop_picker_audition();message[0]=0;}
+            else say(armed?"Toggle On: pads add/remove":"Toggle Off: pads select only");
+        }
+    }else if(menu==MELODY){
         if(!step_native_button_owns(code))return 0;
-        if(code==0x0d){melody_shift=0;message[0]=0;}
+        if(code==BUTTON_ERASE)melody_erase(-1);
+        else if(code==0x0d){melody_shift=0;message[0]=0;}
         else if(code==BUTTON_LEVELS){
             stop_picker_audition();menu=0;message[0]=0;invalidate();
         }else if(code==BUTTON_MINUS||code==BUTTON_PLUS){
@@ -2720,18 +2764,6 @@ int step_native_button_at(void *event,uint64_t t,uint64_t when_ms)
         }
     } else if (menu && code==0x0c) {menu=0;owned=1;}
     else if (menu && code==BUTTON_RECORD) {owned=1;}
-    else if (steps && code==BUTTON_RECORD) {
-        owned=1;unsigned armed=!atomic_load(&write_armed);atomic_store(&write_armed,armed);atomic_store(&toggle_armed,0);
-        say(armed ? "Write On: pads add/select" : "Write Off: pads select only");
-    }
-    else if(steps && code==BUTTON_SAMPLE_RECORD && !event_shift){
-        owned=1;
-        if(!menu){
-            unsigned armed=!atomic_load(&toggle_armed);
-            atomic_store(&write_armed,0);atomic_store(&toggle_armed,armed);
-            say(armed?"Toggle On: pads add/remove":"Toggle Off: pads select only");
-        }
-    }
     else if(steps && !menu && event_shift && code==BUTTON_MUTE){
         struct add_context c={0};c.sound=sound;c.mute_change=1;c.unmute_sound=1;
         reset_mute();owned=1;
@@ -2792,19 +2824,27 @@ int step_native_button(void *event,uint64_t t)
 {return step_native_button_at(event,t,milliseconds());}
 /* Work from the current scan, never the draft left by the Tune dialog.
  * A single hit is retuned in place. Never flatten a chord. */
-static void melody_write(unsigned pad)
+static void melody_pad(unsigned pad)
 {
     if(!scan_ok||page!=cursor/16||!picker_pad_ok(pad)){say("Step unavailable");return;}
     const struct slot *slot=&slots[cursor%16];
-    if(slot->count>1){say("Chord: edit in Piano Roll");return;}
+    int toggle=atomic_load(&toggle_armed);
+    int write=toggle||atomic_load(&write_armed);
+    if(write&&slot->count>1){say("Chord: edit in Piano Roll");return;}
     struct step_event source,next;
-    if(slot->count)source=slot->first;
+    if(slot->count==1)source=slot->first;
     else if(!step_draft(&source)){say("Sound unavailable");return;}
     int pitch;picker_pad_value(pad,&pitch);
     level_candidate(&source,&next,1,0,pitch);
+    if(!write){
+        detail_edit=next;message[0]=0;audition_picker(pad);return;
+    }
     stop_picker_audition();
     if(slot->count){
         if(!choose_exact(&source)){say("Step changed");return;}
+        if(toggle&&event_choice_value(&source,0)==pitch){
+            remove_event(&source);say("Note removed");return;
+        }
         if(!(FN(0x19722e0,int(*)(const void*,const void*))(&source,&next)&255))change(&source,&next);
     }else if(!add_event(&next))return;
     if(!choose_exact(&next)){say("Check step in Events");return;}
@@ -2817,7 +2857,9 @@ void step_native_pad_velocity(unsigned pad,uint64_t t,unsigned velocity)
     step_native_tick();if (!current(t)) return;
     if(atomic_load(&piano_active)){roll_pad(pad,!!(t&T_SHIFT));return;}
     if(menu==MELODY&&(t&T_MELODY)){
-        melody_write(pad);step_native_tick();repaint();return;
+        if(t&T_ERASE)melody_erase((int)pad);
+        else melody_pad(pad);
+        step_native_tick();repaint();return;
     }
     if (menu==3 && (t&T_PICKER)) {
         ++picker_probe_serial;picker_probe("PAD_BUSY",pad);
@@ -2904,9 +2946,43 @@ static void cell(void *g,int x,const char *name,const char *value,int selected,i
         colour(g,selected ? AMBER : WHITE);rect(g,x+4,234,clamp(index,0,127)*98/127,3);
     } else for(int i=0;i<sections;++i){colour(g,i==index ? (selected ? AMBER : WHITE) : 0xff373737);rect(g,x+4+i*98/sections,234,98/sections-2,2);}
 }
+/* Same chronological order as Steps. Show the page containing the end
+ * of the note, keeping an exact multiple of 16 on its filled page. */
+static void paint_length(void *g,int64_t ticks,int have)
+{
+    char label[48];
+    colour(g,WHITE);left_text(g,"Note Length",5,32,144,24,17);
+    if(!have){text(g,"Select one note",5,94,310,24,16);return;}
+    int unit=grid_ticks[grid];
+    double n=ticks>0?(double)ticks/unit:0;
+    int first=ticks<=0?0:ticks>64*unit?48:(int)((ticks-1)/(16*unit))*16;
+    snprintf(label,sizeof(label),"%.2f",n);
+    char *end=label+strlen(label);
+    while(end>label&&end[-1]=='0')*--end=0;
+    if(end>label&&end[-1]=='.')*--end=0;
+    colour(g,AMBER);right_text(g,label,146,32,115,24,18);
+    right_text(g,ticks==unit?"step":"steps",262,32,52,24,14);
+    snprintf(label,sizeof(label),"1 cell = %s",grid_names[grid]);
+    colour(g,GREY);left_text(g,label,5,57,176,20,13);
+    snprintf(label,sizeof(label),"%d - %d",first+1,first+16);
+    right_text(g,label,185,57,129,20,13);
+    for(int i=0;i<16;++i){
+        int x=4+i%4*79,y=81+i/4*28,k=first+i;
+        int fill=n>=k+1?75:n<=k?0:clamp((int)((n-k)*75+0.5),1,74);
+        colour(g,AM_UI_PANEL);rect(g,x,y,75,25);
+        if(fill){colour(g,AMBER);rect(g,x,y,fill,25);}
+        if(n>k&&n<=k+1){colour(g,WHITE);outline(g,x,y,75,25);}
+        snprintf(label,sizeof(label),"%d",k+1);
+        if(fill>24&&fill<51){colour(g,AM_UI_PANEL);rect(g,x+25,y+3,25,19);}
+        colour(g,fill>=51?0xff000000:WHITE);text(g,label,x,y,75,24,14);
+    }
+    colour(g,AM_UI_HINT);text(g,"K3 / DATA: length",4,201,312,30,15);
+}
 static void steps_grid_paint(void*g)
 {
-    char s[24];
+    char s[32];
+    struct music_sample cfg={0};
+    int known=menu==MELODY&&music_get_sample(sample_name,&cfg)&&cfg.root>=0&&cfg.root<12;
     /* LEDs use physical pad indices; cursor, slots and step numbers use
      * chronological indices. Convert at this boundary just as palette()
      * does, so the outline and fill identify the same physical pad. */
@@ -2917,9 +2993,11 @@ static void steps_grid_paint(void*g)
         /* LCD selection has a permanent outline. Do not copy the hardware
          * cursor's white pulse into the content fill as well. */
         if((menu==MELODY&&page*16+slot<count())||(cursor_visible&&cursor==page*16+slot&&cursor<count())){
-            light=step_palette_value(slots[slot].count,slots[slot].muted,
-                atomic_load(&mute_active)!=0,atomic_load(&requested_erase)!=0,0,
-                was_playing&&(int)(play_tick/grid_ticks[grid])==page*16+slot,milliseconds());
+            int playing=was_playing&&play_tick/grid_ticks[grid]==page*16+slot;
+            int other_only=show_other_sounds&&(other_sound_steps&(1u<<slot))&&!slots[slot].count;
+            light=other_only&&!playing&&!atomic_load(&mute_active)?pad_light(PAD_CONTEXT,.20f):
+                step_palette_value(slots[slot].count,slots[slot].muted,
+                    atomic_load(&mute_active)!=0,atomic_load(&requested_erase)!=0,0,playing,milliseconds());
             rgb=(uint32_t)light;bits=(uint32_t)(light>>32);memcpy(&bright,&bits,4);
         }
         if(!(bright>=0.f&&bright<=1.f))bright=0.f;
@@ -2930,10 +3008,16 @@ static void steps_grid_paint(void*g)
             fill=0xff000000u|((uint32_t)(((rgb>>16)&255)*k)<<16)|((uint32_t)(((rgb>>8)&255)*k)<<8)|(uint32_t)((rgb&255)*k);}
         colour(g,fill);rect(g,x,y,w,h);
         int step=page*16+slot+1;snprintf(s,sizeof(s),"%d",step);
-        if(menu==MELODY&&valid&&scan_ok&&slots[slot].count==1)
-            snprintf(s,sizeof(s),"%d  %+.0f",step,level_value(&slots[slot].first,1));
+        if(menu==MELODY&&valid&&scan_ok&&slots[slot].count==1){
+            int pitch=event_choice_value(&slots[slot].first,0);
+            // Event pitch already includes the keyboard transpose, just as on the LEDs.
+            if(known){
+                int note=((cfg.root+sample_tuning+pitch)%12+12)%12;
+                snprintf(s,sizeof(s),"%d  %+d %s",step,pitch,music_note_names[note]);
+            }else snprintf(s,sizeof(s),"%d  %+d",step,pitch);
+        }
         unsigned luma=((fill>>16)&255)*3+((fill>>8)&255)*6+(fill&255);
-        colour(g,!valid?0xff353535:lit&&luma>1100?0xff000000:scan_ok&&slots[slot].count?WHITE:GREY);text(g,s,x,y+1,w,h-2,14);
+        colour(g,!valid?0xff353535:lit&&luma>1100?0xff000000:scan_ok&&slots[slot].count?WHITE:GREY);text(g,s,x,y+1,w,h-2,strlen(s)>10?11:strlen(s)>8?12:14);
         if((menu==MELODY||cursor_visible)&&cursor/16==page&&cursor%16==slot){colour(g,WHITE);outline(g,x-1,y-1,w+2,h+2);outline(g,x-2,y-2,w+4,h+4);}
     }
 }
@@ -2953,12 +3037,17 @@ void step_native_paint(void *p,void *g)
     if(menu==MELODY){
         char line[64],name[8];pad_name(sound,name);
         colour(g,0xff000000);rect(g,0,5,320,235);AM_UI_NATIVE_BUTTONS(g);
+        int writing=atomic_load(&write_armed);
+        int toggling=atomic_load(&toggle_armed);
         colour(g,WHITE);text(g,"Reset Tune",108,2,102,25,13);
-        snprintf(line,sizeof(line),"%s  %.20s",name,sample_name);
-        left_text(g,line,6,32,214,21,14);colour(g,RED);right_text(g,"16 LEVELS",222,32,92,21,14);
+        snprintf(line,sizeof(line),"%s  %.12s",name,sample_name);
+        left_text(g,line,5,32,132,21,13);
+        colour(g,AMBER);text(g,"16 LEVELS",138,32,83,21,13);
+        colour(g,toggling?AMBER:writing?RED:GREY);
+        right_text(g,toggling?"TOGGLE":writing?"WRITE ON":"WRITE OFF",222,32,92,21,13);
         snprintf(line,sizeof(line),"Step %d/%d    %s    Page %d/%d",cursor+1,count(),grid_names[grid],page+1,pages());
         colour(g,WHITE);text(g,line,4,55,312,24,15);steps_grid_paint(g);
-        colour(g,AMBER);text(g,message[0]&&milliseconds()<message_until?message:shift?"Shift +/-: semitone":"DATA: step   Pads: pitch   16 Levels: exit",4,185,312,13,11);
+        colour(g,AMBER);text(g,message[0]&&milliseconds()<message_until?message:shift?"Shift +/-: semitone":toggling?"Same: remove   Other: retune":writing?"DATA: step   Pads: pitch   16 Levels: exit":"Pads: preview   Seq Rec: Write On",4,185,312,13,11);
         if(shift){
             struct music_sample cfg={0};music_get_sample(sample_name,&cfg);
             int li=music_mode_ui_index(cfg.mode)&3;
@@ -3120,10 +3209,9 @@ void step_native_paint(void *p,void *g)
             colour(g,AM_UI_HINT);text(g,"DATA / +/-",4,207,98,16,11);text(g,"Choose",4,223,98,13,10);
             text(g,"Press DATA",216,207,100,16,11);text(g,"to select",216,223,100,13,10);
         } else if (menu==2) {
-            text(g,"Note Length",5,52,310,25,18);
-            struct step_event e;int have=steps ? cursor/16==page && slots[cursor%16].count==1 : selected_event(&e);
-            if (steps && have) e=slots[cursor%16].first;
-            char value[40];snprintf(value,sizeof(value),"%lld ticks",(long long)(have ? FIELD(&e,0x28,int64_t) : 0));colour(g,AMBER);text(g,value,5,85,310,25,18);cell(g,212,"Length",value,1,0,0,0);
+            struct step_event e;
+            int have=length_event(&e);
+            paint_length(g,have?FIELD(&e,0x28,int64_t):0,have);
         } else {
             char a[8],b[8],s[48];pad_name(sound,a);pad_name(clip_valid ? clip_sound : sound,b);
             for(int i=0;i<4;++i) {

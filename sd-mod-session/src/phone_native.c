@@ -570,11 +570,12 @@ extern unsigned workflow_synth_live_slot(void) __attribute__((weak));
 #pragma weak note_native_pad_index
 /* A detached Quick drawer owns only its controls. Do not publish MIXER_OPEN:
  * the current Sample/Seq/Arrange must retain pad, transport and LED ownership. */
-static int mixer_quick_surface=-1; /* UI: 0 Sample, 1 Seq, 2 Arrange */
+static int mixer_quick_surface=-1; /* UI: 0 Sample, 1 Seq, 2 Arrange, 3 Steps/Events */
 static _Atomic uint64_t mixer_quick_route; /* current controller ticket, zero when closed */
 static _Atomic unsigned mixer_quick_entry_surface; /* producer snapshot: surface+1 */
 static int mixer_current_surface(void)
 {
+    if(step_native_quick_available())return 3;
 #ifdef MPC_SONG_UI
     if(song_ui_active())return 2;
 #endif
@@ -583,7 +584,8 @@ static int mixer_current_surface(void)
 }
 static void mixer_repaint_surface(void)
 {
-    if(mixer_quick_surface==1)music_ui_sequence_repaint();
+    if(mixer_quick_surface==3)step_native_quick_repaint();
+    else if(mixer_quick_surface==1)music_ui_sequence_repaint();
 #ifdef MPC_SONG_UI
     else if(mixer_quick_surface==2)song_ui_repaint();
 #endif
@@ -626,7 +628,7 @@ static int mixer_ui_blocked(void)
     int tempo=atomic_load(&mixer_plugin_editing)&&until>now_ms();
     return atomic_load(&mixer_project_invalidated) || ((!visible||modal)&&!tempo) || atomic_load(&naming_active) ||
         workflow_blocks_sample_controls() ||
-        step_native_active() || resample_running()
+        (step_native_active() && mixer_quick_surface!=3) || resample_running()
 #ifdef MPC_COMPRESSOR
         || compressor_ui_active()
 #endif
@@ -2338,6 +2340,9 @@ static void step_paint(void *p,void *g)
     if (!ui_known) {ui_thread=pthread_self();ui_known=1;}
     if (!on_ui()) return;
     step_native_paint(p,g);
+#ifdef MPC_MIXER_LIVE
+    if(mixer_quick_surface==3)phone_native_quick_paint(g);
+#endif
 #ifdef MPC_POWER_BUTTON
     power_control_paint(p,g);
 #endif
@@ -3261,6 +3266,7 @@ static int mixer_knob_entry(void *event,unsigned code,unsigned down)
     int ready=(route&MIXER_READY)||(reasons!=~0u&&!(reasons&~2u));
     if((route&MIXER_OPEN)||(!code&&atomic_load(&mixer_quick_route)))return 0; /* owner handles close */
     int shifted=atomic_load(&native_shift_requested)||atomic_load(&native_buttons_down[0x31]);
+    if(!code&&shifted&&reasons==32u&&step_native_quick_available())ready=1;
     if(!ready||atomic_load(&mixer_input_fault)){atomic_fetch_or(&swallow,bit);return 1;}
     struct phone_event e={.kind=PHONE_MIXER_ENTRY,.pad=0xffu,.down=1,.generation=mixer_binding};
     e.when_ms=now_ms();memcpy(e.native,event,16);
@@ -3550,6 +3556,9 @@ static void buttons(void *event)
     {static unsigned logged;if(native_down&&logged<300){++logged;unsigned on=0,mode=0,origin=0;music_lighting_levels_state(&on,&mode,&origin);
         fprintf(stderr,"BUTTON_DOWN code=%02x levels=%u/%u\n",native_code,on,mode);}}
     if((native_code==0x0c||native_code==0x0e)&&
+#ifdef MPC_MIXER_LIVE
+       !atomic_load(&mixer_quick_route)&&!mixer_button_pairs[native_code]&&
+#endif
        (step_native_active()||atomic_load(&step_question_pairs)||
         atomic_load(&step_confirm_waiting)||(!native_down&&atomic_load(&step_confirm_forwarded)))){
         step_native_requested(native_code,native_down);
@@ -3663,6 +3672,19 @@ static void buttons(void *event)
     }
 #ifdef MPC_MIXER_LIVE
     if(native_code!=0x0d&&performance_input(event,native_code,native_down))return;
+    /* Capture both edges even if Shift comes up first. Keep the full
+     * Mixer blocked on Step Edit, only the detached drawer may open. */
+    static unsigned step_quick_held;
+    if(!native_code&&step_quick_held){
+        if(!native_down){step_quick_held=0;mixer_knob_entry(event,0,0);}
+        return;
+    }
+    if(!native_code&&native_down&&step_native_quick_available()&&
+       atomic_load(&native_shift_requested)&&!atomic_load(&mixer_quick_route)&&
+       music_fx_mode_active&&music_fx_mode_active()==1){
+        step_quick_held=mixer_knob_entry(event,0,1);
+        if(step_quick_held)return;
+    }
     if (native_code <= 1 && !(native_code==0x00&&step_native_button_owns(native_code)) && ((music_fx_mode_active&&music_fx_mode_active()) ? mixer_knob_entry(event,native_code,native_down)
                                                      : mixer_fx_combo(event,native_code,native_down))) return;
     if (native_code < 112 && native_code != 0x31) {

@@ -21,3 +21,6 @@ docs/release/r35b/generated/** -text
 
 docs/release/r35c/build-plan.json -text
 docs/release/r35c/generated/** -text
+
+docs/release/r35c-fix3/build-plan.json -text
+docs/release/r35c-fix3/generated/** -text
